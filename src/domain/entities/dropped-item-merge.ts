@@ -10,10 +10,6 @@ export const DROPPED_ITEM_PICKUP_DELAY_TICKS = 10
 /** Stationary stacks of the same item closer than this (inclusive) merge into one. */
 export const DROPPED_ITEM_MERGE_DISTANCE = 0.75
 
-/** The first frame on which an item dropped on `tick` can be picked up. */
-export const droppedItemPickupEligibleFrame = (tick: number): number =>
-  tick + DROPPED_ITEM_PICKUP_DELAY_TICKS
-
 type DroppedItemRecord = DroppedItemOwnerSnapshot['items'][number]
 
 const MERGE_DISTANCE_SQUARED = DROPPED_ITEM_MERGE_DISTANCE * DROPPED_ITEM_MERGE_DISTANCE

@@ -6,8 +6,8 @@ import { durabilityForItem, EntityId } from '@nerima-games/mc-sim'
 import {
   DROPPED_ITEM_MERGE_DISTANCE,
   DROPPED_ITEM_PICKUP_DELAY_TICKS,
-  droppedItemPickupEligibleFrame,
   mergeNearbyDroppedItems,
+  withoutPickupDelays,
 } from '../src/domain/entities/dropped-item-merge'
 import type { Enchantment } from '../src/domain/enchantment'
 import { DroppedItemOwnerSnapshotSchema, droppedItemSpawnMetadataFromStack, type DroppedItemOwnerSnapshot } from '../src/domain/entities/dropped-item'
@@ -63,7 +63,6 @@ describe('dropped item merge constants', () => {
   it('exposes the ten tick delay and the 0.75 block merge distance', () => {
     expect(DROPPED_ITEM_PICKUP_DELAY_TICKS).toBe(10)
     expect(DROPPED_ITEM_MERGE_DISTANCE).toBe(0.75)
-    expect(droppedItemPickupEligibleFrame(7)).toBe(17)
   })
 })
 
@@ -311,5 +310,16 @@ describe('mergeNearbyDroppedItems', () => {
       expect(Result.isSuccess(Schema.decodeUnknownResult(DroppedItemOwnerSnapshotSchema)({ items: after }))).toBe(true)
       expect(after.length).toBeLessThanOrEqual(snapshot.items.length)
     }), { numRuns: 100 })
+  })
+})
+
+describe('withoutPickupDelays', () => {
+  it('drops the stored pickup tick and returns records without one as the same object', () => {
+    const delayed = record('delayed', [0, 64, 0], 2, { eligibleFromFrame: 1_000_000 })
+    const plain = record('plain', [5, 64, 0], 1)
+    const result = withoutPickupDelays({ items: [delayed, plain] })
+    expect(Object.hasOwn(result.items[0]?.behaviour ?? delayed.behaviour, 'eligibleFromFrame')).toBe(false)
+    expect(result.items[0]?.behaviour.count).toBe(2)
+    expect(result.items[1]).toBe(plain)
   })
 })

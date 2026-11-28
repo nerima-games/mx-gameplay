@@ -91,7 +91,7 @@ import {
   type DroppedItemOwnerSnapshot,
   type DroppedItemMotionEvent,
 } from '../domain/entities/dropped-item.js'
-import { droppedItemPickupEligibleFrame, mergeNearbyDroppedItems } from '../domain/entities/dropped-item-merge.js'
+import { DROPPED_ITEM_PICKUP_DELAY_TICKS, mergeNearbyDroppedItems } from '../domain/entities/dropped-item-merge.js'
 import {
   ExperienceOrbOwnerSnapshotSchema,
   ExperienceOrbVitalsOwnerSnapshotSchema,
@@ -1188,7 +1188,7 @@ const resolveMobProjectileImpactsOnce = (
       return yield* Effect.fail(new WorldRevisionConflict({ expected: expectedRevision, actual: snapshot.revision }))
     }
     // `tick` is the frame being resolved (tickCount + 1); pickup compares against tickCount itself.
-    const eligibleFromFrame = droppedItemPickupEligibleFrame(yield* Ref.get(context.state.tickCount))
+    const eligibleFromFrame = (yield* Ref.get(context.state.tickCount)) + DROPPED_ITEM_PICKUP_DELAY_TICKS
     droppedCandidate = yield* Effect.fromResult(appendDroppedItemSpawns(
       snapshot.state,
       casualtyDrops.drops.map(({ item, count, at }) => ({ item, count, at, eligibleFromFrame })),
@@ -1613,7 +1613,7 @@ const runTntSimulation = (
         }))
       }
       const drops: ReadonlyArray<DroppedItemSpawn> = loot.drops.map(({ item, count, at }) => ({
-        item, count, at, eligibleFromFrame: droppedItemPickupEligibleFrame(deathTick),
+        item, count, at, eligibleFromFrame: deathTick + DROPPED_ITEM_PICKUP_DELAY_TICKS,
       }))
       droppedCandidate = yield* Effect.fromResult(
         appendDroppedItemSpawns(droppedSnapshot.state, drops, outcome.expectedRevision),
@@ -2319,7 +2319,7 @@ const runMobSimulation = (
         item: drop.item,
         count: drop.count,
         at: drop.at,
-        eligibleFromFrame: droppedItemPickupEligibleFrame(damageTick),
+        eligibleFromFrame: damageTick + DROPPED_ITEM_PICKUP_DELAY_TICKS,
       }], expectedRevision)
       if (Result.isFailure(appended)) {
         yield* recordGameplayStageFailure(state, {
@@ -2965,7 +2965,7 @@ const runPlayerDeathDrops = (context: GameplayStageContext): Effect.Effect<void>
       }
       // Death drops without slot metadata carry no custom name, their enchantments were
       // decoded by the same schema, and their durability comes from the decoded player storage snapshot.
-      const eligibleFromFrame = droppedItemPickupEligibleFrame(yield* Ref.get(state.tickCount))
+      const eligibleFromFrame = (yield* Ref.get(state.tickCount)) + DROPPED_ITEM_PICKUP_DELAY_TICKS
       const appended = Result.getOrThrow(appendPlayerDeathDropSpawns(
         droppedSnapshot.success.state,
         drops.map((drop) => ({ ...drop, eligibleFromFrame })),
