@@ -181,8 +181,8 @@ importers:
         specifier: 0.7.0
         version: 0.7.0
       '@nerima-games/mc-kernel':
-        specifier: 0.17.0
-        version: 0.17.0
+        specifier: 0.18.0
+        version: 0.18.0
       '@nerima-games/mc-physics':
         specifier: 0.6.0
         version: 0.6.0
@@ -886,6 +886,10 @@ packages:
 
   '@nerima-games/mc-kernel@0.17.0':
     resolution: {integrity: sha512-bESVzRxez+Z1bDdHxKQakLXjRS+lOriExskbVXJUvRz72GT6X+Pz69oo3RGgswX+I08nkFqI2tVqwB5Qvptx8g==, tarball: https://npm.pkg.github.com/download/@nerima-games/mc-kernel/0.17.0/65885798e5a5d4ca0cea4b53b09a702fa0e5eb19}
+    engines: {node: '>=24.0.0', pnpm: '>=11.24.0'}
+
+  '@nerima-games/mc-kernel@0.18.0':
+    resolution: {integrity: sha512-KsYXphRGqSL/gcwkjpIz0mYj7qddC4H7W4SyywGBHdIrNAqg7RdR5gOsQrVtiVzLciFwZsrIjtHlnObcQqZ1+Q==, tarball: https://npm.pkg.github.com/download/@nerima-games/mc-kernel/0.18.0/811fae837c628646a32fa6eee695d369871c077f}
     engines: {node: '>=24.0.0', pnpm: '>=11.24.0'}
 
   '@nerima-games/mc-noise@0.7.0':
@@ -2863,6 +2867,10 @@ snapshots:
       effect: 4.0.5
 
   '@nerima-games/mc-kernel@0.17.0':
+    dependencies:
+      effect: 4.0.5
+
+  '@nerima-games/mc-kernel@0.18.0':
     dependencies:
       effect: 4.0.5
 
