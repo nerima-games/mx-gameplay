@@ -1,0 +1,40 @@
+import { describe, expect, it } from 'vitest'
+import fc from 'fast-check'
+import { GOAL_CATALOG, GoalId, GoalStageId, updateGoalProgress } from '../../src/domain/goal-catalog.js'
+
+describe('goal progress properties', () => {
+  it('retains shelter and independent goal stages across observations', () => {
+    const observation = fc.record({
+      adjacentSolidWalls: fc.integer({ min: 0, max: 5 }),
+      solidRoof: fc.integer({ min: 0, max: 1 }),
+      bed: fc.integer({ min: 0, max: 1 }),
+      logs: fc.integer({ min: 0, max: 4 }),
+    })
+    fc.assert(fc.property(fc.array(observation), (observations) => {
+      let progress = updateGoalProgress(GOAL_CATALOG, {}, {})
+      let shelter = false
+      let logs = false
+      for (const value of observations) {
+        shelter ||= (value.adjacentSolidWalls >= 4 && value.solidRoof >= 1) || value.bed >= 1
+        logs ||= value.logs >= 3
+        progress = updateGoalProgress(GOAL_CATALOG, progress, value)
+        expect(progress[GoalId('goal.4')]?.has(GoalStageId('shelter-or-bed'))).toBe(shelter)
+        expect(progress[GoalId('goal.1')]?.has(GoalStageId('logs'))).toBe(logs)
+      }
+    }))
+  })
+
+  it('preserves achieved stages and does not mutate its input', () => {
+    fc.assert(fc.property(fc.array(fc.integer({ min: 0, max: 5 })), (counts) => {
+      let progress = updateGoalProgress(GOAL_CATALOG, {}, {})
+      for (const count of counts) {
+        const previous = progress
+        const before = [...(previous[GoalId('goal.1')] ?? [])]
+        progress = updateGoalProgress(GOAL_CATALOG, previous, { logs: count })
+        expect([...(previous[GoalId('goal.1')] ?? [])]).toEqual(before)
+        for (const stage of before) expect(progress[GoalId('goal.1')]?.has(stage)).toBe(true)
+        expect(progress[GoalId('goal.1')]?.has(GoalStageId('logs'))).toBe(before.includes(GoalStageId('logs')) || count >= 3)
+      }
+    }))
+  })
+})

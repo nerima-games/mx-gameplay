@@ -30,6 +30,7 @@ import { Brand, Effect, Option, Ref, Schema } from 'effect'
 import { runBrowserDebugEffect } from '../entrypoint.js'
 import { CHUNK_VOLUME, blockIndex, type Chunk, type ReadonlyChunk } from '@nerima-games/mc-worldgen'
 import { chunkCoordsAround } from '../../../src/domain/chunk-window.js'
+import { GOAL_CATALOG, GoalId, GoalStageId, updateGoalProgress, type GoalProgress } from '../../../src/domain/goal-catalog.js'
 import { PORTAL_WINDOW_RADIUS } from '../../../src/domain/interactions/ignite-portal.js'
 import { CREEPER_KIND, type MobSpawnAttempt } from '../../../src/domain/entities/mob-frame.js'
 import { SkyLightLevel } from '../../../src/domain/mob/hostile-spawn.js'
@@ -293,6 +294,7 @@ const x02Setup: ScenarioSetup = {
 const x03WaterAt = at(0, 64)
 const x03LavaAt = at(1, 64)
 const x03Phases = new WeakMap<Site, string>()
+const x03GoalProgress = new WeakMap<Site, GoalProgress>()
 
 const x03Setup: ScenarioSetup = {
   world: world([...row(0, 4, 63, STONE), [1, 64, LAVA]]),
@@ -311,6 +313,7 @@ const x03Setup: ScenarioSetup = {
         ) {
           throw new Error('browser-debug: water bucket setup changed lava before use')
         }
+        x03GoalProgress.set(site, updateGoalProgress(GOAL_CATALOG, x03GoalProgress.get(site) ?? {}, { bucket: inventoryCount(site, 'bucket') }))
         x03Phases.set(site, 'water bucket ready; lava source remains unchanged')
       },
     },
@@ -326,6 +329,7 @@ const x03Setup: ScenarioSetup = {
         if (inventoryCount(site, 'bucket') !== 1) {
           throw new Error('browser-debug: water bucket did not return an empty bucket')
         }
+        x03GoalProgress.set(site, updateGoalProgress(GOAL_CATALOG, x03GoalProgress.get(site) ?? {}, { bucket: inventoryCount(site, 'bucket') }))
         x03Phases.set(site, 'water placed; lava source became obsidian; empty bucket returned')
       },
     },
@@ -337,6 +341,7 @@ const x03Setup: ScenarioSetup = {
       lavaCell: String(site.world.peekBlock(x03LavaAt)),
       waterBuckets: inventoryCount(site, 'water_bucket'),
       emptyBuckets: inventoryCount(site, 'bucket'),
+      bucketStageComplete: x03GoalProgress.get(site)?.[GoalId('goal.5')]?.has(GoalStageId('bucket')) ?? false,
     },
   }),
 }

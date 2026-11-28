@@ -5,8 +5,8 @@ const root = resolve(process.argv[2] ?? process.cwd())
 const catalogPath = resolve(root, 'scripts/verification-catalog.json')
 const errors = []
 const testFilePattern = /^test\/.+\.(?:test|spec)\.ts$/
-const areaIdPattern = /^D-(?:0[1-9]|[12][0-9]|3[0-4])$/
-const expectedAreaIds = Array.from({ length: 34 }, (_, index) => `D-${String(index + 1).padStart(2, '0')}`)
+const areaIdPattern = /^D-(?:0[1-9]|[12][0-9]|3[0-5])$/
+const expectedAreaIds = Array.from({ length: 35 }, (_, index) => `D-${String(index + 1).padStart(2, '0')}`)
 const angles = ['unit', 'property', 'determinism', 'integration', 'mutationStrength', 'browserScenario']
 const crossAreaIds = Array.from({ length: 8 }, (_, index) => `cross-area-x-${String(index + 1).padStart(2, '0')}`)
 

@@ -327,12 +327,14 @@ describe('cross-area Browser Debug scenarios', () => {
   it('X-03 places water, converts lava, and returns the empty bucket', async () => {
     const steps = await runScenario('x03', ['x03-load-water-bucket', 'x03-pour-water-bucket'])
     expect(steps).toHaveLength(3)
+    expect(steps[0]?.equipment).toMatchObject({ bucketStageComplete: false })
     expect(itemCount(steps[1]?.inventory ?? [], 'water_bucket')).toBe(1)
     expect(steps[1]?.equipment).toMatchObject({
       phase: 'water bucket ready; lava source remains unchanged',
       waterCell: 'undefined',
       lavaCell: blockString('lava'),
       waterBuckets: 1,
+      bucketStageComplete: false,
     })
     const final = steps[2]
     expect(final?.equipment).toMatchObject({
@@ -340,6 +342,7 @@ describe('cross-area Browser Debug scenarios', () => {
       waterCell: blockString('water'),
       lavaCell: blockString('obsidian'),
       emptyBuckets: 1,
+      bucketStageComplete: true,
     })
     expect(itemCount(final?.inventory ?? [], 'bucket')).toBe(1)
     expect(itemCount(final?.inventory ?? [], 'water_bucket')).toBe(0)
