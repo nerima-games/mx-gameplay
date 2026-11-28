@@ -1175,7 +1175,7 @@ const resolveMobProjectileImpactsOnce = (
         at: impact.hit.point,
         damage: armor.damage,
       })
-      if (impact.kind === BLAZE_KIND) ignitedPlayers.add(impact.id)
+      if (impact.kind === BLAZE_KIND && !prepared.shield.blocked) ignitedPlayers.add(impact.id)
     }
   }
 
