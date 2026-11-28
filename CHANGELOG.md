@@ -1,5 +1,49 @@
 # @nerima-games/mx-gameplay
 
+## 0.14.0
+
+### Minor Changes
+
+- Bump mc-kernel to 0.18.0, whose `hardness` is the vanilla Java Edition destroy time. Mining durations now follow `ceil(hardness * divisor / speed) / 20` with vanilla values, so bare-hand stone takes 7.5 s instead of 125 s, and a chest is mined faster with an axe because the kernel now gives it the axe category. Tests derive their expected tick counts from the registry hardness.
+
+- Add public requests to drop one held item or its stack and pick a targeted block. Both requests take InteractionInventoryContext; pick results return the hotbar selection for the host to apply. Export discriminated result schemas and a pick target schema that requires normal or sticky state for piston_head. Dropping atomically removes and spawns the item, preserves components in dropped-item behaviour, and applies movement and a pickup delay. Picking prefers an empty hotbar slot for main-inventory matches and preserves displaced creative items when space permits. This API's creative world pick creates one item; Ctrl picking with block entity data is outside its scope.
+  
+  When a pickup request omits currentFrame, the stage now uses its authoritative tick count, so the pickup delay still applies. Dropped items falling into the void emit a typed despawn event without stopping other item movement.
+
+- Give every dropped item that the gameplay stages spawn a 10-tick pickup delay, and merge nearby identical dropped items.
+  
+  Block and crop overflow, mob loot (melee, TNT, explosions, fire, projectiles, Thorns) and player death drops now carry `eligibleFromFrame = tick + 10`; overflow drops used a one-tick delay and mob loot had none. Items thrown with the drop request keep their 40-tick delay.
+  
+  At the end of each entities tick, stationary dropped items of the same item, dimension, durability, custom name, item components and enchantments within 0.75 blocks merge into the earlier stack, up to the stack limit. The merged stack keeps the earlier item's id, moves to the count-weighted position and takes the later pickup delay; any excess stays as its own item. Items that are moving never merge; a thrown item that has landed keeps a `velocity` field, and counts as at rest when every velocity component is within 1e-6 per axis (drag shrinks it for over a thousand ticks before it reaches exactly 0); the merge target keeps its own near-zero velocity. Thrown items carry item components that mob and block drops lack, so they only merge with other thrown stacks. Dropped items now store the `dimension` they spawned in (`DroppedItemSpawn` gains an optional `dimension`, which only owner records use), and records without a dimension, such as saves from before this change, never merge, so identical drops at the same coordinates in different dimensions stay separate. Pickup requests of the same tick are settled before merging. The public API surface and the roster-based `spawnDroppedItem` helpers are unchanged.
+  
+  The pickup tick counter restarts with each session, so `droppedItemOwnerRegistration`, `droppedItemPickupOwnerRegistrations` and `gameplayOwnerRegistrations` now discard `eligibleFromFrame` from every dropped item in the initial state they receive. Saved drops can be picked up from the first tick of the new session instead of waiting for the counter to catch up. The save format and schemas are unchanged.
+
+- Add the first five progression goals and their observation conditions.
+
+- Add progression goals for the journey from diamonds through the return portal.
+
+- Apply the vanilla critical-hit multiplier to melee attacks. The interactions stage used to pass `critical: false` to `prepareMeleeAttack`, so the 1.5x multiplier never applied.
+  
+  `MeleeAttackRequest` gains an optional `motion` field with the attacker's `onGround`, `fallDistance`, `onClimbable`, `inWater`, `sprinting` and `passenger` state, which the host owns. `fallDistance` is a `MeleeFallDistance` (a finite number of at least 0, built with `MeleeFallDistanceSchema`). `TargetedPrimaryAttackOptions` gains `meleeMotion`, which `requestTargetedPrimaryAttack` copies into the request's `motion`. The stage adds blindness from the status effect state.
+  
+  A swing is critical when `fallDistance` is above 0, the attacker is not on the ground, on a climbable, in water, blinded, a passenger or sprinting, the attack charge reaches `MIN_ATTACK_COOLDOWN_FOR_CRITICAL`, and the target is a living entity. The ender dragon never counts as one, because vanilla hits one of its non-living parts. These conditions match `Player#attack` in Java Edition 1.21.1 and 26.3. The charge threshold is unchanged; vanilla requires an attack strength above 0.9 where this package uses 0.848.
+  
+  Omitting `motion` keeps the previous behaviour: the swing is never critical, so existing hosts are unaffected. A `motion` value that is malformed (a negative or non-finite `fallDistance`, a non-boolean flag, a missing key or an extra key) fails closed: the stage records an `InvalidMeleeTargetInput` failure with `field: 'motion'`, returns a failed melee result for the request and deals no damage. `MeleeTargetInputFailure['field']` widens from `'hitDistance'` to `'hitDistance' | 'motion'`.
+
+### Patch Changes
+
+- Apply axe, shovel, and shears mining speeds to blocks that name those tool categories.
+
+- Bump mc-audio to 0.7.0, mc-sim to 0.12.0, and mc-worldgen to 0.9.2.
+
+- Bump mc-sim to 0.13.0 and override mc-kernel to 0.18.0 to prevent type mismatches between dependency versions. Remove the override when dependencies such as mc-physics use mc-kernel 0.18.0.
+
+- Fix Enderman gaze detection to match the player's look direction.
+
+- Apply armor points for correctly equipped leather and gold armor.
+
+- Apply 34% of blocked hostile damage to the player.
+
 ## 0.13.0
 
 ### Minor Changes
