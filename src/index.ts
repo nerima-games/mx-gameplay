@@ -19,7 +19,6 @@
  * docs/public-api.md for what is contract and what is merely visible.
  */
 
-export * from './domain/goal-catalog.js'
 export * from './domain/day-night.js'
 export * from './domain/bed-sleep.js'
 export * from './domain/death-cause.js'
@@ -37,6 +36,7 @@ export * from './domain/entities/projectile-runtime.js'
 export * from './domain/falling-block.js'
 export * from './domain/fluid-frontier.js'
 export * from './domain/frame-rolls.js'
+export * from './domain/goal-catalog.js'
 export * from './domain/fire-lifecycle.js'
 export { chunkCoordOf, chunkCoordsAround, openChunkWindow, UNREADABLE_BLOCK } from './domain/chunk-window.js'
 export type { ChunkWindow } from './domain/chunk-window.js'

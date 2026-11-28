@@ -238,7 +238,7 @@ Playwright でシナリオを自動操作するときは `pnpm test:browser` を
 
 ### 2-5. 検証カタログと `pnpm check:catalog`
 
-`scripts/verification-catalog.json` は D-01 から D-34 の各領域に、単体、性質、決定性、結合、mutation strength、
+`scripts/verification-catalog.json` は D-01 から D-35 の各領域に、単体、性質、決定性、結合、mutation strength、
 browser scenario の状態と根拠パスを記録する。`files` は `src/domain/**/*.ts` の各ファイルを対応する領域へ割り当てる。
 
 `pnpm check:catalog` は Node built-ins のみを使う `scripts/check-catalog.mjs` を実行し、実ファイル一覧との照合、未記載・重複・欠落、

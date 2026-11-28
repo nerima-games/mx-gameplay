@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert'
 import { describe, expect, it } from 'vitest'
-import { GOAL_CATALOG, GoalSignal, GoalStageId, GoalTextKey, GoalThreshold, goalComplete, goalStageSatisfied, updateGoalProgress } from '../src/index.js'
+import { GOAL_CATALOG, GoalId, GoalStageId, GoalTextKey, GoalThreshold, goalComplete, goalStageSatisfied, updateGoalProgress } from '../src/index.js'
 import type { GoalObservation, GoalProgress, GoalStage } from '../src/index.js'
 
 const defined = <T>(value: T | undefined): T => {
@@ -17,6 +17,10 @@ const observations: ReadonlyArray<GoalObservation> = [
 ]
 
 describe('progression goals', () => {
+  it('rejects invalid thresholds', () => {
+    for (const value of [-1, 0.5, NaN, Infinity]) expect(() => GoalThreshold(value)).toThrow()
+    expect(GoalThreshold(0)).toBe(0)
+  })
   it('defines the first five goals in journey order with independent stages', () => {
     expect(GOAL_CATALOG.map((goal) => goal.id)).toEqual(['goal.1', 'goal.2', 'goal.3', 'goal.4', 'goal.5'])
     expect(GOAL_CATALOG.map((goal) => goal.stages.length)).toEqual([6, 4, 4, 3, 4])
@@ -40,8 +44,8 @@ describe('progression goals', () => {
     const goal = defined(GOAL_CATALOG[0])
     let progress: GoalProgress = {}
     progress = updateGoalProgress(GOAL_CATALOG, progress, { logs: 2, planks: 1, sticks: 1 })
-    expect(defined(progress[goal.id]).has('logs')).toBe(false)
-    expect(defined(progress[goal.id]).has('sticks')).toBe(true)
+    expect(defined(progress[goal.id]).has(GoalStageId('logs'))).toBe(false)
+    expect(defined(progress[goal.id]).has(GoalStageId('sticks'))).toBe(true)
     progress = updateGoalProgress(GOAL_CATALOG, progress, { logs: 3, craftingTable: 1, placedCraftingTableOpened: 1 })
     expect(goalComplete(goal, progress)).toBe(false)
     progress = updateGoalProgress(GOAL_CATALOG, progress, { woodenPickaxe: 1 })
@@ -51,17 +55,17 @@ describe('progression goals', () => {
 
   it('preserves other goals when updating a partial catalog', () => {
     const goal = defined(GOAL_CATALOG[0])
-    const earlier: GoalProgress = { 'goal.2': new Set(['furnace']) }
+    const earlier: GoalProgress = { [GoalId('goal.2')]: new Set([GoalStageId('furnace')]) }
     const progress = updateGoalProgress([goal], earlier, { logs: 3 })
-    expect(defined(progress['goal.2']).has('furnace')).toBe(true)
-    expect(defined(progress[goal.id]).has('logs')).toBe(true)
+    expect(defined(progress[GoalId('goal.2')]).has(GoalStageId('furnace'))).toBe(true)
+    expect(defined(progress[goal.id]).has(GoalStageId('logs'))).toBe(true)
     expect(earlier[goal.id]).toBeUndefined()
   })
 
   it('accepts acquired bonus-chest items without a crafting event', () => {
     const progress = updateGoalProgress(GOAL_CATALOG, {}, { logs: 3, planks: 1, sticks: 1, woodenPickaxe: 1, stonePickaxe: 1 })
-    expect([...defined(progress['goal.1'])]).toEqual(['logs', 'planks', 'sticks', 'wooden-pickaxe'])
-    expect(defined(progress['goal.2']).has('stone-pickaxe')).toBe(true)
+    expect([...defined(progress[GoalId('goal.1')])]).toEqual(['logs', 'planks', 'sticks', 'wooden-pickaxe'])
+    expect(defined(progress[GoalId('goal.2')]).has(GoalStageId('stone-pickaxe'))).toBe(true)
     expect(goalComplete(defined(GOAL_CATALOG[0]), progress)).toBe(false)
   })
 
@@ -73,13 +77,13 @@ describe('progression goals', () => {
     expect(goalStageSatisfied(stage, { adjacentSolidWalls: 4, solidRoof: 1 })).toBe(true)
     expect(goalStageSatisfied(stage, { bed: 1 })).toBe(true)
     const revised: GoalStage = { id: stage.id, textKey: stage.textKey, alternatives: [[
-      { signal: GoalSignal('adjacentSolidWalls'), atLeast: GoalThreshold(3) }, { signal: GoalSignal('solidRoof'), atLeast: GoalThreshold(1) },
+      { signal: 'adjacentSolidWalls', kind: 'measure', atLeast: GoalThreshold(3) }, { signal: 'solidRoof', kind: 'measure', atLeast: GoalThreshold(1) },
     ]] }
     expect(goalStageSatisfied(revised, { adjacentSolidWalls: 3, solidRoof: 1 })).toBe(true)
   })
 
   it('uses the catalog threshold rather than a hard-coded value', () => {
-    const stage: GoalStage = { id: GoalStageId('logs'), textKey: GoalTextKey('goal.1.1'), alternatives: [[{ signal: GoalSignal('logs'), atLeast: GoalThreshold(4) }]] }
+    const stage: GoalStage = { id: GoalStageId('logs'), textKey: GoalTextKey('goal.1.1'), alternatives: [[{ signal: 'logs', kind: 'item', atLeast: GoalThreshold(4) }]] }
     expect(goalStageSatisfied(defined(defined(GOAL_CATALOG[0]).stages[0]), { logs: 3 })).toBe(true)
     expect(goalStageSatisfied(stage, { logs: 3 })).toBe(false)
     expect(goalStageSatisfied(stage, { logs: 4 })).toBe(true)
