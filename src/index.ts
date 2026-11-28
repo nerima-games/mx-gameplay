@@ -19,6 +19,7 @@
  * docs/public-api.md for what is contract and what is merely visible.
  */
 
+export * from './domain/goal-catalog.js'
 export * from './domain/day-night.js'
 export * from './domain/bed-sleep.js'
 export * from './domain/death-cause.js'
