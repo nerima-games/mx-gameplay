@@ -184,6 +184,36 @@ export const meleeDamageForItem = (
   return Result.succeed(meleeDamageForKnownItem(item, critical))
 }
 
+type MeleeFallDistanceValue = Brand.Brand<'MeleeFallDistance'>
+export type MeleeFallDistance = number & MeleeFallDistanceValue
+
+/** Blocks fallen since the attacker last touched the ground, as `Entity#fallDistance` reports it. */
+export const MeleeFallDistanceSchema: Schema.Codec<MeleeFallDistance, number> = Schema.Finite
+  .check(Schema.isGreaterThanOrEqualTo(0))
+  .pipe(Schema.brand('MeleeFallDistance'))
+
+/**
+ * Attacker motion state the host owns. The stage adds the conditions it can derive itself (blindness);
+ * `passenger` is host state because vehicle occupants are host-chosen ids with no link to the player avatar.
+ */
+export type MeleeAttackMotion = Readonly<{
+  onGround: boolean
+  fallDistance: MeleeFallDistance
+  onClimbable: boolean
+  inWater: boolean
+  sprinting: boolean
+  passenger: boolean
+}>
+
+const MeleeAttackMotionSchema: Schema.ConstraintDecoder<MeleeAttackMotion> = Schema.Struct({
+  onGround: Schema.Boolean,
+  fallDistance: MeleeFallDistanceSchema,
+  onClimbable: Schema.Boolean,
+  inWater: Schema.Boolean,
+  sprinting: Schema.Boolean,
+  passenger: Schema.Boolean,
+})
+
 export type MeleeAttackRequest = {
   /** Correlates host-facing completion results. Legacy callers may omit it. */
   readonly requestId?: string
@@ -195,6 +225,11 @@ export type MeleeAttackRequest = {
   readonly toolLocation?: StorageLocation
   /** Host raycast distance to terrain. A target at or beyond it is blocked. */
   readonly hitDistance?: number
+  /**
+   * Attacker motion for the vanilla critical-hit conditions. Omitting it means the swing is never critical;
+   * an invalid value fails the request with `InvalidMeleeTargetInput`.
+   */
+  readonly motion?: MeleeAttackMotion
 }
 
 export type MeleeAttackResult =
@@ -205,7 +240,7 @@ type MeleeTargetMatch = Readonly<{ entity: Entity<MobBehaviour>; target: ShotHit
 
 export type MeleeTargetInputFailure = Readonly<{
   _tag: 'InvalidMeleeTargetInput'
-  field: 'hitDistance'
+  field: 'hitDistance' | 'motion'
 }>
 
 /**
@@ -218,6 +253,28 @@ const FIRST_PROJECTILE_KIND_INDEX = ENTITY_TYPES.indexOf('arrow')
 const MELEE_TARGET_MOB_KINDS = new Set<string>(
   ENTITY_TYPES.slice(FIRST_MOB_KIND_INDEX, FIRST_PROJECTILE_KIND_INDEX),
 )
+
+/**
+ * Whether the host-reported motion allows a critical hit: vanilla `Player#attack` requires falling in the
+ * air, not climbing, swimming, blinded, riding or sprinting. The target kind and attack charge are checked
+ * by `prepareMeleeAttack`.
+ */
+export const meleeCriticalMotion = (
+  request: MeleeAttackRequest,
+  blinded: boolean,
+): Result.Result<boolean, MeleeTargetInputFailure> => {
+  if (!Object.hasOwn(request, 'motion')) return Result.succeed(false)
+  const decoded = Schema.decodeUnknownResult(MeleeAttackMotionSchema, { onExcessProperty: 'error' })(request.motion)
+  if (Result.isFailure(decoded)) return Result.fail({ _tag: 'InvalidMeleeTargetInput', field: 'motion' })
+  const motion = decoded.success
+  return Result.succeed(
+    motion.fallDistance > 0 && !motion.onGround && !motion.onClimbable && !motion.inWater &&
+      !blinded && !motion.passenger && !motion.sprinting,
+  )
+}
+
+/** Vanilla melee hits the dragon through an `EnderDragonPart`, which is not a living entity and never crits. */
+const NON_LIVING_MELEE_HIT_KINDS = new Set<string>(['ender_dragon'])
 
 const meleeTargetMatch = (
   candidates: ReadonlyArray<Entity<MobBehaviour>>,
@@ -350,11 +407,12 @@ export const prepareMeleeAttack = (
   if (Result.isFailure(cooldown)) return Result.fail('invalid-attack-timing')
 
   const critical = input.critical && cooldown.success.charge >= MIN_ATTACK_COOLDOWN_FOR_CRITICAL
-  const attackDamage = Math.max(
-    0,
-    meleeDamageForKnownItem(input.heldItem, critical) * cooldown.success.damageMultiplier +
-      (input.damageBonus ?? 0),
-  )
+  const damageFor = (hitIsCritical: boolean): number =>
+    Math.max(
+      0,
+      meleeDamageForKnownItem(input.heldItem, hitIsCritical) * cooldown.success.damageMultiplier +
+        (input.damageBonus ?? 0),
+    )
 
   const eyeY = pose.feetPosition.y + EYE_LEVEL_OFFSET
 
@@ -374,11 +432,12 @@ export const prepareMeleeAttack = (
     origin,
     direction,
     reach: DEFAULT_MELEE_REACH,
-    damage: attackDamage,
+    damage: damageFor(critical),
     ...(hasBlockDistance && blockDistance !== undefined ? { hitDistance: blockDistance } : {}),
   })
   if (Result.isFailure(match)) return Result.fail(match.failure)
   if (match.success === undefined) return Result.fail('no-target')
+  const attackDamage = damageFor(critical && !NON_LIVING_MELEE_HIT_KINDS.has(match.success.entity.kind))
 
   const invulnerability = resolveDamageWithInvulnerability({
     tick: tick.success,
