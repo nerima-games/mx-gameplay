@@ -1046,7 +1046,7 @@ describe('dropped item merge pass', () => {
           stationaryRecord('apart-b', position(9.5, 65, 8), 1),
           stationaryRecord('other-item', position(8.1, 65, 8), 1, { item: 'stick' }),
           stationaryRecord('other-dimension', position(8.2, 65, 8), 1, { dimension: 'nether' }),
-          thrownRecord('flying', position(8.3, 65, 8), { x: 0, y: 0, z: 0 }),
+          thrownRecord('flying', position(8.3, 65, 8), { x: 1, y: 0, z: 0 }),
         ] },
       })
       const before = yield* slice.snapshot()
@@ -1098,12 +1098,31 @@ describe('dropped item merge pass', () => {
     }),
   )
 
+  it.effect('REGRESSION: merges two landed thrown stacks through the stage and keeps the later pickup delay', () =>
+    Effect.gen(function* () {
+      const slice = yield* makeSlice()
+      const resting = (id: string, x: number, eligibleFromFrame: number): DroppedItemOwnerSnapshot['items'][number] => ({
+        ...thrownRecord(id, position(x, 64, 8), { x: 0, y: 0, z: 0 }),
+        behaviour: { _tag: 'DroppedItem', item: 'stone', count: StackCount(1), durability: null, eligibleFromFrame },
+      })
+      yield* slice.seed([resting('landed-a', 8, 50), resting('landed-b', 8.5, 70)])
+      yield* slice.step(0)
+      const { items } = (yield* slice.snapshot()).state
+      expect(items).toHaveLength(1)
+      expect(items[0]).toMatchObject({
+        id: EntityId('landed-a'), velocity: { x: 0, y: 0, z: 0 },
+        behaviour: { count: 2, eligibleFromFrame: 70 },
+      })
+      expect(yield* Ref.get(slice.state.operationFailures)).toEqual([])
+    }),
+  )
+
   it.effect('never merges a thrown item that is still moving into a stationary stack', () =>
     Effect.gen(function* () {
       const slice = yield* makeSlice({
         drops: { items: [
           stationaryRecord('resting', position(8, 65, 8), 2, { dimension: 'overworld' }),
-          thrownRecord('moving', position(8.1, 65, 8), { x: 0, y: 0, z: 0 }),
+          thrownRecord('moving', position(8.1, 65, 8), { x: 1, y: 0, z: 0 }),
         ] },
       })
       yield* slice.step()

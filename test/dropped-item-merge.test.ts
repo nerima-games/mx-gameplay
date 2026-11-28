@@ -179,8 +179,64 @@ describe('mergeNearbyDroppedItems', () => {
       expect(merge(record('a', [0, 64, 0], 1), record('b', near, 1, { dimension: null }))).toBeUndefined()
     })
 
+    describe('resting thrown items', () => {
+      const rest = { x: 0, y: 0, z: 0 }
+
+      it('REGRESSION: two landed thrown stacks with a zero velocity merge and keep the later delay, whichever is the target', () => {
+        const thrown = (id: string, x: number, eligibleFromFrame: number) =>
+          record(id, [x, 64, 0], 1, { velocity: rest, itemComponents: limited(64), eligibleFromFrame })
+        const [earlierTarget] = mergedItems(thrown('a', 0, 50), thrown('b', 0.5, 70))
+        expect(earlierTarget).toMatchObject({ id: EntityId('a'), velocity: rest, behaviour: { count: 2, eligibleFromFrame: 70 } })
+        const [laterTarget] = mergedItems(thrown('a', 0, 70), thrown('b', 0.5, 50))
+        expect(laterTarget).toMatchObject({ id: EntityId('a'), velocity: rest, behaviour: { count: 2, eligibleFromFrame: 70 } })
+      })
+
+      it('treats a missing delay as eligible when merging landed thrown stacks', () => {
+        const [merged] = mergedItems(
+          record('a', [0, 64, 0], 1, { velocity: rest, itemComponents: limited(64) }),
+          record('b', [0.5, 64, 0], 1, { velocity: rest, itemComponents: limited(64), eligibleFromFrame: 40 }),
+        )
+        expect(merged?.behaviour.eligibleFromFrame).toBe(40)
+      })
+
+      it('merges a landed thrown stack with a stationary one that has the same components', () => {
+        expect(merge(
+          record('a', [0, 64, 0], 1, { velocity: rest, itemComponents: limited(64) }),
+          record('b', [0.5, 64, 0], 1, { itemComponents: limited(64) }),
+        )).toBeDefined()
+      })
+
+      it('does not merge a thrown stack with a drop that lacks the thrown item components', () => {
+        expect(merge(
+          record('a', [0, 64, 0], 1, { velocity: rest, itemComponents: limited(64) }),
+          record('b', [0.5, 64, 0], 1),
+        )).toBeUndefined()
+      })
+
+      it('REGRESSION: any nonzero velocity component keeps a thrown stack out of the merge', () => {
+        for (const moving of [{ x: 0.001, y: 0, z: 0 }, { x: 0, y: -0.001, z: 0 }, { x: 0, y: 0, z: 1e-9 }]) {
+          expect(merge(
+            record('a', [0, 64, 0], 1, { velocity: moving }),
+            record('b', [0.5, 64, 0], 1, { velocity: rest }),
+          )).toBeUndefined()
+          expect(merge(
+            record('a', [0, 64, 0], 1, { velocity: rest }),
+            record('b', [0.5, 64, 0], 1, { velocity: moving }),
+          )).toBeUndefined()
+        }
+      })
+
+      it('leaves the overflow of a resting thrown merge with its own zero velocity', () => {
+        const items = mergedItems(
+          record('a', [0, 64, 0], 63, { velocity: rest }),
+          record('b', [0.5, 64, 0], 2, { velocity: rest }),
+        )
+        expect(items).toMatchObject([{ id: EntityId('a'), velocity: rest, behaviour: { count: 64 } }, { id: EntityId('b'), velocity: rest, behaviour: { count: 1 } }])
+      })
+    })
+
     it('does not merge moving items, even with a stationary neighbour', () => {
-      const velocity = { x: 0, y: 0, z: 0 }
+      const velocity = { x: 0.5, y: 0, z: 0 }
       expect(merge(
         record('a', [0, 64, 0], 1, { velocity, dimension: 'overworld' }),
         record('b', near, 1, { dimension: 'overworld' }),

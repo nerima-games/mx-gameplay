@@ -33,12 +33,17 @@ const stackLimit = ({ behaviour }: DroppedItemRecord): number =>
     ? maxStackCountForItem(behaviour.item)
     : behaviour.itemComponents.maxStackSize
 
+// A thrown item keeps a `velocity` field after it lands, with every component at
+// exactly 0; only a nonzero component means it is still moving.
+const isAtRest = (velocity: DroppedItemRecord['velocity']): boolean =>
+  velocity === undefined || (velocity.x === 0 && velocity.y === 0 && velocity.z === 0)
+
 // Everything except count, position and pickup delay must be identical for two
 // stacks to be the same item. Moving items get no key. Neither do records without
 // a dimension (legacy or unknown origin): the owner is shared by every dimension,
 // so without it two stacks at the same coordinates cannot be told apart.
 const mergeKey = (record: DroppedItemRecord): string | undefined => {
-  if (record.dimension === undefined || record.velocity !== undefined) return undefined
+  if (record.dimension === undefined || !isAtRest(record.velocity)) return undefined
   const { behaviour } = record
   return canonical([
     record.dimension, behaviour.item, behaviour.durability, behaviour.customName,
@@ -81,12 +86,13 @@ export const withoutPickupDelays = (snapshot: DroppedItemOwnerSnapshot): Dropped
 })
 
 /**
- * Merges identical stationary stacks of one dimension that lie within `DROPPED_ITEM_MERGE_DISTANCE`
+ * Merges identical stacks of one dimension that are at rest (no velocity, or a zero
+ * velocity left by a landed throw) and lie within `DROPPED_ITEM_MERGE_DISTANCE`
  * of each other. The earlier record in snapshot order is the target and keeps its
  * id; it absorbs later records in snapshot order until it reaches the stack limit,
  * and a partially absorbed record stays behind with the remainder. The target moves
  * to the count-weighted average of its position and the absorbed share's position
- * and takes the later of the two pickup delays.
+ * and takes the later of the two pickup delays; it keeps its own velocity field.
  * Records without a dimension never merge.
  *
  * Returns `undefined` when nothing merged so callers can skip the commit.
