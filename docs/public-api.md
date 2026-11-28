@@ -665,7 +665,7 @@ mc-serverは、mc-worldgenの`ChunkStore`から`openChunkWindow`で開いた`Chu
 
 | export | 種別 | 備考 |
 | --- | --- | --- |
-| `DroppedItemSpawn` | **契約** | `{ item, count, at, durability?, eligibleFromFrame?, customName?, enchantments? }`。原因を限定しない地面アイテム生成要求。採掘 overflow は次フレームを指定し、未指定の Mob death は従来どおり即時取得できる |
+| `DroppedItemSpawn` | **契約** | `{ item, count, at, durability?, eligibleFromFrame?, customName?, enchantments? }`。原因を限定しない地面アイテム生成要求。`eligibleFromFrame` 未指定なら即時取得できる。gameplay stage が owner へ書く経路はすべて 10 tick 後を指定する（下記） |
 | `spawnDroppedItem` / `spawnDroppedItems` | **契約** | `DROPPED_ITEM_KIND` の entity を指定座標へ生成する汎用入口。複数版は入力順を保つ |
 | `spawnMobDrop` / `spawnMobDrops` | **互換契約** | Mob drop の要求を汎用入口へ委譲する。戻り値は単数が `Effect<Entity<MobBehaviour>, DroppedItemSpawnError>`、複数が `Effect<ReadonlyArray<Entity<MobBehaviour>>, DroppedItemSpawnError>`。参照する `MobBehaviour` と失敗 union は本 PR で拡張されている |
 | `pickupDroppedItems` / `DROPPED_ITEM_PICKUP_RADIUS` | **契約** | 範囲内かつ取得可能フレームに達した entity を inventory へ 1 回だけ渡す。`currentFrame` 未指定は従来どおり即時取得し、全量受理なら despawn、部分受理なら拒否された count だけを同じ entity に残す |
@@ -675,6 +675,18 @@ mc-serverは、mc-worldgenの`ChunkStore`から`openChunkWindow`で開いた`Chu
 採掘 stage は `breakBlock` の前にセル座標を保持する。loot 全量を `InventoryService.add` へ渡し、
 戻った remainder だけをその座標へ spawn するため、部分受理でも inventory と地面の合計は loot 数と一致する。
 同一フレームに複数セルを壊した場合も各 remainder は元のセルを失わない。
+
+gameplay stage が地面アイテムを dropped-item owner へ追加する経路は、`eligibleFromFrame` に現在の tick + 10 を付ける。
+対象は採掘とアイテム使用の overflow、Mob death（近接・TNT・爆発・火・飛び道具・Thorns）、プレイヤー死亡である。
+`DropSelectedItem` による投擲だけは、従来どおり 40 tick を維持する。roster 版の `spawnDroppedItem(s)` と `spawnMobDrop(s)` は tick を持たないため、遅延が必要なら呼び出し側が `eligibleFromFrame` を渡す。
+
+`gameplay:entities` は毎 tick の末尾に、静止している（`velocity` を持たない）地面アイテムを統合する。
+`dimension`、item、durability、customName、itemComponents、enchantments がすべて等しく、互いに 0.75 ブロック以内にある stack が対象で、
+合計は item の最大スタック数（`itemComponents.maxStackSize` があればその値）を超えない。
+統合先は snapshot で先にある record で、id を引き継ぎ、位置は両者の個数による加重平均になる。
+`eligibleFromFrame` は大きいほう（未指定は即時取得可能として扱う）になる。
+上限を超えた分は、元の位置と id のまま別の record に残る。
+同じ tick の pickup 要求は統合より前に処理するため、統合が遅延中の stack を取得可能にすることはない。
 
 ### domain/frame-rolls.ts（**フレームに乱数が入る唯一の場所**）
 
