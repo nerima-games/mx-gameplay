@@ -985,11 +985,12 @@ const stationaryRecord = (
   id: string,
   at: ReturnType<typeof position>,
   count: number,
-  extra: Readonly<{ item?: ItemType; eligibleFromFrame?: number; dimension?: Dimension }> = {},
+  // `dimension` defaults to the overworld; `null` builds a record without one.
+  extra: Readonly<{ item?: ItemType; eligibleFromFrame?: number; dimension?: Dimension | null }> = {},
 ): DroppedItemOwnerSnapshot['items'][number] => ({
   id: EntityId(id),
   feetPosition: at,
-  ...(extra.dimension === undefined ? {} : { dimension: extra.dimension }),
+  ...(extra.dimension === null ? {} : { dimension: extra.dimension === undefined ? 'overworld' : extra.dimension }),
   behaviour: {
     _tag: 'DroppedItem', item: extra.item === undefined ? 'stone' : extra.item, count: StackCount(count), durability: null,
     ...(extra.eligibleFromFrame === undefined ? {} : { eligibleFromFrame: extra.eligibleFromFrame }),
@@ -1224,6 +1225,48 @@ describe('dropped item initial state of a new session', () => {
       expect(hasDelay(items.find(({ id }) => id === delayed.id) ?? delayed)).toBe(false)
       const thrown = items.find(({ id }) => id !== delayed.id)
       expect(thrown?.behaviour.eligibleFromFrame).toBe(40)
+    }),
+  )
+})
+
+describe('dropped item merging across dimensions', () => {
+  const at = position(8, 64, 8)
+  const spawn = (dimension?: Dimension) => ({
+    item: 'stone' as const, count: 3, at, ...(dimension === undefined ? {} : { dimension }),
+  })
+  const seeded = (drops: ReadonlyArray<ReturnType<typeof spawn>>): DroppedItemOwnerSnapshot =>
+    Result.getOrThrow(appendDroppedItemSpawns({ items: [] }, drops, Schema.decodeUnknownSync(WorldRevisionSchema)(0)))
+
+  it('records the spawn dimension on the owner record', () => {
+    const { items } = seeded([spawn('nether'), spawn()])
+    expect(items.map((item) => item.dimension)).toEqual(['nether', undefined])
+    expect(items.map((item) => Object.hasOwn(item, 'dimension'))).toEqual([true, false])
+    expect(items.every((item) => item.velocity === undefined)).toBe(true)
+  })
+
+  it.effect('REGRESSION: identical drops at the same coordinates in different dimensions stay separate', () =>
+    Effect.gen(function* () {
+      const slice = yield* makeSlice({ drops: seeded([spawn('overworld'), spawn('nether')]) })
+      yield* slice.step()
+      const { items } = (yield* slice.snapshot()).state
+      expect(items.map((item) => [item.dimension, item.behaviour.count])).toEqual([['overworld', 3], ['nether', 3]])
+    }),
+  )
+
+  it.effect('REGRESSION: drops without a dimension never merge', () =>
+    Effect.gen(function* () {
+      const slice = yield* makeSlice({ drops: seeded([spawn(), spawn()]) })
+      yield* slice.step()
+      expect((yield* slice.snapshot()).state.items.map((item) => item.behaviour.count)).toEqual([3, 3])
+    }),
+  )
+
+  it.effect('still merges identical drops of the same dimension', () =>
+    Effect.gen(function* () {
+      const slice = yield* makeSlice({ drops: seeded([spawn('nether'), spawn('nether')]) })
+      yield* slice.step()
+      const { items } = (yield* slice.snapshot()).state
+      expect(items.map((item) => [item.dimension, item.behaviour.count])).toEqual([['nether', 6]])
     }),
   )
 })

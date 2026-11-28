@@ -208,7 +208,7 @@ describe('item use and combat through gameplay stages', () => {
       expect(dropped.state.items).toEqual(expect.arrayContaining([
         expect.objectContaining({ behaviour: expect.objectContaining({ item: 'rotten_flesh', count: expect.any(Number) }) }),
       ]))
-      yield* expectTenTickPickupDelay(dropped.state, spawnTick, dropped.state.items.length)
+      yield* expectTenTickPickupDelay(dropped.state, spawnTick, dropped.state.items.length, 'overworld')
       const experienceOrbs = yield* slice.commit.coordinator.snapshot(
         GAMEPLAY_EXPERIENCE_ORBS_OWNER_ID,
         ExperienceOrbOwnerSnapshotSchema,

@@ -864,7 +864,7 @@ const commitMobDamage = (
       const appended = Result.getOrThrow(appendDroppedItemSpawns(
         droppedSnapshot.success.state,
         drops!.drops.map(({ item, count, at }) => ({
-          item, count, at, eligibleFromFrame: tick + DROPPED_ITEM_PICKUP_DELAY_TICKS,
+          item, count, at, dimension, eligibleFromFrame: tick + DROPPED_ITEM_PICKUP_DELAY_TICKS,
         })),
         entitySnapshot.revision,
       ))
@@ -4133,7 +4133,7 @@ export const makeInteractionsStage = (context: GameplayStageContext): StageRegis
                 const eligibleFromFrame = (yield* Ref.get(state.tickCount)) + DROPPED_ITEM_PICKUP_DELAY_TICKS
                 const droppedItems = appendDroppedItemSpawns(
                   droppedSnapshot.state,
-                  leftovers.map((item) => ({ ...item, eligibleFromFrame })),
+                  leftovers.map((item) => ({ ...item, dimension: miningDimension, eligibleFromFrame })),
                   plan.request.expectedRevision,
                 )
                 if (Result.isFailure(droppedItems)) {
@@ -4833,7 +4833,7 @@ export const makeInteractionsStage = (context: GameplayStageContext): StageRegis
                   const eligibleFromFrame = (yield* Ref.get(state.tickCount)) + DROPPED_ITEM_PICKUP_DELAY_TICKS
                   const droppedItems = appendDroppedItemSpawns(
                     droppedSnapshot.success.state,
-                    leftovers.map((drop) => ({ ...drop, eligibleFromFrame })),
+                    leftovers.map((drop) => ({ ...drop, dimension, eligibleFromFrame })),
                     observed.success.revision,
                   )
                   if (Result.isFailure(droppedItems)) {

@@ -2139,7 +2139,7 @@ describe('mob lifecycle gameplay scenarios', () => {
         feetPosition: pigStart,
         behaviour: { item: 'porkchop', count: 1 },
       }])
-      yield* expectTenTickPickupDelay(dropped.state, 7, 1)
+      yield* expectTenTickPickupDelay(dropped.state, 7, 1, 'overworld')
     }),
   )
 

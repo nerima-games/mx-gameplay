@@ -431,7 +431,7 @@ describe('full-composition enchantment coverage', () => {
       expect(droppedItems.state.items.filter(({ behaviour }) => behaviour.item === 'bread')).toHaveLength(1)
       expect(droppedItems.state.items.find(({ behaviour }) => behaviour.item === 'diamond_pickaxe')?.behaviour.enchantments)
         .toStrictEqual([{ id: 'mending', level: 1 }])
-      yield* expectTenTickPickupDelay(droppedItems.state, spawnTicks[0] ?? -1, droppedItems.state.items.length)
+      yield* expectTenTickPickupDelay(droppedItems.state, spawnTicks[0] ?? -1, droppedItems.state.items.length, 'overworld')
     }).pipe(Effect.provide(Layer.orDie(productionWorld))),
   )
 

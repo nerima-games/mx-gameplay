@@ -1191,7 +1191,7 @@ const resolveMobProjectileImpactsOnce = (
     const eligibleFromFrame = (yield* Ref.get(context.state.tickCount)) + DROPPED_ITEM_PICKUP_DELAY_TICKS
     droppedCandidate = yield* Effect.fromResult(appendDroppedItemSpawns(
       snapshot.state,
-      casualtyDrops.drops.map(({ item, count, at }) => ({ item, count, at, eligibleFromFrame })),
+      casualtyDrops.drops.map(({ item, count, at }) => ({ item, count, at, dimension, eligibleFromFrame })),
       expectedRevision,
     ))
   }
@@ -1613,7 +1613,7 @@ const runTntSimulation = (
         }))
       }
       const drops: ReadonlyArray<DroppedItemSpawn> = loot.drops.map(({ item, count, at }) => ({
-        item, count, at, eligibleFromFrame: deathTick + DROPPED_ITEM_PICKUP_DELAY_TICKS,
+        item, count, at, dimension: record.dimension, eligibleFromFrame: deathTick + DROPPED_ITEM_PICKUP_DELAY_TICKS,
       }))
       droppedCandidate = yield* Effect.fromResult(
         appendDroppedItemSpawns(droppedSnapshot.state, drops, outcome.expectedRevision),
@@ -2319,6 +2319,7 @@ const runMobSimulation = (
         item: drop.item,
         count: drop.count,
         at: drop.at,
+        dimension: playerSnapshot.state.pose.feetPosition.dimension,
         eligibleFromFrame: damageTick + DROPPED_ITEM_PICKUP_DELAY_TICKS,
       }], expectedRevision)
       if (Result.isFailure(appended)) {
@@ -2968,7 +2969,7 @@ const runPlayerDeathDrops = (context: GameplayStageContext): Effect.Effect<void>
       const eligibleFromFrame = (yield* Ref.get(state.tickCount)) + DROPPED_ITEM_PICKUP_DELAY_TICKS
       const appended = Result.getOrThrow(appendPlayerDeathDropSpawns(
         droppedSnapshot.success.state,
-        drops.map((drop) => ({ ...drop, eligibleFromFrame })),
+        drops.map((drop) => ({ ...drop, dimension: feetPosition.dimension, eligibleFromFrame })),
         playerSnapshot.revision,
       ))
       changes.push({ ownerId: commit.droppedItemsOwnerId, state: appended })

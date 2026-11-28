@@ -190,7 +190,7 @@ describe('cross-area gameplay scenarios through gameplayStages', () => {
       expect(yield* rig.store.blockAt(sandAt)).toBeUndefined()
       expect(dropped.state.items).toHaveLength(1)
       expect(dropped.state.items[0]?.behaviour.item).toBe('dirt')
-      yield* expectTenTickPickupDelay(dropped.state, spawnTick, 1)
+      yield* expectTenTickPickupDelay(dropped.state, spawnTick, 1, 'overworld')
 
       yield* rig.inventory.api.remove('stone', 64)
       const currentStorage = yield* storageSnapshot(rig.commit)

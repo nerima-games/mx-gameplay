@@ -665,7 +665,7 @@ mc-serverは、mc-worldgenの`ChunkStore`から`openChunkWindow`で開いた`Chu
 
 | export | 種別 | 備考 |
 | --- | --- | --- |
-| `DroppedItemSpawn` | **契約** | `{ item, count, at, durability?, eligibleFromFrame?, customName?, enchantments? }`。原因を限定しない地面アイテム生成要求。`eligibleFromFrame` 未指定なら即時取得できる。gameplay stage が owner へ書く経路はすべて 10 tick 後を指定する（下記） |
+| `DroppedItemSpawn` | **契約** | `{ item, count, at, dimension?, durability?, eligibleFromFrame?, customName?, enchantments? }`。原因を限定しない地面アイテム生成要求。`eligibleFromFrame` 未指定なら即時取得できる。`dimension` は owner record にだけ保存され（roster 版は使わない）、統合の判定に使う。gameplay stage が owner へ書く経路はすべて 10 tick 後を指定する（下記） |
 | `spawnDroppedItem` / `spawnDroppedItems` | **契約** | `DROPPED_ITEM_KIND` の entity を指定座標へ生成する汎用入口。複数版は入力順を保つ |
 | `spawnMobDrop` / `spawnMobDrops` | **互換契約** | Mob drop の要求を汎用入口へ委譲する。戻り値は単数が `Effect<Entity<MobBehaviour>, DroppedItemSpawnError>`、複数が `Effect<ReadonlyArray<Entity<MobBehaviour>>, DroppedItemSpawnError>`。参照する `MobBehaviour` と失敗 union は本 PR で拡張されている |
 | `pickupDroppedItems` / `DROPPED_ITEM_PICKUP_RADIUS` | **契約** | 範囲内かつ取得可能フレームに達した entity を inventory へ 1 回だけ渡す。`currentFrame` 未指定は従来どおり即時取得し、全量受理なら despawn、部分受理なら拒否された count だけを同じ entity に残す |
@@ -683,6 +683,8 @@ gameplay stage が地面アイテムを dropped-item owner へ追加する経路
 
 `gameplay:entities` は毎 tick の末尾に、静止している（`velocity` を持たない）地面アイテムを統合する。
 `dimension`、item、durability、customName、itemComponents、enchantments がすべて等しく、互いに 0.75 ブロック以内にある stack が対象で、
+`dimension` を持たない record（古い保存データや、次元を特定できない経路）は、同じ座標でも別次元の stack と区別できないため統合しない。
+gameplay stage の各経路は、採掘とアイテム使用の overflow、近接・TNT・爆発・火・飛び道具・Thorns の Mob drop、プレイヤー死亡のいずれも、プレイヤーまたは発生源の `dimension` を record に保存する。
 合計は item の最大スタック数（`itemComponents.maxStackSize` があればその値）を超えない。
 統合先は snapshot で先にある record で、id を引き継ぎ、位置は両者の個数による加重平均になる。
 `eligibleFromFrame` は大きいほう（未指定は即時取得可能として扱う）になる。

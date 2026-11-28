@@ -22,15 +22,16 @@ const record = (
   count: number,
   extra: Partial<Omit<Behaviour, '_tag' | 'count'>> & {
     readonly velocity?: DroppedRecord['velocity']
-    readonly dimension?: DroppedRecord['dimension']
+    // Defaults to the overworld; `null` builds a record without a dimension.
+    readonly dimension?: DroppedRecord['dimension'] | null
   } = {},
 ): DroppedRecord => {
-  const { velocity, dimension, ...behaviour } = extra
+  const { velocity, dimension = 'overworld', ...behaviour } = extra
   return {
     id: EntityId(id),
     feetPosition: position(...at),
     ...(velocity === undefined ? {} : { velocity }),
-    ...(dimension === undefined ? {} : { dimension }),
+    ...(dimension === null ? {} : { dimension }),
     behaviour: {
       _tag: 'DroppedItem',
       item: 'gunpowder' satisfies ItemType,
@@ -158,16 +159,24 @@ describe('mergeNearbyDroppedItems', () => {
       expect(merge(record('a', [0, 64, 0], 1, first), record('b', near, 1, second))).toBeDefined()
     })
 
-    it('does not merge items in different dimensions or when only one has a dimension', () => {
+    it('REGRESSION: identical stacks at the same coordinates in different dimensions do not merge', () => {
       expect(merge(
         record('a', [0, 64, 0], 1, { dimension: 'overworld' }),
         record('b', near, 1, { dimension: 'nether' }),
       )).toBeUndefined()
-      expect(merge(record('a', [0, 64, 0], 1, { dimension: 'overworld' }), record('b', near, 1))).toBeUndefined()
+    })
+
+    it('still merges identical stacks that share a dimension', () => {
       expect(merge(
         record('a', [0, 64, 0], 1, { dimension: 'nether' }),
         record('b', near, 1, { dimension: 'nether' }),
       )).toBeDefined()
+    })
+
+    it('REGRESSION: records without a dimension never merge, with each other or with a dimensioned stack', () => {
+      expect(merge(record('a', [0, 64, 0], 1, { dimension: null }), record('b', near, 1, { dimension: null }))).toBeUndefined()
+      expect(merge(record('a', [0, 64, 0], 1, { dimension: null }), record('b', near, 1))).toBeUndefined()
+      expect(merge(record('a', [0, 64, 0], 1), record('b', near, 1, { dimension: null }))).toBeUndefined()
     })
 
     it('does not merge moving items, even with a stationary neighbour', () => {

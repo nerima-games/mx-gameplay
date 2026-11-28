@@ -1960,7 +1960,7 @@ describe('entities stage owner-backed MobSimulation', () => {
       experience: Ref.get(harness.state.mobExperience),
       damages: Ref.get(harness.state.playerDamages),
     }))
-    await Effect.runPromise(expectTenTickPickupDelay(droppedItems.state, 7, 1))
+    await Effect.runPromise(expectTenTickPickupDelay(droppedItems.state, 7, 1, 'overworld'))
     expect(harness.commits()).toBe(1)
     expect(harness.lastRequest()?.changes.map(({ ownerId }) => ownerId)).toContain(
       GAMEPLAY_ENTITIES_OWNER_ID,
@@ -4749,7 +4749,7 @@ describe('entities stage owner-backed MobSimulation', () => {
     const droppedItems = await Effect.runPromise(
       harness.coordinator.snapshot(GAMEPLAY_DROPPED_ITEMS_OWNER_ID, DroppedItemOwnerSnapshotSchema),
     )
-    await Effect.runPromise(expectTenTickPickupDelay(droppedItems.state, 7, 1))
+    await Effect.runPromise(expectTenTickPickupDelay(droppedItems.state, 7, 1, 'overworld'))
     const player = await Effect.runPromise(
       harness.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema),
     )

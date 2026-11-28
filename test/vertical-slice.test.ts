@@ -2726,7 +2726,7 @@ describe('the mining site slice: dig, drop, place', () => {
         { at: cell, item: 'cobblestone', count: 1, durability: null },
         { at: under, item: 'cobblestone', count: 1, durability: null },
       ])
-      yield* expectTenTickPickupDelay(dropped, spawnTick, 2)
+      yield* expectTenTickPickupDelay(dropped, spawnTick, 2, 'overworld')
       expect(
         Schema.decodeUnknownSync(PlayerStorageSnapshotSchema)(yield* inventory.api.storageSnapshot),
       ).toStrictEqual(localBefore)

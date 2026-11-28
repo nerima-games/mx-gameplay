@@ -4613,7 +4613,9 @@ const stepFireTick = (
       const eligibleFromFrame = (yield* Ref.get(state.tickCount)) + DROPPED_ITEM_PICKUP_DELAY_TICKS
       const appended = Result.getOrThrow(appendDroppedItemSpawns(
         droppedSnapshot.success.state,
-        casualtyDrops.drops.map(({ item, count, at }) => ({ item, count, at, eligibleFromFrame })),
+        casualtyDrops.drops.map(({ item, count, at }) => ({
+          item, count, at, dimension: playerState.pose.feetPosition.dimension, eligibleFromFrame,
+        })),
         expectedRevision,
       ))
       droppedItemsCandidate = appended

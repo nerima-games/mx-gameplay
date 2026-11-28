@@ -4789,7 +4789,7 @@ describe('fire lifecycle: extinguish, restore, and burning-actor bookkeeping', (
       expect(entitiesAfter.state.entities).toStrictEqual([])
       expect(droppedAfter.state.items.length).toBeGreaterThan(droppedBefore.state.items.length)
       expect(dropped.map(({ item }) => item)).toContain('cooked_beef')
-      yield* expectTenTickPickupDelay(droppedAfter.state, 7, droppedAfter.state.items.length)
+      yield* expectTenTickPickupDelay(droppedAfter.state, 7, droppedAfter.state.items.length, 'overworld')
       expect(experience).toStrictEqual([{
         source: entity.id,
         kind: COW_KIND,
@@ -7396,7 +7396,7 @@ describe('farming and food item uses through the full interactions stage', () =>
         feetPosition: { x: position.x, y: position.y, z: position.z },
         behaviour: { _tag: 'DroppedItem', item: 'potato', count: 4 },
       })
-      yield* expectTenTickPickupDelay(droppedItemsCandidate, spawnTick, 1)
+      yield* expectTenTickPickupDelay(droppedItemsCandidate, spawnTick, 1, 'overworld')
       expect(request.blockWrite).toMatchObject({
         edits: [{ position, block: AIR_BLOCK_ID }],
       })
