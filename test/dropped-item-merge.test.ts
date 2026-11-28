@@ -4,6 +4,7 @@ import { Result, Schema } from 'effect'
 import { EnchantmentLevel, itemComponents, itemStack, MaxStackSize, StackCount, type ItemType } from '@nerima-games/mc-kernel'
 import { durabilityForItem, EntityId } from '@nerima-games/mc-sim'
 import {
+  DROPPED_ITEM_AT_REST_SPEED,
   DROPPED_ITEM_MERGE_DISTANCE,
   DROPPED_ITEM_PICKUP_DELAY_TICKS,
   mergeNearbyDroppedItems,
@@ -214,7 +215,7 @@ describe('mergeNearbyDroppedItems', () => {
       })
 
       it('REGRESSION: any nonzero velocity component keeps a thrown stack out of the merge', () => {
-        for (const moving of [{ x: 0.001, y: 0, z: 0 }, { x: 0, y: -0.001, z: 0 }, { x: 0, y: 0, z: 1e-9 }]) {
+        for (const moving of [{ x: 0.001, y: 0, z: 0 }, { x: 0, y: -0.001, z: 0 }, { x: 0, y: 0, z: 1.1e-6 }]) {
           expect(merge(
             record('a', [0, 64, 0], 1, { velocity: moving }),
             record('b', [0.5, 64, 0], 1, { velocity: rest }),
@@ -223,6 +224,29 @@ describe('mergeNearbyDroppedItems', () => {
             record('a', [0, 64, 0], 1, { velocity: rest }),
             record('b', [0.5, 64, 0], 1, { velocity: moving }),
           )).toBeUndefined()
+        }
+      })
+
+      it('REGRESSION: a landed throw whose drag-decayed velocity is a few e-16 merges', () => {
+        expect(merge(
+          record('a', [0, 64, 0], 1, { velocity: { x: 0, y: 0, z: -3.5e-16 } }),
+          record('b', [0.5, 64, 0], 1, { velocity: { x: 0, y: 0, z: -3.5e-16 } }),
+        )).toBeDefined()
+      })
+
+      it('treats a speed of exactly 1e-6 as at rest and 1.1e-6 as moving, on every axis and sign', () => {
+        expect(DROPPED_ITEM_AT_REST_SPEED).toBe(1e-6)
+        const velocities = (speed: number) => [
+          { x: speed, y: 0, z: 0 }, { x: -speed, y: 0, z: 0 },
+          { x: 0, y: speed, z: 0 }, { x: 0, y: -speed, z: 0 },
+          { x: 0, y: 0, z: speed }, { x: 0, y: 0, z: -speed },
+        ]
+        for (const velocity of velocities(1e-6)) {
+          expect(merge(record('a', [0, 64, 0], 1, { velocity }), record('b', [0.5, 64, 0], 1, { velocity }))).toBeDefined()
+        }
+        for (const velocity of velocities(1.1e-6)) {
+          expect(merge(record('a', [0, 64, 0], 1, { velocity }), record('b', [0.5, 64, 0], 1, { velocity: rest }))).toBeUndefined()
+          expect(merge(record('a', [0, 64, 0], 1, { velocity: rest }), record('b', [0.5, 64, 0], 1, { velocity }))).toBeUndefined()
         }
       })
 

@@ -33,10 +33,19 @@ const stackLimit = ({ behaviour }: DroppedItemRecord): number =>
     ? maxStackCountForItem(behaviour.item)
     : behaviour.itemComponents.maxStackSize
 
-// A thrown item keeps a `velocity` field after it lands, with every component at
-// exactly 0; only a nonzero component means it is still moving.
+/**
+ * Per-axis speed, in the units of the stored velocity, at or below which a thrown
+ * item counts as resting. A landed throw keeps a `velocity` field whose components
+ * only shrink by drag (about -3.5e-16 after 80 ticks) and reach exactly 0 after
+ * more than a thousand ticks, so exact zero would almost never be seen.
+ */
+export const DROPPED_ITEM_AT_REST_SPEED = 1e-6
+
 const isAtRest = (velocity: DroppedItemRecord['velocity']): boolean =>
-  velocity === undefined || (velocity.x === 0 && velocity.y === 0 && velocity.z === 0)
+  velocity === undefined ||
+  (Math.abs(velocity.x) <= DROPPED_ITEM_AT_REST_SPEED &&
+    Math.abs(velocity.y) <= DROPPED_ITEM_AT_REST_SPEED &&
+    Math.abs(velocity.z) <= DROPPED_ITEM_AT_REST_SPEED)
 
 // Everything except count, position and pickup delay must be identical for two
 // stacks to be the same item. Moving items get no key. Neither do records without
@@ -86,8 +95,8 @@ export const withoutPickupDelays = (snapshot: DroppedItemOwnerSnapshot): Dropped
 })
 
 /**
- * Merges identical stacks of one dimension that are at rest (no velocity, or a zero
- * velocity left by a landed throw) and lie within `DROPPED_ITEM_MERGE_DISTANCE`
+ * Merges identical stacks of one dimension that are at rest (no velocity, or a velocity
+ * within `DROPPED_ITEM_AT_REST_SPEED` per axis, as a landed throw leaves) and lie within `DROPPED_ITEM_MERGE_DISTANCE`
  * of each other. The earlier record in snapshot order is the target and keeps its
  * id; it absorbs later records in snapshot order until it reaches the stack limit,
  * and a partially absorbed record stays behind with the remainder. The target moves

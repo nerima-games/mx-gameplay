@@ -964,6 +964,36 @@ describe('held-item throwing through entity frame processing', () => {
     }),
   )
 
+  it.effect('REGRESSION: two real throws that land side by side merge into one stack with the later pickup delay', () =>
+    Effect.gen(function* () {
+      // Same floor as the landing test above.
+      const floor = world(Array.from(
+        { length: 16 },
+        (_, z): readonly [BlockPosition, BlockId] =>
+          [blockPosition(8, 63, z), Option.getOrThrow(blockIdOf('stone'))],
+      ))
+      const slice = yield* makeSlice({ blocks: floor })
+      yield* slice.drop()
+      // A later tick gives the second throw a later pickup delay (50 instead of 40).
+      yield* Ref.set(slice.state.tickCount, 10)
+      yield* slice.drop()
+      expect((yield* slice.snapshot()).state.items).toHaveLength(2)
+      // Both throws leave the same pose with the same velocity, so they fly and land together.
+      // The landing test rests within 80 frames, with a speed far below 1e-6 on every axis,
+      // so 80 is a safe bound; the loop stops at the first frame that merged.
+      let frames = 0
+      while ((yield* slice.snapshot()).state.items.length > 1 && frames < 80) {
+        yield* slice.step()
+        frames += 1
+      }
+      const { items } = (yield* slice.snapshot()).state
+      expect(items).toHaveLength(1)
+      expect(items[0]?.behaviour).toMatchObject({ item: 'stone', count: 2, eligibleFromFrame: 50 })
+      expect(items[0]?.feetPosition.y).toBeCloseTo(64)
+      expect(yield* Ref.get(slice.state.operationFailures)).toEqual([])
+    }),
+  )
+
   it.effect('keeps a preexisting drop without throw velocity at its original position', () =>
     Effect.gen(function* () {
       const drops: DroppedItemOwnerSnapshot = {
