@@ -3,12 +3,18 @@ import { AttackRangeDistance, DamageAmountSchema, EntityHealthPoints, EntityId, 
 import { PlayerStorageSnapshotSchema, damageAt, equipFromInventory, makeReplicatedOwnerId, makeTimeService, storageFromInventory, type PlayerStorage, type ReplicatedOwnerId, type StorageLocation, type WorldCommitCoordinatorApi } from '@nerima-games/mc-sim'
 import { Effect, Ref, Result, Schema } from 'effect'
 import type { MobBehaviour } from '../src/domain/entities/mob-frame'
-import { meleeDamageForItem, type MeleeAttackRequest } from '../src/domain/interactions/melee-attack'
+import {
+  MeleeFallDistanceSchema,
+  meleeDamageForItem,
+  type MeleeAttackMotion,
+  type MeleeAttackRequest,
+} from '../src/domain/interactions/melee-attack'
 import {
   makeGameplayFrameStateForOwner,
   gameplayStages,
   drainMeleeAttackResults,
   requestMeleeAttack,
+  requestStatusEffect,
   requestTargetedPrimaryAttack,
 } from '../src/stages/registration'
 import { GAMEPLAY_STAGE_IDS } from '../src/stages/stage-ids'
@@ -46,6 +52,18 @@ const forgedMeleeRequest = (requestId: string): MeleeAttackRequest => ({
   hitDistance: 64,
   critical: true,
 } as unknown as MeleeAttackRequest)
+
+const FALLING_MOTION: MeleeAttackMotion = {
+  onGround: false,
+  fallDistance: Schema.decodeUnknownSync(MeleeFallDistanceSchema)(1.5),
+  onClimbable: false,
+  inWater: false,
+  sprinting: false,
+  passenger: false,
+}
+
+const motionRequest = (requestId: string, motion: unknown): MeleeAttackRequest =>
+  Object.assign({}, forgedMeleeRequest(requestId), { motion })
 
 const MELEE_TARGETS: EntityRoster<MobBehaviour> = {
   entities: [{
@@ -683,6 +701,105 @@ describe('gameplay melee durability stage', () => {
       const storage = yield* ownerStorage(commit)
       expect(storage.inventoryDurability[0]).toStrictEqual(initialDurability)
       expect((yield* ownerRoster(commit)).entities[0]?.healthPoints).toBeLessThan(20)
+    }),
+  )
+})
+
+describe('gameplay melee critical hits from attacker motion', () => {
+  // A full-charge iron sword deals 6 damage, or 9 with the 1.5x critical multiplier, to a 20 health target.
+  it.effect('REGRESSION: a falling attack through the stage deals the 1.5x critical amount instead of never being critical', () =>
+    Effect.gen(function* () {
+      const { state, commit, stages, store, targeting } = yield* scene(storageWith('iron_sword'))
+      const queued = yield* requestTargetedPrimaryAttack(state, store.api, targeting, {
+        toolLocation: HELD_SLOT,
+        meleeMotion: FALLING_MOTION,
+      })
+      if (queued._tag !== 'Melee') throw new Error('Expected the targeted request to queue a melee attack.')
+
+      yield* runInteractions(stages)
+
+      expect(yield* Ref.get(state.operationFailures)).toStrictEqual([])
+      expect((yield* ownerRoster(commit)).entities[0]?.healthPoints).toBe(11)
+      expect((yield* Ref.get(state.meleeTargetDamageStates)).get(MELEE_TARGETS.entities[0]!.id)?.lastDamageAmount).toBe(9)
+      expect(yield* drainMeleeAttackResults(state)).toMatchObject([{ requestId: queued.requestId, success: true }])
+    }),
+  )
+
+  it.effect('keeps a request without motion non-critical', () =>
+    Effect.gen(function* () {
+      const { state, commit, stages } = yield* scene(storageWith('iron_sword'))
+      yield* requestMeleeAttack(state, forgedMeleeRequest('no-motion'))
+
+      yield* runInteractions(stages)
+
+      expect((yield* ownerRoster(commit)).entities[0]?.healthPoints).toBe(14)
+      expect(yield* drainMeleeAttackResults(state)).toMatchObject([{ requestId: 'no-motion', success: true }])
+    }),
+  )
+
+  const exclusions: ReadonlyArray<Readonly<{ name: string; motion: MeleeAttackMotion; blinded?: boolean }>> = [
+    { name: 'on the ground', motion: { ...FALLING_MOTION, onGround: true } },
+    { name: 'a fall distance of zero', motion: { ...FALLING_MOTION, fallDistance: Schema.decodeUnknownSync(MeleeFallDistanceSchema)(0) } },
+    { name: 'on a climbable', motion: { ...FALLING_MOTION, onClimbable: true } },
+    { name: 'in water', motion: { ...FALLING_MOTION, inWater: true } },
+    { name: 'blindness from the status effect state', motion: FALLING_MOTION, blinded: true },
+    { name: 'riding as a passenger', motion: { ...FALLING_MOTION, passenger: true } },
+    { name: 'sprinting', motion: { ...FALLING_MOTION, sprinting: true } },
+  ]
+  for (const { name, motion, blinded } of exclusions) {
+    it.effect(`deals base damage for a falling attack with ${name}`, () =>
+      Effect.gen(function* () {
+        const { state, commit, stages } = yield* scene(storageWith('iron_sword'))
+        if (blinded === true) {
+          yield* requestStatusEffect(state, { type: 'blindness', durationSecs: 30, amplifier: 0 })
+        }
+        yield* requestMeleeAttack(state, motionRequest('excluded-critical', motion))
+
+        yield* runInteractions(stages)
+
+        expect(yield* Ref.get(state.operationFailures)).toStrictEqual([])
+        expect((yield* ownerRoster(commit)).entities[0]?.healthPoints).toBe(14)
+      }),
+    )
+  }
+
+  it.effect('records each invalid motion as a failed request and keeps processing later requests', () =>
+    Effect.gen(function* () {
+      const initialStorage = storageWith('iron_sword')
+      const { state, commit, stages } = yield* scene(initialStorage)
+      const invalidMotions: ReadonlyArray<unknown> = [
+        { ...FALLING_MOTION, fallDistance: -1 },
+        { ...FALLING_MOTION, fallDistance: Number.NaN },
+        { ...FALLING_MOTION, inWater: 'no' },
+        { ...FALLING_MOTION, extra: true },
+        undefined,
+      ]
+      for (const [index, motion] of invalidMotions.entries()) {
+        yield* requestMeleeAttack(state, motionRequest(`invalid-motion-${index}`, motion))
+      }
+      yield* requestMeleeAttack(state, forgedMeleeRequest('valid-after-invalid-motion'))
+
+      yield* runInteractions(stages)
+
+      const failures = yield* Ref.get(state.operationFailures)
+      expect(failures).toHaveLength(invalidMotions.length)
+      for (const failure of failures) {
+        expect(failure).toMatchObject({
+          _tag: 'Failed',
+          operation: 'PlanBuild',
+          subject: 'Entities',
+          error: { _tag: 'InvalidMeleeTargetInput', field: 'motion' },
+        })
+      }
+      expect(yield* Ref.get(state.pendingMeleeAttacks)).toStrictEqual([])
+      expect(yield* drainMeleeAttackResults(state)).toMatchObject([
+        ...invalidMotions.map((_, index) => ({ requestId: `invalid-motion-${index}`, success: false })),
+        { requestId: 'valid-after-invalid-motion', success: true },
+      ])
+      expect((yield* ownerRoster(commit)).entities[0]?.healthPoints).toBe(14)
+      expect((yield* ownerStorage(commit)).inventoryDurability[0]?.current).toBe(
+        (initialStorage.inventoryDurability[0]?.current ?? 0) - WEAPON_WEAR,
+      )
     }),
   )
 })

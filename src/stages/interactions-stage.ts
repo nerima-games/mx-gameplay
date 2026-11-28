@@ -255,6 +255,7 @@ import {
 } from '../domain/interactions/fishing-open-water.js'
 import {
   MeleeCooldownTicksSchema,
+  meleeCriticalMotion,
   prepareMeleeAttack,
   type MeleeTargetInputFailure,
   type MeleeAttackIntent,
@@ -1225,6 +1226,15 @@ const processMeleeAttack = (
       }
       blockDistance = validatedDistance.success
     }
+    const statusModifiers = yield* Ref.get(state.playerStatusEffectModifiers)
+    const criticalMotion = meleeCriticalMotion(request, statusModifiers.blindness)
+    if (Result.isFailure(criticalMotion)) {
+      yield* recordGameplayStageFailure(state, {
+        _tag: 'Failed', operation: 'PlanBuild', subject: 'Entities', error: criticalMotion.failure,
+      })
+      yield* recordFailure()
+      return
+    }
     const storageOwnerId = context?.playerStorageOwnerId
     if (
       context === undefined || context.entitiesOwnerId === undefined || context.playerOwnerId === undefined ||
@@ -1336,7 +1346,7 @@ const processMeleeAttack = (
       pose: player.success.state.pose,
       entities: entities.success.state.entities,
       heldItem,
-      critical: false,
+      critical: criticalMotion.success,
       ticksSinceLastAttack: ticksSinceLastAttack.success,
       targetDamageState: null,
       ...(blockDistance === undefined ? {} : { blockDistance }),
@@ -1351,7 +1361,6 @@ const processMeleeAttack = (
     const targetEntity = entities.success.state.entities.find(
       (entity) => entity.id === initialPreparation.success.target.id,
     )!
-    const statusModifiers = yield* Ref.get(state.playerStatusEffectModifiers)
     // Both operands are finite: enchantment levels come from decoded storage,
     // and status modifiers are computed from validated effect state.
     const damageBonus = Brand.nominal<AttackDamageBonus>()(

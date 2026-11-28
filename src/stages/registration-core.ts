@@ -3756,6 +3756,8 @@ export type TargetedPrimaryAttackResolution =
 export type TargetedPrimaryAttackOptions = {
   readonly meleeReach?: MeleeAttackRequest['reach']
   readonly meleeDamage?: number
+  /** Attacker motion forwarded to the melee request; omitting it keeps the swing non-critical. */
+  readonly meleeMotion?: MeleeAttackRequest['motion']
   readonly blockReach?: number
   readonly toolLocation?: StorageLocation
 }
@@ -3792,6 +3794,7 @@ const resolveTargetedPrimaryAttackWithSnapshots = (
       direction,
       reach: options.meleeReach ?? DEFAULT_MELEE_REACH,
       damage: options.meleeDamage ?? DEFAULT_MELEE_DAMAGE,
+      ...(options.meleeMotion === undefined ? {} : { motion: options.meleeMotion }),
       ...(Option.isSome(blockTarget) ? { hitDistance: blockTarget.value.distance } : {}),
     }
     const entitiesInPlayerDimension = snapshots.entities.state.entities.filter(

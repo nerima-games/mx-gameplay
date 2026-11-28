@@ -23,12 +23,15 @@ import {
   MIN_ATTACK_COOLDOWN_FOR_CRITICAL,
   MeleeCooldownTicksSchema,
   MeleeAttackPreparationSchema,
+  MeleeFallDistanceSchema,
   meleeAttackCooldown,
   meleeAttackCooldownForItem,
+  meleeCriticalMotion,
   meleeDamageForItem,
   meleeTarget,
   meleeTargetBeforeBlock,
   prepareMeleeAttack,
+  type MeleeAttackMotion,
   type MeleeAttackRequest,
 } from '../src/domain/interactions/melee-attack'
 import type { MobBehaviour } from '../src/domain/entities/mob-frame'
@@ -85,6 +88,8 @@ const meleeCooldownTicks = (value: number) =>
 
 const attackDamageBonus = (value: number) =>
   Result.getOrThrow(Schema.decodeUnknownResult(AttackDamageBonusSchema)(value))
+
+const fallDistance = (value: number) => Schema.decodeUnknownSync(MeleeFallDistanceSchema)(value)
 
 const damageImmunityState = (lastDamageTick: number, lastDamageAmount: number) =>
   Schema.decodeUnknownSync(DamageImmunityStateSchema)({
@@ -583,5 +588,122 @@ describe('C2 melee preparation', () => {
       ),
       { numRuns: 500 },
     )
+  })
+
+  // Vanilla Player#attack (Java Edition 1.21.1 and 26.3) is critical only when the attack strength exceeds 0.9
+  // (this package's threshold is the looser MIN_ATTACK_COOLDOWN_FOR_CRITICAL), fallDistance > 0, and the attacker is not on the ground, on a climbable, in water, blinded, riding or sprinting.
+  describe('critical hit motion conditions', () => {
+    const falling: MeleeAttackMotion = {
+      onGround: false,
+      fallDistance: fallDistance(1.5),
+      onClimbable: false,
+      inWater: false,
+      sprinting: false,
+      passenger: false,
+    }
+    const baseRequest: MeleeAttackRequest = {
+      origin: atPosition(0, 64 + EYE_LEVEL_OFFSET, 0),
+      direction: atPosition(0, 0, -1),
+      reach: AttackRangeDistance(3),
+      damage: 1,
+    }
+    const withMotion = (motion: unknown): MeleeAttackRequest => Object.assign({}, baseRequest, { motion })
+    const amountFor = (
+      request: MeleeAttackRequest,
+      blinded: boolean,
+      overrides: Partial<Parameters<typeof prepareMeleeAttack>[1]> = {},
+    ): number | undefined => {
+      const critical = meleeCriticalMotion(request, blinded)
+      if (Result.isFailure(critical)) return undefined
+      const prepared = prepareMeleeAttack(intent, { ...input, critical: critical.success, ...overrides })
+      if (Result.isFailure(prepared) || prepared.success.event._tag !== 'EntityDamaged') return undefined
+      return prepared.success.event.amount
+    }
+    const BASE_DAMAGE = 6
+    const CRITICAL_DAMAGE = 9
+
+    const cases: ReadonlyArray<Readonly<{
+      name: string
+      motion: MeleeAttackMotion
+      blinded: boolean
+      critical: boolean
+    }>> = [
+      { name: 'falling in the air with every exclusion off', motion: falling, blinded: false, critical: true },
+      { name: 'a tiny positive fall distance', motion: { ...falling, fallDistance: fallDistance(Number.MIN_VALUE) }, blinded: false, critical: true },
+      { name: 'on the ground', motion: { ...falling, onGround: true }, blinded: false, critical: false },
+      { name: 'a fall distance of zero', motion: { ...falling, fallDistance: fallDistance(0) }, blinded: false, critical: false },
+      { name: 'on a climbable', motion: { ...falling, onClimbable: true }, blinded: false, critical: false },
+      { name: 'in water', motion: { ...falling, inWater: true }, blinded: false, critical: false },
+      { name: 'blindness', motion: falling, blinded: true, critical: false },
+      { name: 'riding as a passenger', motion: { ...falling, passenger: true }, blinded: false, critical: false },
+      { name: 'sprinting', motion: { ...falling, sprinting: true }, blinded: false, critical: false },
+    ]
+
+    it.each(cases)('derives critical damage for $name', ({ motion, blinded, critical }) => {
+      expect(meleeCriticalMotion(withMotion(motion), blinded)).toStrictEqual(Result.succeed(critical))
+      expect(amountFor(withMotion(motion), blinded)).toBeCloseTo(critical ? CRITICAL_DAMAGE : BASE_DAMAGE, 12)
+    })
+
+    it('REGRESSION: a request carrying falling motion deals 1.5x damage instead of never being critical', () => {
+      expect(amountFor(withMotion(falling), false)).toBeCloseTo(CRITICAL_DAMAGE, 12)
+    })
+
+    it('keeps an omitted motion non-critical', () => {
+      expect(meleeCriticalMotion(baseRequest, false)).toStrictEqual(Result.succeed(false))
+      expect(amountFor(baseRequest, false)).toBeCloseTo(BASE_DAMAGE, 12)
+    })
+
+    it('requires every motion flag, so a missing key fails closed instead of reading as false', () => {
+      const { sprinting: _sprinting, ...withoutSprinting } = falling
+      expect(meleeCriticalMotion(withMotion(withoutSprinting), false)).toStrictEqual(
+        Result.fail({ _tag: 'InvalidMeleeTargetInput', field: 'motion' }),
+      )
+    })
+
+    it.each([
+      ['a negative fall distance', { ...falling, fallDistance: -0.001 }],
+      ['a NaN fall distance', { ...falling, fallDistance: Number.NaN }],
+      ['an infinite fall distance', { ...falling, fallDistance: Number.POSITIVE_INFINITY }],
+      ['a string fall distance', { ...falling, fallDistance: '1.5' }],
+      ['a non-boolean onGround', { ...falling, onGround: 0 }],
+      ['a non-boolean onClimbable', { ...falling, onClimbable: 'no' }],
+      ['a non-boolean inWater', { ...falling, inWater: null }],
+      ['a non-boolean sprinting', { ...falling, sprinting: undefined }],
+      ['a non-boolean passenger', { ...falling, passenger: 'false' }],
+      ['an extra key', { ...falling, blindness: true }],
+      ['a null motion', null],
+      ['an explicit undefined motion', undefined],
+      ['an array motion', [falling]],
+    ])('fails closed for %s', (_name, motion) => {
+      const request = withMotion(motion)
+      expect(meleeCriticalMotion(request, false)).toStrictEqual(
+        Result.fail({ _tag: 'InvalidMeleeTargetInput', field: 'motion' }),
+      )
+      expect(amountFor(request, false)).toBeUndefined()
+    })
+
+    it('gates the motion-derived critical on the attack charge threshold', () => {
+      const request = withMotion(falling)
+      // Iron sword: 10 ticks is charge 0.84 (below 0.848) and 11 ticks is charge 0.92.
+      expect(amountFor(request, false, { ticksSinceLastAttack: meleeCooldownTicks(10) })).toBeCloseTo(4.58688, 10)
+      expect(amountFor(request, false, { ticksSinceLastAttack: meleeCooldownTicks(11) })).toBeCloseTo(7.89408, 10)
+      // Bare hands: attack speed 4 reaches charge 0.9 at 4 ticks and 0.7 at 3 ticks.
+      const bareHands = { heldItem: null }
+      expect(amountFor(request, false, { ...bareHands, ticksSinceLastAttack: meleeCooldownTicks(3) }))
+        .toBeCloseTo(0.2 + 0.8 * 0.7 ** 2, 10)
+      expect(amountFor(request, false, { ...bareHands, ticksSinceLastAttack: meleeCooldownTicks(4) }))
+        .toBeCloseTo((0.2 + 0.8 * 0.9 ** 2) * 1.5, 10)
+    })
+
+    it('adds the damage bonus after the critical multiplier like vanilla', () => {
+      expect(amountFor(withMotion(falling), false, { damageBonus: attackDamageBonus(2) }))
+        .toBeCloseTo(CRITICAL_DAMAGE + 2, 12)
+    })
+
+    it('never applies the critical multiplier to the ender dragon, which vanilla hits through a non-living part', () => {
+      const dragon: Entity<MobBehaviour> = { ...zombie, id: EntityId('ender_dragon:melee-target'), kind: EntityKind('ender_dragon') }
+      expect(amountFor(withMotion(falling), false, { entities: [dragon] })).toBeCloseTo(BASE_DAMAGE, 12)
+      expect(amountFor(withMotion(falling), false, { entities: [zombie] })).toBeCloseTo(CRITICAL_DAMAGE, 12)
+    })
   })
 })
