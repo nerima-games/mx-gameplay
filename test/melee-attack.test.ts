@@ -590,8 +590,8 @@ describe('C2 melee preparation', () => {
     )
   })
 
-  // Vanilla Player#attack (Java Edition 1.21.1 and 26.3) is critical only when the attack strength exceeds 0.9,
-  // fallDistance > 0, and the attacker is not on the ground, on a climbable, in water, blinded, riding or sprinting.
+  // Vanilla Player#attack (Java Edition 1.21.1 and 26.3) is critical only when the attack strength exceeds 0.9
+  // (this package's threshold is the looser MIN_ATTACK_COOLDOWN_FOR_CRITICAL), fallDistance > 0, and the attacker is not on the ground, on a climbable, in water, blinded, riding or sprinting.
   describe('critical hit motion conditions', () => {
     const falling: MeleeAttackMotion = {
       onGround: false,
