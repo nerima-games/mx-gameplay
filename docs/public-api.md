@@ -770,7 +770,7 @@ gameplay stage の各経路は、採掘とアイテム使用の overflow、近�
 
 | export | 分類 | 意味 |
 | --- | --- | --- |
-| `GOAL_CATALOG` / `GoalCondition` / `GoalStage` / `GoalDefinition` | 契約 | 目標 1〜5 の段階と観測条件 |
+| `GOAL_CATALOG` / `GoalCondition` / `GoalStage` / `GoalDefinition` | 契約 | 目標 1〜11 の段階と観測条件 |
 | `GoalId` / `GoalStageId` / `GoalTextKey` / `GoalSignal` / `GoalThreshold` / `GoalThresholdSchema` / `GoalAssumption` | 契約 | 目標の定義を作るときに使う識別子、信号、閾値、仮定の型と検証 |
 | `GoalObservation` / `GoalProgress` / `goalStageSatisfied` / `updateGoalProgress` / `goalComplete` | 契約 | 観測値、達成済み段階と完了判定 |
 

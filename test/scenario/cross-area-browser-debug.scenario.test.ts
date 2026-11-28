@@ -413,8 +413,11 @@ describe('cross-area Browser Debug scenarios', () => {
     )
     expect(steps).toHaveLength(4)
     expect(readProperty(steps[1]?.playerPose, 'dimension')).toBe('overworld')
+    expect(steps[1]?.equipment).toMatchObject({ enteredNetherStageComplete: false })
     expect(readProperty(steps[2]?.playerPose, 'dimension')).toBe('nether')
+    expect(steps[2]?.equipment).toMatchObject({ enteredNetherStageComplete: true })
     expect(readProperty(steps[3]?.playerPose, 'dimension')).toBe('overworld')
+    expect(steps[3]?.equipment).toMatchObject({ enteredNetherStageComplete: true })
     expect(steps[3]?.equipment).toMatchObject({
       phase: 'round trip complete; chunk-window refresh is unsupported',
       overworldPortal: blockString('nether_portal'),

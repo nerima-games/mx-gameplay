@@ -14,6 +14,12 @@ const observations: ReadonlyArray<GoalObservation> = [
   { animalSeen: 1, rawMeat: 1, meatCookedInFurnace: 1, cookedMeatEaten: 1 },
   { torch: 1, adjacentSolidWalls: 4, solidRoof: 1, morningAfterFirstNight: 1 },
   { ironOre: 1, ironSmelted: 1, ironPickaxe: 1, bucket: 1 },
+  { diamonds: 3, diamondPickaxe: 1, obsidian: 10 },
+  { netherPortalFrameComplete: 1, flintAndSteel: 1, enteredNetherPortal: 1 },
+  { netherFortressFound: 1, blazeDefeated: 1, blazeRods: 6 },
+  { enderPearls: 12, blazePowder: 1, enderEyes: 12 },
+  { enderEyeThrown: 1, strongholdFound: 1, enderEyeInserted: 1, enteredEndPortal: 1 },
+  { endCrystalDestroyed: 1, dragonDefeated: 1, returnPortalEntered: 1 },
 ]
 
 describe('progression goals', () => {
@@ -21,9 +27,9 @@ describe('progression goals', () => {
     for (const value of [-1, 0.5, NaN, Infinity]) expect(() => GoalThreshold(value)).toThrow()
     expect(GoalThreshold(0)).toBe(0)
   })
-  it('defines the first five goals in journey order with independent stages', () => {
-    expect(GOAL_CATALOG.map((goal) => goal.id)).toEqual(['goal.1', 'goal.2', 'goal.3', 'goal.4', 'goal.5'])
-    expect(GOAL_CATALOG.map((goal) => goal.stages.length)).toEqual([6, 4, 4, 3, 4])
+  it('defines the eleven goals in journey order with independent stages', () => {
+    expect(GOAL_CATALOG.map((goal) => goal.id)).toEqual(['goal.1', 'goal.2', 'goal.3', 'goal.4', 'goal.5', 'goal.6', 'goal.7', 'goal.8', 'goal.9', 'goal.10', 'goal.11'])
+    expect(GOAL_CATALOG.map((goal) => goal.stages.length)).toEqual([6, 4, 4, 3, 4, 3, 3, 3, 3, 4, 3])
     for (const goal of GOAL_CATALOG) {
       expect(new Set(goal.stages.map((stage) => stage.id)).size).toBe(goal.stages.length)
     }
@@ -38,6 +44,19 @@ describe('progression goals', () => {
     for (const stage of goal.stages) {
       expect(defined(progress[goal.id]).has(stage.id)).toBe(true)
     }
+  })
+
+  it.each([
+    ['goal.6', 'diamonds', 'diamonds', 3],
+    ['goal.6', 'obsidian', 'obsidian', 10],
+    ['goal.8', 'blaze-rods', 'blazeRods', 6],
+    ['goal.9', 'ender-pearls', 'enderPearls', 12],
+    ['goal.9', 'ender-eyes', 'enderEyes', 12],
+  ])('checks the specified threshold for %s %s', (goalId, stageId, signal, threshold) => {
+    const goal = defined(GOAL_CATALOG.find((candidate) => candidate.id === goalId))
+    const stage = defined(goal.stages.find((candidate) => candidate.id === stageId))
+    expect(goalStageSatisfied(stage, { [signal]: threshold - 1 })).toBe(false)
+    expect(goalStageSatisfied(stage, { [signal]: threshold })).toBe(true)
   })
 
   it('does not complete a goal until every stage has been observed, including across frames', () => {

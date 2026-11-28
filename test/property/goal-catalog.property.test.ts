@@ -24,6 +24,20 @@ describe('goal progress properties', () => {
     }))
   })
 
+  it('retains late-game threshold stages after their highest observed count', () => {
+    fc.assert(fc.property(fc.array(fc.integer({ min: 0, max: 15 })), (counts) => {
+      let progress = updateGoalProgress(GOAL_CATALOG, {}, {})
+      let highest = 0
+      for (const count of counts) {
+        highest = Math.max(highest, count)
+        progress = updateGoalProgress(GOAL_CATALOG, progress, { obsidian: count, blazeRods: count, enderPearls: count })
+        expect(progress[GoalId('goal.6')]?.has(GoalStageId('obsidian'))).toBe(highest >= 10)
+        expect(progress[GoalId('goal.8')]?.has(GoalStageId('blaze-rods'))).toBe(highest >= 6)
+        expect(progress[GoalId('goal.9')]?.has(GoalStageId('ender-pearls'))).toBe(highest >= 12)
+      }
+    }))
+  })
+
   it('preserves achieved stages and does not mutate its input', () => {
     fc.assert(fc.property(fc.array(fc.integer({ min: 0, max: 5 })), (counts) => {
       let progress = updateGoalProgress(GOAL_CATALOG, {}, {})
