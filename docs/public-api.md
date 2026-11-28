@@ -665,7 +665,7 @@ mc-serverは、mc-worldgenの`ChunkStore`から`openChunkWindow`で開いた`Chu
 
 | export | 種別 | 備考 |
 | --- | --- | --- |
-| `DroppedItemSpawn` | **契約** | `{ item, count, at, durability?, eligibleFromFrame?, customName?, enchantments? }`。原因を限定しない地面アイテム生成要求。採掘 overflow は次フレームを指定し、未指定の Mob death は従来どおり即時取得できる |
+| `DroppedItemSpawn` | **契約** | `{ item, count, at, dimension?, durability?, eligibleFromFrame?, customName?, enchantments? }`。原因を限定しない地面アイテム生成要求。`eligibleFromFrame` 未指定なら即時取得できる。`dimension` は owner record にだけ保存され（roster 版は使わない）、統合の判定に使う。gameplay stage が owner へ書く経路はすべて 10 tick 後を指定する（下記） |
 | `spawnDroppedItem` / `spawnDroppedItems` | **契約** | `DROPPED_ITEM_KIND` の entity を指定座標へ生成する汎用入口。複数版は入力順を保つ |
 | `spawnMobDrop` / `spawnMobDrops` | **互換契約** | Mob drop の要求を汎用入口へ委譲する。戻り値は単数が `Effect<Entity<MobBehaviour>, DroppedItemSpawnError>`、複数が `Effect<ReadonlyArray<Entity<MobBehaviour>>, DroppedItemSpawnError>`。参照する `MobBehaviour` と失敗 union は本 PR で拡張されている |
 | `pickupDroppedItems` / `DROPPED_ITEM_PICKUP_RADIUS` | **契約** | 範囲内かつ取得可能フレームに達した entity を inventory へ 1 回だけ渡す。`currentFrame` 未指定は従来どおり即時取得し、全量受理なら despawn、部分受理なら拒否された count だけを同じ entity に残す |
@@ -675,6 +675,22 @@ mc-serverは、mc-worldgenの`ChunkStore`から`openChunkWindow`で開いた`Chu
 採掘 stage は `breakBlock` の前にセル座標を保持する。loot 全量を `InventoryService.add` へ渡し、
 戻った remainder だけをその座標へ spawn するため、部分受理でも inventory と地面の合計は loot 数と一致する。
 同一フレームに複数セルを壊した場合も各 remainder は元のセルを失わない。
+
+gameplay stage が地面アイテムを dropped-item owner へ追加する経路は、`eligibleFromFrame` に現在の tick + 10 を付ける。
+対象は採掘とアイテム使用の overflow、Mob death（近接・TNT・爆発・火・飛び道具・Thorns）、プレイヤー死亡である。
+`DropSelectedItem` による投擲だけは、従来どおり 40 tick を維持する。
+`eligibleFromFrame` は session 内の tick カウンタ（起動時に 0 から数え直す）を基準にするため、`droppedItemOwnerRegistration` / `droppedItemPickupOwnerRegistrations` / `gameplayOwnerRegistrations` は初期 state を受け取るとき、全 record の `eligibleFromFrame` を捨てる。保存済みの地面アイテムは新しい session の最初の tick から取得できる。保存形式と schema は変えない。roster 版の `spawnDroppedItem(s)` と `spawnMobDrop(s)` は tick を持たないため、遅延が必要なら呼び出し側が `eligibleFromFrame` を渡す。
+
+`gameplay:entities` は毎 tick の末尾に、静止している地面アイテムを統合する。静止とは、`velocity` を持たないか、3 成分の絶対値がいずれも軸ごとに 1e-6 以下であること（着地した投擲アイテムの速度は抗力で縮むだけなので、厳密に 0 になるのは千 tick 以上先になる）で、1 成分でもそれを超えれば動いている扱いで統合しない。
+`dimension`、item、durability、customName、itemComponents、enchantments がすべて等しく、互いに 0.75 ブロック以内にある stack が対象で、
+`dimension` を持たない record（古い保存データや、次元を特定できない経路）は、同じ座標でも別次元の stack と区別できないため統合しない。
+gameplay stage の各経路は、採掘とアイテム使用の overflow、近接・TNT・爆発・火・飛び道具・Thorns の Mob drop、プレイヤー死亡のいずれも、プレイヤーまたは発生源の `dimension` を record に保存する。
+合計は item の最大スタック数（`itemComponents.maxStackSize` があればその値）を超えない。
+統合先は snapshot で先にある record で、id を引き継ぎ、位置は両者の個数による加重平均になる。
+統合先は自分の `velocity`（ほぼ 0）を保つ。投擲アイテムは `itemComponents` を持つため、持たない採掘・Mob の drop とは統合しない。
+`eligibleFromFrame` は大きいほう（未指定は即時取得可能として扱う）になる。
+上限を超えた分は、元の位置と id のまま別の record に残る。
+同じ tick の pickup 要求は統合より前に処理するため、統合が遅延中の stack を取得可能にすることはない。
 
 ### domain/frame-rolls.ts（**フレームに乱数が入る唯一の場所**）
 

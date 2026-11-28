@@ -62,6 +62,7 @@ import {
   type MobBehaviour,
   type MobDropEvent,
 } from './mob-frame.js'
+import { withoutPickupDelays } from './dropped-item-merge.js'
 
 export const DROPPED_ITEM_PICKUP_RADIUS = 1.5
 
@@ -71,6 +72,7 @@ export type DroppedItemSpawn = {
   readonly item: ItemType
   readonly count: number
   readonly at: Position
+  readonly dimension?: Dimension
   readonly durability?: Durability | null
   readonly eligibleFromFrame?: number
   readonly customName?: TextComponent
@@ -460,6 +462,7 @@ export const DroppedItemMotionEventSchema: Schema.Codec<DroppedItemMotionEvent, 
   }))
 
 type ResolvedDroppedItemSpawn = Readonly<{
+  dimension?: Dimension
   durability: Durability | null
   eligibleFromFrame?: number
   customName?: TextComponent
@@ -516,6 +519,7 @@ const resolveDroppedItemSpawn = (
   }
 
   return Result.succeed({
+    ...(drop.dimension === undefined ? {} : { dimension: drop.dimension }),
     durability: decodedDurability.success,
     ...(Object.hasOwn(drop, 'eligibleFromFrame') && drop.eligibleFromFrame !== undefined
       ? { eligibleFromFrame: drop.eligibleFromFrame }
@@ -610,7 +614,7 @@ export function droppedItemOwnerRegistration(
   if (Result.isFailure(decoded)) {
     return Result.fail({ _tag: 'InvalidDroppedItemOwnerInitialState', error: decoded.failure })
   }
-  return Result.succeed(makeDroppedItemOwnerRegistration(ownerId, decoded.success))
+  return Result.succeed(makeDroppedItemOwnerRegistration(ownerId, withoutPickupDelays(decoded.success)))
 }
 
 type ResolvedDroppedItemRecordSpawn = Readonly<{
@@ -660,6 +664,8 @@ const appendDroppedItemRecords = (
       items.push({
         id,
         feetPosition: drop.at,
+        // Only records that know their dimension can merge; see `dropped-item-merge.ts`.
+        ...(details.dimension === undefined ? {} : { dimension: details.dimension }),
         behaviour: {
           _tag: 'DroppedItem',
           item: drop.item,

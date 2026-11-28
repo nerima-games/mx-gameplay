@@ -91,6 +91,7 @@ import {
   makeTransactionalChunkStoreDouble,
 } from './support/transactional-stage-doubles.js'
 import { runFrame } from './support/frame-runner.js'
+import { expectTenTickPickupDelay } from './support/pickup-delay.js'
 
 const eventBus: DomainEventBusApi = {
   publish: () => Effect.void,
@@ -378,7 +379,7 @@ const makeDeadPlayerEntityScenario = (
 describe('full-composition enchantment coverage', () => {
   it.effect('drops a dead player inventory through Entities and removes Vanishing Curse gear', () =>
     Effect.gen(function* () {
-      const { coordinator, stages } = yield* makeProductionScenario({
+      const { coordinator, stages, state } = yield* makeProductionScenario({
         storage: vanishingCurseStorage(),
         statusEffects: emptyStatusEffectState(),
         zombieHealth: 20,
@@ -401,8 +402,21 @@ describe('full-composition enchantment coverage', () => {
         }],
       })
 
-      yield* runFrame(stages, DeltaTimeSecs(0.25))
-      yield* runFrame(stages, DeltaTimeSecs(0.25))
+      const spawnTicks: Array<number> = []
+      for (let frame = 0; frame < 2; frame += 1) {
+        const tick = yield* Ref.get(state.tickCount)
+        const countBefore = (yield* coordinator.snapshot(
+          GAMEPLAY_DROPPED_ITEMS_OWNER_ID,
+          DroppedItemOwnerSnapshotSchema,
+        )).state.items.length
+        yield* runFrame(stages, DeltaTimeSecs(0.25))
+        const countAfter = (yield* coordinator.snapshot(
+          GAMEPLAY_DROPPED_ITEMS_OWNER_ID,
+          DroppedItemOwnerSnapshotSchema,
+        )).state.items.length
+        if (countBefore === 0 && countAfter > 0) spawnTicks.push(tick)
+      }
+      expect(spawnTicks).toHaveLength(1)
 
       const [vitalsAfter, storageAfter, droppedItems] = yield* Effect.all([
         coordinator.snapshot(GAMEPLAY_VITALS_OWNER_ID, ExperienceOrbVitalsOwnerSnapshotSchema),
@@ -417,6 +431,7 @@ describe('full-composition enchantment coverage', () => {
       expect(droppedItems.state.items.filter(({ behaviour }) => behaviour.item === 'bread')).toHaveLength(1)
       expect(droppedItems.state.items.find(({ behaviour }) => behaviour.item === 'diamond_pickaxe')?.behaviour.enchantments)
         .toStrictEqual([{ id: 'mending', level: 1 }])
+      yield* expectTenTickPickupDelay(droppedItems.state, spawnTicks[0] ?? -1, droppedItems.state.items.length, 'overworld')
     }).pipe(Effect.provide(Layer.orDie(productionWorld))),
   )
 

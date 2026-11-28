@@ -1,11 +1,14 @@
 import { describe, expect, it } from '@effect/vitest'
 import { Effect, Option, Ref, Result, Schema, Stream } from 'effect'
-import { DeltaTimeSecs, StackCount, blockIdOf, enchantmentsComponent, itemComponents, BlockId, WorldRevisionSchema, textComponent, RepairCost, MaxStackSize, type BlockPosition } from '@nerima-games/mc-kernel'
+import { DeltaTimeSecs, StackCount, blockIdOf, type ItemType, enchantmentsComponent, itemComponents, BlockId, WorldRevisionSchema, textComponent, RepairCost, MaxStackSize, type BlockPosition } from '@nerima-games/mc-kernel'
 import {
   DomainEventBus,
   EntityId,
   PlayerStorageSnapshotSchema,
   TimeService,
+  ReplicatedOwnerUnknown,
+  emptyPlayerStorage,
+  makeReplicatedOwnerId,
   WorldCommitCoordinator,
   itemStack,
   makeTimeService,
@@ -32,10 +35,13 @@ import {
   GAMEPLAY_PLAYER_STORAGE_OWNER_ID,
   GAMEPLAY_VITALS_OWNER_ID,
   GameplayEntityRosterSchema,
+  gameplayOwnerRegistrations,
 } from '../src/stages/gameplay-owner-registrations.js'
 import {
   DroppedItemOwnerSnapshotSchema,
   DroppedItemMotionEventSchema,
+  droppedItemOwnerRegistration,
+  droppedItemPickupOwnerRegistrations,
   droppedItemSpawnMetadataFromStack,
   appendDroppedItemSpawns,
   spawnDroppedItem,
@@ -120,6 +126,12 @@ const makeSlice = (options: Readonly<{
     ),
     step: (seconds = 0.05) => runFrame(entities, DeltaTimeSecs(seconds)),
     snapshot: () => commit.coordinator.snapshot(GAMEPLAY_DROPPED_ITEMS_OWNER_ID, DroppedItemOwnerSnapshotSchema),
+    // Initial state drops stored pickup ticks, so tests that need a delay seed it within the session.
+    seed: (items: DroppedItemOwnerSnapshot['items']) => Effect.flatMap(commit.coordinator.revision, (revision) =>
+      commit.coordinator.commit({
+        expectedRevision: revision, expectedDimensions: [],
+        changes: [{ ownerId: GAMEPLAY_DROPPED_ITEMS_OWNER_ID, state: { items } }],
+      })),
     storage: () => commit.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema),
   }
 })
@@ -736,7 +748,10 @@ describe('held-item throwing through entity frame processing', () => {
       expect(next.id).toBe(previous.id)
       expect(next.feetPosition.z).toBeLessThan(previous.feetPosition.z)
       expect(next.behaviour.itemComponents).toEqual(previous.behaviour.itemComponents)
-      expect(next.behaviour).toEqual(previous.behaviour)
+      // A new session restarts the tick counter, so the saved pickup tick (40) is discarded on restore.
+      expect(previous.behaviour.eligibleFromFrame).toBe(40)
+      const { eligibleFromFrame: _discarded, ...withoutDelay } = previous.behaviour
+      expect(next.behaviour).toEqual(withoutDelay)
     }),
   )
 
@@ -949,6 +964,36 @@ describe('held-item throwing through entity frame processing', () => {
     }),
   )
 
+  it.effect('REGRESSION: two real throws that land side by side merge into one stack with the later pickup delay', () =>
+    Effect.gen(function* () {
+      // Same floor as the landing test above.
+      const floor = world(Array.from(
+        { length: 16 },
+        (_, z): readonly [BlockPosition, BlockId] =>
+          [blockPosition(8, 63, z), Option.getOrThrow(blockIdOf('stone'))],
+      ))
+      const slice = yield* makeSlice({ blocks: floor })
+      yield* slice.drop()
+      // A later tick gives the second throw a later pickup delay (50 instead of 40).
+      yield* Ref.set(slice.state.tickCount, 10)
+      yield* slice.drop()
+      expect((yield* slice.snapshot()).state.items).toHaveLength(2)
+      // Both throws leave the same pose with the same velocity, so they fly and land together.
+      // The landing test rests within 80 frames, with a speed far below 1e-6 on every axis,
+      // so 80 is a safe bound; the loop stops at the first frame that merged.
+      let frames = 0
+      while ((yield* slice.snapshot()).state.items.length > 1 && frames < 80) {
+        yield* slice.step()
+        frames += 1
+      }
+      const { items } = (yield* slice.snapshot()).state
+      expect(items).toHaveLength(1)
+      expect(items[0]?.behaviour).toMatchObject({ item: 'stone', count: 2, eligibleFromFrame: 50 })
+      expect(items[0]?.feetPosition.y).toBeCloseTo(64)
+      expect(yield* Ref.get(slice.state.operationFailures)).toEqual([])
+    }),
+  )
+
   it.effect('keeps a preexisting drop without throw velocity at its original position', () =>
     Effect.gen(function* () {
       const drops: DroppedItemOwnerSnapshot = {
@@ -962,6 +1007,315 @@ describe('held-item throwing through entity frame processing', () => {
       yield* slice.step()
       yield* slice.step()
       expect((yield* slice.snapshot()).state).toEqual(drops)
+    }),
+  )
+})
+
+const stationaryRecord = (
+  id: string,
+  at: ReturnType<typeof position>,
+  count: number,
+  // `dimension` defaults to the overworld; `null` builds a record without one.
+  extra: Readonly<{ item?: ItemType; eligibleFromFrame?: number; dimension?: Dimension | null }> = {},
+): DroppedItemOwnerSnapshot['items'][number] => ({
+  id: EntityId(id),
+  feetPosition: at,
+  ...(extra.dimension === null ? {} : { dimension: extra.dimension === undefined ? 'overworld' : extra.dimension }),
+  behaviour: {
+    _tag: 'DroppedItem', item: extra.item === undefined ? 'stone' : extra.item, count: StackCount(count), durability: null,
+    ...(extra.eligibleFromFrame === undefined ? {} : { eligibleFromFrame: extra.eligibleFromFrame }),
+  },
+})
+
+const totalCount = (items: DroppedItemOwnerSnapshot['items']): number =>
+  items.reduce((sum, { behaviour }) => sum + behaviour.count, 0)
+
+describe('dropped item merge pass', () => {
+  it.effect('REGRESSION: two identical drops 0.5 blocks apart merge in one tick instead of piling up', () =>
+    Effect.gen(function* () {
+      const first = stationaryRecord('merge-a', position(8, 65, 8), 3)
+      const second = stationaryRecord('merge-b', position(8.5, 65, 8), 4)
+      const slice = yield* makeSlice({ drops: { items: [first, second] } })
+      const before = yield* slice.snapshot()
+      yield* slice.step()
+      const after = yield* slice.snapshot()
+      expect(after.state.items).toHaveLength(1)
+      expect(after.state.items[0]).toMatchObject({ id: first.id, behaviour: { item: 'stone', count: 7 } })
+      expect(after.state.items[0]?.feetPosition.x).toBeCloseTo(8 + 0.5 * 4 / 7)
+      expect(totalCount(after.state.items)).toBe(totalCount(before.state.items))
+      expect(after.revision).toBe(before.revision + 1)
+      expect(Result.isSuccess(Schema.decodeUnknownResult(DroppedItemOwnerSnapshotSchema)(after.state))).toBe(true)
+      expect(yield* Ref.get(slice.state.operationFailures)).toEqual([])
+      yield* slice.step()
+      expect((yield* slice.snapshot()).revision).toBe(after.revision)
+    }),
+  )
+
+  it.effect('leaves the overflow of a merge at the stack limit as its own schema-valid record', () =>
+    Effect.gen(function* () {
+      const slice = yield* makeSlice({
+        drops: { items: [
+          stationaryRecord('overflow-a', position(8, 65, 8), 60),
+          stationaryRecord('overflow-b', position(8.25, 65, 8), 10),
+        ] },
+      })
+      yield* slice.step()
+      const { items } = (yield* slice.snapshot()).state
+      expect(items.map(({ id, behaviour }) => [id, behaviour.count])).toEqual([
+        [EntityId('overflow-a'), 64], [EntityId('overflow-b'), 6],
+      ])
+      expect(yield* Ref.get(slice.state.operationFailures)).toEqual([])
+    }),
+  )
+
+  it.effect('does not commit when nothing is close enough, identical, or stationary', () =>
+    Effect.gen(function* () {
+      const slice = yield* makeSlice({
+        drops: { items: [
+          stationaryRecord('apart-a', position(8, 65, 8), 1),
+          stationaryRecord('apart-b', position(9.5, 65, 8), 1),
+          stationaryRecord('other-item', position(8.1, 65, 8), 1, { item: 'stick' }),
+          stationaryRecord('other-dimension', position(8.2, 65, 8), 1, { dimension: 'nether' }),
+          thrownRecord('flying', position(8.3, 65, 8), { x: 1, y: 0, z: 0 }),
+        ] },
+      })
+      const before = yield* slice.snapshot()
+      yield* slice.step(0)
+      const after = yield* slice.snapshot()
+      expect(after.revision).toBe(before.revision)
+      expect(after.state).toEqual(before.state)
+    }),
+  )
+
+  it.effect('keeps the later pickup delay on the merged record and honours it', () =>
+    Effect.gen(function* () {
+      const slice = yield* makeSlice()
+      yield* slice.seed([
+        stationaryRecord('delay-a', position(8, 64, 8), 3, { eligibleFromFrame: 5 }),
+        stationaryRecord('delay-b', position(8.2, 64, 8), 4, { eligibleFromFrame: 40 }),
+      ])
+      yield* slice.step(0)
+      const merged = (yield* slice.snapshot()).state.items
+      expect(merged).toHaveLength(1)
+      expect(merged[0]?.behaviour).toMatchObject({ count: 7, eligibleFromFrame: 40 })
+      const pickup = { actor: EntityId('merge-picker'), tick: 1, position: position(8, 64, 8), radius: 2 }
+      yield* Ref.set(slice.state.tickCount, 39)
+      yield* requestDroppedItemPickup(slice.state, pickup)
+      yield* slice.step(0)
+      expect((yield* slice.snapshot()).state.items).toHaveLength(1)
+      yield* Ref.set(slice.state.tickCount, 40)
+      yield* requestDroppedItemPickup(slice.state, { ...pickup, tick: 2 })
+      yield* slice.step(0)
+      expect((yield* slice.snapshot()).state.items).toEqual([])
+    }),
+  )
+
+  it.effect('settles a queued pickup before merging, so a merge cannot hand over a delayed stack', () =>
+    Effect.gen(function* () {
+      const slice = yield* makeSlice()
+      yield* slice.seed([
+        stationaryRecord('order-a', position(8, 64, 8), 3),
+        stationaryRecord('order-b', position(8.2, 64, 8), 4, { eligibleFromFrame: 40 }),
+      ])
+      const stoneBefore = (yield* slice.storage()).state.inventory.slots[27]?.count ?? 0
+      yield* requestDroppedItemPickup(slice.state, {
+        actor: EntityId('order-picker'), tick: 1, position: position(8, 64, 8), radius: 2,
+      })
+      yield* slice.step(0)
+      expect((yield* slice.storage()).state.inventory.slots[27]?.count).toBe(stoneBefore + 3)
+      const remaining = (yield* slice.snapshot()).state.items
+      expect(remaining.map(({ id, behaviour }) => [id, behaviour.count])).toEqual([[EntityId('order-b'), 4]])
+    }),
+  )
+
+  it.effect('REGRESSION: merges two landed thrown stacks through the stage and keeps the later pickup delay', () =>
+    Effect.gen(function* () {
+      const slice = yield* makeSlice()
+      const resting = (id: string, x: number, eligibleFromFrame: number): DroppedItemOwnerSnapshot['items'][number] => ({
+        ...thrownRecord(id, position(x, 64, 8), { x: 0, y: 0, z: 0 }),
+        behaviour: { _tag: 'DroppedItem', item: 'stone', count: StackCount(1), durability: null, eligibleFromFrame },
+      })
+      yield* slice.seed([resting('landed-a', 8, 50), resting('landed-b', 8.5, 70)])
+      yield* slice.step(0)
+      const { items } = (yield* slice.snapshot()).state
+      expect(items).toHaveLength(1)
+      expect(items[0]).toMatchObject({
+        id: EntityId('landed-a'), velocity: { x: 0, y: 0, z: 0 },
+        behaviour: { count: 2, eligibleFromFrame: 70 },
+      })
+      expect(yield* Ref.get(slice.state.operationFailures)).toEqual([])
+    }),
+  )
+
+  it.effect('never merges a thrown item that is still moving into a stationary stack', () =>
+    Effect.gen(function* () {
+      const slice = yield* makeSlice({
+        drops: { items: [
+          stationaryRecord('resting', position(8, 65, 8), 2, { dimension: 'overworld' }),
+          thrownRecord('moving', position(8.1, 65, 8), { x: 1, y: 0, z: 0 }),
+        ] },
+      })
+      yield* slice.step()
+      expect((yield* slice.snapshot()).state.items.map(({ id }) => id)).toEqual([
+        EntityId('resting'), EntityId('moving'),
+      ])
+    }),
+  )
+
+  it.effect('records a typed failure and keeps the owner when the merge snapshot fails', () =>
+    Effect.gen(function* () {
+      let droppedSnapshots = 0
+      const slice = yield* makeSlice({
+        drops: { items: [
+          stationaryRecord('snapshot-a', position(8, 65, 8), 1),
+          stationaryRecord('snapshot-b', position(8.1, 65, 8), 1),
+        ] },
+        coordinator: (coordinator) => ({
+          ...coordinator,
+          snapshot: (ownerId, schema) => {
+            if (ownerId === GAMEPLAY_DROPPED_ITEMS_OWNER_ID) droppedSnapshots += 1
+            // The motion pass reads the owner first; the merge pass is the second read.
+            return ownerId === GAMEPLAY_DROPPED_ITEMS_OWNER_ID && droppedSnapshots === 2
+              ? Effect.fail(new ReplicatedOwnerUnknown({ ownerId }))
+              : coordinator.snapshot(ownerId, schema)
+          },
+        }),
+      })
+      yield* slice.step()
+      expect(droppedSnapshots).toBeGreaterThanOrEqual(2)
+      expect(yield* Ref.get(slice.state.operationFailures)).toContainEqual(expect.objectContaining({
+        subject: 'DroppedItem', operation: 'OwnerSnapshot', error: expect.objectContaining({ _tag: 'ReplicatedOwnerUnknown' }),
+      }))
+      expect((yield* slice.snapshot()).state.items).toHaveLength(2)
+    }),
+  )
+
+  it.effect('records a typed failure and keeps both stacks when the merge commit is rejected', () =>
+    Effect.gen(function* () {
+      const slice = yield* makeSlice({
+        drops: { items: [
+          stationaryRecord('commit-a', position(8, 65, 8), 1),
+          stationaryRecord('commit-b', position(8.1, 65, 8), 1),
+        ] },
+        coordinator: (coordinator) => ({
+          ...coordinator,
+          commit: (request) => coordinator.commit({
+            ...request, expectedRevision: Schema.decodeUnknownSync(WorldRevisionSchema)(999),
+          }),
+        }),
+      })
+      yield* slice.step()
+      expect((yield* slice.snapshot()).state.items).toHaveLength(2)
+      expect(yield* Ref.get(slice.state.operationFailures)).toContainEqual(expect.objectContaining({
+        subject: 'DroppedItem', operation: 'WorldCommit', error: expect.objectContaining({ _tag: 'WorldRevisionConflict' }),
+      }))
+    }),
+  )
+})
+
+describe('dropped item initial state of a new session', () => {
+  const stale = 1_000_000
+  const owners = {
+    playerStorage: makeReplicatedOwnerId('initial-state-player-storage'),
+    droppedItems: makeReplicatedOwnerId('initial-state-dropped-items'),
+  }
+  const delayed = stationaryRecord('stale-delay', position(8, 64, 8), 2, { eligibleFromFrame: stale })
+  const undelayed = stationaryRecord('no-delay', position(20, 64, 8), 1)
+  const hasDelay = ({ behaviour }: DroppedItemOwnerSnapshot['items'][number]) => Object.hasOwn(behaviour, 'eligibleFromFrame')
+
+  it('REGRESSION: droppedItemOwnerRegistration discards a stored pickup tick and leaves other records identical', () => {
+    const registration = Result.getOrThrow(droppedItemOwnerRegistration(owners.droppedItems, { items: [delayed, undelayed] }))
+    expect(registration.initialState.items.map(hasDelay)).toEqual([false, false])
+    expect(registration.initialState.items[0]?.behaviour).toMatchObject({ item: 'stone', count: 2, durability: null })
+    expect(registration.initialState.items[1]).toEqual(
+      Schema.decodeUnknownSync(DroppedItemOwnerSnapshotSchema)({ items: [undelayed] }).items[0],
+    )
+  })
+
+  it('REGRESSION: the pickup owner registrations discard a stored pickup tick too', () => {
+    const [, dropped] = Result.getOrThrow(droppedItemPickupOwnerRegistrations(
+      owners, emptyPlayerStorage(), { items: [delayed] },
+    ))
+    expect(dropped.initialState.items.map(hasDelay)).toEqual([false])
+  })
+
+  it('REGRESSION: gameplay owner registrations discard a stored pickup tick and leave the empty default alone', () => {
+    const droppedState = (registrations: ReadonlyArray<{ ownerId: unknown; initialState: unknown }>) =>
+      Schema.decodeUnknownSync(DroppedItemOwnerSnapshotSchema)(
+        registrations.find(({ ownerId }) => ownerId === GAMEPLAY_DROPPED_ITEMS_OWNER_ID)?.initialState,
+      )
+    const seeded = Result.getOrThrow(gameplayOwnerRegistrations({ droppedItems: { items: [delayed, undelayed] } }))
+    expect(droppedState(seeded).items.map(hasDelay)).toEqual([false, false])
+    expect(droppedState(Result.getOrThrow(gameplayOwnerRegistrations({}))).items).toEqual([])
+    expect(droppedState(gameplayOwnerRegistrations()).items).toEqual([])
+  })
+
+  it.effect('REGRESSION: an item restored with a stale pickup tick is pickable on the first tick of the new session', () =>
+    Effect.gen(function* () {
+      const slice = yield* makeSlice({ drops: { items: [delayed] } })
+      expect(yield* Ref.get(slice.state.tickCount)).toBe(0)
+      expect((yield* slice.snapshot()).state.items.map(hasDelay)).toEqual([false])
+      const stoneBefore = (yield* slice.storage()).state.inventory.slots[27]?.count ?? 0
+      yield* requestDroppedItemPickup(slice.state, {
+        actor: EntityId('restored-picker'), tick: 1, position: position(8, 64, 8), radius: 2,
+      })
+      yield* slice.step(0)
+      expect((yield* slice.snapshot()).state.items).toEqual([])
+      expect((yield* slice.storage()).state.inventory.slots[27]?.count).toBe(stoneBefore + 2)
+    }),
+  )
+
+  it.effect('keeps the 40-tick delay of an item thrown in the same session next to a restored item', () =>
+    Effect.gen(function* () {
+      const slice = yield* makeSlice({ drops: { items: [delayed] } })
+      yield* slice.drop()
+      const { items } = (yield* slice.snapshot()).state
+      expect(items.find(({ id }) => id === delayed.id)).toBeDefined()
+      expect(hasDelay(items.find(({ id }) => id === delayed.id) ?? delayed)).toBe(false)
+      const thrown = items.find(({ id }) => id !== delayed.id)
+      expect(thrown?.behaviour.eligibleFromFrame).toBe(40)
+    }),
+  )
+})
+
+describe('dropped item merging across dimensions', () => {
+  const at = position(8, 64, 8)
+  const spawn = (dimension?: Dimension) => ({
+    item: 'stone' as const, count: 3, at, ...(dimension === undefined ? {} : { dimension }),
+  })
+  const seeded = (drops: ReadonlyArray<ReturnType<typeof spawn>>): DroppedItemOwnerSnapshot =>
+    Result.getOrThrow(appendDroppedItemSpawns({ items: [] }, drops, Schema.decodeUnknownSync(WorldRevisionSchema)(0)))
+
+  it('records the spawn dimension on the owner record', () => {
+    const { items } = seeded([spawn('nether'), spawn()])
+    expect(items.map((item) => item.dimension)).toEqual(['nether', undefined])
+    expect(items.map((item) => Object.hasOwn(item, 'dimension'))).toEqual([true, false])
+    expect(items.every((item) => item.velocity === undefined)).toBe(true)
+  })
+
+  it.effect('REGRESSION: identical drops at the same coordinates in different dimensions stay separate', () =>
+    Effect.gen(function* () {
+      const slice = yield* makeSlice({ drops: seeded([spawn('overworld'), spawn('nether')]) })
+      yield* slice.step()
+      const { items } = (yield* slice.snapshot()).state
+      expect(items.map((item) => [item.dimension, item.behaviour.count])).toEqual([['overworld', 3], ['nether', 3]])
+    }),
+  )
+
+  it.effect('REGRESSION: drops without a dimension never merge', () =>
+    Effect.gen(function* () {
+      const slice = yield* makeSlice({ drops: seeded([spawn(), spawn()]) })
+      yield* slice.step()
+      expect((yield* slice.snapshot()).state.items.map((item) => item.behaviour.count)).toEqual([3, 3])
+    }),
+  )
+
+  it.effect('still merges identical drops of the same dimension', () =>
+    Effect.gen(function* () {
+      const slice = yield* makeSlice({ drops: seeded([spawn('nether'), spawn('nether')]) })
+      yield* slice.step()
+      const { items } = (yield* slice.snapshot()).state
+      expect(items.map((item) => [item.dimension, item.behaviour.count])).toEqual([['nether', 6]])
     }),
   )
 })

@@ -91,6 +91,7 @@ import {
   type DroppedItemOwnerSnapshot,
   type DroppedItemMotionEvent,
 } from '../domain/entities/dropped-item.js'
+import { DROPPED_ITEM_PICKUP_DELAY_TICKS, mergeNearbyDroppedItems } from '../domain/entities/dropped-item-merge.js'
 import {
   ExperienceOrbOwnerSnapshotSchema,
   ExperienceOrbVitalsOwnerSnapshotSchema,
@@ -1186,9 +1187,11 @@ const resolveMobProjectileImpactsOnce = (
     if (snapshot.revision !== expectedRevision) {
       return yield* Effect.fail(new WorldRevisionConflict({ expected: expectedRevision, actual: snapshot.revision }))
     }
+    // `tick` is the frame being resolved (tickCount + 1); pickup compares against tickCount itself.
+    const eligibleFromFrame = (yield* Ref.get(context.state.tickCount)) + DROPPED_ITEM_PICKUP_DELAY_TICKS
     droppedCandidate = yield* Effect.fromResult(appendDroppedItemSpawns(
       snapshot.state,
-      casualtyDrops.drops.map(({ item, count, at }) => ({ item, count, at })),
+      casualtyDrops.drops.map(({ item, count, at }) => ({ item, count, at, dimension, eligibleFromFrame })),
       expectedRevision,
     ))
   }
@@ -1609,7 +1612,9 @@ const runTntSimulation = (
           actual: droppedSnapshot.revision,
         }))
       }
-      const drops: ReadonlyArray<DroppedItemSpawn> = loot.drops.map(({ item, count, at }) => ({ item, count, at }))
+      const drops: ReadonlyArray<DroppedItemSpawn> = loot.drops.map(({ item, count, at }) => ({
+        item, count, at, dimension: record.dimension, eligibleFromFrame: deathTick + DROPPED_ITEM_PICKUP_DELAY_TICKS,
+      }))
       droppedCandidate = yield* Effect.fromResult(
         appendDroppedItemSpawns(droppedSnapshot.state, drops, outcome.expectedRevision),
       )
@@ -2314,6 +2319,8 @@ const runMobSimulation = (
         item: drop.item,
         count: drop.count,
         at: drop.at,
+        dimension: playerSnapshot.state.pose.feetPosition.dimension,
+        eligibleFromFrame: damageTick + DROPPED_ITEM_PICKUP_DELAY_TICKS,
       }], expectedRevision)
       if (Result.isFailure(appended)) {
         yield* recordGameplayStageFailure(state, {
@@ -2957,11 +2964,12 @@ const runPlayerDeathDrops = (context: GameplayStageContext): Effect.Effect<void>
         })
         return
       }
-      // Death drops without slot metadata carry no custom name or frame field, their enchantments were
+      // Death drops without slot metadata carry no custom name, their enchantments were
       // decoded by the same schema, and their durability comes from the decoded player storage snapshot.
+      const eligibleFromFrame = (yield* Ref.get(state.tickCount)) + DROPPED_ITEM_PICKUP_DELAY_TICKS
       const appended = Result.getOrThrow(appendPlayerDeathDropSpawns(
         droppedSnapshot.success.state,
-        drops,
+        drops.map((drop) => ({ ...drop, dimension: feetPosition.dimension, eligibleFromFrame })),
         playerSnapshot.revision,
       ))
       changes.push({ ownerId: commit.droppedItemsOwnerId, state: appended })
@@ -3156,6 +3164,28 @@ const advanceThrownItems = (
       changes: [{ ownerId: owner, state: { items } }],
     })
     yield* Ref.update(state.droppedItemMotionEvents, (pending) => [...pending, ...events])
+  }))
+  if (Result.isFailure(attempted)) yield* recordGameplayStageFailure(state, {
+    _tag: 'Failed', operation, subject: 'DroppedItem', requestId: String(owner), error: attempted.failure,
+  })
+})
+
+const mergeDroppedItemStacks = (
+  context: GameplayStageContext,
+): Effect.Effect<void> => Effect.gen(function* () {
+  const { state, commit } = context
+  if (commit === undefined || commit.droppedItemsOwnerId === undefined) return
+  const owner = commit.droppedItemsOwnerId
+  let operation: 'OwnerSnapshot' | 'WorldCommit' = 'OwnerSnapshot'
+  const attempted = yield* Effect.result(Effect.gen(function* () {
+    const snapshot = yield* commit.coordinator.snapshot(owner, DroppedItemOwnerSnapshotSchema)
+    const merged = mergeNearbyDroppedItems(snapshot.state)
+    if (merged === undefined) return
+    operation = 'WorldCommit'
+    yield* commit.coordinator.commit({
+      expectedRevision: snapshot.revision, expectedDimensions: [],
+      changes: [{ ownerId: owner, state: merged }],
+    })
   }))
   if (Result.isFailure(attempted)) yield* recordGameplayStageFailure(state, {
     _tag: 'Failed', operation, subject: 'DroppedItem', requestId: String(owner), error: attempted.failure,
@@ -3411,6 +3441,10 @@ export const makeEntitiesStage = (context: GameplayStageContext): StageRegistrat
         yield* runPlayerDeathDrops(context)
         yield* spawnQueuedExperienceOrbs(context)
         yield* advanceThrownItems(context, dt)
+        // Last among the drop passes: this tick's pickups were committed above, so the
+        // snapshot already excludes taken stacks, and items that just landed or spawned
+        // merge before the next tick's pickup requests can see them.
+        yield* mergeDroppedItemStacks(context)
 
         // ---- falling blocks ------------------------------------------------
         //

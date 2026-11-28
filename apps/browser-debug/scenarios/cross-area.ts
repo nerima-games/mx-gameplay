@@ -150,6 +150,8 @@ const x01Setup: ScenarioSetup = {
       label: 'Free one slot and pick up the dirt drop',
       perform: (site) => {
         runBrowserDebugEffect(site.setInventory([['stone', 1]]))
+        // A mined drop is not pickable for 10 ticks; request the pickup only after that delay.
+        advanceFrames(site, 10)
         const pose = runBrowserDebugEffect(site.observePlayerPose())
         runBrowserDebugEffect(requestDroppedItemPickup(site.state, {
           actor: EntityId('browser-debug:x01-player'),

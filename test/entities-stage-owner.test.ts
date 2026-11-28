@@ -123,6 +123,7 @@ import {
 } from '../src/stages/gameplay-owner-registrations.js'
 import type { GameplayStageContext } from '../src/stages/registration-core.js'
 import { FrameServicesLayer } from './support/frame-services.js'
+import { expectTenTickPickupDelay } from './support/pickup-delay.js'
 
 const nextRoll = (seed: number) => Result.getOrThrow(nextRollResult(seed))
 const rollCasualtyDrops = (...args: Parameters<typeof rollCasualtyDropsResult>) =>
@@ -1945,6 +1946,8 @@ describe('entities stage owner-backed MobSimulation', () => {
   it('commits mob blast casualties, loot, damage, and block edits together', async () => {
     const { harness, zombie, centre } = await makeMobBlastHarness()
 
+    await Effect.runPromise(Ref.set(harness.state.tickCount, 7))
+
     await harness.run(makeDeltaTimeSecs(0.02))
 
     const roster = await Effect.runPromise(strictRoster(harness.coordinator))
@@ -1957,6 +1960,7 @@ describe('entities stage owner-backed MobSimulation', () => {
       experience: Ref.get(harness.state.mobExperience),
       damages: Ref.get(harness.state.playerDamages),
     }))
+    await Effect.runPromise(expectTenTickPickupDelay(droppedItems.state, 7, 1, 'overworld'))
     expect(harness.commits()).toBe(1)
     expect(harness.lastRequest()?.changes.map(({ ownerId }) => ownerId)).toContain(
       GAMEPLAY_ENTITIES_OWNER_ID,
@@ -4737,6 +4741,7 @@ describe('entities stage owner-backed MobSimulation', () => {
       },
     }))
     await Effect.runPromise(Ref.set(harness.state.rollSeed, 3))
+    await Effect.runPromise(Ref.set(harness.state.tickCount, 7))
 
     await harness.run(0.02 as DeltaTimeSecs)
 
@@ -4744,6 +4749,7 @@ describe('entities stage owner-backed MobSimulation', () => {
     const droppedItems = await Effect.runPromise(
       harness.coordinator.snapshot(GAMEPLAY_DROPPED_ITEMS_OWNER_ID, DroppedItemOwnerSnapshotSchema),
     )
+    await Effect.runPromise(expectTenTickPickupDelay(droppedItems.state, 7, 1, 'overworld'))
     const player = await Effect.runPromise(
       harness.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema),
     )

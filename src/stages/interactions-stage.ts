@@ -85,6 +85,7 @@ import {
   appendDroppedItemSpawns,
   droppedItemSpawnMetadataFromStack,
 } from '../domain/entities/dropped-item.js'
+import { DROPPED_ITEM_PICKUP_DELAY_TICKS } from '../domain/entities/dropped-item-merge.js'
 import type {
   BlockPositionKey,
   BlockUseRequest,
@@ -862,7 +863,9 @@ const commitMobDamage = (
       }
       const appended = Result.getOrThrow(appendDroppedItemSpawns(
         droppedSnapshot.success.state,
-        drops!.drops.map(({ item, count, at }) => ({ item, count, at })),
+        drops!.drops.map(({ item, count, at }) => ({
+          item, count, at, dimension, eligibleFromFrame: tick + DROPPED_ITEM_PICKUP_DELAY_TICKS,
+        })),
         entitySnapshot.revision,
       ))
       changes.push({ ownerId: droppedItemsOwnerId, state: appended })
@@ -4127,10 +4130,10 @@ export const makeInteractionsStage = (context: GameplayStageContext): StageRegis
                   continue
                 }
                 const droppedSnapshot = droppedSnapshotResult.success
-                const eligibleFromFrame = (yield* Ref.get(state.tickCount)) + 1
+                const eligibleFromFrame = (yield* Ref.get(state.tickCount)) + DROPPED_ITEM_PICKUP_DELAY_TICKS
                 const droppedItems = appendDroppedItemSpawns(
                   droppedSnapshot.state,
-                  leftovers.map((item) => ({ ...item, eligibleFromFrame })),
+                  leftovers.map((item) => ({ ...item, dimension: miningDimension, eligibleFromFrame })),
                   plan.request.expectedRevision,
                 )
                 if (Result.isFailure(droppedItems)) {
@@ -4827,10 +4830,10 @@ export const makeInteractionsStage = (context: GameplayStageContext): StageRegis
                     yield* requeueItemUsesFrom(itemUseIndex)
                     break itemUseRequests
                   }
-                  const eligibleFromFrame = (yield* Ref.get(state.tickCount)) + 1
+                  const eligibleFromFrame = (yield* Ref.get(state.tickCount)) + DROPPED_ITEM_PICKUP_DELAY_TICKS
                   const droppedItems = appendDroppedItemSpawns(
                     droppedSnapshot.success.state,
-                    leftovers.map((drop) => ({ ...drop, eligibleFromFrame })),
+                    leftovers.map((drop) => ({ ...drop, dimension, eligibleFromFrame })),
                     observed.success.revision,
                   )
                   if (Result.isFailure(droppedItems)) {

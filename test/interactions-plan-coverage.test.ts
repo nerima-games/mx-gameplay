@@ -2611,7 +2611,8 @@ describe('owner-backed mining and villager trade coverage in the interactions st
     expect(storageAfter.state.inventory.slots.every((slot) => slot?.item === 'stone')).toBe(true)
     expect(dropsAfter.state.items).toMatchObject([{
       feetPosition: { x: 2, y: 64, z: 2 },
-      behaviour: { _tag: 'DroppedItem', item: 'dirt', count: 1, eligibleFromFrame: 1 },
+      dimension: DIMENSION,
+      behaviour: { _tag: 'DroppedItem', item: 'dirt', count: 1, eligibleFromFrame: 10 },
     }])
     expect(await Effect.runPromise(Ref.get(harness.state.pendingBreaks))).toStrictEqual([])
     expect(harness.commitCalls()).toBe(2)

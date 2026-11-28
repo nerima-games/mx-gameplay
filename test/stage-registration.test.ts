@@ -222,6 +222,7 @@ import {
   makeTransactionalChunkStoreDouble,
 } from './support/transactional-stage-doubles'
 import { FrameServicesLayer } from './support/frame-services'
+import { expectTenTickPickupDelay } from './support/pickup-delay'
 import { FRAME_DELTA, runFrame, runFrames } from './support/frame-runner'
 import { blockPosition as fixtureBlockPosition, position as fixturePosition } from './support/coordinate-fixtures'
 import {
@@ -4751,6 +4752,7 @@ describe('fire lifecycle: extinguish, restore, and burning-actor bookkeeping', (
         commit,
       )
       yield* Ref.set(harness.state.rollSeed, 4)
+      yield* Ref.set(harness.state.tickCount, 7)
       yield* Ref.set(harness.state.fireLifecycle, makeFireLifecycleState([position], 23))
       const entitiesBefore = yield* coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)
       const droppedBefore = yield* coordinator.snapshot(
@@ -4787,6 +4789,7 @@ describe('fire lifecycle: extinguish, restore, and burning-actor bookkeeping', (
       expect(entitiesAfter.state.entities).toStrictEqual([])
       expect(droppedAfter.state.items.length).toBeGreaterThan(droppedBefore.state.items.length)
       expect(dropped.map(({ item }) => item)).toContain('cooked_beef')
+      yield* expectTenTickPickupDelay(droppedAfter.state, 7, droppedAfter.state.items.length, 'overworld')
       expect(experience).toStrictEqual([{
         source: entity.id,
         kind: COW_KIND,
@@ -7361,6 +7364,7 @@ describe('farming and food item uses through the full interactions stage', () =>
       const interactions = stages.find((stage) => stage.id === GAMEPLAY_STAGE_IDS.interactions)!
 
       expect(storageBefore.state.inventory.slots.every((slot) => slot?.item === 'potato')).toBe(true)
+      const spawnTick = yield* Ref.get(state.tickCount)
       yield* requestPotatoHarvest(state, 'harvest-full-potato-storage', position, 0.5)
       yield* interactions.run(DeltaTimeSecs(0)).pipe(Effect.provide(FrameServicesLayer))
 
@@ -7392,6 +7396,7 @@ describe('farming and food item uses through the full interactions stage', () =>
         feetPosition: { x: position.x, y: position.y, z: position.z },
         behaviour: { _tag: 'DroppedItem', item: 'potato', count: 4 },
       })
+      yield* expectTenTickPickupDelay(droppedItemsCandidate, spawnTick, 1, 'overworld')
       expect(request.blockWrite).toMatchObject({
         edits: [{ position, block: AIR_BLOCK_ID }],
       })
