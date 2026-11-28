@@ -41,6 +41,7 @@ const registeredBlockId = (type: BlockType): BlockId =>
 
 const STONE = { position: atBlockPosition(1, 64, 2), blockId: registeredBlockId('stone') }
 const STONE_BESIDE = { position: atBlockPosition(2, 64, 2), blockId: registeredBlockId('stone') }
+const STONE_HARDNESS = Result.getOrThrow(propertyOfBlockId(STONE.blockId, 'hardness'))
 const DIRT = { position: atBlockPosition(1, 64, 3), blockId: registeredBlockId('dirt') }
 const DIRT_AT_STONE_POSITION = { position: STONE.position, blockId: DIRT.blockId }
 const END_GATEWAY = { position: atBlockPosition(3, 64, 2), blockId: registeredBlockId('end_gateway') }
@@ -101,9 +102,10 @@ describe('mining duration', () => {
 
   it.effect('applies a branded mining-speed multiplier to the vanilla tick formula', () =>
     Effect.sync(() => {
-      // Stone hardness is 25; hand mining uses divisor 100 and speed 1.
+      // Hand mining on stone uses divisor 100 and speed 1.
+      const stoneHardness = Result.getOrThrow(propertyOfBlockId(STONE.blockId, 'hardness'))
       expect(miningDurationSecsForBlock(STONE.blockId, null, enchantmentLevel(0), miningSpeedMultiplier(2))).toBe(
-        Math.ceil((25 * 100) / 2) / MINING_TICKS_PER_SECOND,
+        Math.ceil((stoneHardness * 100) / 2) / MINING_TICKS_PER_SECOND,
       )
       fc.assert(
         fc.property(fc.integer({ min: 1, max: 2_000 }), (multiplierMilli) => {
@@ -116,7 +118,7 @@ describe('mining duration', () => {
             miningSpeedMultiplier: miningSpeedMultiplier(multiplier),
             deltaSecs: deltaTimeSecs(1 / MINING_TICKS_PER_SECOND),
           })
-          expect(result.nextProgress?.accumulatedWork).toBeCloseTo(multiplier / (25 * 100), 12)
+          expect(result.nextProgress?.accumulatedWork).toBeCloseTo(multiplier / (stoneHardness * 100), 12)
         }),
       )
       expect(Result.isSuccess(Schema.decodeUnknownResult(MiningSpeedMultiplierSchema)(0))).toBe(true)
@@ -241,10 +243,12 @@ describe('mining duration', () => {
     Effect.sync(() => {
       const hardness = Result.getOrThrow(propertyOfBlockId(STONE.blockId, 'hardness'))
 
-      expect(hardness).toBe(25)
       expect(miningDurationSecsForBlock(STONE.blockId, null)).toBe(
         Math.ceil(hardness * 100) / MINING_TICKS_PER_SECOND,
       )
+      // Guards the hardness scale: vanilla stone takes 7.5 s by hand, while the
+      // retired 0-100 kernel scale gave 125 s.
+      expect(miningDurationSecsForBlock(STONE.blockId, null)).toBeLessThan(10)
     }),
   )
 
@@ -270,6 +274,23 @@ describe('mining duration', () => {
       expect(miningToolForItem('shears')).toStrictEqual({ category: 'shears', tier: 'none', speedMultiplier: 15 })
       expect(miningToolForItem('wooden_hoe')).toBe(HAND_MINING_TOOL)
       expect(miningToolForItem('wooden_sword')).toBe(HAND_MINING_TOOL)
+    }),
+  )
+
+  it.effect('an axe mines a chest faster than bare hands, and a pickaxe does not', () =>
+    Effect.sync(() => {
+      const chest = registeredBlockId('chest')
+      const requirement = Result.getOrThrow(propertyOfBlockId(chest, 'harvestTool'))
+      const hardness = Result.getOrThrow(propertyOfBlockId(chest, 'hardness'))
+      const ticksFor = (item: Parameters<typeof miningDurationSecsForBlock>[1]) =>
+        Math.round(miningDurationSecsForBlock(chest, item) * MINING_TICKS_PER_SECOND)
+
+      expect(requirement.category).toBe('axe')
+      // A chest has no tier gate, so every tool uses the fast divisor 30.
+      expect(ticksFor('iron_axe')).toBe(Math.ceil((hardness * 30) / 6))
+      expect(ticksFor(null)).toBe(Math.ceil(hardness * 30))
+      expect(ticksFor('iron_axe')).toBeLessThan(ticksFor(null))
+      expect(ticksFor('iron_pickaxe')).toBe(ticksFor(null))
     }),
   )
 
@@ -316,8 +337,10 @@ describe('mining duration', () => {
       const plainStone = miningDurationSecsForBlock(STONE.blockId, 'wooden_pickaxe')
       const efficientStone = miningDurationSecsForBlock(STONE.blockId, 'wooden_pickaxe', enchantmentLevel(3))
 
-      expect(plainStone).toBe(Math.ceil(25 * 30 / 2) / MINING_TICKS_PER_SECOND)
-      expect(efficientStone).toBe(Math.ceil(25 * 30 / 12) / MINING_TICKS_PER_SECOND)
+      const stoneHardness = Result.getOrThrow(propertyOfBlockId(STONE.blockId, 'hardness'))
+
+      expect(plainStone).toBe(Math.ceil(stoneHardness * 30 / 2) / MINING_TICKS_PER_SECOND)
+      expect(efficientStone).toBe(Math.ceil(stoneHardness * 30 / 12) / MINING_TICKS_PER_SECOND)
       expect(miningDurationSecsForBlock(DIRT.blockId, 'wooden_pickaxe', enchantmentLevel(3))).toBe(
         miningDurationSecsForBlock(DIRT.blockId, 'wooden_pickaxe'),
       )
@@ -567,7 +590,7 @@ describe('delta-time progress', () => {
         [0.15, 'wooden_pickaxe'],
       ])
 
-      expect(coarse?.accumulatedWork).toBeCloseTo((2 / (25 * 100)) + (8 / (25 * 30)))
+      expect(coarse?.accumulatedWork).toBeCloseTo((2 / (STONE_HARDNESS * 100)) + (8 / (STONE_HARDNESS * 30)))
       expect(partitioned?.accumulatedWork).toBeCloseTo(coarse?.accumulatedWork ?? -1)
       expect(miningProgressFraction(partitioned)).toBeCloseTo(miningProgressFraction(coarse))
       expect(partitioned?.completed).toBe(coarse?.completed)
@@ -592,8 +615,8 @@ describe('delta-time progress', () => {
         deltaSecs: deltaTimeSecs(0.05),
       })
 
-      expect(first.nextProgress?.accumulatedWork).toBeCloseTo(2 / (25 * 30))
-      expect(enchanted.nextProgress?.accumulatedWork).toBeCloseTo(9 / (25 * 30))
+      expect(first.nextProgress?.accumulatedWork).toBeCloseTo(2 / (STONE_HARDNESS * 30))
+      expect(enchanted.nextProgress?.accumulatedWork).toBeCloseTo(9 / (STONE_HARDNESS * 30))
     }),
   )
 
@@ -642,13 +665,14 @@ describe('delta-time progress', () => {
 
   it.effect('emits completion exactly once until release or target change', () =>
     Effect.sync(() => {
+      const requiredSecs = miningDurationSecsForBlock(STONE.blockId, 'wooden_pickaxe', enchantmentLevel(1))
       const first = advanceMiningProgress({
         current: null,
         target: STONE,
         isMining: true,
         selectedItem: 'wooden_pickaxe',
         efficiencyLevel: enchantmentLevel(1),
-        deltaSecs: deltaTimeSecs(4.5),
+        deltaSecs: deltaTimeSecs(requiredSecs / 2),
       })
       const completed = advanceMiningProgress({
         current: first.nextProgress,
@@ -656,7 +680,7 @@ describe('delta-time progress', () => {
         isMining: true,
         selectedItem: 'wooden_pickaxe',
         efficiencyLevel: enchantmentLevel(1),
-        deltaSecs: deltaTimeSecs(5),
+        deltaSecs: deltaTimeSecs(requiredSecs),
       })
       const heldAfterCompletion = advanceMiningProgress({
         current: completed.nextProgress,

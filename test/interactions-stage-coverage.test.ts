@@ -11,6 +11,7 @@ import {
   blockIdOf,
   enchantmentsComponent,
   itemComponents,
+  propertyOfBlockId,
   type BlockId,
   type BlockPosition,
 } from '@nerima-games/mc-kernel'
@@ -189,6 +190,10 @@ const productionMeleeWorld = Layer.provideMerge(
   ),
 )
 
+/** Server ticks to mine a block without a tier gate by hand: ceil(hardness × 30 / speed 1). */
+const handMiningTicks = (blockId: BlockId): number =>
+  Math.ceil(Result.getOrThrow(propertyOfBlockId(blockId, 'hardness')) * 30)
+
 describe('production interactions-stage coverage', () => {
   it.effect('routes arthropod damage, Unbreaking preservation, and Fire Aspect through a melee request', () =>
     Effect.gen(function* () {
@@ -354,9 +359,9 @@ describe('production interactions-stage coverage', () => {
   it.effect('uses an empty inventory slot for hand mining, then clears progress when the target is air', () =>
     Effect.gen(function* () {
       const position = blockPosition(1, 64, 1)
-      const torch = Option.getOrThrow(blockIdOf('torch'))
+      const dirt = Option.getOrThrow(blockIdOf('dirt'))
       const transactionalStore = yield* makeTransactionalChunkStoreDouble(
-        world([[position, torch]]),
+        world([[position, dirt]]),
         ['0,0'],
       )
 
@@ -391,8 +396,9 @@ describe('production interactions-stage coverage', () => {
           dimension,
           toolLocation: emptySlot,
         })
-        // Torch hardness is 1 and its default no-tool requirement permits hand mining: 30 ticks / 20 = 1.5 s.
-        yield* runFrame(stages, DeltaTimeSecs(1.45))
+        // Dirt has no tier gate, so hand mining uses divisor 30 and speed 1. The first frame
+        // above already advanced one tick; this frame supplies the remaining ticks.
+        yield* runFrame(stages, DeltaTimeSecs((handMiningTicks(dirt) - 1) / 20))
 
         expect(yield* store.getBlock(position)).toStrictEqual({ _tag: 'Block', block: AIR_BLOCK_ID })
 
@@ -400,9 +406,9 @@ describe('production interactions-stage coverage', () => {
           GAMEPLAY_PLAYER_STORAGE_OWNER_ID,
           PlayerStorageSnapshotSchema,
         )
-        expect(after.state.inventory.slots[0]?.item).toBe('torch')
+        expect(after.state.inventory.slots[0]?.item).toBe('dirt')
         expect(after.state.inventory.slots.reduce(
-          (count, slot) => count + (slot?.item === 'torch' ? slot.count : 0),
+          (count, slot) => count + (slot?.item === 'dirt' ? slot.count : 0),
           0,
         )).toBe(1)
         expect(yield* Ref.get(state.operationFailures)).toStrictEqual([])
@@ -419,9 +425,9 @@ describe('production interactions-stage coverage', () => {
   it.effect('mines with no selected inventory slot through production stages', () =>
     Effect.gen(function* () {
       const position = blockPosition(2, 64, 1)
-      const torch = Option.getOrThrow(blockIdOf('torch'))
+      const dirt = Option.getOrThrow(blockIdOf('dirt'))
       const transactionalStore = yield* makeTransactionalChunkStoreDouble(
-        world([[position, torch]]),
+        world([[position, dirt]]),
         ['0,0'],
       )
 
@@ -435,7 +441,7 @@ describe('production interactions-stage coverage', () => {
         const dimension = Schema.decodeUnknownSync(DimensionIdSchema)('overworld')
         const stages = yield* makeGameplayStagesWithState(state)
 
-        for (let tick = 0; tick < 30; tick += 1) {
+        for (let tick = 0; tick < handMiningTicks(dirt); tick += 1) {
           yield* requestBlockMining(state, { position, dimension })
           yield* runFrame(stages, DeltaTimeSecs(1 / 20))
         }
@@ -446,7 +452,7 @@ describe('production interactions-stage coverage', () => {
           PlayerStorageSnapshotSchema,
         )
         expect(storage.state.inventory.slots.reduce(
-          (count, slot) => count + (slot?.item === 'torch' ? slot.count : 0),
+          (count, slot) => count + (slot?.item === 'dirt' ? slot.count : 0),
           0,
         )).toBe(1)
         expect(yield* Ref.get(state.operationFailures)).toStrictEqual([])
@@ -592,8 +598,9 @@ describe('production interactions-stage coverage', () => {
 
         const stages = yield* makeGameplayStagesWithState(state)
         const dimension = Schema.decodeUnknownSync(DimensionIdSchema)('overworld')
-        // The pinned stone hardness is 25; diamond speed 8 takes ceil(25 * 30 / 8) server ticks.
-        for (let frame = 0; frame < 94; frame += 1) {
+        // A diamond pickaxe satisfies the stone tier gate, so the divisor is 30 and the speed is 8.
+        const stoneTicks = Math.ceil((Result.getOrThrow(propertyOfBlockId(stone, 'hardness')) * 30) / 8)
+        for (let frame = 0; frame < stoneTicks; frame += 1) {
           yield* requestBlockMining(state, {
             position,
             dimension,
