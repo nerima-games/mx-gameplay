@@ -41,6 +41,7 @@ const registeredBlockId = (type: BlockType): BlockId =>
 
 const STONE = { position: atBlockPosition(1, 64, 2), blockId: registeredBlockId('stone') }
 const STONE_BESIDE = { position: atBlockPosition(2, 64, 2), blockId: registeredBlockId('stone') }
+const STONE_HARDNESS = Result.getOrThrow(propertyOfBlockId(STONE.blockId, 'hardness'))
 const DIRT = { position: atBlockPosition(1, 64, 3), blockId: registeredBlockId('dirt') }
 const DIRT_AT_STONE_POSITION = { position: STONE.position, blockId: DIRT.blockId }
 const END_GATEWAY = { position: atBlockPosition(3, 64, 2), blockId: registeredBlockId('end_gateway') }
@@ -589,7 +590,7 @@ describe('delta-time progress', () => {
         [0.15, 'wooden_pickaxe'],
       ])
 
-      expect(coarse?.accumulatedWork).toBeCloseTo((2 / (25 * 100)) + (8 / (25 * 30)))
+      expect(coarse?.accumulatedWork).toBeCloseTo((2 / (STONE_HARDNESS * 100)) + (8 / (STONE_HARDNESS * 30)))
       expect(partitioned?.accumulatedWork).toBeCloseTo(coarse?.accumulatedWork ?? -1)
       expect(miningProgressFraction(partitioned)).toBeCloseTo(miningProgressFraction(coarse))
       expect(partitioned?.completed).toBe(coarse?.completed)
@@ -614,8 +615,8 @@ describe('delta-time progress', () => {
         deltaSecs: deltaTimeSecs(0.05),
       })
 
-      expect(first.nextProgress?.accumulatedWork).toBeCloseTo(2 / (25 * 30))
-      expect(enchanted.nextProgress?.accumulatedWork).toBeCloseTo(9 / (25 * 30))
+      expect(first.nextProgress?.accumulatedWork).toBeCloseTo(2 / (STONE_HARDNESS * 30))
+      expect(enchanted.nextProgress?.accumulatedWork).toBeCloseTo(9 / (STONE_HARDNESS * 30))
     }),
   )
 
@@ -664,13 +665,14 @@ describe('delta-time progress', () => {
 
   it.effect('emits completion exactly once until release or target change', () =>
     Effect.sync(() => {
+      const requiredSecs = miningDurationSecsForBlock(STONE.blockId, 'wooden_pickaxe', enchantmentLevel(1))
       const first = advanceMiningProgress({
         current: null,
         target: STONE,
         isMining: true,
         selectedItem: 'wooden_pickaxe',
         efficiencyLevel: enchantmentLevel(1),
-        deltaSecs: deltaTimeSecs(4.5),
+        deltaSecs: deltaTimeSecs(requiredSecs / 2),
       })
       const completed = advanceMiningProgress({
         current: first.nextProgress,
@@ -678,7 +680,7 @@ describe('delta-time progress', () => {
         isMining: true,
         selectedItem: 'wooden_pickaxe',
         efficiencyLevel: enchantmentLevel(1),
-        deltaSecs: deltaTimeSecs(5),
+        deltaSecs: deltaTimeSecs(requiredSecs),
       })
       const heldAfterCompletion = advanceMiningProgress({
         current: completed.nextProgress,
