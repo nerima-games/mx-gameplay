@@ -91,7 +91,7 @@ import {
   type DroppedItemOwnerSnapshot,
   type DroppedItemMotionEvent,
 } from '../domain/entities/dropped-item.js'
-import { droppedItemPickupEligibleFrame } from '../domain/entities/dropped-item-merge.js'
+import { droppedItemPickupEligibleFrame, mergeNearbyDroppedItems } from '../domain/entities/dropped-item-merge.js'
 import {
   ExperienceOrbOwnerSnapshotSchema,
   ExperienceOrbVitalsOwnerSnapshotSchema,
@@ -3169,6 +3169,28 @@ const advanceThrownItems = (
   })
 })
 
+const mergeDroppedItemStacks = (
+  context: GameplayStageContext,
+): Effect.Effect<void> => Effect.gen(function* () {
+  const { state, commit } = context
+  if (commit === undefined || commit.droppedItemsOwnerId === undefined) return
+  const owner = commit.droppedItemsOwnerId
+  let operation: 'OwnerSnapshot' | 'WorldCommit' = 'OwnerSnapshot'
+  const attempted = yield* Effect.result(Effect.gen(function* () {
+    const snapshot = yield* commit.coordinator.snapshot(owner, DroppedItemOwnerSnapshotSchema)
+    const merged = mergeNearbyDroppedItems(snapshot.state)
+    if (merged === undefined) return
+    operation = 'WorldCommit'
+    yield* commit.coordinator.commit({
+      expectedRevision: snapshot.revision, expectedDimensions: [],
+      changes: [{ ownerId: owner, state: merged }],
+    })
+  }))
+  if (Result.isFailure(attempted)) yield* recordGameplayStageFailure(state, {
+    _tag: 'Failed', operation, subject: 'DroppedItem', requestId: String(owner), error: attempted.failure,
+  })
+})
+
 export const makeEntitiesStage = (context: GameplayStageContext): StageRegistration => {
   const { state, store, commit } = context
   return {
@@ -3418,6 +3440,10 @@ export const makeEntitiesStage = (context: GameplayStageContext): StageRegistrat
         yield* runPlayerDeathDrops(context)
         yield* spawnQueuedExperienceOrbs(context)
         yield* advanceThrownItems(context, dt)
+        // Last among the drop passes: this tick's pickups were committed above, so the
+        // snapshot already excludes taken stacks, and items that just landed or spawned
+        // merge before the next tick's pickup requests can see them.
+        yield* mergeDroppedItemStacks(context)
 
         // ---- falling blocks ------------------------------------------------
         //
