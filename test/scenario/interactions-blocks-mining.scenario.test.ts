@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@effect/vitest'
-import { AIR_BLOCK_ID, blockIdOf, DeltaTimeSecs, itemStack, StackCount } from '@nerima-games/mc-kernel'
+import { AIR_BLOCK_ID, blockIdOf, DeltaTimeSecs, itemStack, propertyOfBlockId, StackCount } from '@nerima-games/mc-kernel'
 import { itemComponents } from '@nerima-games/mc-kernel/domain/item-components'
 import { enchantmentsComponent } from '@nerima-games/mc-kernel/domain/item-enchantments'
 import { Effect, Option, Ref, Result, Schema } from 'effect'
@@ -25,13 +25,16 @@ const DIRT_ID = Option.getOrThrow(blockIdOf('dirt'))
 const STONE_ID = Option.getOrThrow(blockIdOf('stone'))
 const PICKAXE_SLOT = { _tag: 'Inventory' as const, slotIndex: 0 }
 const SERVER_TICK = DeltaTimeSecs(1 / 20)
-const PINNED_STONE_HARDNESS = 25
+const STONE_HARDNESS = Result.getOrThrow(propertyOfBlockId(STONE_ID, 'hardness'))
 const HASTE_I_MINING_SPEED_MULTIPLIER = 1.2
+// Short enough that Haste I on a wooden pickaxe leaves the stone unbroken.
+const HASTE_I_FRAME_TICKS = 10
 const EFFICIENCY_I_WOOD_PICKAXE_SPEED = 2 + 1 + 1 ** 2
-const EXPECTED_EFFICIENCY_I_STONE_TICKS = 188 // ceil(25 hardness × 30 / speed 4)
+// Vanilla tick formula: ceil(hardness × 30 / speed); a wooden pickaxe satisfies the stone tier gate.
+const EXPECTED_EFFICIENCY_I_STONE_TICKS = Math.ceil((STONE_HARDNESS * 30) / EFFICIENCY_I_WOOD_PICKAXE_SPEED)
 const EXPECTED_PROGRESS_BEFORE_EFFICIENCY_I_STONE_BREAK =
   (EFFICIENCY_I_WOOD_PICKAXE_SPEED * (EXPECTED_EFFICIENCY_I_STONE_TICKS - 1)) /
-  (PINNED_STONE_HARDNESS * 30)
+  (STONE_HARDNESS * 30)
 
 const storedItemCount = (
   storage: Schema.Schema.Type<typeof PlayerStorageSnapshotSchema>,
@@ -209,11 +212,11 @@ describe('mining gameplay scenario', () => {
 
       yield* requestStatusEffect(state, { type: 'haste', durationSecs: 60 })
       yield* requestBlockMining(state, { position: TARGET, dimension, toolLocation: PICKAXE_SLOT })
-      yield* runFrame(stages, DeltaTimeSecs(1))
+      yield* runFrame(stages, DeltaTimeSecs(HASTE_I_FRAME_TICKS / 20))
 
       const progressFraction = yield* getMiningProgressFraction(state)
       expect(progressFraction).toBeCloseTo(
-        (20 * 2 * HASTE_I_MINING_SPEED_MULTIPLIER) / (PINNED_STONE_HARDNESS * 30),
+        (HASTE_I_FRAME_TICKS * 2 * HASTE_I_MINING_SPEED_MULTIPLIER) / (STONE_HARDNESS * 30),
       )
       expect(Result.isSuccess(Schema.decodeUnknownResult(MiningProgressFractionSchema)(progressFraction))).toBe(true)
       expect(yield* world.chunkStore.getBlock(TARGET)).toStrictEqual({
