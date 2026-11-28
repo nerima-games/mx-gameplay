@@ -3123,7 +3123,7 @@ describe('entities stage owner-backed MobSimulation', () => {
   })
 
   it('blocks a saved Blaze fireball with a ready shield and records shield wear', async () => {
-    const runBlockedFireball = async (shieldDurability: number) => {
+    const runBlockedFireball = async (shieldDurability: number, resistant = false) => {
       const playerPose = {
         ...INITIAL_PLAYER_POSE,
         feetPosition: position(PositionAxis(0), PositionAxis(64), PositionAxis(0)),
@@ -3141,6 +3141,12 @@ describe('entities stage owner-backed MobSimulation', () => {
         raisedAt: SimulationTick(1),
       }))
       await Effect.runPromise(Ref.set(harness.state.tickCount, SimulationTick(15)))
+      if (resistant) {
+        await Effect.runPromise(Ref.set(harness.state.damageImmunity, {
+          lastDamageTick: SimulationTick(10),
+          lastDamageAmount: Schema.decodeUnknownSync(DamageAmountSchema)(3),
+        }))
+      }
       await seedPendingMobProjectileImpact(harness.coordinator, {
         kind: BLAZE_KIND,
         point: position(PositionAxis(1), PositionAxis(64), PositionAxis(0)),
@@ -3160,16 +3166,21 @@ describe('entities stage owner-backed MobSimulation', () => {
       return {
         offhand: storageChange?.equipment.slots.offhand,
         fires: (await Effect.runPromise(Ref.get(harness.state.fireLifecycle))).burningActors ?? [],
+        damages: await Effect.runPromise(Ref.get(harness.state.playerDamages)),
       }
     }
 
     const durable = await runBlockedFireball(336)
     const broken = await runBlockedFireball(1)
+    const resistant = await runBlockedFireball(1, true)
 
     expect(durable.offhand?.item).toBe('shield')
     expect(durable.offhand?.durability?.current).toBeLessThan(336)
     expect(broken.offhand).toBeNull()
     expect(broken.fires).toStrictEqual([])
+    expect(resistant.offhand).toBeNull()
+    expect(resistant.damages).toStrictEqual([])
+    expect(resistant.fires).toStrictEqual([])
   })
 
   it.each([
