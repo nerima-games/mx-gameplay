@@ -771,13 +771,15 @@ gameplay stage の各経路は、採掘とアイテム使用の overflow、近�
 
 | export | 分類 | 意味 |
 | --- | --- | --- |
-| `GOAL_CATALOG` / `GoalCondition` / `GoalStage` / `GoalDefinition` | 契約 | 目標 1〜5 の段階と観測条件 |
+| `GOAL_CATALOG` / `GoalCondition` / `GoalStage` / `GoalDefinition` | 契約 | 目標 1〜11 の段階と観測条件 |
 | `GoalId` / `GoalStageId` / `GoalTextKey` / `GoalSignal` / `GoalThreshold` / `GoalThresholdSchema` / `GoalAssumption` | 契約 | 目標の定義を作るときに使う識別子、信号、閾値、仮定の型と検証 |
 | `GoalObservation` / `GoalProgress` / `goalStageSatisfied` / `updateGoalProgress` / `goalComplete` | 契約 | 観測値、達成済み段階と完了判定 |
 
 `goalStageSatisfied` は観測値が段階の条件を満たすかを返す。`updateGoalProgress` は各目標の達成済み段階 ID の集合を返し、`goalComplete` は全段階が済んだかを返す。初回の進捗には空のオブジェクト `{}` を渡す。呼び出し側が返された進捗を次の呼び出しまで保持する。保存形式と観測値の取得は定義していない。
 
 アイテムの信号には所持数を渡す。出来事の信号には対応する出来事を観測したときの更新で 1 を渡す。信号がない場合は 0 と扱う。アイテムの入手経路は問わないため、ボーナスチェストのアイテムも段階の達成に使える。信号名と条件は `GOAL_CATALOG` の各段階に定義する。段階は順序に関係なく判定する。配列の順序は表示順とする。棒と木のツルハシは別々の観測として保持し、同時の所持を要求しない。
+
+ネザーポータルの点火成功には `netherPortalLit`、ポータルを通ったネザー到着には `arrivedInNether`、エンド到着には `arrivedInEnd`、エンドからの帰還には `returnedFromEnd` を使う。目標 9 のエンダーパールとエンダーアイは、それぞれ一度に 12 個を所持したときに達成し、その後に数が減っても達成を保持する。
 
 呼び出し側はプレイヤーの足元の高さにある隣接 4 方向の固体ブロック数と直上の固体ブロック数を渡す。4 方向すべてと直上 1 個を囲いとする基準は仮定である。ベッドを所持していても同じ段階を達成する。目標 3 で食べるものを調理した肉とする条件と、目標 5 のバケツを空のバケツに限る条件も仮定である。条件と閾値はカタログのデータにあり、呼び出し側が別の定義を渡せる。
 

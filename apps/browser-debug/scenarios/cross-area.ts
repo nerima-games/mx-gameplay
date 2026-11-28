@@ -612,6 +612,11 @@ const x07NetherPortal = at(1, 64)
 const x07ActivationFrames = Math.ceil(PORTAL_ACTIVATION_SECS / Number(FRAME_DELTA)) + 1
 const x07CooldownFrames = Math.ceil(PORTAL_REENTRY_COOLDOWN_SECS / Number(FRAME_DELTA))
 const x07Phases = new WeakMap<Site, string>()
+const x07GoalProgress = new WeakMap<Site, GoalProgress>()
+const updateX07GoalProgress = (site: Site): void => {
+  const pose = runBrowserDebugEffect(site.observePlayerPose())
+  x07GoalProgress.set(site, updateGoalProgress(GOAL_CATALOG, x07GoalProgress.get(site) ?? {}, { arrivedInNether: pose.dimension === 'nether' ? 1 : 0 }))
+}
 
 const x07Setup: ScenarioSetup = {
   world: world([...row(-1, 2, 63, STONE), [0, 64, NETHER_PORTAL], [1, 64, NETHER_PORTAL]]),
@@ -624,6 +629,7 @@ const x07Setup: ScenarioSetup = {
         runBrowserDebugEffect(setPortalCandidates(site.state, 'nether', [x07NetherPortal]))
         runBrowserDebugEffect(setPortalCandidates(site.state, 'overworld', [x07OverworldPortal]))
         frame(site)
+        updateX07GoalProgress(site)
         x07Phases.set(site, 'both portal candidates are registered; player remains in the overworld')
       },
     },
@@ -634,6 +640,7 @@ const x07Setup: ScenarioSetup = {
         advanceFrames(site, x07ActivationFrames)
         const pose = runBrowserDebugEffect(site.observePlayerPose())
         if (pose.dimension !== 'nether') throw new Error('browser-debug: portal did not change the player to Nether')
+        updateX07GoalProgress(site)
         x07Phases.set(site, 'portal travel reached Nether; observed player pose and source portal')
       },
     },
@@ -658,6 +665,7 @@ const x07Setup: ScenarioSetup = {
       playerPosition: `${playerPose.dimension} ${String(playerPose.position.x)}, ${String(playerPose.position.y)}, ${String(playerPose.position.z)}`,
       equipment: {
       phase: x07Phases.get(site) ?? 'player starts at the overworld portal',
+      enteredNetherStageComplete: x07GoalProgress.get(site)?.[GoalId('goal.7')]?.has(GoalStageId('enter-nether')) ?? false,
       overworldPortal: String(site.world.peekBlock(x07OverworldPortal)),
       netherPortal: String(site.world.peekBlock(x07NetherPortal)),
       initialChunkSnapshot: site.world.loadedChunkKeys(),
