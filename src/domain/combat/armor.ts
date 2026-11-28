@@ -12,6 +12,18 @@ const WORN_ARMOR_SLOTS = ['head', 'chest', 'legs', 'feet'] as const
 WORN_ARMOR_SLOTS satisfies ReadonlyArray<EquipmentSlot>
 
 const ARMOR_ITEMS = {
+  leather: {
+    head: { item: 'leather_helmet', points: 1, toughness: 0 },
+    chest: { item: 'leather_chestplate', points: 3, toughness: 0 },
+    legs: { item: 'leather_leggings', points: 2, toughness: 0 },
+    feet: { item: 'leather_boots', points: 1, toughness: 0 },
+  },
+  gold: {
+    head: { item: 'gold_helmet', points: 2, toughness: 0 },
+    chest: { item: 'gold_chestplate', points: 5, toughness: 0 },
+    legs: { item: 'gold_leggings', points: 3, toughness: 0 },
+    feet: { item: 'gold_boots', points: 1, toughness: 0 },
+  },
   iron: {
     head: { item: 'iron_helmet', points: 2, toughness: 0 },
     chest: { item: 'iron_chestplate', points: 6, toughness: 0 },
@@ -32,7 +44,9 @@ const ARMOR_ITEMS = {
   },
 } as const
 
-const armorTier = (item: string): 'iron' | 'diamond' | 'netherite' | undefined => {
+const armorTier = (item: string): keyof typeof ARMOR_ITEMS | undefined => {
+  if (item.startsWith('leather_')) return 'leather'
+  if (item.startsWith('gold_')) return 'gold'
   if (item.startsWith('iron_')) return 'iron'
   if (item.startsWith('diamond_')) return 'diamond'
   if (item.startsWith('netherite_')) return 'netherite'
@@ -67,7 +81,7 @@ const enchantmentSourcesForEquipment = (equipment: Equipment): ReadonlyArray<Enc
     return source === undefined ? [] : [source]
   })
 
-/** Sum the protection supplied by correctly slotted iron, diamond, and netherite armour. */
+/** Sum the protection supplied by correctly slotted armour. */
 export const armorPointsForEquipment = (equipment: Equipment): ArmorPoints => {
   let points = 0
 
