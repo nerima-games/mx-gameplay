@@ -62,6 +62,7 @@ import {
   type MobBehaviour,
   type MobDropEvent,
 } from './mob-frame.js'
+import { withoutPickupDelays } from './dropped-item-merge.js'
 
 export const DROPPED_ITEM_PICKUP_RADIUS = 1.5
 
@@ -610,7 +611,7 @@ export function droppedItemOwnerRegistration(
   if (Result.isFailure(decoded)) {
     return Result.fail({ _tag: 'InvalidDroppedItemOwnerInitialState', error: decoded.failure })
   }
-  return Result.succeed(makeDroppedItemOwnerRegistration(ownerId, decoded.success))
+  return Result.succeed(makeDroppedItemOwnerRegistration(ownerId, withoutPickupDelays(decoded.success)))
 }
 
 type ResolvedDroppedItemRecordSpawn = Readonly<{

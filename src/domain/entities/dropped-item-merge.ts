@@ -70,6 +70,19 @@ const withEligibleFrame = (
 }
 
 /**
+ * Initial owner state of a new session: `eligibleFromFrame` counts ticks of a
+ * counter that restarts at 0 with each session, so a stored value would keep the
+ * item unpickable for as long as the previous session had run. Records without
+ * the field are returned unchanged.
+ */
+export const withoutPickupDelays = (snapshot: DroppedItemOwnerSnapshot): DroppedItemOwnerSnapshot => ({
+  items: snapshot.items.map((record) =>
+    Object.hasOwn(record.behaviour, 'eligibleFromFrame')
+      ? { ...record, behaviour: withEligibleFrame(record.behaviour, undefined) }
+      : record),
+})
+
+/**
  * Merges stationary, identical stacks that lie within `DROPPED_ITEM_MERGE_DISTANCE`
  * of each other. The earlier record in snapshot order is the target and keeps its
  * id; it absorbs later records in snapshot order until it reaches the stack limit,

@@ -801,7 +801,13 @@ describe('dropped item entities', () => {
         id: EntityId('source:distant'),
         feetPosition: atPosition(100, 0, 100),
       }
-      const coordinator = yield* makePickupCoordinator(emptyPlayerStorage(), [deferred, distant])
+      // A registration discards stored pickup ticks, so the deferred drop is committed within the session.
+      const coordinator = yield* makePickupCoordinator(emptyPlayerStorage(), [committedDroppedItem(2), distant])
+      yield* coordinator.commit({
+        expectedRevision: yield* coordinator.revision,
+        expectedDimensions: [],
+        changes: [{ ownerId: committedPickupOwners.droppedItems, state: { items: [deferred, distant] } }],
+      })
 
       const noPosition = yield* pickupDroppedItemsCommitted(coordinator, committedPickupOwners, {
         actor: pickupActor,
@@ -842,7 +848,7 @@ describe('dropped item entities', () => {
         dropSource,
         EntityId('source:distant'),
       ])
-      expect(snapshot.revision).toBe(0)
+      expect(snapshot.revision).toBe(1)
     }),
   )
 

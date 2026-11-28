@@ -7,6 +7,8 @@ import {
   PlayerStorageSnapshotSchema,
   TimeService,
   ReplicatedOwnerUnknown,
+  emptyPlayerStorage,
+  makeReplicatedOwnerId,
   WorldCommitCoordinator,
   itemStack,
   makeTimeService,
@@ -33,10 +35,13 @@ import {
   GAMEPLAY_PLAYER_STORAGE_OWNER_ID,
   GAMEPLAY_VITALS_OWNER_ID,
   GameplayEntityRosterSchema,
+  gameplayOwnerRegistrations,
 } from '../src/stages/gameplay-owner-registrations.js'
 import {
   DroppedItemOwnerSnapshotSchema,
   DroppedItemMotionEventSchema,
+  droppedItemOwnerRegistration,
+  droppedItemPickupOwnerRegistrations,
   droppedItemSpawnMetadataFromStack,
   appendDroppedItemSpawns,
   spawnDroppedItem,
@@ -121,6 +126,12 @@ const makeSlice = (options: Readonly<{
     ),
     step: (seconds = 0.05) => runFrame(entities, DeltaTimeSecs(seconds)),
     snapshot: () => commit.coordinator.snapshot(GAMEPLAY_DROPPED_ITEMS_OWNER_ID, DroppedItemOwnerSnapshotSchema),
+    // Initial state drops stored pickup ticks, so tests that need a delay seed it within the session.
+    seed: (items: DroppedItemOwnerSnapshot['items']) => Effect.flatMap(commit.coordinator.revision, (revision) =>
+      commit.coordinator.commit({
+        expectedRevision: revision, expectedDimensions: [],
+        changes: [{ ownerId: GAMEPLAY_DROPPED_ITEMS_OWNER_ID, state: { items } }],
+      })),
     storage: () => commit.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema),
   }
 })
@@ -737,7 +748,10 @@ describe('held-item throwing through entity frame processing', () => {
       expect(next.id).toBe(previous.id)
       expect(next.feetPosition.z).toBeLessThan(previous.feetPosition.z)
       expect(next.behaviour.itemComponents).toEqual(previous.behaviour.itemComponents)
-      expect(next.behaviour).toEqual(previous.behaviour)
+      // A new session restarts the tick counter, so the saved pickup tick (40) is discarded on restore.
+      expect(previous.behaviour.eligibleFromFrame).toBe(40)
+      const { eligibleFromFrame: _discarded, ...withoutDelay } = previous.behaviour
+      expect(next.behaviour).toEqual(withoutDelay)
     }),
   )
 
@@ -1044,12 +1058,11 @@ describe('dropped item merge pass', () => {
 
   it.effect('keeps the later pickup delay on the merged record and honours it', () =>
     Effect.gen(function* () {
-      const slice = yield* makeSlice({
-        drops: { items: [
-          stationaryRecord('delay-a', position(8, 64, 8), 3, { eligibleFromFrame: 5 }),
-          stationaryRecord('delay-b', position(8.2, 64, 8), 4, { eligibleFromFrame: 40 }),
-        ] },
-      })
+      const slice = yield* makeSlice()
+      yield* slice.seed([
+        stationaryRecord('delay-a', position(8, 64, 8), 3, { eligibleFromFrame: 5 }),
+        stationaryRecord('delay-b', position(8.2, 64, 8), 4, { eligibleFromFrame: 40 }),
+      ])
       yield* slice.step(0)
       const merged = (yield* slice.snapshot()).state.items
       expect(merged).toHaveLength(1)
@@ -1068,12 +1081,11 @@ describe('dropped item merge pass', () => {
 
   it.effect('settles a queued pickup before merging, so a merge cannot hand over a delayed stack', () =>
     Effect.gen(function* () {
-      const slice = yield* makeSlice({
-        drops: { items: [
-          stationaryRecord('order-a', position(8, 64, 8), 3),
-          stationaryRecord('order-b', position(8.2, 64, 8), 4, { eligibleFromFrame: 40 }),
-        ] },
-      })
+      const slice = yield* makeSlice()
+      yield* slice.seed([
+        stationaryRecord('order-a', position(8, 64, 8), 3),
+        stationaryRecord('order-b', position(8.2, 64, 8), 4, { eligibleFromFrame: 40 }),
+      ])
       const stoneBefore = (yield* slice.storage()).state.inventory.slots[27]?.count ?? 0
       yield* requestDroppedItemPickup(slice.state, {
         actor: EntityId('order-picker'), tick: 1, position: position(8, 64, 8), radius: 2,
@@ -1147,6 +1159,71 @@ describe('dropped item merge pass', () => {
       expect(yield* Ref.get(slice.state.operationFailures)).toContainEqual(expect.objectContaining({
         subject: 'DroppedItem', operation: 'WorldCommit', error: expect.objectContaining({ _tag: 'WorldRevisionConflict' }),
       }))
+    }),
+  )
+})
+
+describe('dropped item initial state of a new session', () => {
+  const stale = 1_000_000
+  const owners = {
+    playerStorage: makeReplicatedOwnerId('initial-state-player-storage'),
+    droppedItems: makeReplicatedOwnerId('initial-state-dropped-items'),
+  }
+  const delayed = stationaryRecord('stale-delay', position(8, 64, 8), 2, { eligibleFromFrame: stale })
+  const undelayed = stationaryRecord('no-delay', position(20, 64, 8), 1)
+  const hasDelay = ({ behaviour }: DroppedItemOwnerSnapshot['items'][number]) => Object.hasOwn(behaviour, 'eligibleFromFrame')
+
+  it('REGRESSION: droppedItemOwnerRegistration discards a stored pickup tick and leaves other records identical', () => {
+    const registration = Result.getOrThrow(droppedItemOwnerRegistration(owners.droppedItems, { items: [delayed, undelayed] }))
+    expect(registration.initialState.items.map(hasDelay)).toEqual([false, false])
+    expect(registration.initialState.items[0]?.behaviour).toMatchObject({ item: 'stone', count: 2, durability: null })
+    expect(registration.initialState.items[1]).toEqual(
+      Schema.decodeUnknownSync(DroppedItemOwnerSnapshotSchema)({ items: [undelayed] }).items[0],
+    )
+  })
+
+  it('REGRESSION: the pickup owner registrations discard a stored pickup tick too', () => {
+    const [, dropped] = Result.getOrThrow(droppedItemPickupOwnerRegistrations(
+      owners, emptyPlayerStorage(), { items: [delayed] },
+    ))
+    expect(dropped.initialState.items.map(hasDelay)).toEqual([false])
+  })
+
+  it('REGRESSION: gameplay owner registrations discard a stored pickup tick and leave the empty default alone', () => {
+    const droppedState = (registrations: ReadonlyArray<{ ownerId: unknown; initialState: unknown }>) =>
+      Schema.decodeUnknownSync(DroppedItemOwnerSnapshotSchema)(
+        registrations.find(({ ownerId }) => ownerId === GAMEPLAY_DROPPED_ITEMS_OWNER_ID)?.initialState,
+      )
+    const seeded = Result.getOrThrow(gameplayOwnerRegistrations({ droppedItems: { items: [delayed, undelayed] } }))
+    expect(droppedState(seeded).items.map(hasDelay)).toEqual([false, false])
+    expect(droppedState(Result.getOrThrow(gameplayOwnerRegistrations({}))).items).toEqual([])
+    expect(droppedState(gameplayOwnerRegistrations()).items).toEqual([])
+  })
+
+  it.effect('REGRESSION: an item restored with a stale pickup tick is pickable on the first tick of the new session', () =>
+    Effect.gen(function* () {
+      const slice = yield* makeSlice({ drops: { items: [delayed] } })
+      expect(yield* Ref.get(slice.state.tickCount)).toBe(0)
+      expect((yield* slice.snapshot()).state.items.map(hasDelay)).toEqual([false])
+      const stoneBefore = (yield* slice.storage()).state.inventory.slots[27]?.count ?? 0
+      yield* requestDroppedItemPickup(slice.state, {
+        actor: EntityId('restored-picker'), tick: 1, position: position(8, 64, 8), radius: 2,
+      })
+      yield* slice.step(0)
+      expect((yield* slice.snapshot()).state.items).toEqual([])
+      expect((yield* slice.storage()).state.inventory.slots[27]?.count).toBe(stoneBefore + 2)
+    }),
+  )
+
+  it.effect('keeps the 40-tick delay of an item thrown in the same session next to a restored item', () =>
+    Effect.gen(function* () {
+      const slice = yield* makeSlice({ drops: { items: [delayed] } })
+      yield* slice.drop()
+      const { items } = (yield* slice.snapshot()).state
+      expect(items.find(({ id }) => id === delayed.id)).toBeDefined()
+      expect(hasDelay(items.find(({ id }) => id === delayed.id) ?? delayed)).toBe(false)
+      const thrown = items.find(({ id }) => id !== delayed.id)
+      expect(thrown?.behaviour.eligibleFromFrame).toBe(40)
     }),
   )
 })

@@ -678,7 +678,8 @@ mc-serverは、mc-worldgenの`ChunkStore`から`openChunkWindow`で開いた`Chu
 
 gameplay stage が地面アイテムを dropped-item owner へ追加する経路は、`eligibleFromFrame` に現在の tick + 10 を付ける。
 対象は採掘とアイテム使用の overflow、Mob death（近接・TNT・爆発・火・飛び道具・Thorns）、プレイヤー死亡である。
-`DropSelectedItem` による投擲だけは、従来どおり 40 tick を維持する。roster 版の `spawnDroppedItem(s)` と `spawnMobDrop(s)` は tick を持たないため、遅延が必要なら呼び出し側が `eligibleFromFrame` を渡す。
+`DropSelectedItem` による投擲だけは、従来どおり 40 tick を維持する。
+`eligibleFromFrame` は session 内の tick カウンタ（起動時に 0 から数え直す）を基準にするため、`droppedItemOwnerRegistration` / `droppedItemPickupOwnerRegistrations` / `gameplayOwnerRegistrations` は初期 state を受け取るとき、全 record の `eligibleFromFrame` を捨てる。保存済みの地面アイテムは新しい session の最初の tick から取得できる。保存形式と schema は変えない。roster 版の `spawnDroppedItem(s)` と `spawnMobDrop(s)` は tick を持たないため、遅延が必要なら呼び出し側が `eligibleFromFrame` を渡す。
 
 `gameplay:entities` は毎 tick の末尾に、静止している（`velocity` を持たない）地面アイテムを統合する。
 `dimension`、item、durability、customName、itemComponents、enchantments がすべて等しく、互いに 0.75 ブロック以内にある stack が対象で、

@@ -49,6 +49,7 @@ import {
   DroppedItemOwnerSnapshotSchema,
   type DroppedItemOwnerSnapshot,
 } from '../domain/entities/dropped-item.js'
+import { withoutPickupDelays } from '../domain/entities/dropped-item-merge.js'
 import {
   experienceOrbOwnerRegistration,
   vitalsOwnerRegistration,
@@ -582,7 +583,13 @@ export function gameplayOwnerRegistrations(
       })
     }
   }
-  return Result.succeed(registrations)
+  return Result.succeed(registrations.map((registration) =>
+    registration.ownerId === GAMEPLAY_DROPPED_ITEMS_OWNER_ID
+      ? {
+          ...registration,
+          initialState: withoutPickupDelays(ownerInitialValue(initial, 'droppedItems', { items: [] })),
+        }
+      : registration))
 }
 
 export const GAMEPLAY_OWNER_REGISTRATIONS: ReadonlyArray<ReplicatedOwnerRegistration> =
