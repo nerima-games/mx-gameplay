@@ -194,17 +194,18 @@ describe('melee combat properties', () => {
             scaledAmount > 0 &&
             ticksRaised >= 5 &&
             (attackKind !== 'projectile' || !piercing)
-          const expectedApplied = scaledAmount === 0 || expectedBlocked
+          const remainingAmount = expectedBlocked ? scaledAmount * 0.34 : scaledAmount
+          const expectedApplied = remainingAmount === 0
             ? 0
             : previousState === null || previousDamageElapsed >= DAMAGE_IMMUNITY_TICKS
-              ? scaledAmount
-              : Math.max(0, scaledAmount - previousDamageAmount)
-          const expectedDamageState = scaledAmount === 0 || expectedBlocked
+              ? remainingAmount
+              : Math.max(0, remainingAmount - previousDamageAmount)
+          const expectedDamageState = remainingAmount === 0
             ? previousState
             : previousState === null || previousDamageElapsed >= DAMAGE_IMMUNITY_TICKS
-              ? { lastDamageTick: simulationTick(tick), lastDamageAmount: scaledAmount }
-              : scaledAmount > previousDamageAmount
-                ? { lastDamageTick: simulationTick(damageTick), lastDamageAmount: scaledAmount }
+              ? { lastDamageTick: simulationTick(tick), lastDamageAmount: remainingAmount }
+              : remainingAmount > previousDamageAmount
+                ? { lastDamageTick: simulationTick(damageTick), lastDamageAmount: remainingAmount }
                 : previousState
           const result = prepareHostileAttack(
             { _tag: 'SetShieldBlocking', actor, blocking },
@@ -227,7 +228,7 @@ describe('melee combat properties', () => {
           return decoded.success.appliedAmount === expectedApplied &&
             JSON.stringify(decoded.success.damageState) === JSON.stringify(expectedDamageState) &&
             decoded.success.shield.blocked === expectedBlocked &&
-            decoded.success.shield.blockedAmount === (expectedBlocked ? scaledAmount : 0) &&
+            decoded.success.shield.blockedAmount === (expectedBlocked ? scaledAmount - remainingAmount : 0) &&
             decoded.success.shield.durabilityDamage === (expectedBlocked && scaledAmount >= 3 ? Math.ceil(scaledAmount) : 0) &&
             decoded.success.shield.raisedAt === (blocking ? simulationTick(raisedAt) : null) &&
             (decoded.success.shield.event !== null) === expectedBlocked
