@@ -755,6 +755,7 @@ mc-serverは、mc-worldgenの`ChunkStore`から`openChunkWindow`で開いた`Chu
 | export | 分類 | 意味 |
 | --- | --- | --- |
 | `GOAL_CATALOG` / `GoalCondition` / `GoalStage` / `GoalDefinition` | 契約 | 目標 1〜5 の段階と観測条件 |
+| `GoalId` / `GoalStageId` / `GoalTextKey` / `GoalSignal` / `GoalThreshold` / `GoalAssumption` | 契約 | 目標の定義を作るときに使う識別子、閾値、仮定の型と constructor |
 | `GoalObservation` / `GoalProgress` / `goalStageSatisfied` / `updateGoalProgress` / `goalComplete` | 契約 | 観測値、達成済み段階と完了判定 |
 
 `goalStageSatisfied` は観測値が段階の条件を満たすかを返す。`updateGoalProgress` は各目標の達成済み段階 ID の集合を返し、`goalComplete` は全段階が済んだかを返す。初回の進捗には空のオブジェクト `{}` を渡す。呼び出し側が返された進捗を次の呼び出しまで保持する。保存形式と観測値の取得は定義していない。

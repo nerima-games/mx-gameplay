@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert'
 import { describe, expect, it } from 'vitest'
-import { GOAL_CATALOG, goalComplete, goalStageSatisfied, updateGoalProgress } from '../src/index.js'
+import { GOAL_CATALOG, GoalSignal, GoalStageId, GoalTextKey, GoalThreshold, goalComplete, goalStageSatisfied, updateGoalProgress } from '../src/index.js'
 import type { GoalObservation, GoalProgress, GoalStage } from '../src/index.js'
 
 const defined = <T>(value: T | undefined): T => {
@@ -73,13 +73,13 @@ describe('progression goals', () => {
     expect(goalStageSatisfied(stage, { adjacentSolidWalls: 4, solidRoof: 1 })).toBe(true)
     expect(goalStageSatisfied(stage, { bed: 1 })).toBe(true)
     const revised: GoalStage = { id: stage.id, textKey: stage.textKey, alternatives: [[
-      { signal: 'adjacentSolidWalls', atLeast: 3 }, { signal: 'solidRoof', atLeast: 1 },
+      { signal: GoalSignal('adjacentSolidWalls'), atLeast: GoalThreshold(3) }, { signal: GoalSignal('solidRoof'), atLeast: GoalThreshold(1) },
     ]] }
     expect(goalStageSatisfied(revised, { adjacentSolidWalls: 3, solidRoof: 1 })).toBe(true)
   })
 
   it('uses the catalog threshold rather than a hard-coded value', () => {
-    const stage: GoalStage = { id: 'logs', textKey: 'goal.1.1', alternatives: [[{ signal: 'logs', atLeast: 4 }]] }
+    const stage: GoalStage = { id: GoalStageId('logs'), textKey: GoalTextKey('goal.1.1'), alternatives: [[{ signal: GoalSignal('logs'), atLeast: GoalThreshold(4) }]] }
     expect(goalStageSatisfied(defined(defined(GOAL_CATALOG[0]).stages[0]), { logs: 3 })).toBe(true)
     expect(goalStageSatisfied(stage, { logs: 3 })).toBe(false)
     expect(goalStageSatisfied(stage, { logs: 4 })).toBe(true)
