@@ -15,11 +15,11 @@ const observations: ReadonlyArray<GoalObservation> = [
   { torch: 1, adjacentSolidWalls: 4, solidRoof: 1, morningAfterFirstNight: 1 },
   { ironOre: 1, ironSmelted: 1, ironPickaxe: 1, bucket: 1 },
   { diamonds: 3, diamondPickaxe: 1, obsidian: 10 },
-  { netherPortalFrameComplete: 1, flintAndSteel: 1, enteredNetherPortal: 1 },
+  { netherPortalLit: 1, flintAndSteel: 1, arrivedInNether: 1 },
   { netherFortressFound: 1, blazeDefeated: 1, blazeRods: 6 },
   { enderPearls: 12, blazePowder: 1, enderEyes: 12 },
-  { enderEyeThrown: 1, strongholdFound: 1, enderEyeInserted: 1, enteredEndPortal: 1 },
-  { endCrystalDestroyed: 1, dragonDefeated: 1, returnPortalEntered: 1 },
+  { enderEyeThrown: 1, strongholdFound: 1, enderEyeInserted: 1, arrivedInEnd: 1 },
+  { endCrystalDestroyed: 1, dragonDefeated: 1, returnedFromEnd: 1 },
 ]
 
 describe('progression goals', () => {

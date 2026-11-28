@@ -11,7 +11,7 @@ export type GoalSignal =
   | 'cobblestone' | 'stonePickaxe' | 'stoneSword' | 'furnace' | 'animalSeen' | 'rawMeat'
   | 'meatCookedInFurnace' | 'cookedMeatEaten' | 'torch' | 'adjacentSolidWalls' | 'solidRoof'
   | 'bed' | 'morningAfterFirstNight' | 'ironOre' | 'ironSmelted' | 'ironPickaxe' | 'bucket'
-  | 'diamonds' | 'diamondPickaxe' | 'obsidian' | 'flintAndSteel' | 'blazeRods' | 'enderPearls' | 'blazePowder' | 'enderEyes' | 'netherPortalFrameComplete' | 'enteredNetherPortal' | 'netherFortressFound' | 'blazeDefeated' | 'enderEyeThrown' | 'strongholdFound' | 'enderEyeInserted' | 'enteredEndPortal' | 'endCrystalDestroyed' | 'dragonDefeated' | 'returnPortalEntered'
+  | 'diamonds' | 'diamondPickaxe' | 'obsidian' | 'flintAndSteel' | 'blazeRods' | 'enderPearls' | 'blazePowder' | 'enderEyes' | 'netherPortalLit' | 'arrivedInNether' | 'netherFortressFound' | 'blazeDefeated' | 'enderEyeThrown' | 'strongholdFound' | 'enderEyeInserted' | 'arrivedInEnd' | 'endCrystalDestroyed' | 'dragonDefeated' | 'returnedFromEnd'
 export type GoalThreshold = number & Brand.Brand<'GoalThreshold'>
 export const GoalThresholdSchema: Schema.Codec<GoalThreshold, number> = Schema.Int
   .check(Schema.isGreaterThanOrEqualTo(0))
@@ -21,7 +21,7 @@ export type GoalAssumption = string & Brand.Brand<'GoalAssumption'>
 export const GoalAssumption: Brand.Constructor<GoalAssumption> = Brand.nominal<GoalAssumption>()
 
 type EventSignal = 'placedCraftingTableOpened' | 'animalSeen' | 'meatCookedInFurnace' | 'cookedMeatEaten' | 'morningAfterFirstNight' | 'ironSmelted'
-  | 'netherPortalFrameComplete' | 'enteredNetherPortal' | 'netherFortressFound' | 'blazeDefeated' | 'enderEyeThrown' | 'strongholdFound' | 'enderEyeInserted' | 'enteredEndPortal' | 'endCrystalDestroyed' | 'dragonDefeated' | 'returnPortalEntered'
+  | 'netherPortalLit' | 'arrivedInNether' | 'netherFortressFound' | 'blazeDefeated' | 'enderEyeThrown' | 'strongholdFound' | 'enderEyeInserted' | 'arrivedInEnd' | 'endCrystalDestroyed' | 'dragonDefeated' | 'returnedFromEnd'
 type MeasureSignal = 'adjacentSolidWalls' | 'solidRoof'
 export type GoalCondition = {
   [S in GoalSignal]: {
@@ -88,9 +88,9 @@ export const GOAL_CATALOG: ReadonlyArray<GoalDefinition> = [
     { id: GoalStageId('obsidian'), textKey: GoalTextKey('goal.6.3'), alternatives: [[{ signal: 'obsidian', kind: 'item', atLeast: GoalThreshold(10) }]] },
   ] },
   { id: GoalId('goal.7'), textKey: GoalTextKey('goal.7'), stages: [
-    { id: GoalStageId('portal-frame'), textKey: GoalTextKey('goal.7.1'), alternatives: [[{ signal: 'netherPortalFrameComplete', kind: 'event', atLeast: GoalThreshold(1) }]], assumption: GoalAssumption('Assumed: one complete Nether portal frame satisfies the stage; docs/ux does not specify a frame criterion.') },
+    { id: GoalStageId('portal-frame'), textKey: GoalTextKey('goal.7.1'), alternatives: [[{ signal: 'netherPortalLit', kind: 'event', atLeast: GoalThreshold(1) }]], assumption: GoalAssumption('Assumed: successfully lighting one Nether portal satisfies the stage; docs/ux does not specify a frame criterion.') },
     { id: GoalStageId('flint-and-steel'), textKey: GoalTextKey('goal.7.2'), alternatives: [[{ signal: 'flintAndSteel', kind: 'item', atLeast: GoalThreshold(1) }]], assumption: GoalAssumption('Assumed: one flint and steel in inventory satisfies the stage; docs/ux does not specify a criterion.') },
-    { id: GoalStageId('enter-nether'), textKey: GoalTextKey('goal.7.3'), alternatives: [[{ signal: 'enteredNetherPortal', kind: 'event', atLeast: GoalThreshold(1) }]], assumption: GoalAssumption('Assumed: arrival in the Nether through a portal satisfies the stage; docs/ux does not specify a criterion.') },
+    { id: GoalStageId('enter-nether'), textKey: GoalTextKey('goal.7.3'), alternatives: [[{ signal: 'arrivedInNether', kind: 'event', atLeast: GoalThreshold(1) }]], assumption: GoalAssumption('Assumed: arrival in the Nether through a portal satisfies the stage; docs/ux does not specify a criterion.') },
   ] },
   { id: GoalId('goal.8'), textKey: GoalTextKey('goal.8'), stages: [
     { id: GoalStageId('nether-fortress'), textKey: GoalTextKey('goal.8.1'), alternatives: [[{ signal: 'netherFortressFound', kind: 'event', atLeast: GoalThreshold(1) }]], assumption: GoalAssumption('Assumed: entering a Nether fortress counts as finding it; docs/ux does not specify a discovery criterion.') },
@@ -98,20 +98,20 @@ export const GOAL_CATALOG: ReadonlyArray<GoalDefinition> = [
     { id: GoalStageId('blaze-rods'), textKey: GoalTextKey('goal.8.3'), alternatives: [[{ signal: 'blazeRods', kind: 'item', atLeast: GoalThreshold(6) }]] },
   ] },
   { id: GoalId('goal.9'), textKey: GoalTextKey('goal.9'), stages: [
-    { id: GoalStageId('ender-pearls'), textKey: GoalTextKey('goal.9.1'), alternatives: [[{ signal: 'enderPearls', kind: 'item', atLeast: GoalThreshold(12) }]] },
+    { id: GoalStageId('ender-pearls'), textKey: GoalTextKey('goal.9.1'), alternatives: [[{ signal: 'enderPearls', kind: 'item', atLeast: GoalThreshold(12) }]], assumption: GoalAssumption('Assumed: twelve Ender pearls held at once satisfy the stage.') },
     { id: GoalStageId('blaze-powder'), textKey: GoalTextKey('goal.9.2'), alternatives: [[{ signal: 'blazePowder', kind: 'item', atLeast: GoalThreshold(1) }]], assumption: GoalAssumption('Assumed: one blaze powder in inventory satisfies the stage; docs/ux does not specify a criterion.') },
-    { id: GoalStageId('ender-eyes'), textKey: GoalTextKey('goal.9.3'), alternatives: [[{ signal: 'enderEyes', kind: 'item', atLeast: GoalThreshold(12) }]] },
+    { id: GoalStageId('ender-eyes'), textKey: GoalTextKey('goal.9.3'), alternatives: [[{ signal: 'enderEyes', kind: 'item', atLeast: GoalThreshold(12) }]], assumption: GoalAssumption('Assumed: twelve Ender eyes held at once satisfy the stage.') },
   ] },
   { id: GoalId('goal.10'), textKey: GoalTextKey('goal.10'), stages: [
     { id: GoalStageId('throw-eye'), textKey: GoalTextKey('goal.10.1'), alternatives: [[{ signal: 'enderEyeThrown', kind: 'event', atLeast: GoalThreshold(1) }]], assumption: GoalAssumption('Assumed: throwing one Ender eye satisfies the stage; docs/ux does not specify a criterion.') },
     { id: GoalStageId('stronghold'), textKey: GoalTextKey('goal.10.2'), alternatives: [[{ signal: 'strongholdFound', kind: 'event', atLeast: GoalThreshold(1) }]], assumption: GoalAssumption('Assumed: entering a stronghold counts as finding it; docs/ux does not specify a discovery criterion.') },
     { id: GoalStageId('insert-eye'), textKey: GoalTextKey('goal.10.3'), alternatives: [[{ signal: 'enderEyeInserted', kind: 'event', atLeast: GoalThreshold(1) }]], assumption: GoalAssumption('Assumed: inserting one eye into an End portal frame satisfies the stage; docs/ux does not specify a count.') },
-    { id: GoalStageId('enter-end'), textKey: GoalTextKey('goal.10.4'), alternatives: [[{ signal: 'enteredEndPortal', kind: 'event', atLeast: GoalThreshold(1) }]], assumption: GoalAssumption('Assumed: arrival in the End through a portal satisfies the stage; docs/ux does not specify a criterion.') },
+    { id: GoalStageId('enter-end'), textKey: GoalTextKey('goal.10.4'), alternatives: [[{ signal: 'arrivedInEnd', kind: 'event', atLeast: GoalThreshold(1) }]], assumption: GoalAssumption('Assumed: arrival in the End through a portal satisfies the stage; docs/ux does not specify a criterion.') },
   ] },
   { id: GoalId('goal.11'), textKey: GoalTextKey('goal.11'), stages: [
     { id: GoalStageId('destroy-crystal'), textKey: GoalTextKey('goal.11.1'), alternatives: [[{ signal: 'endCrystalDestroyed', kind: 'event', atLeast: GoalThreshold(1) }]], assumption: GoalAssumption('Assumed: destroying one End crystal satisfies the stage; docs/ux does not specify a count.') },
     { id: GoalStageId('defeat-dragon'), textKey: GoalTextKey('goal.11.2'), alternatives: [[{ signal: 'dragonDefeated', kind: 'event', atLeast: GoalThreshold(1) }]], assumption: GoalAssumption('Assumed: defeating one dragon satisfies the stage; docs/ux does not specify a criterion.') },
-    { id: GoalStageId('return-portal'), textKey: GoalTextKey('goal.11.3'), alternatives: [[{ signal: 'returnPortalEntered', kind: 'event', atLeast: GoalThreshold(1) }]], assumption: GoalAssumption('Assumed: entering the return portal satisfies the stage; docs/ux does not specify the portal action.') },
+    { id: GoalStageId('return-portal'), textKey: GoalTextKey('goal.11.3'), alternatives: [[{ signal: 'returnedFromEnd', kind: 'event', atLeast: GoalThreshold(1) }]], assumption: GoalAssumption('Assumed: returning from the End through the return portal satisfies the stage; docs/ux does not specify the portal action.') },
   ] },
 ]
 

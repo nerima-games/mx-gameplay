@@ -38,6 +38,16 @@ describe('goal progress properties', () => {
     }))
   })
 
+  it('retains the Ender eye stage as the held count decreases', () => {
+    fc.assert(fc.property(fc.integer({ min: 12, max: 64 }), (initial) => {
+      let progress = updateGoalProgress(GOAL_CATALOG, {}, { enderEyes: initial })
+      for (let count = initial; count >= 0; count -= 1) {
+        progress = updateGoalProgress(GOAL_CATALOG, progress, { enderEyes: count })
+        expect(progress[GoalId('goal.9')]?.has(GoalStageId('ender-eyes'))).toBe(true)
+      }
+    }))
+  })
+
   it('preserves achieved stages and does not mutate its input', () => {
     fc.assert(fc.property(fc.array(fc.integer({ min: 0, max: 5 })), (counts) => {
       let progress = updateGoalProgress(GOAL_CATALOG, {}, {})
