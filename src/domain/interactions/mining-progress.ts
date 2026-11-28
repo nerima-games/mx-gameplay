@@ -116,19 +116,43 @@ export type AdvanceMiningProgressResult = {
   readonly shouldBreak: boolean
 }
 
+const toolProfile = (
+  category: HarvestToolCategory,
+  tier: HarvestTier,
+  speedMultiplier: number,
+): MiningToolProfile => ({ category, tier, speedMultiplier })
+
+// Per-material speeds are shared by pickaxes, axes and shovels (Java Edition tool-speed
+// table); gold keeps the wooden harvest tier. Shears have no tier and use their leaves speed.
+const MINING_TOOLS: Readonly<Partial<Record<ItemType, MiningToolProfile>>> = {
+  wooden_pickaxe: WOODEN_PICKAXE_MINING_TOOL,
+  stone_pickaxe: STONE_PICKAXE_MINING_TOOL,
+  iron_pickaxe: IRON_PICKAXE_MINING_TOOL,
+  diamond_pickaxe: DIAMOND_PICKAXE_MINING_TOOL,
+  gold_pickaxe: GOLD_PICKAXE_MINING_TOOL,
+  netherite_pickaxe: NETHERITE_PICKAXE_MINING_TOOL,
+  wooden_axe: toolProfile('axe', 'wooden', 2),
+  stone_axe: toolProfile('axe', 'stone', 4),
+  iron_axe: toolProfile('axe', 'iron', 6),
+  diamond_axe: toolProfile('axe', 'diamond', 8),
+  gold_axe: toolProfile('axe', 'wooden', 12),
+  netherite_axe: toolProfile('axe', 'netherite', 9),
+  wooden_shovel: toolProfile('shovel', 'wooden', 2),
+  stone_shovel: toolProfile('shovel', 'stone', 4),
+  iron_shovel: toolProfile('shovel', 'iron', 6),
+  diamond_shovel: toolProfile('shovel', 'diamond', 8),
+  gold_shovel: toolProfile('shovel', 'wooden', 12),
+  netherite_shovel: toolProfile('shovel', 'netherite', 9),
+  shears: toolProfile('shears', 'none', 15),
+}
+
 export const miningToolForItem = (
   item: ItemType | null,
   efficiencyLevel: EnchantmentLevelValue = NO_EFFICIENCY_LEVEL,
 ): MiningToolProfile => {
-  const enchanted = (tool: MiningToolProfile): MiningToolProfile =>
-    efficiencyLevel === NO_EFFICIENCY_LEVEL ? tool : { ...tool, efficiencyLevel }
-  if (item === 'wooden_pickaxe') return enchanted(WOODEN_PICKAXE_MINING_TOOL)
-  if (item === 'stone_pickaxe') return enchanted(STONE_PICKAXE_MINING_TOOL)
-  if (item === 'iron_pickaxe') return enchanted(IRON_PICKAXE_MINING_TOOL)
-  if (item === 'diamond_pickaxe') return enchanted(DIAMOND_PICKAXE_MINING_TOOL)
-  if (item === 'gold_pickaxe') return enchanted(GOLD_PICKAXE_MINING_TOOL)
-  if (item === 'netherite_pickaxe') return enchanted(NETHERITE_PICKAXE_MINING_TOOL)
-  return HAND_MINING_TOOL
+  const tool = item === null ? undefined : MINING_TOOLS[item]
+  if (tool === undefined) return HAND_MINING_TOOL
+  return efficiencyLevel === NO_EFFICIENCY_LEVEL ? tool : { ...tool, efficiencyLevel }
 }
 
 export const miningLootContextForItem = (item: ItemType | null): BlockLootContext => {

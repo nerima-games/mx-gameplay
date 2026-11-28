@@ -248,6 +248,69 @@ describe('mining duration', () => {
     }),
   )
 
+  it.effect('maps every axe and shovel material to the Java Edition tool speed', () =>
+    Effect.sync(() => {
+      const materials = [
+        { material: 'wooden', tier: 'wooden', speed: 2 },
+        { material: 'stone', tier: 'stone', speed: 4 },
+        { material: 'iron', tier: 'iron', speed: 6 },
+        { material: 'diamond', tier: 'diamond', speed: 8 },
+        { material: 'gold', tier: 'wooden', speed: 12 },
+        { material: 'netherite', tier: 'netherite', speed: 9 },
+      ] as const
+      for (const { material, tier, speed } of materials) {
+        expect(miningToolForItem(`${material}_axe`)).toStrictEqual({ category: 'axe', tier, speedMultiplier: speed })
+        expect(miningToolForItem(`${material}_shovel`)).toStrictEqual({
+          category: 'shovel',
+          tier,
+          speedMultiplier: speed,
+        })
+        expect(miningToolForItem(`${material}_pickaxe`).speedMultiplier).toBe(speed)
+      }
+      expect(miningToolForItem('shears')).toStrictEqual({ category: 'shears', tier: 'none', speedMultiplier: 15 })
+      expect(miningToolForItem('wooden_hoe')).toBe(HAND_MINING_TOOL)
+      expect(miningToolForItem('wooden_sword')).toBe(HAND_MINING_TOOL)
+    }),
+  )
+
+  it.effect('an axe, shovel or shears speeds up only blocks of its own category', () =>
+    Effect.sync(() => {
+      const dirt = registeredBlockId('dirt')
+      const log = registeredBlockId('oak_log')
+      const leaves = registeredBlockId('oak_leaves')
+      const stone = registeredBlockId('stone')
+      const ticksFor = (blockId: BlockId, item: Parameters<typeof miningDurationSecsForBlock>[1]) =>
+        Math.round(miningDurationSecsForBlock(blockId, item) * MINING_TICKS_PER_SECOND)
+      const hardnessOf = (blockId: BlockId) => Result.getOrThrow(propertyOfBlockId(blockId, 'hardness'))
+
+      // Every block here has no tier gate, so the tool always uses the fast divisor 30.
+      expect(ticksFor(dirt, 'iron_shovel')).toBe(Math.ceil((hardnessOf(dirt) * 30) / 6))
+      expect(ticksFor(log, 'diamond_axe')).toBe(Math.ceil((hardnessOf(log) * 30) / 8))
+      expect(ticksFor(leaves, 'shears')).toBe(Math.ceil((hardnessOf(leaves) * 30) / 15))
+      expect(ticksFor(dirt, 'iron_shovel')).toBeLessThan(ticksFor(dirt, null))
+      expect(ticksFor(log, 'diamond_axe')).toBeLessThan(ticksFor(log, null))
+      expect(ticksFor(leaves, 'shears')).toBeLessThan(ticksFor(leaves, null))
+
+      expect(ticksFor(dirt, 'iron_axe')).toBe(ticksFor(dirt, null))
+      expect(ticksFor(log, 'iron_shovel')).toBe(ticksFor(log, null))
+      expect(ticksFor(leaves, 'iron_axe')).toBe(ticksFor(leaves, null))
+      expect(ticksFor(stone, 'iron_axe')).toBe(ticksFor(stone, null))
+      expect(ticksFor(stone, 'shears')).toBe(ticksFor(stone, null))
+    }),
+  )
+
+  it.effect('Efficiency scales an axe on a log and leaves other categories untouched', () =>
+    Effect.sync(() => {
+      const log = registeredBlockId('oak_log')
+      const axe = miningToolForItem('wooden_axe', enchantmentLevel(3))
+      expect(miningSpeed(axe, { category: 'axe', minTier: 'none' })).toBe(12)
+      expect(miningSpeed(axe, { category: 'shovel', minTier: 'none' })).toBe(1)
+      expect(miningDurationSecsForBlock(log, 'wooden_axe', enchantmentLevel(3))).toBeLessThan(
+        miningDurationSecsForBlock(log, 'wooden_axe'),
+      )
+    }),
+  )
+
   it.effect('applies Efficiency only when the selected tool matches the block category', () =>
     Effect.sync(() => {
       const plainStone = miningDurationSecsForBlock(STONE.blockId, 'wooden_pickaxe')
