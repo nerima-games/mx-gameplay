@@ -66,12 +66,43 @@ describe('armor damage reduction', () => {
   })
 
   it.each([
+    ['head', 'leather_helmet', 1],
+    ['chest', 'leather_chestplate', 3],
+    ['legs', 'leather_leggings', 2],
+    ['feet', 'leather_boots', 1],
+    ['head', 'gold_helmet', 2],
+    ['chest', 'gold_chestplate', 5],
+    ['legs', 'gold_leggings', 3],
+    ['feet', 'gold_boots', 1],
+    ['head', 'diamond_helmet', 3],
+    ['chest', 'diamond_chestplate', 8],
+    ['legs', 'diamond_leggings', 6],
+    ['feet', 'diamond_boots', 3],
     ['head', 'iron_helmet', 2],
     ['chest', 'iron_chestplate', 6],
     ['legs', 'iron_leggings', 5],
     ['feet', 'iron_boots', 2],
-  ] as const)('assigns iron armour points for the %s slot', (slot, item, points) => {
+  ] as const)('assigns armour points for %s: %s', (slot, item, points) => {
     expect(armorPointsForEquipment(equipmentWith({ [slot]: armourItem(item) }))).toBe(points)
+    const wornSlots: ReadonlyArray<EquipmentSlot> = ['head', 'chest', 'legs', 'feet']
+    for (const otherSlot of wornSlots) {
+      if (otherSlot !== slot) {
+        expect(armorPointsForEquipment(equipmentWith({ [otherSlot]: armourItem(item) }))).toBe(0)
+      }
+    }
+  })
+
+  it('combines leather and gold armor without toughness', () => {
+    const equipment = equipmentWith({
+      head: armourItem('leather_helmet'),
+      chest: armourItem('gold_chestplate'),
+      legs: armourItem('leather_leggings'),
+      feet: armourItem('gold_boots'),
+    })
+
+    expect(armorPointsForEquipment(equipment)).toBe(9)
+    expect(armorToughnessForEquipment(equipment)).toBe(0)
+    expect(resolveArmorHit(equipment, { amount: 4, cause: 'mob' }).damage.amount).toBeCloseTo(2.88)
   })
 
   it(`matches the Java Edition armor formula (${ARMOR_SOURCE}, ${ARMOR_EDITION})`, () => {
@@ -99,8 +130,8 @@ describe('armor damage reduction', () => {
     expect(armorPointsForEquipment(equipmentWithInvalidOffhand)).toBe(0)
   })
 
-  it('ignores an item without a supported armour tier in a worn slot', () => {
-    const equipment = equipmentWith({ head: armourItem('diamond_sword') })
+  it.each<EquipmentItem['item']>(['diamond_sword', 'gold_sword'])('ignores a non-armour item %s in a worn slot', (item) => {
+    const equipment = equipmentWith({ head: armourItem(item) })
 
     expect(armorPointsForEquipment(equipment)).toBe(0)
     expect(armorToughnessForEquipment(equipment)).toBe(0)
@@ -118,7 +149,7 @@ describe('armor damage reduction', () => {
     ['chest', 'iron_helmet'],
     ['legs', 'iron_chestplate'],
     ['feet', 'iron_leggings'],
-  ] as const)('ignores iron armour placed in the wrong %s slot', (slot, item) => {
+  ] as const)('ignores armour placed in the wrong %s slot: %s', (slot, item) => {
     expect(armorPointsForEquipment(equipmentWith({ [slot]: armourItem(item) }))).toBe(0)
   })
 
