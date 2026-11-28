@@ -15,7 +15,7 @@ export type GoalThreshold = number & Brand.Brand<'GoalThreshold'>
 export const GoalThresholdSchema: Schema.Codec<GoalThreshold, number> = Schema.Int
   .check(Schema.isGreaterThanOrEqualTo(0))
   .pipe(Schema.brand('GoalThreshold'))
-export const GoalThreshold = Schema.decodeUnknownSync(GoalThresholdSchema)
+export const GoalThreshold: (value: unknown) => GoalThreshold = Schema.decodeUnknownSync(GoalThresholdSchema)
 export type GoalAssumption = string & Brand.Brand<'GoalAssumption'>
 export const GoalAssumption: Brand.Constructor<GoalAssumption> = Brand.nominal<GoalAssumption>()
 
