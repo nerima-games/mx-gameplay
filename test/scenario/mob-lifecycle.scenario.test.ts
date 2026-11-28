@@ -84,6 +84,7 @@ import { makeInventoryDouble } from '../support/inventory-service-double'
 import { makePlayerServiceDouble, SPAWN_POSE } from '../support/player-service-double'
 import { blockPosition, position } from '../support/coordinate-fixtures'
 import { runFrame } from '../support/frame-runner'
+import { expectTenTickPickupDelay } from '../support/pickup-delay'
 
 const ZOMBIE_KIND = EntityKind('zombie')
 // Keep the stage's private fireball profile in persisted projectile fixtures without exposing a test-only production API.
@@ -2110,6 +2111,7 @@ describe('mob lifecycle gameplay scenarios', () => {
         ],
       })
       yield* Ref.set(harness.state.rollSeed, 1)
+      yield* Ref.set(harness.state.tickCount, 7)
       const entitiesStage = harness.stages.find(({ id }) => id === GAMEPLAY_STAGE_IDS.entities)!
       yield* runFrame([entitiesStage], DeltaTimeSecs(1 / 20))
 
@@ -2137,6 +2139,7 @@ describe('mob lifecycle gameplay scenarios', () => {
         feetPosition: pigStart,
         behaviour: { item: 'porkchop', count: 1 },
       }])
+      yield* expectTenTickPickupDelay(dropped.state, 7, 1)
     }),
   )
 

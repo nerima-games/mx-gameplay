@@ -86,6 +86,7 @@ import { emptySlots, makeInventoryDouble } from '../support/inventory-service-do
 import { makeEntityManagerDouble } from '../support/entity-manager-double'
 import { makePlayerServiceDouble } from '../support/player-service-double'
 import { runFrame, runFrames } from '../support/frame-runner'
+import { expectTenTickPickupDelay } from '../support/pickup-delay'
 import { blockPosition, position } from '../support/coordinate-fixtures'
 import { SAND, STONE, world } from '../support/chunk-store-double'
 import type { WeatherState } from '../../src/domain/weather'
@@ -178,6 +179,7 @@ describe('cross-area gameplay scenarios through gameplayStages', () => {
         playerPosition: position(0.5, 63, 0.5),
       })
 
+      const spawnTick = yield* Ref.get(rig.state.tickCount)
       yield* requestBlockBreak(rig.state, support, { heldTier: 'wooden' }, {
         dimension: 'overworld',
         toolLocation: { _tag: 'Inventory', slotIndex: 0 },
@@ -188,6 +190,7 @@ describe('cross-area gameplay scenarios through gameplayStages', () => {
       expect(yield* rig.store.blockAt(sandAt)).toBeUndefined()
       expect(dropped.state.items).toHaveLength(1)
       expect(dropped.state.items[0]?.behaviour.item).toBe('dirt')
+      yield* expectTenTickPickupDelay(dropped.state, spawnTick, 1)
 
       yield* rig.inventory.api.remove('stone', 64)
       const currentStorage = yield* storageSnapshot(rig.commit)
@@ -198,12 +201,21 @@ describe('cross-area gameplay scenarios through gameplayStages', () => {
         changes: [{ ownerId: rig.commit.playerStorageOwnerId, state: inventoryStorage }],
       })
       const playerPose = yield* rig.player.api.pose
-      yield* requestDroppedItemPickup(rig.state, {
+      const pickup = {
         actor: EntityId('x01-player'),
         tick: SimulationTick(0),
         position: playerPose.feetPosition,
-      })
+      }
+      // The ten-tick delay outlasts these frames: the dirt stays on the ground until tick 10.
+      yield* requestDroppedItemPickup(rig.state, pickup)
       yield* runFrames(rig.stages, 4)
+      expect((yield* rig.commit.coordinator.snapshot(GAMEPLAY_DROPPED_ITEMS_OWNER_ID, DroppedItemOwnerSnapshotSchema)).state.items)
+        .toHaveLength(1)
+      while ((yield* Ref.get(rig.state.tickCount)) < spawnTick + 10) {
+        yield* runFrames(rig.stages, 1)
+      }
+      yield* requestDroppedItemPickup(rig.state, pickup)
+      yield* runFrames(rig.stages, 1)
       const storage = yield* storageSnapshot(rig.commit)
       const finalDrops = yield* rig.commit.coordinator.snapshot(GAMEPLAY_DROPPED_ITEMS_OWNER_ID, DroppedItemOwnerSnapshotSchema)
       expect(yield* rig.store.blockAt(support)).toBe(SAND)

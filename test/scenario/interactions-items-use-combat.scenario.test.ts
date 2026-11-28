@@ -29,6 +29,7 @@ import {
   requestFoodUse,
   requestBlockUse,
   requestMeleeAttack,
+  requestDroppedItemPickup,
 } from '../../src/stages/registration'
 import {
   GAMEPLAY_ENTITIES_OWNER_ID,
@@ -48,6 +49,7 @@ import {
   makeTransactionalChunkStoreDouble,
 } from '../support/transactional-stage-doubles'
 import { runFrame } from '../support/frame-runner'
+import { expectTenTickPickupDelay } from '../support/pickup-delay'
 import { blockPosition, position } from '../support/coordinate-fixtures'
 
 const lowVitals = { ...SPAWN_VITALS, hungerPoints: HungerPoints(10) }
@@ -180,6 +182,7 @@ describe('item use and combat through gameplay stages', () => {
         playerPose: { feetPosition: position(0, 64, 0), yawRadians: 0, pitchRadians: 0 },
       })
       yield* Ref.set(slice.state.rollSeed, 133)
+      const spawnTick = yield* Ref.get(slice.state.tickCount)
 
       yield* requestMeleeAttack(slice.state, {
         requestId: 'kill-zombie-for-drops',
@@ -205,6 +208,7 @@ describe('item use and combat through gameplay stages', () => {
       expect(dropped.state.items).toEqual(expect.arrayContaining([
         expect.objectContaining({ behaviour: expect.objectContaining({ item: 'rotten_flesh', count: expect.any(Number) }) }),
       ]))
+      yield* expectTenTickPickupDelay(dropped.state, spawnTick, dropped.state.items.length)
       const experienceOrbs = yield* slice.commit.coordinator.snapshot(
         GAMEPLAY_EXPERIENCE_ORBS_OWNER_ID,
         ExperienceOrbOwnerSnapshotSchema,
@@ -215,6 +219,50 @@ describe('item use and combat through gameplay stages', () => {
       )
       expect(collectedExperienceOrbPoints).toBe(5)
       expect(yield* Ref.get(slice.state.mobExperience)).toStrictEqual([])
+    }),
+  )
+
+  it.effect('REGRESSION: a melee-killed mob drop cannot be picked up until ten ticks after it spawned', () =>
+    Effect.gen(function* () {
+      const zombie = {
+        id: EntityId('zombie-pickup-delay-target'),
+        kind: ZOMBIE_KIND,
+        feetPosition: position(0, 64.72, -2),
+        healthPoints: EntityHealthPoints(1),
+      }
+      const slice = yield* makeSlice(undefined, {
+        entities: { entities: [zombie], nextSerial: EntitySerial(1) },
+        playerPose: { feetPosition: position(0, 64, 0), yawRadians: 0, pitchRadians: 0 },
+      })
+      yield* Ref.set(slice.state.rollSeed, 133)
+      const spawnTick = yield* Ref.get(slice.state.tickCount)
+      yield* requestMeleeAttack(slice.state, {
+        requestId: 'kill-zombie-for-pickup-delay',
+        origin: position(0, 64, 0),
+        direction: position(0, 0, 1),
+        reach: AttackRangeDistance(3),
+        damage: 20,
+      })
+      yield* runFrame(slice.stages)
+      const droppedItems = () => slice.commit.coordinator.snapshot(
+        GAMEPLAY_DROPPED_ITEMS_OWNER_ID,
+        DroppedItemOwnerSnapshotSchema,
+      )
+      const dropped = (yield* droppedItems()).state.items
+      expect(dropped.length).toBeGreaterThan(0)
+      const pickup = {
+        actor: EntityId('pickup-delay-player'),
+        tick: 1,
+        position: zombie.feetPosition,
+        radius: 2,
+      }
+      const requestPickupFrame = Effect.andThen(requestDroppedItemPickup(slice.state, pickup), runFrame(slice.stages))
+      while ((yield* Ref.get(slice.state.tickCount)) < spawnTick + 10) {
+        yield* requestPickupFrame
+        expect((yield* droppedItems()).state.items).toHaveLength(dropped.length)
+      }
+      yield* requestPickupFrame
+      expect((yield* droppedItems()).state.items).toEqual([])
     }),
   )
 

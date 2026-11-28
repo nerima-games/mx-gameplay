@@ -313,6 +313,7 @@ import {
   type DroppedItemSpawnError,
   type DroppedItemSpawn,
 } from '../domain/entities/dropped-item.js'
+import { droppedItemPickupEligibleFrame } from '../domain/entities/dropped-item-merge.js'
 import {
   GameplayEntityRosterSchema,
   restoreGameplayEntityMetadata,
@@ -4609,9 +4610,10 @@ const stepFireTick = (
         })
         return false
       }
+      const eligibleFromFrame = droppedItemPickupEligibleFrame(yield* Ref.get(state.tickCount))
       const appended = Result.getOrThrow(appendDroppedItemSpawns(
         droppedSnapshot.success.state,
-        casualtyDrops.drops.map(({ item, count, at }) => ({ item, count, at })),
+        casualtyDrops.drops.map(({ item, count, at }) => ({ item, count, at, eligibleFromFrame })),
         expectedRevision,
       ))
       droppedItemsCandidate = appended

@@ -259,6 +259,7 @@ import {
 } from './support/inventory-service-double'
 import { runFrame, runFrames } from './support/frame-runner'
 import { FrameServicesLayer } from './support/frame-services'
+import { expectTenTickPickupDelay } from './support/pickup-delay'
 
 const drawRolls = (...args: Parameters<typeof drawRollsResult>) => Result.getOrThrow(drawRollsResult(...args))
 const nextRoll = (seed: number) => Result.getOrThrow(nextRollResult(seed))
@@ -2703,6 +2704,7 @@ describe('the mining site slice: dig, drop, place', () => {
         yield* inventory.api.storageSnapshot,
       )
 
+      const spawnTick = yield* Ref.get(state.tickCount)
       yield* requestWoodenPickaxeMine(state, cell)
       yield* requestWoodenPickaxeMine(state, under)
       yield* runFrame(stages)
@@ -2724,6 +2726,7 @@ describe('the mining site slice: dig, drop, place', () => {
         { at: cell, item: 'cobblestone', count: 1, durability: null },
         { at: under, item: 'cobblestone', count: 1, durability: null },
       ])
+      yield* expectTenTickPickupDelay(dropped, spawnTick, 2)
       expect(
         Schema.decodeUnknownSync(PlayerStorageSnapshotSchema)(yield* inventory.api.storageSnapshot),
       ).toStrictEqual(localBefore)
@@ -2743,6 +2746,7 @@ describe('the mining site slice: dig, drop, place', () => {
         yield* inventory.api.storageSnapshot,
       )
 
+      const spawnTick = yield* Ref.get(state.tickCount)
       yield* requestWoodenPickaxeMine(state, cell)
       yield* runFrame(stages)
 
@@ -2771,8 +2775,15 @@ describe('the mining site slice: dig, drop, place', () => {
         tick: 0,
         position: fixturePosition(cell.x + 0.5, cell.y, cell.z),
       })
-      yield* requestDroppedItemPickup(state, pickup)
-      yield* runFrame(stages)
+      // The refused drop is held back for ten ticks; every earlier request leaves it on the ground.
+      const requestPickupFrame = Effect.andThen(requestDroppedItemPickup(state, pickup), runFrame(stages))
+      while ((yield* Ref.get(state.tickCount)) < spawnTick + 10) {
+        yield* requestPickupFrame
+        expect(
+          (yield* readDroppedItemsOwner(commit.coordinator, commit.droppedItemsOwnerId)).items,
+        ).toHaveLength(1)
+      }
+      yield* requestPickupFrame
 
       expect(
         countPlayerStorageItem(
