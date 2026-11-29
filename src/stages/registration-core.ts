@@ -4344,6 +4344,7 @@ const stepFireTick = (
     dimension: Dimension
     playerStorageOwnerId: ReplicatedOwnerId
     statusEffectsOwnerId: ReplicatedOwnerId | undefined
+    vitalsOwnerId: ReplicatedOwnerId | undefined
     entitiesOwnerId: ReplicatedOwnerId | undefined
     droppedItemsOwnerId: ReplicatedOwnerId | undefined
   }>,
@@ -4719,15 +4720,40 @@ const stepFireTick = (
       return false
     }
     let fireStatus = statusSnapshot?.success.state ?? emptyStatusEffectState()
-    const remainingDamages = fireDamage.damages.flatMap((event) => {
-      // Fire lifecycle emits player damage only for living contacts.
-      const absorbed = absorbStatusEffectDamage(fireStatus, event.damage.amount)
-      fireStatus = absorbed.state
-      return absorbed.damage > 0 ? [{ ...event, damage: { ...event.damage, amount: absorbed.damage } }] : []
-    })
+    let vitalsCandidate: ReplicatedOwnerCandidate | undefined
+    if (fireDamage.damages.length > 0) {
+      if (context.vitalsOwnerId === undefined) {
+        yield* recordGameplayUnsupportedOperation(state, { _tag: 'Unsupported', action: 'PlayerDamage', reason: 'OwnerRegistrationUnavailable' })
+        return false
+      }
+      const vitalsSnapshot = yield* Effect.result(context.coordinator.snapshot(context.vitalsOwnerId, ExperienceOrbVitalsOwnerSnapshotSchema))
+      if (Result.isFailure(vitalsSnapshot)) {
+        yield* recordGameplayStageFailure(state, { _tag: 'Failed', operation: 'OwnerSnapshot', subject: 'Vitals', error: vitalsSnapshot.failure })
+        return false
+      }
+      if (vitalsSnapshot.success.revision !== expectedRevision) {
+        yield* recordGameplayStageFailure(state, { _tag: 'Failed', operation: 'OwnerSnapshot', subject: 'Vitals', error: new WorldRevisionConflict({ expected: expectedRevision, actual: vitalsSnapshot.success.revision }) })
+        return false
+      }
+      let vitals = vitalsSnapshot.success.state.vitals
+      for (const event of fireDamage.damages) {
+        const absorbed = absorbStatusEffectDamage(fireStatus, event.damage.amount)
+        fireStatus = absorbed.state
+        if (absorbed.damage > 0) {
+          vitals = applyVitalsDamage(vitals, {
+            amount: Result.getOrThrow(DamageAmount.result(absorbed.damage)),
+            cause: Result.getOrThrow(DamageCause.result(event.damage.cause)),
+          })
+        }
+      }
+      if (!Equal.equals(vitalsSnapshot.success.state.vitals, vitals)) {
+        vitalsCandidate = { ownerId: context.vitalsOwnerId, state: { vitals } }
+      }
+    }
 
     const changes: ReadonlyArray<ReplicatedOwnerCandidate> = [
       ...fireDamage.changes,
+      ...(vitalsCandidate === undefined ? [] : [vitalsCandidate]),
       ...(statusSnapshot === undefined || context.statusEffectsOwnerId === undefined || Equal.equals(statusSnapshot.success.state, fireStatus)
         ? [] : [{ ownerId: context.statusEffectsOwnerId, state: fireStatus }]),
       ...(!Equal.equals(entitySnapshotResult.success.state, entityCandidate)
@@ -4793,8 +4819,8 @@ const stepFireTick = (
       yield* Ref.update(state.mobExperience, (pending) => [...pending, ...casualtyExperience.experience])
     }
     if (statusSnapshot !== undefined) yield* Ref.set(state.playerStatusEffectModifiers, statusEffectModifiers(fireStatus))
-    if (remainingDamages.length > 0) {
-      yield* Ref.update(state.playerDamages, (damages) => [...damages, ...remainingDamages])
+    if (fireDamage.damages.length > 0) {
+      yield* Ref.update(state.playerDamages, (damages) => [...damages, ...fireDamage.damages])
     }
     if (disturbed.length > 0) {
       yield* Ref.update(state.fallingBlocks, (queue) => disturb(queue, disturbed))
@@ -4812,6 +4838,7 @@ const stepFireLifecycle = (
     dimension: Dimension
     playerStorageOwnerId: ReplicatedOwnerId
     statusEffectsOwnerId: ReplicatedOwnerId | undefined
+    vitalsOwnerId: ReplicatedOwnerId | undefined
     entitiesOwnerId: ReplicatedOwnerId | undefined
     droppedItemsOwnerId: ReplicatedOwnerId | undefined
   }>,

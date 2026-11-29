@@ -1226,12 +1226,12 @@ describe('registration-core public paths omitted from focused coverage', () => {
     }),
   )
 
-  it.effect('emits only fire damage left after a partially depleted pool', () =>
+  it.effect('emits fire damage before a partially depleted pool', () =>
     Effect.gen(function* () {
       const firePosition = fixtureBlockPosition(0, 64, 0)
       const harness = yield* makeHarness(world([]), true)
       const commit = harness.commit
-      if (commit?.statusEffectsOwnerId === undefined) throw new Error('status owner missing')
+      if (commit?.statusEffectsOwnerId === undefined || commit.vitalsOwnerId === undefined) throw new Error('owners missing')
       const fire = fireStageWithCommit(harness, commit)
       if (fire === undefined) throw new Error('fire stage missing')
       yield* requestStatusEffect(harness.state, { type: 'absorption', durationSecs: 3 })
@@ -1250,7 +1250,8 @@ describe('registration-core public paths omitted from focused coverage', () => {
       })
       yield* fire.run(DeltaTimeSecs(FIRE_TICK_INTERVAL_SECS)).pipe(Effect.provide(FrameServicesLayer))
       const damage = yield* drainPlayerDamages(harness.state)
-      expect(damage).toMatchObject([{ damage: { amount: 0.5, cause: 'on_fire' } }])
+      expect(damage).toMatchObject([{ damage: { amount: 1, cause: 'on_fire' } }])
+      expect((yield* commit.coordinator.snapshot(commit.vitalsOwnerId, ExperienceOrbVitalsOwnerSnapshotSchema)).state.vitals.healthPoints).toBe(19.5)
       expect((yield* commit.coordinator.snapshot(commit.statusEffectsOwnerId, StatusEffectStateSchema)).state.absorptionHealthPoints).toBe(0)
     }),
   )
@@ -1260,7 +1261,7 @@ describe('registration-core public paths omitted from focused coverage', () => {
       const firePosition = fixtureBlockPosition(0, 64, 0)
       const harness = yield* makeHarness(world([]), true)
       const commit = harness.commit
-      if (commit?.statusEffectsOwnerId === undefined) throw new Error('status owner missing')
+      if (commit?.statusEffectsOwnerId === undefined || commit.vitalsOwnerId === undefined) throw new Error('owners missing')
       const fire = fireStageWithCommit(harness, commit)
       if (fire === undefined) throw new Error('fire stage was not registered')
       yield* requestStatusEffect(harness.state, { type: 'absorption', durationSecs: 3 })
@@ -1273,7 +1274,8 @@ describe('registration-core public paths omitted from focused coverage', () => {
         }],
       })
       yield* fire.run(DeltaTimeSecs(FIRE_TICK_INTERVAL_SECS)).pipe(Effect.provide(FrameServicesLayer))
-      expect(yield* drainPlayerDamages(harness.state)).toStrictEqual([])
+      expect(yield* drainPlayerDamages(harness.state)).toMatchObject([{ damage: { amount: 1, cause: 'on_fire' } }])
+      expect((yield* commit.coordinator.snapshot(commit.vitalsOwnerId, ExperienceOrbVitalsOwnerSnapshotSchema)).state.vitals.healthPoints).toBe(20)
       expect((yield* commit.coordinator.snapshot(commit.statusEffectsOwnerId, StatusEffectStateSchema)).state.absorptionHealthPoints).toBe(3)
     }),
   )
@@ -1315,6 +1317,50 @@ describe('registration-core public paths omitted from focused coverage', () => {
           error: { _tag: fault === 'unknown' ? 'ReplicatedOwnerUnknown' : 'WorldRevisionConflict' },
         }])
         expect(yield* commit.coordinator.revision).toBe(current)
+      }),
+    )
+  }
+
+  for (const fault of ['missing', 'unknown', 'stale'] as const) {
+    it.effect(`keeps fire damage uncommitted when the vitals owner is ${fault}`, () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness(world([]), true)
+        const commit = harness.commit
+        if (commit?.vitalsOwnerId === undefined) throw new Error('vitals owner missing')
+        const current = yield* commit.coordinator.revision
+        const ownerId = commit.vitalsOwnerId
+        const faultyCoordinator: WorldCommitCoordinatorApi = {
+          ...commit.coordinator,
+          snapshot: (id, schema) => Effect.map(commit.coordinator.snapshot(id, schema), (snapshot) =>
+            id === ownerId && fault === 'stale'
+              ? { ...snapshot, revision: Schema.decodeUnknownSync(WorldRevisionSchema)(Number(current) + 1) }
+              : snapshot),
+        }
+        const { vitalsOwnerId: _vitalsOwnerId, ...withoutVitals } = commit
+        const faultyCommit = {
+          ...withoutVitals, coordinator: faultyCoordinator,
+          ...(fault === 'missing' ? {} : { vitalsOwnerId: fault === 'unknown' ? makeReplicatedOwnerId('missing-fire-vitals') : ownerId }),
+        }
+        const fire = fireStageWithCommit(harness, faultyCommit)
+        if (fire === undefined) throw new Error('fire stage missing')
+        yield* Ref.set(harness.state.fireLifecycle, {
+          ...makeFireLifecycleState([], 19),
+          burningActors: [{
+            id: 'player', kind: 'player', position: fixtureBlockPosition(0, 64, 0),
+            remainingTicks: FIRE_DAMAGE_INTERVAL_TICKS, damageCooldownTicks: 0,
+          }],
+        })
+        yield* fire.run(DeltaTimeSecs(FIRE_TICK_INTERVAL_SECS)).pipe(Effect.provide(FrameServicesLayer))
+        expect(yield* drainPlayerDamages(harness.state)).toEqual([])
+        expect(yield* commit.coordinator.revision).toBe(current)
+        if (fault === 'missing') {
+          expect(yield* Ref.get(harness.state.unsupportedOperations)).toContainEqual(expect.objectContaining({ action: 'PlayerDamage', reason: 'OwnerRegistrationUnavailable' }))
+        } else {
+          expect(yield* Ref.get(harness.state.operationFailures)).toMatchObject([{
+            operation: 'OwnerSnapshot', subject: 'Vitals',
+            error: { _tag: fault === 'unknown' ? 'ReplicatedOwnerUnknown' : 'WorldRevisionConflict' },
+          }])
+        }
       }),
     )
   }

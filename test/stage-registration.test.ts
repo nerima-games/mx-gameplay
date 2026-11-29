@@ -5293,7 +5293,7 @@ describe('fire lifecycle: extinguish, restore, and burning-actor bookkeeping', (
         GAMEPLAY_PLAYER_STORAGE_OWNER_ID,
         PlayerStorageSnapshotSchema,
       )
-      expect(ownerAfter.revision).toBe(ownerBefore.revision)
+      expect(Number(ownerAfter.revision)).toBe(Number(ownerBefore.revision) + 1)
       expect(ownerAfter.state).toStrictEqual(ownerBefore.state)
     }),
   )

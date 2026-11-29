@@ -1553,7 +1553,7 @@ const runTntSimulation = (
         explosion,
         damage: { amount: playerEffect.damage, cause: 'explosion' },
       }
-      playerDamage = damageEvent
+      playerDamage = { ...damageEvent, damage: { ...damageEvent.damage, amount: 0 } }
       const playerOwnerId = commit.playerOwnerId
       const playerStorageOwnerId = commit.playerStorageOwnerId
       const vitalsOwnerId = commit.vitalsOwnerId
@@ -1588,6 +1588,7 @@ const runTntSimulation = (
           damageEvent.damage,
           modifiers.damageTakenMultiplier,
         ))
+        playerDamage = { ...damageEvent, damage: armor.damage }
         const absorbed = absorbStatusEffectDamage(statusSnapshot?.state ?? emptyStatusEffectState(), vitals.healthPoints > 0 ? armor.damage.amount : 0)
         if (statusSnapshot !== undefined && !Equal.equals(statusSnapshot.state, absorbed.state)) blastStatusCandidate = absorbed.state
         if (absorbed.damage > 0) {

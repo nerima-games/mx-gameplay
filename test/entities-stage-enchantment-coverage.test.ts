@@ -750,10 +750,9 @@ describe('full-composition enchantment coverage', () => {
       ])
       const hit = damages.find((event) => event._tag === 'HostileContact')
       if (hit === undefined) throw new Error('mob contact was not emitted')
-      expect(hit.damage.amount).toBeGreaterThan(0)
-      expect(hit.damage.amount).toBeLessThan(4)
+      expect(hit.damage.amount).toBeCloseTo(2.352)
       expect(vitals.state.vitals.healthPoints).toBe(20)
-      expect(effects.state.absorptionHealthPoints).toBeCloseTo(4 - hit.damage.amount)
+      expect(effects.state.absorptionHealthPoints).toBeCloseTo(1.648)
     }).pipe(Effect.provide(Layer.orDie(productionWorld))),
   )
 
@@ -817,6 +816,7 @@ describe('full-composition enchantment coverage', () => {
       const absorption = Result.getOrThrow(applyStatusEffect(emptyStatusEffectState(), {
         type: 'absorption', durationSecs: 20, amplifier: 50,
       })).state
+      const status = Result.getOrThrow(applyStatusEffect(absorption, { type: 'resistance', durationSecs: 20 })).state
       const tnt = Schema.decodeUnknownSync(TntServiceSnapshotSchema)({
         tnts: [{
           id: EntityId('test:absorbed-tnt'), dimension: 'overworld',
@@ -824,7 +824,7 @@ describe('full-composition enchantment coverage', () => {
         }],
       })
       const { coordinator, stages, state } = yield* makeProductionScenario({
-        storage: emptyPlayerStorage(), statusEffects: absorption, zombieHealth: 20, tnt,
+        storage: enchantedHelmetStorage('minecraft:unbreaking'), statusEffects: status, zombieHealth: 20, tnt,
       })
       yield* runFrame(stages, DeltaTimeSecs(0.25))
       const [vitals, effects, damages] = yield* Effect.all([
@@ -832,10 +832,10 @@ describe('full-composition enchantment coverage', () => {
         coordinator.snapshot(GAMEPLAY_STATUS_EFFECTS_OWNER_ID, StatusEffectStateSchema),
         Ref.get(state.playerDamages),
       ])
-      expect(damages).toContainEqual(expect.objectContaining({ _tag: 'Explosion' }))
+      const explosion = damages.find((event) => event._tag === 'Explosion')
+      expect(explosion?.damage.amount).toBeCloseTo(15.947688)
       expect(vitals.state.vitals.healthPoints).toBe(20)
-      expect(effects.state.absorptionHealthPoints).toBeLessThan(204)
-      expect(effects.state.absorptionHealthPoints).toBeGreaterThan(0)
+      expect(effects.state.absorptionHealthPoints).toBeCloseTo(188.052312)
     }).pipe(Effect.provide(Layer.orDie(productionTntWorld))),
   )
 
@@ -873,7 +873,7 @@ describe('full-composition enchantment coverage', () => {
       expect(tntAfter.state.tnts[0]?.state).toStrictEqual({ kind: 'detonated' })
       expect(modifiers.damageTakenMultiplier).toBe(0)
       expect(after.state.vitals.healthPoints).toBe(before.state.vitals.healthPoints)
-      expect(damages).toContainEqual(expect.objectContaining({ _tag: 'Explosion' }))
+      expect(damages).toContainEqual(expect.objectContaining({ _tag: 'Explosion', damage: { amount: 0, cause: 'explosion' } }))
     }).pipe(Effect.provide(Layer.orDie(productionTntWorld))),
   )
 
