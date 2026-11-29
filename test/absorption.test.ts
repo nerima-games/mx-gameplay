@@ -4,6 +4,8 @@ import { Result } from 'effect'
 import {
   absorbStatusEffectDamage,
   applyStatusEffect,
+  copyStatusEffectState,
+  isValidStatusEffectState,
   emptyStatusEffectState,
   statusEffectModifiers,
   tickStatusEffects,
@@ -59,6 +61,24 @@ describe('absorption damage', () => {
       type: 'absorption', durationSecs: 10, amplifier: 0,
     })).state
     expect(statusEffectModifiers(reapplied).absorptionHealthPoints).toBe(8)
+  })
+
+  it('validates and preserves the pool when another effect is removed', () => {
+    const absorption = Result.getOrThrow(applyStatusEffect(emptyStatusEffectState(), {
+      type: 'absorption', durationSecs: 10, amplifier: 1,
+    })).state
+    const legacy = { effects: absorption.effects }
+    const hit = absorbStatusEffectDamage(Result.getOrThrow(applyStatusEffect(legacy, {
+      type: 'speed', durationSecs: 10,
+    })).state, 3)
+    expect(hit.damage).toBe(0)
+    expect(hit.state.absorptionHealthPoints).toBe(5)
+    expect(copyStatusEffectState(hit.state).absorptionHealthPoints).toBe(5)
+    const removed = Result.getOrThrow(applyStatusEffect(hit.state, { type: 'speed', durationSecs: 0 })).state
+    expect(removed.absorptionHealthPoints).toBe(5)
+    expect(isValidStatusEffectState({ effects: [], absorptionHealthPoints: 1 })).toBe(false)
+    expect(isValidStatusEffectState({ effects: [], absorptionHealthPoints: 0 })).toBe(true)
+    expect(isValidStatusEffectState({ effects: [{}], absorptionHealthPoints: 1 })).toBe(false)
   })
 
   it('clears remaining absorption when the effect expires', () => {

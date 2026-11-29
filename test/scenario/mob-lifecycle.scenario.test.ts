@@ -1020,6 +1020,42 @@ describe('mob lifecycle gameplay scenarios', () => {
     }),
   )
 
+  it.effect('retries a projectile after its status snapshot has a stale revision', () =>
+    Effect.gen(function* () {
+      let armed = false
+      let staleReads = 0
+      const harness = yield* makeHarness(
+        position(0.5, 64, 0.5), floorWorld(0, 12), ['0,0'], 'overworld',
+        (coordinator) => ({
+          ...coordinator,
+          snapshot: (id, schema) => Effect.map(coordinator.snapshot(id, schema), (snapshot) => {
+            if (!armed || id !== GAMEPLAY_STATUS_EFFECTS_OWNER_ID || staleReads > 0) return snapshot
+            staleReads += 1
+            return { ...snapshot, revision: Schema.decodeUnknownSync(WorldRevisionSchema)(999999) }
+          }),
+        }),
+      )
+      const status = yield* harness.commit.coordinator.snapshot(GAMEPLAY_STATUS_EFFECTS_OWNER_ID, StatusEffectStateSchema)
+      const absorption = Result.getOrThrow(applyStatusEffect(emptyStatusEffectState(), {
+        type: 'absorption', durationSecs: 10,
+      })).state
+      yield* harness.commit.coordinator.commit({
+        expectedRevision: status.revision, expectedDimensions: [],
+        changes: [{ ownerId: GAMEPLAY_STATUS_EFFECTS_OWNER_ID, state: absorption }],
+      })
+      yield* harness.time.setTimeOfDay(InterpolationFraction(0.9))
+      yield* requestMobSpawn(harness.state, spawnAttempt(SKELETON_KIND, position(10.5, 64, 0.5)))
+      yield* runFrame(harness.stages, DeltaTimeSecs(0))
+      armed = true
+      for (let tick = 0; tick < 5; tick += 1) yield* runFrame(harness.stages, DeltaTimeSecs(1 / 20))
+      const finalStatus = yield* harness.commit.coordinator.snapshot(GAMEPLAY_STATUS_EFFECTS_OWNER_ID, StatusEffectStateSchema)
+      const finalVitals = yield* harness.commit.coordinator.snapshot(GAMEPLAY_VITALS_OWNER_ID, ExperienceOrbVitalsOwnerSnapshotSchema)
+      expect(staleReads).toBe(1)
+      expect(finalStatus.state.absorptionHealthPoints).toBe(1)
+      expect(finalVitals.state.vitals.healthPoints).toBe(20)
+    }),
+  )
+
   it.effect('retries a projectile impact without consuming absorption on a rejected commit', () =>
     Effect.gen(function* () {
       let attempts = 0
@@ -1253,6 +1289,53 @@ describe('mob lifecycle gameplay scenarios', () => {
         DroppedItemOwnerSnapshotSchema,
       )).state.items).toHaveLength(1)
       expect(yield* Ref.get(harness.state.playerDamages)).toStrictEqual([])
+    }),
+  )
+
+  it.effect('does not consume absorption when a saved arrow hits a dead player', () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness(position(0.5, 64, 0.5), floorWorld(0, 12), ['0,0'])
+      const projectileId = Schema.decodeUnknownSync(ProjectileIdSchema)('mx-gameplay:mob:arrow:dead-player:0')
+      const source = EntityId('dead-player-skeleton')
+      const point = Schema.decodeUnknownSync(WorldPositionSchema)({
+        dimension: 'overworld', x: 0.5, y: 65.62, z: 0.5,
+      })
+      const entities = yield* harness.commit.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)
+      const vitals = yield* harness.commit.coordinator.snapshot(GAMEPLAY_VITALS_OWNER_ID, ExperienceOrbVitalsOwnerSnapshotSchema)
+      const absorption = Result.getOrThrow(applyStatusEffect(emptyStatusEffectState(), {
+        type: 'absorption', durationSecs: 10,
+      })).state
+      const projectiles = Schema.decodeUnknownSync(ProjectileServiceSnapshotSchema)({
+        projectiles: [{
+          id: projectileId, dimension: 'overworld', shooter: source, kind: 'projectile', profile: ARROW_PROFILE,
+          projectile: {
+            state: 'despawned', reason: 'entity-hit', position: position(0.5, 65.62, 0.5),
+            velocity: { x: 0, y: 0, z: 0 }, ageSeconds: 0.1, shooterId: source,
+          },
+        }],
+      })
+      const entityCandidate = Schema.decodeUnknownSync(GameplayEntityRosterSchema)({
+        ...entities.state,
+        pendingMobProjectileImpacts: [{
+          id: projectileId, source, kind: SKELETON_KIND,
+          hit: { kind: 'entity', entityId: EntityId('mx-gameplay:player-avatar'), point },
+        }],
+      })
+      yield* harness.commit.coordinator.commit({
+        expectedRevision: entities.revision, expectedDimensions: [],
+        changes: [
+          { ownerId: GAMEPLAY_ENTITIES_OWNER_ID, state: entityCandidate },
+          { ownerId: PROJECTILE_REPLICATED_OWNER_ID, state: projectiles },
+          { ownerId: GAMEPLAY_STATUS_EFFECTS_OWNER_ID, state: absorption },
+          { ownerId: GAMEPLAY_VITALS_OWNER_ID, state: { vitals: { ...vitals.state.vitals, healthPoints: EntityHealthPoints(0) } } },
+        ],
+      })
+      yield* runFrame(harness.stages, DeltaTimeSecs(1 / 20))
+      const after = yield* harness.commit.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)
+      const status = yield* harness.commit.coordinator.snapshot(GAMEPLAY_STATUS_EFFECTS_OWNER_ID, StatusEffectStateSchema)
+      expect(after.state.resolvedMobProjectileIds).toContain(projectileId)
+      expect(status.state.absorptionHealthPoints).toBe(4)
+      expect((yield* harness.commit.coordinator.snapshot(GAMEPLAY_VITALS_OWNER_ID, ExperienceOrbVitalsOwnerSnapshotSchema)).state.vitals.healthPoints).toBe(0)
     }),
   )
 

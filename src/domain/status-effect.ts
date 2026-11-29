@@ -13,6 +13,7 @@ import {
   type StatusEffectName,
 } from '@nerima-games/mc-kernel/domain/status-effect'
 import { Brand, Result, Schema, SchemaParser } from 'effect'
+import type { Damage } from './death-cause.js'
 
 export const STATUS_EFFECT_TYPES: typeof STATUS_EFFECT_NAMES = STATUS_EFFECT_NAMES
 
@@ -124,7 +125,7 @@ export type ActiveStatusEffect = Readonly<{
 
 export type StatusEffectState = Readonly<{
   effects: ReadonlyArray<ActiveStatusEffect>
-  absorptionHealthPoints?: number
+  absorptionHealthPoints?: Schema.Codec.Encoded<typeof AbsorptionHealthPointsSchema>
 }>
 
 export type ValidatedStatusEffectState = StatusEffectState & Brand.Brand<'ValidatedStatusEffectState'>
@@ -688,8 +689,8 @@ export const statusEffectLevel = (
 /** Apply mitigated damage to absorption before forwarding the remainder to health. */
 export const absorbStatusEffectDamage = (
   state: ValidatedStatusEffectState,
-  damage: number,
-): Readonly<{ state: ValidatedStatusEffectState; damage: number }> => {
+  damage: Damage['amount'],
+): Readonly<{ state: ValidatedStatusEffectState; damage: Damage['amount'] }> => {
   const effect = state.effects.find(({ type }) => type === 'absorption')
   if (effect === undefined) return { state, damage }
   const available = state.absorptionHealthPoints ?? HEALTH_POINTS_PER_LEVEL * effectLevel(effect)
@@ -769,15 +770,15 @@ const pulseIntervalFor = (type: StatusEffectType): number | undefined =>
         ? WITHER_INTERVAL_TICKS
         : undefined
 
-export const nextStatusEffectEventSecs = (state: ValidatedStatusEffectState, remaining: number): number =>
-  state.effects.reduce((next, effect) => {
+export const nextStatusEffectEventSecs = (state: ValidatedStatusEffectState, remaining: DeltaTimeSecsValue): DeltaTimeSecsValue =>
+  Result.getOrThrow(DeltaTimeSecs.result(state.effects.reduce<number>((next, effect) => {
     const base = pulseIntervalFor(effect.type)
     const pulse = base === undefined ? remaining : Math.max(
       PULSE_BOUNDARY_EPSILON_SECS,
       intervalSecs(base, effect.amplifier) - effect.pulseClockSecs,
     )
     return Math.min(next, effect.remainingSecs, pulse)
-  }, remaining)
+  }, remaining)))
 
 const advancePulseClock = (
   type: StatusEffectType,

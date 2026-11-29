@@ -220,6 +220,7 @@ const makeProductionScenario = (options: Readonly<{
   zombieHealth: number
   mobRoster?: Schema.Schema.Type<typeof GameplayEntityRosterSchema>
   tnt?: Schema.Schema.Type<typeof TntServiceSnapshotSchema>
+  wrapCoordinator?: (coordinator: WorldCommitCoordinatorApi) => WorldCommitCoordinatorApi
 }>) => Effect.gen(function* () {
   const coordinator = yield* WorldCommitCoordinator
   const state = yield* makeGameplayFrameStateForOwner({
@@ -256,7 +257,9 @@ const makeProductionScenario = (options: Readonly<{
       ...(options.tnt === undefined ? [] : [{ ownerId: TNT_REPLICATED_OWNER_ID, state: options.tnt }]),
     ],
   })
-  const stages = yield* makeGameplayStagesWithState(state)
+  const stages = yield* makeGameplayStagesWithState(state).pipe(
+    Effect.provideService(WorldCommitCoordinator, options.wrapCoordinator?.(coordinator) ?? coordinator),
+  )
   return { coordinator, stages, state }
 })
 
@@ -707,6 +710,25 @@ describe('full-composition enchantment coverage', () => {
     }).pipe(Effect.provide(Layer.orDie(productionWorld))),
   )
 
+  it.effect('does not commit mob contact when its status snapshot is stale', () =>
+    Effect.gen(function* () {
+      const absorption = Result.getOrThrow(applyStatusEffect(emptyStatusEffectState(), {
+        type: 'absorption', durationSecs: 20,
+      })).state
+      const { coordinator, stages, state } = yield* makeProductionScenario({
+        storage: emptyPlayerStorage(), statusEffects: absorption, zombieHealth: 20,
+        wrapCoordinator: (current) => withSnapshotRevision(current, GAMEPLAY_STATUS_EFFECTS_OWNER_ID),
+      })
+      const entities = stages.filter(({ id }) => id === GAMEPLAY_STAGE_IDS.entities)
+      yield* runFrame(entities, DeltaTimeSecs(0.25))
+      expect((yield* coordinator.snapshot(GAMEPLAY_VITALS_OWNER_ID, ExperienceOrbVitalsOwnerSnapshotSchema)).state.vitals.healthPoints).toBe(20)
+      expect((yield* coordinator.snapshot(GAMEPLAY_STATUS_EFFECTS_OWNER_ID, StatusEffectStateSchema)).state.absorptionHealthPoints).toBe(4)
+      expect(yield* Ref.get(state.operationFailures)).toContainEqual(expect.objectContaining({
+        error: expect.objectContaining({ _tag: 'EntitiesStageExecutionFailure', failureTag: 'WorldRevisionConflict' }),
+      }))
+    }).pipe(Effect.provide(Layer.orDie(productionWorld))),
+  )
+
   it.effect('consumes absorption after armor and Resistance during mob contact', () =>
     Effect.gen(function* () {
       const absorption = Result.getOrThrow(applyStatusEffect(emptyStatusEffectState(), {
@@ -763,6 +785,31 @@ describe('full-composition enchantment coverage', () => {
       expect(after.state.vitals.lastDamageCause).toBe(before.state.vitals.lastDamageCause)
       expect(storage.state.equipment.slots.head?.durability?.current).toBe(100)
     }).pipe(Effect.provide(Layer.orDie(productionWorld))),
+  )
+
+  it.effect('does not commit a TNT blast when its status snapshot is stale', () =>
+    Effect.gen(function* () {
+      const absorption = Result.getOrThrow(applyStatusEffect(emptyStatusEffectState(), {
+        type: 'absorption', durationSecs: 20,
+      })).state
+      const tnt = Schema.decodeUnknownSync(TntServiceSnapshotSchema)({
+        tnts: [{
+          id: EntityId('test:stale-tnt'), dimension: 'overworld',
+          center: { x: 0, y: 64, z: 0 }, state: { kind: 'primed', remainingFuseSecs: 0.05 },
+        }],
+      })
+      const { coordinator, stages, state } = yield* makeProductionScenario({
+        storage: emptyPlayerStorage(), statusEffects: absorption, zombieHealth: 20, tnt,
+        wrapCoordinator: (current) => withSnapshotRevision(current, GAMEPLAY_STATUS_EFFECTS_OWNER_ID),
+      })
+      yield* runFrame(stages.filter(({ id }) => id === GAMEPLAY_STAGE_IDS.entities), DeltaTimeSecs(0.25))
+      expect((yield* coordinator.snapshot(GAMEPLAY_VITALS_OWNER_ID, ExperienceOrbVitalsOwnerSnapshotSchema)).state.vitals.healthPoints).toBe(20)
+      expect((yield* coordinator.snapshot(GAMEPLAY_STATUS_EFFECTS_OWNER_ID, StatusEffectStateSchema)).state.absorptionHealthPoints).toBe(4)
+      expect((yield* coordinator.snapshot(TNT_REPLICATED_OWNER_ID, TntServiceSnapshotSchema)).state.tnts[0]?.state.kind).toBe('primed')
+      expect(yield* Ref.get(state.operationFailures)).toContainEqual(expect.objectContaining({
+        error: expect.objectContaining({ _tag: 'EntitiesStageExecutionFailure', failureTag: 'WorldRevisionConflict' }),
+      }))
+    }).pipe(Effect.provide(Layer.orDie(productionTntWorld))),
   )
 
   it.effect('consumes absorption when TNT detonates', () =>

@@ -135,6 +135,29 @@ describe('survival hunger', () => {
     }),
   )
 
+  it.effect('uses absorption for a starvation tick before reducing health', () =>
+    Effect.gen(function* () {
+      const statusOwner = makeReplicatedOwnerId('survival-hunger-starvation-status')
+      const status = Result.getOrThrow(applyStatusEffect(emptyStatusEffectState(), {
+        type: 'absorption', durationSecs: 10,
+      })).state
+      const coordinator = yield* makeWorldCommitCoordinator({
+        world: WorldId('survival-hunger-starvation-absorption'),
+        owners: [
+          vitalsOwnerRegistration(REPLICATED_VITALS_OWNER, { vitals: vitals({
+            hungerPoints: HungerPoints(0), saturation: FoodSaturation(0), foodTimerSecs: FoodTimerSecs(3),
+          }) }),
+          { ownerId: statusOwner, schema: StatusEffectStateSchema, initialState: status },
+        ],
+      })
+      const runtime = yield* makeReplicatedSurvivalHungerRuntime(coordinator, REPLICATED_VITALS_OWNER, 'normal', statusOwner)
+      const result = yield* runtime.tick(DeltaTimeSecs(1))
+      expect(result.starvationDamage).toBe(1)
+      expect(result.vitals.healthPoints).toBe(20)
+      expect((yield* coordinator.snapshot(statusOwner, StatusEffectStateSchema)).state.absorptionHealthPoints).toBe(3)
+    }),
+  )
+
   it.effect('commits absorption with player damage and forwards only excess to health', () =>
     Effect.gen(function* () {
       const statusOwner = makeReplicatedOwnerId('survival-hunger-status')

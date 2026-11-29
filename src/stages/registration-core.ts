@@ -4130,11 +4130,11 @@ const stepStatusEffects = (
       let elapsed = 0
       while (elapsed < dt) {
         const remaining = dt - elapsed
-        const slice = nextStatusEffectEventSecs(status, remaining)
-        if (elapsed + slice === elapsed) {
-          yield* recordGameplayStageFailure(state, { _tag: 'Failed', operation: 'CandidateBuild', subject: 'Brewing', error: { _tag: 'InvalidStatusEffectTick', reason: 'invalid-delta' } })
-          return
-        }
+        const nextEvent = nextStatusEffectEventSecs(status, Result.getOrThrow(DeltaTimeSecs.result(remaining)))
+        // Roundoff can leave an effect shorter than the next representable elapsed time.
+        const slice = elapsed + nextEvent === elapsed
+          ? Math.min(remaining, Math.abs(elapsed) * Number.EPSILON)
+          : nextEvent
         const step = Result.getOrThrow(tickStatusEffects(status, Result.getOrThrow(DeltaTimeSecs.result(slice))))
         status = step.state
         for (let index = 0; index < step.regenerationPulses; index += 1) {
@@ -4720,7 +4720,8 @@ const stepFireTick = (
     }
     let fireStatus = statusSnapshot?.success.state ?? emptyStatusEffectState()
     const remainingDamages = fireDamage.damages.flatMap((event) => {
-      const absorbed = absorbStatusEffectDamage(fireStatus, survival.vitals.healthPoints > 0 ? event.damage.amount : 0)
+      // Fire lifecycle emits player damage only for living contacts.
+      const absorbed = absorbStatusEffectDamage(fireStatus, event.damage.amount)
       fireStatus = absorbed.state
       return absorbed.damage > 0 ? [{ ...event, damage: { ...event.damage, amount: absorbed.damage } }] : []
     })
