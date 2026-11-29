@@ -186,6 +186,8 @@ import {
 } from '@nerima-games/mc-sim'
 import { blockIndex, CHUNK_HEIGHT, CHUNK_SIZE_XZ, type BlockReading, type ReadonlyChunk } from '@nerima-games/mc-worldgen'
 import {
+  absorbStatusEffectDamage,
+  emptyStatusEffectState,
   applyStatusEffectToValidatedState,
   persistentStatusEffectApplicationFromValidatedFields,
   statusEffectModifiers,
@@ -2778,6 +2780,17 @@ const processEnderPearlThrow = (
       return
     }
 
+    const statusSnapshot = request.inventory.mode !== 'survival' || context.statusEffectsOwnerId === undefined
+      ? undefined
+      : yield* Effect.result(context.coordinator.snapshot(context.statusEffectsOwnerId, ValidatedStatusEffectStateSchema))
+    if (statusSnapshot !== undefined && Result.isFailure(statusSnapshot)) {
+      yield* recordGameplayStageFailure(state, { _tag: 'Failed', operation: 'OwnerSnapshot', subject: 'Player', error: statusSnapshot.failure })
+      return
+    }
+    if (statusSnapshot !== undefined && statusSnapshot.success.revision !== revision) {
+      yield* recordGameplayStageFailure(state, { _tag: 'Failed', operation: 'OwnerSnapshot', subject: 'Player', error: new WorldRevisionConflict({ expected: revision, actual: statusSnapshot.success.revision }) })
+      return
+    }
     let changes: Array<ReplicatedOwnerCandidate> = []
     if (request.inventory.mode === 'survival') {
       const removed = removeItemAt(
@@ -2808,12 +2821,19 @@ const processEnderPearlThrow = (
     changes.push({ ownerId: context.playerOwnerId, state: playerCandidate })
 
     let damage: { readonly amount: number; readonly cause: 'ender_pearl' } | undefined
+    let pearlStatus: ValidatedStatusEffectState | undefined
     if (request.inventory.mode === 'survival') {
-      const amount = Result.getOrThrow(DamageAmount.result(ENDER_PEARL_DAMAGE))
-      const cause = Result.getOrThrow(DamageCause.result('ender_pearl'))
-      const nextVitals = applyVitalsDamage(vitalsSnapshot.success.state.vitals, {
-        amount,
-        cause,
+      const absorbed = absorbStatusEffectDamage(
+        statusSnapshot?.success.state ?? emptyStatusEffectState(),
+        vitalsSnapshot.success.state.vitals.healthPoints > 0 ? ENDER_PEARL_DAMAGE : 0,
+      )
+      if (statusSnapshot !== undefined && context.statusEffectsOwnerId !== undefined && !Equal.equals(statusSnapshot.success.state, absorbed.state)) {
+        pearlStatus = absorbed.state
+        changes.push({ ownerId: context.statusEffectsOwnerId, state: absorbed.state })
+      }
+      const nextVitals = absorbed.damage === 0 ? vitalsSnapshot.success.state.vitals : applyVitalsDamage(vitalsSnapshot.success.state.vitals, {
+        amount: Result.getOrThrow(DamageAmount.result(absorbed.damage)),
+        cause: Result.getOrThrow(DamageCause.result('ender_pearl')),
       })
       const decodedVitals = Schema.decodeUnknownSync(ExperienceOrbVitalsOwnerSnapshotSchema)({
         vitals: nextVitals,
@@ -2885,6 +2905,7 @@ const processEnderPearlThrow = (
       yield* Ref.update(state.pendingPearlThrows, (pending) => [request, ...pending])
       return
     }
+    if (pearlStatus !== undefined) yield* Ref.set(state.playerStatusEffectModifiers, statusEffectModifiers(pearlStatus))
     yield* Ref.set(state.rollSeed, sampled.seed)
     yield* Ref.update(state.enderPearlOutcomes, (outcomes) => [...outcomes, outcome])
   })

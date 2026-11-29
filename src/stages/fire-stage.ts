@@ -23,6 +23,8 @@ export const makeFireStage = (context: GameplayStageContext): StageRegistration 
           coordinator: commit.coordinator,
           dimension: playerState.pose.feetPosition.dimension,
           playerStorageOwnerId: commit.playerStorageOwnerId,
+          statusEffectsOwnerId: commit.statusEffectsOwnerId,
+          vitalsOwnerId: commit.vitalsOwnerId,
           entitiesOwnerId: commit.entitiesOwnerId,
           droppedItemsOwnerId: commit.droppedItemsOwnerId,
         })

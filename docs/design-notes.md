@@ -1,7 +1,7 @@
-# 設計注意（DN-GP-1 〜 DN-GP-13）
+# 設計注意（DN-GP-1 〜 DN-GP-14）
 
 本書は設計方針ではなく**事故報告**である。
-13 項目のうち想像で書かれたものは 1 つもなく、すべて参照実装
+14 項目のうち想像で書かれたものは 1 つもなく、すべて参照実装
 （`<reference-impl>`。以下 `packages/…` はそのルート相対）の production で実際に起きたことか、
 plan.md が実測知見として確定させたものである。
 
@@ -30,6 +30,7 @@ plan.md が実測知見として確定させたものである。
 | DN-GP-11 | ブロックの読み書きは全域。`ChunkNotLoaded` は air ではない | mc-worldgen `docs/public-api.md` §6-3 | `test/vertical-slice.test.ts` |
 | DN-GP-12 | 設置は read-then-write。置ける / 置けないは kernel の能力に訊く | `block-service-place-load.ts:48-58` | `test/place-block.test.ts` |
 | DN-GP-13 | 掘って出るものは kernel の表が決める。乱数の側だけがここ | kernel audit §6-9 / `block-service.config.ts:192-197` | `test/block-loot.test.ts` |
+| DN-GP-14 | Absorption は軽減後（防具 → Resistance）のダメージから残量を先に引き、残量 0 でも効果を継続する | `packages/entity/domain/player-health-resolution.ts` / `packages/entity/application/health-service.ts` | `test/absorption.test.ts` / `test/entities-stage-enchantment-coverage.test.ts` |
 
 ---
 
@@ -948,3 +949,21 @@ kernel が答えを持っている: `blockTypeOfId` が数を名前にし、`ite
 **変異テストで確かめてある。** `resolveDrop` の tier 判定を外す、`blockLoot` に常に最良の道具を渡す、
 ボーナス行を基本ドロップの有無でゲートする、fortune のシルクタッチ排他を外す —— の 4 通りで、
 それぞれ対応するテストが落ちる。
+
+---
+
+## DN-GP-14 Absorption の残量とダメージ
+
+Absorption の残量は状態効果の owner に保存し、軽減後のダメージを残量から先に差し引く。残量が 0 になっても効果は継続し、効果の失効時に残量を消す。
+
+参照実装の `packages/entity/domain/status-effect.ts` はレベルごとに 4 HP を与え、`packages/entity/domain/player-health-resolution.ts` は吸収後の超過分を体力から引く。参照の `packages/entity/application/health-service.ts` は効果が切れたとき残量を 0 にする。
+
+`test/absorption.test.ts` は残量とダメージが等しい場合、超過する場合、残量が 0 の場合、期限切れを確認する。`test/entities-stage-enchantment-coverage.test.ts` は防具と Resistance の軽減後に吸収することを確認する。
+
+ダメージは防具 → Resistance → Absorption の順に軽減される。投射物には Resistance を適用し、火による投射物には Fire Resistance も適用する。`PlayerDamageEvent.damage.amount` は防具と Resistance による軽減後、Absorption による吸収前の値であり、全量を吸収した場合もイベントを出す。
+
+**Breaking:** fire stage が `FireContact` ダメージをプレイヤーの体力へ直接適用するようになった。`FireContact` ダメージを体力から差し引いているホストは、二重適用になるため、その処理を止めなければならない。`vitalsOwnerId` が未指定の場合、`FireContact` ダメージを生む fire tick は commit されず、その tick の燃焼と延焼も進まない（以前は `vitalsOwnerId` が無くても fire は進んだ）。
+
+survival-hunger runtime で starvation や `damage` のダメージに Absorption を適用するには、ホストが `makeGameplayFrameStateForOwner` に `statusEffectsOwnerId` を渡す必要がある。省略した場合は吸収されない。
+
+保存状態の `absorptionHealthPoints` は有限数を受け付け、整数に限らない。Absorption 効果がない状態で正の残量を持つデータは拒否する。旧版はこの新しいキーを読めないため、保存後にダウングレードするとデータを読み込めない。

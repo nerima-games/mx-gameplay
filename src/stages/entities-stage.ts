@@ -22,6 +22,7 @@ import {
   drawRolls,
 } from './registration-core.js'
 import type { FrameRollFailure } from '../domain/frame-rolls.js'
+import { absorbStatusEffectDamage, emptyStatusEffectState, statusEffectModifiers, ValidatedStatusEffectStateSchema, type ValidatedStatusEffectState } from '../domain/status-effect.js'
 import { Brand, Equal, Option, Result, Schema } from 'effect'
 import { BlockLength, COLLISION_SHAPE_AABBS, voxelRaycast } from '@nerima-games/mc-physics'
 import type { LightQueueUnderflowError } from '@nerima-games/mc-worldgen'
@@ -1091,6 +1092,8 @@ const resolveMobProjectileImpactsOnce = (
   let vitalsSnapshot: Readonly<{ revision: number; state: { readonly vitals: import('@nerima-games/mc-sim').Vitals } }> | undefined
   let storage: PlayerStorage | undefined
   let vitals: import('@nerima-games/mc-sim').Vitals | undefined
+  let projectileStatus: ValidatedStatusEffectState | undefined
+  let projectileStatusOriginal: ValidatedStatusEffectState | undefined
   let shield = currentShield
   let immunity = currentImmunity
   const playerDamages: PlayerDamageEvent[] = []
@@ -1110,6 +1113,14 @@ const resolveMobProjectileImpactsOnce = (
             ? readStorage.revision
             : readVitals.revision,
       }))
+    }
+    if (projectileCommit.statusEffectsOwnerId !== undefined) {
+      const readStatus = yield* projectileCommit.coordinator.snapshot(projectileCommit.statusEffectsOwnerId, ValidatedStatusEffectStateSchema)
+      if (readStatus.revision !== expectedRevision) {
+        return yield* Effect.fail(new WorldRevisionConflict({ expected: expectedRevision, actual: readStatus.revision }))
+      }
+      projectileStatus = readStatus.state
+      projectileStatusOriginal = readStatus.state
     }
     storageSnapshot = readStorage
     vitalsSnapshot = readVitals
@@ -1158,14 +1169,20 @@ const resolveMobProjectileImpactsOnce = (
         storage = damageAt(storage, { _tag: 'Equipment', slot: 'offhand' }, prepared.shield.durabilityDamage).storage
         if (storage.equipment.slots.offhand?.item !== 'shield') shield = null
       }
-      if (prepared.appliedAmount === 0) continue
+      const projectileModifiers = statusEffectModifiers(projectileStatus ?? emptyStatusEffectState())
+      if (prepared.appliedAmount === 0 || projectileModifiers.damageTakenMultiplier === 0 ||
+        (impact.kind === BLAZE_KIND && projectileModifiers.fireResistance)) continue
       const armor: ArmorHitResolution = yield* Effect.fromResult(prepareArmorHit(storage.equipment, {
         amount: prepared.appliedAmount,
         cause: impact.kind === BLAZE_KIND ? 'in_fire' : 'projectile',
-      }))
-      const amount = yield* Effect.fromResult(DamageAmount.result(armor.damage.amount))
-      const cause = yield* Effect.fromResult(DamageCause.result(armor.damage.cause))
-      vitals = applyVitalsDamage(vitals, { amount, cause })
+      }, projectileModifiers.damageTakenMultiplier))
+      const absorbed = absorbStatusEffectDamage(projectileStatus ?? emptyStatusEffectState(), vitals.healthPoints > 0 ? armor.damage.amount : 0)
+      if (projectileStatus !== undefined) projectileStatus = absorbed.state
+      if (absorbed.damage > 0) {
+        const amount = yield* Effect.fromResult(DamageAmount.result(absorbed.damage))
+        const cause = yield* Effect.fromResult(DamageCause.result(armor.damage.cause))
+        vitals = applyVitalsDamage(vitals, { amount, cause })
+      }
       for (const slot of armor.wornSlots) {
         storage = damageAt(storage, { _tag: 'Equipment', slot }, armor.durabilityWear).storage
       }
@@ -1209,12 +1226,18 @@ const resolveMobProjectileImpactsOnce = (
   if (vitalsSnapshot !== undefined && vitals !== undefined && !Equal.equals(vitalsSnapshot.state.vitals, vitals)) {
     changes.push({ ownerId: projectileCommit.vitalsOwnerId!, state: { vitals } })
   }
+  if (projectileStatus !== undefined && !Equal.equals(projectileStatusOriginal, projectileStatus)) {
+    changes.push({ ownerId: projectileCommit.statusEffectsOwnerId!, state: projectileStatus })
+  }
   if (droppedCandidate !== undefined) {
     changes.push({ ownerId: projectileCommit.droppedItemsOwnerId!, state: droppedCandidate })
   }
   // Non-empty impacts consume a pending roster entry, and retired IDs remove
   // a projectile record; this function only runs when one of those sets exists.
   yield* projectileCommit.coordinator.commit({ expectedRevision, expectedDimensions: [], changes })
+  if (projectileStatus !== undefined) {
+    yield* Ref.set(context.state.playerStatusEffectModifiers, statusEffectModifiers(projectileStatus))
+  }
 
   const livingEntityIds = new Set(damagePlan.roster.entities.map(({ id }) => id))
   const ignitions: BurningActor[] = pendingImpacts.flatMap((impact): ReadonlyArray<BurningActor> => {
@@ -1514,9 +1537,13 @@ const runTntSimulation = (
     const playerEffect = player.pose.feetPosition.dimension === record.dimension
       ? effects.find(({ id: effectId }) => effectId === PLAYER_BLAST_ENTITY_ID)
       : undefined
+    // Only set when armor and Resistance mitigation runs. At Resistance V
+    // (`damageTakenMultiplier` 0) the blast emits no event, like melee,
+    // projectile and fire.
     let playerDamage: PlayerDamageEvent | undefined
 
     let playerCandidate: PlayerServiceSnapshot | undefined
+    let blastStatusCandidate: ValidatedStatusEffectState | undefined
     let storageCandidate: PlayerStorage | undefined
     let vitalsCandidate: { readonly vitals: import('@nerima-games/mc-sim').Vitals } | undefined
     if (playerEffect !== undefined) {
@@ -1529,7 +1556,6 @@ const runTntSimulation = (
         explosion,
         damage: { amount: playerEffect.damage, cause: 'explosion' },
       }
-      playerDamage = damageEvent
       const playerOwnerId = commit.playerOwnerId
       const playerStorageOwnerId = commit.playerStorageOwnerId
       const vitalsOwnerId = commit.vitalsOwnerId
@@ -1549,6 +1575,12 @@ const runTntSimulation = (
             : vitalsSnapshot.revision,
         }))
       }
+      const statusSnapshot = commit.statusEffectsOwnerId === undefined
+        ? undefined
+        : yield* commit.coordinator.snapshot(commit.statusEffectsOwnerId, ValidatedStatusEffectStateSchema)
+      if (statusSnapshot !== undefined && statusSnapshot.revision !== outcome.expectedRevision) {
+        return yield* Effect.fail(new WorldRevisionConflict({ expected: outcome.expectedRevision, actual: statusSnapshot.revision }))
+      }
       let storage = storageSnapshot.state
       let vitals = vitalsSnapshot.state.vitals
       const modifiers = yield* Ref.get(state.playerStatusEffectModifiers)
@@ -1558,9 +1590,14 @@ const runTntSimulation = (
           damageEvent.damage,
           modifiers.damageTakenMultiplier,
         ))
-        const amount = yield* Effect.fromResult(DamageAmount.result(armor.damage.amount))
-        const cause = yield* Effect.fromResult(DamageCause.result(armor.damage.cause))
-        vitals = applyVitalsDamage(vitals, { amount, cause })
+        playerDamage = { ...damageEvent, damage: armor.damage }
+        const absorbed = absorbStatusEffectDamage(statusSnapshot?.state ?? emptyStatusEffectState(), vitals.healthPoints > 0 ? armor.damage.amount : 0)
+        if (statusSnapshot !== undefined && !Equal.equals(statusSnapshot.state, absorbed.state)) blastStatusCandidate = absorbed.state
+        if (absorbed.damage > 0) {
+          const amount = yield* Effect.fromResult(DamageAmount.result(absorbed.damage))
+          const cause = yield* Effect.fromResult(DamageCause.result(armor.damage.cause))
+          vitals = applyVitalsDamage(vitals, { amount, cause })
+        }
         const wear = yield* Effect.fromResult(
           damageArmorWithUnbreaking(storage, armor.wornSlots, armor.durabilityWear, nextRollSeed),
         )
@@ -1634,6 +1671,9 @@ const runTntSimulation = (
     if (vitalsCandidate !== undefined && commit.vitalsOwnerId !== undefined) {
       changes.push({ ownerId: commit.vitalsOwnerId, state: vitalsCandidate })
     }
+    if (blastStatusCandidate !== undefined && commit.statusEffectsOwnerId !== undefined) {
+      changes.push({ ownerId: commit.statusEffectsOwnerId, state: blastStatusCandidate })
+    }
     if (droppedCandidate !== undefined && commit.droppedItemsOwnerId !== undefined) {
       changes.push({ ownerId: commit.droppedItemsOwnerId, state: droppedCandidate })
     }
@@ -1642,6 +1682,9 @@ const runTntSimulation = (
     }
 
     yield* commit.tntService.commitDetonation({ id: outcome.id, planRevision: outcome.planRevision }, changes)
+    if (blastStatusCandidate !== undefined) {
+      yield* Ref.set(state.playerStatusEffectModifiers, statusEffectModifiers(blastStatusCandidate))
+    }
 
     if (loot._tag === 'Unsupported') yield* recordMobRuleIssues(state, 'MobDrop', loot.issues)
     if (casualtyExperience._tag === 'Unsupported') {
@@ -2064,6 +2107,7 @@ const runMobSimulation = (
   let storageCandidate: PlayerStorage | undefined
   let vitalsCandidate: { readonly vitals: import('@nerima-games/mc-sim').Vitals } | undefined
   let resolvedDamages: ReadonlyArray<PlayerDamageEvent> = []
+  let statusCandidate: ValidatedStatusEffectState | undefined
   const thornsDamageHits: MobDamageHit[] = []
   if (damages.length > 0 || pendingShieldBlocking.length > 0) {
     if (
@@ -2128,6 +2172,13 @@ const runMobSimulation = (
         actual: vitalsSnapshot.revision,
       }))
     }
+    const statusSnapshot = damages.length === 0 || commit.statusEffectsOwnerId === undefined
+      ? undefined
+      : yield* commit.coordinator.snapshot(commit.statusEffectsOwnerId, ValidatedStatusEffectStateSchema)
+    if (statusSnapshot !== undefined && statusSnapshot.revision !== expectedRevision) {
+      return yield* Effect.fail(new WorldRevisionConflict({ expected: expectedRevision, actual: statusSnapshot.revision }))
+    }
+    let status = statusSnapshot?.state ?? emptyStatusEffectState()
     let vitals = vitalsSnapshot?.state.vitals
     const applied: PlayerDamageEvent[] = []
     if (storage !== undefined) {
@@ -2139,6 +2190,7 @@ const runMobSimulation = (
           let eventShieldState = shieldState
           let eventDamageImmunityState = damageImmunityState
           let eventVitals = vitals!
+          let eventStatus = status
           const eventThornsDamageHits: MobDamageHit[] = []
           let appliedEvent: PlayerDamageEvent | undefined
           const hasEventShield = () => eventStorage.equipment.slots.offhand?.item === 'shield'
@@ -2193,6 +2245,7 @@ const runMobSimulation = (
               shieldState: eventShieldState,
               damageImmunityState: eventDamageImmunityState,
               vitals: eventVitals,
+              status: eventStatus,
               appliedEvent,
               thornsDamageHits: eventThornsDamageHits,
             }
@@ -2213,9 +2266,13 @@ const runMobSimulation = (
             ...event.damage,
             amount: prepared.appliedAmount,
           }, modifiers.damageTakenMultiplier))
-          const amount = yield* Effect.fromResult(DamageAmount.result(armor.damage.amount))
-          const cause = yield* Effect.fromResult(DamageCause.result(armor.damage.cause))
-          eventVitals = applyVitalsDamage(eventVitals, { amount, cause })
+          const absorbed = absorbStatusEffectDamage(eventStatus, eventVitals.healthPoints > 0 ? armor.damage.amount : 0)
+          eventStatus = absorbed.state
+          if (absorbed.damage > 0) {
+            const amount = yield* Effect.fromResult(DamageAmount.result(absorbed.damage))
+            const cause = yield* Effect.fromResult(DamageCause.result(armor.damage.cause))
+            eventVitals = applyVitalsDamage(eventVitals, { amount, cause })
+          }
           const wear = yield* Effect.fromResult(
             damageArmorWithUnbreaking(eventStorage, armor.wornSlots, armor.durabilityWear, eventSeed),
           )
@@ -2257,6 +2314,7 @@ const runMobSimulation = (
             shieldState: eventShieldState,
             damageImmunityState: eventDamageImmunityState,
             vitals: eventVitals,
+            status: eventStatus,
             appliedEvent,
             thornsDamageHits: eventThornsDamageHits,
           }
@@ -2274,11 +2332,13 @@ const runMobSimulation = (
         shieldState = attempted.success.shieldState
         damageImmunityState = attempted.success.damageImmunityState
         vitals = attempted.success.vitals
+        status = attempted.success.status
         if (attempted.success.appliedEvent !== undefined) applied.push(attempted.success.appliedEvent)
         thornsDamageHits.push(...attempted.success.thornsDamageHits)
       }
     }
     resolvedDamages = applied
+    if (statusSnapshot !== undefined && !Equal.equals(statusSnapshot.state, status)) statusCandidate = status
     if (storageSnapshot !== undefined && storage !== undefined && !Equal.equals(storageSnapshot.state, storage)) {
       storageCandidate = storage
     }
@@ -2407,6 +2467,9 @@ const runMobSimulation = (
   if (storageCandidate !== undefined) {
     changes.push({ ownerId: commit.playerStorageOwnerId, state: storageCandidate })
   }
+  if (statusCandidate !== undefined && commit.statusEffectsOwnerId !== undefined) {
+    changes.push({ ownerId: commit.statusEffectsOwnerId, state: statusCandidate })
+  }
   if (vitalsCandidate !== undefined) {
     const vitalsOwnerId = commit.vitalsOwnerId
     changes.push({
@@ -2432,6 +2495,9 @@ const runMobSimulation = (
       ...(blockWrite === undefined ? {} : { blockWrite }),
     }
     yield* commit.coordinator.commit(request)
+  }
+  if (statusCandidate !== undefined) {
+    yield* Ref.set(state.playerStatusEffectModifiers, statusEffectModifiers(statusCandidate))
   }
 
   // Daylight-only undead work can use a radius-zero window; projectile rays use movementCoords instead.

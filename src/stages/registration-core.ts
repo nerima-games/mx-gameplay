@@ -103,7 +103,7 @@ import {
   type BlockFace,
   type BlockPositionKey,
   type BlockAddress,
-  type DeltaTimeSecs,
+  DeltaTimeSecs,
   type GameModule,
   FoodNutrition,
   type ItemType,
@@ -215,6 +215,8 @@ import {
   POISON_DAMAGE_POINTS,
   REGENERATION_HEAL_POINTS,
   SPEED_MOVEMENT_MULTIPLIER,
+  absorbStatusEffectDamage,
+  nextStatusEffectEventSecs,
   applyStatusEffectToValidatedState,
   statusEffectModifiers,
   emptyStatusEffectState,
@@ -224,7 +226,6 @@ import {
   tickStatusEffects,
   type StatusEffectInstantEffect,
   type StatusEffectModifiers,
-  type DamageTakenMultiplier,
   type PlayerHealingEvent,
   type StatusEffectApplication,
   type ValidatedStatusEffectApplication,
@@ -2375,6 +2376,7 @@ export type GameplayUnsupportedOperation = Readonly<{
 export type GameplayFrameStateOptions = Readonly<{
   coordinator: WorldCommitCoordinatorApi
   vitalsOwnerId: ReplicatedOwnerId
+  statusEffectsOwnerId?: ReplicatedOwnerId
 }>
 
 type EntitiesStageFailureTag = string & Brand.Brand<'EntitiesStageFailureTag'>
@@ -2710,9 +2712,12 @@ const makeGameplayFrameStateWithOptions = (
   options?: GameplayFrameStateOptions,
 ): Effect.Effect<GameplayFrameState> => Effect.gen(function* () {
   const enderDragonEncounter = yield* makeEnderDragonEncounterRuntime
+  const playerStatusEffectModifiers = yield* Ref.make(statusEffectModifiers(emptyStatusEffectState()))
   const survivalHunger = options === undefined
     ? yield* makeSurvivalHungerRuntime()
-    : yield* makeReplicatedSurvivalHungerRuntime(options.coordinator, options.vitalsOwnerId)
+    : options.statusEffectsOwnerId === undefined
+      ? yield* makeReplicatedSurvivalHungerRuntime(options.coordinator, options.vitalsOwnerId)
+      : yield* Effect.orDie(makeReplicatedSurvivalHungerRuntime(options.coordinator, options.vitalsOwnerId, 'normal', options.statusEffectsOwnerId, playerStatusEffectModifiers))
   const operationFailures = yield* Ref.make<ReadonlyArray<GameplayStageOperationFailure>>([])
   const entityStageFaults = yield* Ref.make<Readonly<{
     pending: ReadonlyArray<EntityStageFault>
@@ -2763,7 +2768,6 @@ const makeGameplayFrameStateWithOptions = (
   const damageImmunity = yield* Ref.make<DamageImmunityState | null>(null)
   const playerHeals = yield* Ref.make<ReadonlyArray<PlayerHealingEvent>>([])
   const playerMovementSpeedMultiplier = yield* Ref.make(1)
-  const playerStatusEffectModifiers = yield* Ref.make(statusEffectModifiers(emptyStatusEffectState()))
   const fireLifecycle = yield* Ref.make<FireLifecycleState>({ fires: [], seed: DEFAULT_ROLL_SEED })
   const fireTickAccumulator = yield* Ref.make(0)
   fireTickAccumulators.set(fireLifecycle, fireTickAccumulator)
@@ -2919,7 +2923,10 @@ export const setPlayerDead = (
     if (!playerDead) return
     const vitals = (yield* state.survivalHunger.snapshot).vitals
     if (vitals.healthPoints > 0) {
-      yield* state.survivalHunger.damage({ amount: vitals.healthPoints, cause: 'generic' })
+      const first = yield* state.survivalHunger.damage({ amount: Number.MAX_VALUE, cause: 'generic' })
+      if (first.vitals.healthPoints > 0) {
+        yield* state.survivalHunger.damage({ amount: first.vitals.healthPoints, cause: 'generic' })
+      }
     }
   })
 
@@ -3903,29 +3910,17 @@ export const getPlayerStatusEffectModifiers = (
 
 export const applyStatusEffectInstantEffects = (
   vitals: Vitals,
-  effects: ReadonlyArray<StatusEffectInstantEffect>,
-  damageMultiplier: DamageTakenMultiplier = statusEffectModifiers(emptyStatusEffectState()).damageTakenMultiplier,
+  effects: ReadonlyArray<Exclude<StatusEffectInstantEffect, { type: 'instant_damage' }>>,
 ): Result.Result<Vitals, never> => {
-  // Bounded amplifiers keep these quantities finite. The damage multiplier is
-  // in [0, 1] and reaches 0 at Resistance V, which absorbs Instant Damage
-  // entirely; DamageAmount accepts only positive values, so that case applies
-  // no damage instead of constructing a zero amount.
+  // Bounded amplifiers keep these quantities finite. Instant Damage is not an
+  // input: the status stage applies it through absorption, which owns the
+  // damage multiplier.
   let next = vitals
   for (const effect of effects) {
     const level = effect.amplifier + 1
     if (effect.type === 'instant_health') {
       const amount = HealthAmount.result(4 * 2 ** effect.amplifier)
       next = healVitals(next, Result.getOrThrow(amount))
-    } else if (effect.type === 'instant_damage') {
-      const damage = 6 * 2 ** effect.amplifier * damageMultiplier
-      if (damage > 0) {
-        const amount = DamageAmount.result(damage)
-        const cause = DamageCause.result('generic')
-        next = applyVitalsDamage(next, {
-          amount: Result.getOrThrow(amount),
-          cause: Result.getOrThrow(cause),
-        })
-      }
     } else {
       const nutrition = FoodNutrition.result(2 * level)
       const saturation = SaturationModifier.result(1)
@@ -4069,11 +4064,8 @@ const stepStatusEffects = (
       return
     }
     const tick = ticked.success
-    const status = tick.state
-    const changes: Array<ReplicatedOwnerCandidate> = [{
-      ownerId: commit.statusEffectsOwnerId,
-      state: status,
-    }]
+    let status = applied
+    const changes: Array<ReplicatedOwnerCandidate> = []
     let heals: ReadonlyArray<PlayerHealingEvent> = []
     if (
       instantEffects.length > 0 || tick.poisonPulses > 0 || tick.regenerationPulses > 0 ||
@@ -4107,25 +4099,52 @@ const stepStatusEffects = (
         return
       }
       let vitals = vitalsObserved.success.state.vitals
-      vitals = Result.getOrThrow(applyStatusEffectInstantEffects(
-        vitals,
-        instantEffects,
-        tick.modifiers.damageTakenMultiplier,
-      ))
-      const damagePulses = tick.poisonPulses + tick.witherPulses
-      if (tick.modifiers.damageTakenMultiplier > 0) {
-        for (let index = 0; index < damagePulses; index += 1) {
-          const amount = Result.getOrThrow(DamageAmount.result(
-            POISON_DAMAGE_POINTS * tick.modifiers.damageTakenMultiplier,
-          ))
-          const causeValue = index < tick.poisonPulses ? 'poison' : 'generic'
-          const cause = Result.getOrThrow(DamageCause.result(causeValue))
-          vitals = applyVitalsDamage(vitals, { amount, cause })
+      const initialModifiers = statusEffectModifiers(status)
+      for (const effect of instantEffects) {
+        if (effect.type !== 'instant_damage') {
+          vitals = Result.getOrThrow(applyStatusEffectInstantEffects(vitals, [effect]))
+          continue
+        }
+        const absorbed = absorbStatusEffectDamage(status, vitals.healthPoints > 0 ? 6 * 2 ** effect.amplifier * initialModifiers.damageTakenMultiplier : 0)
+        status = absorbed.state
+        if (absorbed.damage > 0) {
+          vitals = applyVitalsDamage(vitals, {
+            amount: Result.getOrThrow(DamageAmount.result(absorbed.damage)),
+            cause: Result.getOrThrow(DamageCause.result('generic')),
+          })
         }
       }
-      for (let index = 0; index < tick.regenerationPulses; index += 1) {
-        const amount = Result.getOrThrow(HealthAmount.result(REGENERATION_HEAL_POINTS))
-        vitals = healVitals(vitals, amount)
+      let elapsed = 0
+      while (elapsed < dt) {
+        const remaining = dt - elapsed
+        const nextEvent = nextStatusEffectEventSecs(status, Result.getOrThrow(DeltaTimeSecs.result(remaining)))
+        // Roundoff can leave an effect shorter than the next representable elapsed time.
+        const slice = elapsed + nextEvent === elapsed
+          ? Math.min(remaining, Math.abs(elapsed) * Number.EPSILON)
+          : nextEvent
+        const step = Result.getOrThrow(tickStatusEffects(status, Result.getOrThrow(DeltaTimeSecs.result(slice))))
+        status = step.state
+        for (let index = 0; index < step.regenerationPulses; index += 1) {
+          const amount = Result.getOrThrow(HealthAmount.result(REGENERATION_HEAL_POINTS))
+          vitals = healVitals(vitals, amount)
+        }
+        const damagePulses = step.poisonPulses + step.witherPulses
+        if (step.modifiers.damageTakenMultiplier > 0) {
+          for (let index = 0; index < damagePulses; index += 1) {
+            const absorbed = absorbStatusEffectDamage(status, vitals.healthPoints > 0 ? POISON_DAMAGE_POINTS * step.modifiers.damageTakenMultiplier : 0)
+            status = absorbed.state
+            const healthDamage = index < step.poisonPulses
+              ? Math.min(absorbed.damage, Math.max(0, vitals.healthPoints - 1))
+              : absorbed.damage
+            if (healthDamage > 0) {
+              const amount = Result.getOrThrow(DamageAmount.result(healthDamage))
+              const causeValue = index < step.poisonPulses ? 'poison' : 'generic'
+              const cause = Result.getOrThrow(DamageCause.result(causeValue))
+              vitals = applyVitalsDamage(vitals, { amount, cause })
+            }
+          }
+        }
+        elapsed += slice
       }
       if (tick.hungerExhaustion > 0) {
         const amount = ExhaustionAmount.result(tick.hungerExhaustion)
@@ -4145,6 +4164,12 @@ const stepStatusEffects = (
         maximumHealthPoints: PLAYER_MAXIMUM_HEALTH_POINTS,
       }))
     }
+    status = Schema.decodeUnknownSync(ValidatedStatusEffectStateSchema)({
+      ...tick.state,
+      ...(status.absorptionHealthPoints === undefined || !tick.state.effects.some(({ type }) => type === 'absorption')
+        ? {} : { absorptionHealthPoints: status.absorptionHealthPoints }),
+    })
+    changes.push({ ownerId: commit.statusEffectsOwnerId, state: status })
     const committed = yield* Effect.result(commit.coordinator.commit({
       expectedRevision: observed.success.revision,
       expectedDimensions: [],
@@ -4160,7 +4185,7 @@ const stepStatusEffects = (
       yield* Ref.update(state.pendingStatusEffects, (pending) => pending.slice(applications.length))
     }
     yield* Ref.set(state.playerMovementSpeedMultiplier, tick.movementSpeedMultiplier)
-    yield* Ref.set(state.playerStatusEffectModifiers, tick.modifiers)
+    yield* Ref.set(state.playerStatusEffectModifiers, statusEffectModifiers(status))
     if (heals.length > 0) yield* Ref.update(state.playerHeals, (pending) => [...pending, ...heals])
   })
 
@@ -4305,6 +4330,8 @@ const stepFireTick = (
     coordinator: WorldCommitCoordinatorApi
     dimension: Dimension
     playerStorageOwnerId: ReplicatedOwnerId
+    statusEffectsOwnerId: ReplicatedOwnerId | undefined
+    vitalsOwnerId: ReplicatedOwnerId | undefined
     entitiesOwnerId: ReplicatedOwnerId | undefined
     droppedItemsOwnerId: ReplicatedOwnerId | undefined
   }>,
@@ -4668,9 +4695,54 @@ const stepFireTick = (
       return false
     }
     const fireDamage = fireDamageResult.success
+    const statusSnapshot = fireDamage.damages.length === 0 || context.statusEffectsOwnerId === undefined
+      ? undefined
+      : yield* Effect.result(context.coordinator.snapshot(context.statusEffectsOwnerId, ValidatedStatusEffectStateSchema))
+    if (statusSnapshot !== undefined && Result.isFailure(statusSnapshot)) {
+      yield* recordGameplayStageFailure(state, { _tag: 'Failed', operation: 'OwnerSnapshot', subject: 'Fire', error: statusSnapshot.failure })
+      return false
+    }
+    if (statusSnapshot !== undefined && statusSnapshot.success.revision !== expectedRevision) {
+      yield* recordGameplayStageFailure(state, { _tag: 'Failed', operation: 'OwnerSnapshot', subject: 'Fire', error: new WorldRevisionConflict({ expected: expectedRevision, actual: statusSnapshot.success.revision }) })
+      return false
+    }
+    let fireStatus = statusSnapshot?.success.state ?? emptyStatusEffectState()
+    let vitalsCandidate: ReplicatedOwnerCandidate | undefined
+    if (fireDamage.damages.length > 0) {
+      if (context.vitalsOwnerId === undefined) {
+        yield* recordGameplayUnsupportedOperation(state, { _tag: 'Unsupported', action: 'PlayerDamage', reason: 'OwnerRegistrationUnavailable' })
+        return false
+      }
+      const vitalsSnapshot = yield* Effect.result(context.coordinator.snapshot(context.vitalsOwnerId, ExperienceOrbVitalsOwnerSnapshotSchema))
+      if (Result.isFailure(vitalsSnapshot)) {
+        yield* recordGameplayStageFailure(state, { _tag: 'Failed', operation: 'OwnerSnapshot', subject: 'Vitals', error: vitalsSnapshot.failure })
+        return false
+      }
+      if (vitalsSnapshot.success.revision !== expectedRevision) {
+        yield* recordGameplayStageFailure(state, { _tag: 'Failed', operation: 'OwnerSnapshot', subject: 'Vitals', error: new WorldRevisionConflict({ expected: expectedRevision, actual: vitalsSnapshot.success.revision }) })
+        return false
+      }
+      let vitals = vitalsSnapshot.success.state.vitals
+      for (const event of fireDamage.damages) {
+        const absorbed = absorbStatusEffectDamage(fireStatus, event.damage.amount)
+        fireStatus = absorbed.state
+        if (absorbed.damage > 0) {
+          vitals = applyVitalsDamage(vitals, {
+            amount: Result.getOrThrow(DamageAmount.result(absorbed.damage)),
+            cause: Result.getOrThrow(DamageCause.result(event.damage.cause)),
+          })
+        }
+      }
+      if (!Equal.equals(vitalsSnapshot.success.state.vitals, vitals)) {
+        vitalsCandidate = { ownerId: context.vitalsOwnerId, state: { vitals } }
+      }
+    }
 
     const changes: ReadonlyArray<ReplicatedOwnerCandidate> = [
       ...fireDamage.changes,
+      ...(vitalsCandidate === undefined ? [] : [vitalsCandidate]),
+      ...(statusSnapshot === undefined || context.statusEffectsOwnerId === undefined || Equal.equals(statusSnapshot.success.state, fireStatus)
+        ? [] : [{ ownerId: context.statusEffectsOwnerId, state: fireStatus }]),
       ...(!Equal.equals(entitySnapshotResult.success.state, entityCandidate)
         ? [{ ownerId: context.entitiesOwnerId, state: entityCandidate }]
         : []),
@@ -4733,6 +4805,7 @@ const stepFireTick = (
     if (casualtyExperience.experience.length > 0) {
       yield* Ref.update(state.mobExperience, (pending) => [...pending, ...casualtyExperience.experience])
     }
+    if (statusSnapshot !== undefined) yield* Ref.set(state.playerStatusEffectModifiers, statusEffectModifiers(fireStatus))
     if (fireDamage.damages.length > 0) {
       yield* Ref.update(state.playerDamages, (damages) => [...damages, ...fireDamage.damages])
     }
@@ -4751,6 +4824,8 @@ const stepFireLifecycle = (
     coordinator: WorldCommitCoordinatorApi
     dimension: Dimension
     playerStorageOwnerId: ReplicatedOwnerId
+    statusEffectsOwnerId: ReplicatedOwnerId | undefined
+    vitalsOwnerId: ReplicatedOwnerId | undefined
     entitiesOwnerId: ReplicatedOwnerId | undefined
     droppedItemsOwnerId: ReplicatedOwnerId | undefined
   }>,

@@ -7,6 +7,7 @@ import {
   FoodSaturation,
   PositionAxis,
   StackCount,
+  WorldRevisionSchema,
   blockIdOf,
   position,
   type DeltaTimeSecs as DeltaTimeSecsValue,
@@ -59,6 +60,8 @@ import type { MobBehaviour } from '../src/domain/entities/mob-frame'
 import { GAMEPLAY_STAGE_IDS } from '../src/stages/stage-ids'
 import {
   StatusEffectApplicationErrorSchema,
+  applyStatusEffect,
+  emptyStatusEffectState,
   StatusEffectStateSchema,
   ValidatedStatusEffectApplicationSchema,
 } from '../src/domain/status-effect'
@@ -314,6 +317,21 @@ describe('registration-core public paths omitted from focused coverage', () => {
     }),
   )
 
+  it.effect('expires a status effect when roundoff leaves a sub-ulp duration', () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness(world([]), true)
+      const commit = harness.commit
+      if (commit?.statusEffectsOwnerId === undefined || commit.vitalsOwnerId === undefined) throw new Error('owners missing')
+      yield* requestStatusEffect(harness.state, {
+        type: 'poison', durationSecs: 1 + 2 * Number.EPSILON, amplifier: 4,
+      })
+      yield* runInteractions(harness.interactions, 2)
+      expect(yield* Ref.get(harness.state.operationFailures)).toEqual([])
+      expect((yield* commit.coordinator.snapshot(commit.vitalsOwnerId, ExperienceOrbVitalsOwnerSnapshotSchema)).state.vitals.healthPoints).toBe(1)
+      expect((yield* commit.coordinator.snapshot(commit.statusEffectsOwnerId, StatusEffectStateSchema)).state.effects).toEqual([])
+    }),
+  )
+
   it.effect('records an invalid status-effect delta without committing owner changes', () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness(world([]), true)
@@ -344,6 +362,30 @@ describe('registration-core public paths omitted from focused coverage', () => {
       }])
       expect(yield* Ref.get(harness.state.fireLifecycle)).toStrictEqual(state)
       expect(yield* harness.commit!.coordinator.revision).toBe(0)
+    }),
+  )
+
+  it.effect('sets the player dead even when absorption consumes the first damage', () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness(world([]), true)
+      const commit = harness.commit
+      if (commit?.statusEffectsOwnerId === undefined || commit.vitalsOwnerId === undefined) throw new Error('owners missing')
+      const state = yield* makeGameplayFrameStateForOwner({
+        coordinator: commit.coordinator,
+        vitalsOwnerId: commit.vitalsOwnerId,
+        statusEffectsOwnerId: commit.statusEffectsOwnerId,
+      })
+      const current = yield* commit.coordinator.snapshot(commit.statusEffectsOwnerId, StatusEffectStateSchema)
+      const absorption = Result.getOrThrow(applyStatusEffect(emptyStatusEffectState(), {
+        type: 'absorption', durationSecs: 10,
+      })).state
+      yield* commit.coordinator.commit({
+        expectedRevision: current.revision, expectedDimensions: [],
+        changes: [{ ownerId: commit.statusEffectsOwnerId, state: { ...absorption, absorptionHealthPoints: Number.MAX_VALUE } }],
+      })
+      yield* setPlayerDead(state, true)
+      expect((yield* state.survivalHunger.snapshot).vitals.healthPoints).toBe(0)
+      expect((yield* commit.coordinator.snapshot(commit.statusEffectsOwnerId, StatusEffectStateSchema)).state.absorptionHealthPoints).toBe(0)
     }),
   )
 
@@ -514,6 +556,72 @@ describe('registration-core public paths omitted from focused coverage', () => {
 
       expect(yield* getPlayerMovementSpeedMultiplier(harness.state)).toBe(1)
       expect(yield* commit.coordinator.revision).toBe(expiredRevision)
+    }),
+  )
+
+  for (const { durationSecs, health } of [
+    { durationSecs: 1.2, health: 19 },
+    { durationSecs: 1.25, health: 19 },
+    { durationSecs: 2, health: 20 },
+  ]) {
+    it.effect(`resolves absorption expiry at ${durationSecs}s around the poison pulse`, () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness(world([]), true)
+        const commit = harness.commit
+        if (commit?.vitalsOwnerId === undefined) throw new Error('vitals owner missing')
+        yield* requestStatusEffect(harness.state, { type: 'absorption', durationSecs })
+        yield* requestStatusEffect(harness.state, { type: 'poison', durationSecs: 3 })
+        yield* runInteractions(harness.interactions, 2)
+        const vitals = yield* commit.coordinator.snapshot(commit.vitalsOwnerId, ExperienceOrbVitalsOwnerSnapshotSchema)
+        expect(vitals.state.vitals.healthPoints).toBe(health)
+      }),
+    )
+  }
+
+  it.effect('does not consume absorption on a dead player', () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness(world([]), true, {
+        vitals: { ...SPAWN_VITALS, healthPoints: EntityHealthPoints(0) },
+      })
+      const commit = harness.commit
+      if (commit?.statusEffectsOwnerId === undefined) throw new Error('status owner missing')
+      yield* requestStatusEffect(harness.state, { type: 'absorption', durationSecs: 10 })
+      yield* requestStatusEffect(harness.state, { type: 'instant_damage', durationSecs: 0 })
+      yield* requestStatusEffect(harness.state, { type: 'poison', durationSecs: 10 })
+      yield* runInteractions(harness.interactions, 1.25)
+      const status = yield* commit.coordinator.snapshot(commit.statusEffectsOwnerId, StatusEffectStateSchema)
+      expect(status.state.absorptionHealthPoints).toBe(4)
+    }),
+  )
+
+  it.effect('keeps poison from reducing health below one after absorption is depleted', () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness(world([]), true, {
+        vitals: { ...SPAWN_VITALS, healthPoints: EntityHealthPoints(1) },
+      })
+      const commit = harness.commit
+      if (commit?.statusEffectsOwnerId === undefined || commit.vitalsOwnerId === undefined) throw new Error('owners missing')
+      yield* requestStatusEffect(harness.state, { type: 'absorption', durationSecs: 10 })
+      yield* requestStatusEffect(harness.state, { type: 'poison', durationSecs: 10, amplifier: 4 })
+      yield* runInteractions(harness.interactions, 0.25)
+      expect((yield* commit.coordinator.snapshot(commit.statusEffectsOwnerId, StatusEffectStateSchema)).state.absorptionHealthPoints).toBe(0)
+      expect((yield* commit.coordinator.snapshot(commit.vitalsOwnerId, ExperienceOrbVitalsOwnerSnapshotSchema)).state.vitals.healthPoints).toBe(1)
+    }),
+  )
+
+  it.effect('applies instant damage and poison to absorption before health', () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness(world([]), true)
+      const commit = harness.commit
+      if (commit?.statusEffectsOwnerId === undefined || commit.vitalsOwnerId === undefined) throw new Error('owners missing')
+      yield* requestStatusEffect(harness.state, { type: 'absorption', durationSecs: 10, amplifier: 1 })
+      yield* requestStatusEffect(harness.state, { type: 'instant_damage', durationSecs: 0 })
+      yield* requestStatusEffect(harness.state, { type: 'poison', durationSecs: 10 })
+      yield* runInteractions(harness.interactions, 1.25)
+      const status = yield* commit.coordinator.snapshot(commit.statusEffectsOwnerId, StatusEffectStateSchema)
+      const vitals = yield* commit.coordinator.snapshot(commit.vitalsOwnerId, ExperienceOrbVitalsOwnerSnapshotSchema)
+      expect(status.state.absorptionHealthPoints).toBe(1)
+      expect(vitals.state.vitals.healthPoints).toBe(20)
     }),
   )
 
@@ -1078,6 +1186,168 @@ describe('registration-core public paths omitted from focused coverage', () => {
       expect(yield* Ref.get(harness.state.operationFailures)).toStrictEqual([])
     }),
   )
+
+  it.effect('does not emit continuing fire damage for a dead player', () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness(world([]), true, {
+        vitals: { ...SPAWN_VITALS, healthPoints: EntityHealthPoints(0) },
+      })
+      const fire = fireStageWithCommit(harness, harness.commit)
+      if (fire === undefined) throw new Error('fire stage missing')
+      yield* harness.state.survivalHunger.damage({ amount: 20, cause: 'generic' })
+      const firePosition = fixtureBlockPosition(0, 64, 0)
+      yield* Ref.set(harness.state.fireLifecycle, {
+        ...makeFireLifecycleState([], 19),
+        burningActors: [{
+          id: 'player', kind: 'player', position: firePosition,
+          remainingTicks: FIRE_DAMAGE_INTERVAL_TICKS, damageCooldownTicks: 0,
+        }],
+      })
+      yield* fire.run(DeltaTimeSecs(FIRE_TICK_INTERVAL_SECS)).pipe(Effect.provide(FrameServicesLayer))
+      expect(yield* drainPlayerDamages(harness.state)).toEqual([])
+      expect((yield* Ref.get(harness.state.fireLifecycle)).burningActors).toEqual([])
+      expect((yield* harness.state.survivalHunger.snapshot).vitals.healthPoints).toBe(0)
+    }),
+  )
+
+  it.effect('emits fire damage before a partially depleted pool', () =>
+    Effect.gen(function* () {
+      const firePosition = fixtureBlockPosition(0, 64, 0)
+      const harness = yield* makeHarness(world([]), true)
+      const commit = harness.commit
+      if (commit?.statusEffectsOwnerId === undefined || commit.vitalsOwnerId === undefined) throw new Error('owners missing')
+      const fire = fireStageWithCommit(harness, commit)
+      if (fire === undefined) throw new Error('fire stage missing')
+      yield* requestStatusEffect(harness.state, { type: 'absorption', durationSecs: 3 })
+      yield* runInteractions(harness.interactions, 0)
+      const status = yield* commit.coordinator.snapshot(commit.statusEffectsOwnerId, StatusEffectStateSchema)
+      yield* commit.coordinator.commit({
+        expectedRevision: status.revision, expectedDimensions: [],
+        changes: [{ ownerId: commit.statusEffectsOwnerId, state: { ...status.state, absorptionHealthPoints: 0.5 } }],
+      })
+      yield* Ref.set(harness.state.fireLifecycle, {
+        ...makeFireLifecycleState([], 19),
+        burningActors: [{
+          id: 'player', kind: 'player', position: firePosition,
+          remainingTicks: FIRE_DAMAGE_INTERVAL_TICKS, damageCooldownTicks: 0,
+        }],
+      })
+      yield* fire.run(DeltaTimeSecs(FIRE_TICK_INTERVAL_SECS)).pipe(Effect.provide(FrameServicesLayer))
+      const damage = yield* drainPlayerDamages(harness.state)
+      expect(damage).toMatchObject([{ damage: { amount: 1, cause: 'on_fire' } }])
+      expect((yield* commit.coordinator.snapshot(commit.vitalsOwnerId, ExperienceOrbVitalsOwnerSnapshotSchema)).state.vitals.healthPoints).toBe(19.5)
+      expect((yield* commit.coordinator.snapshot(commit.statusEffectsOwnerId, StatusEffectStateSchema)).state.absorptionHealthPoints).toBe(0)
+    }),
+  )
+
+  it.effect('consumes absorption before emitting fire damage', () =>
+    Effect.gen(function* () {
+      const firePosition = fixtureBlockPosition(0, 64, 0)
+      const harness = yield* makeHarness(world([]), true)
+      const commit = harness.commit
+      if (commit?.statusEffectsOwnerId === undefined || commit.vitalsOwnerId === undefined) throw new Error('owners missing')
+      const fire = fireStageWithCommit(harness, commit)
+      if (fire === undefined) throw new Error('fire stage was not registered')
+      yield* requestStatusEffect(harness.state, { type: 'absorption', durationSecs: 3 })
+      yield* runInteractions(harness.interactions, 0)
+      yield* Ref.set(harness.state.fireLifecycle, {
+        ...makeFireLifecycleState([], 19),
+        burningActors: [{
+          id: 'player', kind: 'player', position: firePosition,
+          remainingTicks: FIRE_DAMAGE_INTERVAL_TICKS, damageCooldownTicks: 0,
+        }],
+      })
+      yield* fire.run(DeltaTimeSecs(FIRE_TICK_INTERVAL_SECS)).pipe(Effect.provide(FrameServicesLayer))
+      expect(yield* drainPlayerDamages(harness.state)).toMatchObject([{ damage: { amount: 1, cause: 'on_fire' } }])
+      expect((yield* commit.coordinator.snapshot(commit.vitalsOwnerId, ExperienceOrbVitalsOwnerSnapshotSchema)).state.vitals.healthPoints).toBe(20)
+      expect((yield* commit.coordinator.snapshot(commit.statusEffectsOwnerId, StatusEffectStateSchema)).state.absorptionHealthPoints).toBe(3)
+    }),
+  )
+
+  for (const fault of ['unknown', 'stale'] as const) {
+    it.effect(`keeps fire damage uncommitted when the status owner is ${fault}`, () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness(world([]), true)
+        const commit = harness.commit
+        if (commit?.statusEffectsOwnerId === undefined) throw new Error('status owner missing')
+        const current = yield* commit.coordinator.revision
+        const ownerId = commit.statusEffectsOwnerId
+        const faultyCoordinator: WorldCommitCoordinatorApi = {
+          ...commit.coordinator,
+          snapshot: (id, schema) => Effect.map(commit.coordinator.snapshot(id, schema), (snapshot) =>
+            id === ownerId && fault === 'stale'
+              ? { ...snapshot, revision: Schema.decodeUnknownSync(WorldRevisionSchema)(Number(current) + 1) }
+              : snapshot),
+        }
+        const faultyCommit = {
+          ...commit,
+          coordinator: faultyCoordinator,
+          statusEffectsOwnerId: fault === 'unknown' ? makeReplicatedOwnerId('missing-fire-status') : ownerId,
+        }
+        const fire = fireStageWithCommit(harness, faultyCommit)
+        if (fire === undefined) throw new Error('fire stage missing')
+        const firePosition = fixtureBlockPosition(0, 64, 0)
+        yield* Ref.set(harness.state.fireLifecycle, {
+          ...makeFireLifecycleState([], 19),
+          burningActors: [{
+            id: 'player', kind: 'player', position: firePosition,
+            remainingTicks: FIRE_DAMAGE_INTERVAL_TICKS, damageCooldownTicks: 0,
+          }],
+        })
+        yield* fire.run(DeltaTimeSecs(FIRE_TICK_INTERVAL_SECS)).pipe(Effect.provide(FrameServicesLayer))
+        expect(yield* drainPlayerDamages(harness.state)).toEqual([])
+        expect(yield* Ref.get(harness.state.operationFailures)).toMatchObject([{
+          operation: 'OwnerSnapshot', subject: 'Fire',
+          error: { _tag: fault === 'unknown' ? 'ReplicatedOwnerUnknown' : 'WorldRevisionConflict' },
+        }])
+        expect(yield* commit.coordinator.revision).toBe(current)
+      }),
+    )
+  }
+
+  for (const fault of ['missing', 'unknown', 'stale'] as const) {
+    it.effect(`keeps fire damage uncommitted when the vitals owner is ${fault}`, () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness(world([]), true)
+        const commit = harness.commit
+        if (commit?.vitalsOwnerId === undefined) throw new Error('vitals owner missing')
+        const current = yield* commit.coordinator.revision
+        const ownerId = commit.vitalsOwnerId
+        const faultyCoordinator: WorldCommitCoordinatorApi = {
+          ...commit.coordinator,
+          snapshot: (id, schema) => Effect.map(commit.coordinator.snapshot(id, schema), (snapshot) =>
+            id === ownerId && fault === 'stale'
+              ? { ...snapshot, revision: Schema.decodeUnknownSync(WorldRevisionSchema)(Number(current) + 1) }
+              : snapshot),
+        }
+        const { vitalsOwnerId: _vitalsOwnerId, ...withoutVitals } = commit
+        const faultyCommit = {
+          ...withoutVitals, coordinator: faultyCoordinator,
+          ...(fault === 'missing' ? {} : { vitalsOwnerId: fault === 'unknown' ? makeReplicatedOwnerId('missing-fire-vitals') : ownerId }),
+        }
+        const fire = fireStageWithCommit(harness, faultyCommit)
+        if (fire === undefined) throw new Error('fire stage missing')
+        yield* Ref.set(harness.state.fireLifecycle, {
+          ...makeFireLifecycleState([], 19),
+          burningActors: [{
+            id: 'player', kind: 'player', position: fixtureBlockPosition(0, 64, 0),
+            remainingTicks: FIRE_DAMAGE_INTERVAL_TICKS, damageCooldownTicks: 0,
+          }],
+        })
+        yield* fire.run(DeltaTimeSecs(FIRE_TICK_INTERVAL_SECS)).pipe(Effect.provide(FrameServicesLayer))
+        expect(yield* drainPlayerDamages(harness.state)).toEqual([])
+        expect(yield* commit.coordinator.revision).toBe(current)
+        if (fault === 'missing') {
+          expect(yield* Ref.get(harness.state.unsupportedOperations)).toContainEqual(expect.objectContaining({ action: 'PlayerDamage', reason: 'OwnerRegistrationUnavailable' }))
+        } else {
+          expect(yield* Ref.get(harness.state.operationFailures)).toMatchObject([{
+            operation: 'OwnerSnapshot', subject: 'Vitals',
+            error: { _tag: fault === 'unknown' ? 'ReplicatedOwnerUnknown' : 'WorldRevisionConflict' },
+          }])
+        }
+      }),
+    )
+  }
 
   it.effect('suppresses direct and continuing fire damage under fire resistance', () =>
     Effect.gen(function* () {

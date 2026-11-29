@@ -13,6 +13,7 @@ import {
   type StatusEffectName,
 } from '@nerima-games/mc-kernel/domain/status-effect'
 import { Brand, Result, Schema, SchemaParser } from 'effect'
+import type { Damage } from './death-cause.js'
 
 export const STATUS_EFFECT_TYPES: typeof STATUS_EFFECT_NAMES = STATUS_EFFECT_NAMES
 
@@ -63,7 +64,7 @@ const AdditionalMaximumHealthPointsSchema: Schema.Codec<AdditionalMaximumHealthP
   .pipe(Schema.brand('AdditionalMaximumHealthPoints'))
 
 export type AbsorptionHealthPoints = number & Brand.Brand<'AbsorptionHealthPoints'>
-const AbsorptionHealthPointsSchema: Schema.Codec<AbsorptionHealthPoints, number> = Schema.Int
+const AbsorptionHealthPointsSchema: Schema.Codec<AbsorptionHealthPoints, number> = Schema.Finite
   .check(Schema.isGreaterThanOrEqualTo(0))
   .pipe(Schema.brand('AbsorptionHealthPoints'))
 
@@ -124,6 +125,7 @@ export type ActiveStatusEffect = Readonly<{
 
 export type StatusEffectState = Readonly<{
   effects: ReadonlyArray<ActiveStatusEffect>
+  absorptionHealthPoints?: Schema.Codec.Encoded<typeof AbsorptionHealthPointsSchema>
 }>
 
 export type ValidatedStatusEffectState = StatusEffectState & Brand.Brand<'ValidatedStatusEffectState'>
@@ -268,6 +270,7 @@ const ActiveStatusEffectSchema = strictCodec(Schema.Struct({
 export const StatusEffectStateSchema: Schema.Codec<StatusEffectState, unknown> = strictCodec(
   Schema.Struct({
     effects: Schema.Array(ActiveStatusEffectSchema),
+    absorptionHealthPoints: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))),
   }),
 ).check(Schema.makeFilter((state) => isValidStatusEffectState(state)))
 
@@ -415,9 +418,15 @@ const hasValidHiddenEffects = (
 export const isValidStatusEffectState = (value: unknown): value is StatusEffectState => {
   if (
     !isRecord(value) ||
-    !hasOnlyKeys(value, ['effects']) ||
-    !Array.isArray(value['effects'])
+    !hasOnlyKeys(value, ['effects', 'absorptionHealthPoints']) ||
+    !Array.isArray(value['effects']) ||
+    (value['absorptionHealthPoints'] !== undefined &&
+      (typeof value['absorptionHealthPoints'] !== 'number' ||
+        !Number.isFinite(value['absorptionHealthPoints']) || value['absorptionHealthPoints'] < 0))
   ) return false
+
+  if (value['absorptionHealthPoints'] !== undefined && value['absorptionHealthPoints'] > 0 &&
+    !value['effects'].some((effect) => isRecord(effect) && effect['type'] === 'absorption')) return false
 
   const effectTypes = new Set<StatusEffectType>()
   return value['effects'].every((effect) => {
@@ -449,6 +458,7 @@ const copyHiddenEffects = (
   hiddenEffects.map((effect) => ({ ...effect }))
 
 export const copyStatusEffectState = (state: StatusEffectState): StatusEffectState => ({
+  ...(state.absorptionHealthPoints === undefined ? {} : { absorptionHealthPoints: state.absorptionHealthPoints }),
   effects: state.effects.map((effect) => ({
     ...effect,
     ...(effect.hiddenEffects === undefined
@@ -541,6 +551,8 @@ export function applyStatusEffectToValidatedState(
     return {
       state: makeValidatedStatusEffectState({
         effects: canonicalEffects(currentState.effects.filter((effect) => effect.type !== type)),
+        ...(type === 'absorption' || currentState.absorptionHealthPoints === undefined
+          ? {} : { absorptionHealthPoints: currentState.absorptionHealthPoints }),
       }),
       instantEffects: [],
     }
@@ -584,7 +596,12 @@ export function applyStatusEffectToValidatedState(
   const effects = currentState.effects.filter((effect) => effect.type !== type)
   effects.push(nextEffect)
   return {
-    state: makeValidatedStatusEffectState({ effects: canonicalEffects(effects) }),
+    state: makeValidatedStatusEffectState({
+      effects: canonicalEffects(effects),
+      ...(type === 'absorption'
+        ? { absorptionHealthPoints: Math.max(currentState.absorptionHealthPoints ?? (current === undefined ? 0 : HEALTH_POINTS_PER_LEVEL * effectLevel(current)), HEALTH_POINTS_PER_LEVEL * (amplifier + 1)) }
+        : currentState.absorptionHealthPoints === undefined ? {} : { absorptionHealthPoints: currentState.absorptionHealthPoints }),
+    }),
     instantEffects: [],
   }
 }
@@ -669,6 +686,21 @@ export const statusEffectLevel = (
     : Math.min(definition.maxAmplifier, effect.amplifier) + 1)
 }
 
+/** Apply mitigated damage to absorption before forwarding the remainder to health. */
+export const absorbStatusEffectDamage = (
+  state: ValidatedStatusEffectState,
+  damage: Damage['amount'],
+): Readonly<{ state: ValidatedStatusEffectState; damage: Damage['amount'] }> => {
+  const effect = state.effects.find(({ type }) => type === 'absorption')
+  if (effect === undefined) return { state, damage }
+  const available = state.absorptionHealthPoints ?? HEALTH_POINTS_PER_LEVEL * effectLevel(effect)
+  const absorbed = Math.min(available, damage)
+  return {
+    state: makeValidatedStatusEffectState({ ...state, absorptionHealthPoints: available - absorbed }),
+    damage: damage - absorbed,
+  }
+}
+
 /** Projects active kernel effects into the shared numeric modifiers for stages. */
 export const statusEffectModifiers = (state: ValidatedStatusEffectState): StatusEffectModifiers => {
   const levels: Partial<Record<StatusEffectType, StatusEffectLevel>> = {}
@@ -709,7 +741,9 @@ export const statusEffectModifiers = (state: ValidatedStatusEffectState): Status
     waterBreathing: level('water_breathing') > 0 || level('conduit_power') > 0,
     breathOfTheNautilus: level('breath_of_the_nautilus') > 0,
     additionalMaximumHealthPoints: makeAdditionalMaximumHealthPoints(HEALTH_POINTS_PER_LEVEL * level('health_boost')),
-    absorptionHealthPoints: makeAbsorptionHealthPoints(HEALTH_POINTS_PER_LEVEL * level('absorption')),
+    absorptionHealthPoints: makeAbsorptionHealthPoints(
+      state.absorptionHealthPoints ?? HEALTH_POINTS_PER_LEVEL * level('absorption'),
+    ),
     jumpBoostLevel: level('jump_boost'),
     slowFalling: level('slow_falling') > 0,
     luck: makeStatusEffectLuck(luck),
@@ -735,6 +769,16 @@ const pulseIntervalFor = (type: StatusEffectType): number | undefined =>
       : type === 'wither'
         ? WITHER_INTERVAL_TICKS
         : undefined
+
+export const nextStatusEffectEventSecs = (state: ValidatedStatusEffectState, remaining: DeltaTimeSecsValue): DeltaTimeSecsValue =>
+  Result.getOrThrow(DeltaTimeSecs.result(state.effects.reduce<number>((next, effect) => {
+    const base = pulseIntervalFor(effect.type)
+    const pulse = base === undefined ? remaining : Math.max(
+      PULSE_BOUNDARY_EPSILON_SECS,
+      intervalSecs(base, effect.amplifier) - effect.pulseClockSecs,
+    )
+    return Math.min(next, effect.remainingSecs, pulse)
+  }, remaining)))
 
 const advancePulseClock = (
   type: StatusEffectType,
@@ -840,7 +884,11 @@ export const tickStatusEffects = (
   })
 
   // Ticking preserves validated bounds while updating clocks, shortening effects, and promoting hidden effects.
-  const nextState = makeValidatedStatusEffectState({ effects: canonicalEffects(effects) })
+  const nextState = makeValidatedStatusEffectState({
+    effects: canonicalEffects(effects),
+    ...(effects.some((effect) => effect.type === 'absorption') && state.absorptionHealthPoints !== undefined
+      ? { absorptionHealthPoints: state.absorptionHealthPoints } : {}),
+  })
   const modifiers = statusEffectModifiers(nextState)
   return Result.succeed({
     state: nextState,
