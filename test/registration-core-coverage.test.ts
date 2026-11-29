@@ -2,7 +2,6 @@ import { describe, expect, it } from '@effect/vitest'
 import * as FastCheck from 'fast-check'
 import {
   DeltaTimeSecs,
-  EffectAmplifier,
   EntityHealthPoints,
   EntitySerial,
   FoodSaturation,
@@ -52,7 +51,6 @@ import {
   setPlayerDead,
 } from '../src/stages/registration'
 import {
-  applyStatusEffectInstantEffects,
   candidateForItemUse,
   candidateForPlayerStorageItemUse,
   isRetryableWorldCommitFailure,
@@ -64,7 +62,6 @@ import {
   StatusEffectApplicationErrorSchema,
   applyStatusEffect,
   emptyStatusEffectState,
-  statusEffectModifiers,
   StatusEffectStateSchema,
   ValidatedStatusEffectApplicationSchema,
 } from '../src/domain/status-effect'
@@ -367,19 +364,6 @@ describe('registration-core public paths omitted from focused coverage', () => {
       expect(yield* harness.commit!.coordinator.revision).toBe(0)
     }),
   )
-
-  it('applies instant damage and respects zero damage from Resistance', () => {
-    const effect = { type: 'instant_damage' as const, amplifier: EffectAmplifier(0) }
-    const unprotected = Result.getOrThrow(applyStatusEffectInstantEffects(SPAWN_VITALS, [effect]))
-    expect(unprotected.healthPoints).toBe(14)
-    const resistance = Result.getOrThrow(applyStatusEffect(emptyStatusEffectState(), {
-      type: 'resistance', durationSecs: 10, amplifier: 4,
-    })).state
-    const protectedVitals = Result.getOrThrow(applyStatusEffectInstantEffects(
-      SPAWN_VITALS, [effect], statusEffectModifiers(resistance).damageTakenMultiplier,
-    ))
-    expect(protectedVitals.healthPoints).toBe(20)
-  })
 
   it.effect('sets the player dead even when absorption consumes the first damage', () =>
     Effect.gen(function* () {

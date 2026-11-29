@@ -226,7 +226,6 @@ import {
   tickStatusEffects,
   type StatusEffectInstantEffect,
   type StatusEffectModifiers,
-  type DamageTakenMultiplier,
   type PlayerHealingEvent,
   type StatusEffectApplication,
   type ValidatedStatusEffectApplication,
@@ -3911,29 +3910,17 @@ export const getPlayerStatusEffectModifiers = (
 
 export const applyStatusEffectInstantEffects = (
   vitals: Vitals,
-  effects: ReadonlyArray<StatusEffectInstantEffect>,
-  damageMultiplier: DamageTakenMultiplier = statusEffectModifiers(emptyStatusEffectState()).damageTakenMultiplier,
+  effects: ReadonlyArray<Exclude<StatusEffectInstantEffect, { type: 'instant_damage' }>>,
 ): Result.Result<Vitals, never> => {
-  // Bounded amplifiers keep these quantities finite. The damage multiplier is
-  // in [0, 1] and reaches 0 at Resistance V, which absorbs Instant Damage
-  // entirely; DamageAmount accepts only positive values, so that case applies
-  // no damage instead of constructing a zero amount.
+  // Bounded amplifiers keep these quantities finite. Instant Damage is not an
+  // input: the status stage applies it through absorption, which owns the
+  // damage multiplier.
   let next = vitals
   for (const effect of effects) {
     const level = effect.amplifier + 1
     if (effect.type === 'instant_health') {
       const amount = HealthAmount.result(4 * 2 ** effect.amplifier)
       next = healVitals(next, Result.getOrThrow(amount))
-    } else if (effect.type === 'instant_damage') {
-      const damage = 6 * 2 ** effect.amplifier * damageMultiplier
-      if (damage > 0) {
-        const amount = DamageAmount.result(damage)
-        const cause = DamageCause.result('generic')
-        next = applyVitalsDamage(next, {
-          amount: Result.getOrThrow(amount),
-          cause: Result.getOrThrow(cause),
-        })
-      }
     } else {
       const nutrition = FoodNutrition.result(2 * level)
       const saturation = SaturationModifier.result(1)
@@ -4115,7 +4102,7 @@ const stepStatusEffects = (
       const initialModifiers = statusEffectModifiers(status)
       for (const effect of instantEffects) {
         if (effect.type !== 'instant_damage') {
-          vitals = Result.getOrThrow(applyStatusEffectInstantEffects(vitals, [effect], initialModifiers.damageTakenMultiplier))
+          vitals = Result.getOrThrow(applyStatusEffectInstantEffects(vitals, [effect]))
           continue
         }
         const absorbed = absorbStatusEffectDamage(status, vitals.healthPoints > 0 ? 6 * 2 ** effect.amplifier * initialModifiers.damageTakenMultiplier : 0)
