@@ -1,7 +1,7 @@
-# 設計注意（DN-GP-1 〜 DN-GP-13）
+# 設計注意（DN-GP-1 〜 DN-GP-14）
 
 本書は設計方針ではなく**事故報告**である。
-13 項目のうち想像で書かれたものは 1 つもなく、すべて参照実装
+14 項目のうち想像で書かれたものは 1 つもなく、すべて参照実装
 （`<reference-impl>`。以下 `packages/…` はそのルート相対）の production で実際に起きたことか、
 plan.md が実測知見として確定させたものである。
 
@@ -30,6 +30,7 @@ plan.md が実測知見として確定させたものである。
 | DN-GP-11 | ブロックの読み書きは全域。`ChunkNotLoaded` は air ではない | mc-worldgen `docs/public-api.md` §6-3 | `test/vertical-slice.test.ts` |
 | DN-GP-12 | 設置は read-then-write。置ける / 置けないは kernel の能力に訊く | `block-service-place-load.ts:48-58` | `test/place-block.test.ts` |
 | DN-GP-13 | 掘って出るものは kernel の表が決める。乱数の側だけがここ | kernel audit §6-9 / `block-service.config.ts:192-197` | `test/block-loot.test.ts` |
+| DN-GP-14 | Absorption は軽減後（防具 → Resistance）のダメージから残量を先に引き、残量 0 でも効果を継続する | `packages/entity/domain/player-health-resolution.ts` / `packages/entity/application/health-service.ts` | `test/absorption.test.ts` / `test/entities-stage-enchantment-coverage.test.ts` |
 
 ---
 

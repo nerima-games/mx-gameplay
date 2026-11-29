@@ -16,7 +16,7 @@ import { makeGameplayStages } from '@nerima-games/mx-gameplay'
 ```
 
 stage が記録した異常は `GameplayFrameState.entityStageFaults` に保持し、`drainGameplayEntityStageFaults(state)` で `EntityStageFault` の配列として取り出す。
-回収するホストは `makeGameplayFrameStateForOwner({ coordinator, vitalsOwnerId })` で作った state を保持し、同じ state と既存のサービス、commit を `gameplayStages(state, …, commit)` に渡す。
+回収するホストは `makeGameplayFrameStateForOwner({ coordinator, vitalsOwnerId, statusEffectsOwnerId })` で作った state を保持し、同じ state と既存のサービス、commit を `gameplayStages(state, …, commit)` に渡す。`statusEffectsOwnerId` は任意で、渡すと survival-hunger の starvation と `damage` にも Absorption が効く。
 標準の `makeGameplayStages` と `gameplayModule` は state を内部で生成し、その handle を公開しない。
 `WorldDataFailure` は source、operation、座標、型付きの理由ごとに一度だけ記録し、drain 後も重複除去の履歴を保持する。
 item-use の失敗は、対応する結果の型付き union からも参照できる。
@@ -270,7 +270,7 @@ plan.md §4.2 を素直に読むと `input` の後ろでもあり、`redstone` �
 | `GameplayStageWorldFaultReason` / `GameplayStageBlockTypeDecodeFailure` / `GameplayStageMissingBlockReadFailure` / `GameplayStageUnavailableBlockReadFailure` | **契約** | world fault の理由の pure 型。`BlockStateCodecFailure`、`LightQueueUnderflowError`、`UnregisteredBlockId`、`MissingBlockReadResult`、`ChunkNotLoaded`、`OutOfWorld` の情報を保持する |
 | `GameplayStageItemUseWorldFailure` | **契約** | `WorldDataFailed` のみ。理由は `GameplayStageBlockTypeDecodeFailure` または `GameplayStageMissingBlockReadFailure` |
 | `gameplayStages(state, store, entities, inventory, player, time, …, commit, blockStateWorld)` | **契約（state handle の保持用途）** | ホストが保持する state と既存サービス、commit から stage を構築する。末尾の `blockStateWorld` を省くと、状態を要するドア・階段の配置は `StateRuleUnavailable`、ブロック状態規則は `PortUnavailable` になる。fault を回収するホストは同じ state を drain に渡す。プレイヤー位置と時刻はそれぞれ PlayerService と TimeService が権威であり、互換Refはステージから読まない |
-| `makeGameplayFrameStateForOwner` | **契約（state handle の生成用途）** | `{ coordinator, vitalsOwnerId }` から state を作る。ホストはこの handle を stage 構築と fault 回収に保持する |
+| `makeGameplayFrameStateForOwner` | **契約（state handle の生成用途）** | `{ coordinator, vitalsOwnerId, statusEffectsOwnerId? }` から state を作る。`statusEffectsOwnerId` を渡すと survival-hunger の starvation と `damage` にも Absorption を適用し、省略すると吸収しない。ホストはこの handle を stage 構築と fault 回収に保持する |
 | `makeGameplayFrameState` | 内部(可視) | 再入可能な初期化。テストが 2 つ作って独立性を検査する（DN-GP-6） |
 | `GameplayFrameState` | **契約（handle 型のみ）** | stage 構築と fault 回収に渡す handle。内部は一時状態でありセーブ対象ではない。文書化された受信箱以外の内部Refへの直接書き込みは契約に含めない |
 | `requestShieldBlocking` | 内部(可視) | `SetShieldBlocking` を次の entities tick に積む。盾の装備状態と構え時間は stage が検証する |
