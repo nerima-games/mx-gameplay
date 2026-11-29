@@ -1537,6 +1537,9 @@ const runTntSimulation = (
     const playerEffect = player.pose.feetPosition.dimension === record.dimension
       ? effects.find(({ id: effectId }) => effectId === PLAYER_BLAST_ENTITY_ID)
       : undefined
+    // Only set when armor and Resistance mitigation runs. At Resistance V
+    // (`damageTakenMultiplier` 0) the blast emits no event, like melee,
+    // projectile and fire.
     let playerDamage: PlayerDamageEvent | undefined
 
     let playerCandidate: PlayerServiceSnapshot | undefined
@@ -1553,7 +1556,6 @@ const runTntSimulation = (
         explosion,
         damage: { amount: playerEffect.damage, cause: 'explosion' },
       }
-      playerDamage = { ...damageEvent, damage: { ...damageEvent.damage, amount: 0 } }
       const playerOwnerId = commit.playerOwnerId
       const playerStorageOwnerId = commit.playerStorageOwnerId
       const vitalsOwnerId = commit.vitalsOwnerId

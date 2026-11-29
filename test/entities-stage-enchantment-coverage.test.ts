@@ -30,6 +30,7 @@ import {
   equipmentItem,
   itemStack,
   makeTimeService,
+  planExplosion,
   withInventory,
   type DomainEventBusApi,
   type ReplicatedOwnerId,
@@ -52,12 +53,15 @@ import {
   hostileMobSnapshot,
 } from '../src/domain/entities/mob-frame.js'
 import { ZOMBIE_KIND } from '../src/domain/mob/hostile-combat.js'
+import { TNT_EXPLOSION_POWER } from '../src/domain/mob/explosion.js'
+import { prepareArmorHit } from '../src/domain/combat/armor.js'
 import { MOB_DROP_TABLES } from '../src/domain/mob/mob-drop.js'
 import { type MobBehaviour } from '../src/domain/entities/mob-frame.js'
 import { SkyLightLevel } from '../src/domain/mob/hostile-spawn.js'
 import {
   applyStatusEffect,
   emptyStatusEffectState,
+  statusEffectModifiers,
   StatusEffectStateSchema,
   type StatusEffectState,
 } from '../src/domain/status-effect.js'
@@ -813,6 +817,7 @@ describe('full-composition enchantment coverage', () => {
 
   it.effect('consumes absorption when TNT detonates', () =>
     Effect.gen(function* () {
+      const storage = enchantedHelmetStorage('minecraft:unbreaking')
       const absorption = Result.getOrThrow(applyStatusEffect(emptyStatusEffectState(), {
         type: 'absorption', durationSecs: 20, amplifier: 50,
       })).state
@@ -824,7 +829,7 @@ describe('full-composition enchantment coverage', () => {
         }],
       })
       const { coordinator, stages, state } = yield* makeProductionScenario({
-        storage: enchantedHelmetStorage('minecraft:unbreaking'), statusEffects: status, zombieHealth: 20, tnt,
+        storage, statusEffects: status, zombieHealth: 20, tnt,
       })
       yield* runFrame(stages, DeltaTimeSecs(0.25))
       const [vitals, effects, damages] = yield* Effect.all([
@@ -832,14 +837,40 @@ describe('full-composition enchantment coverage', () => {
         coordinator.snapshot(GAMEPLAY_STATUS_EFFECTS_OWNER_ID, StatusEffectStateSchema),
         Ref.get(state.playerDamages),
       ])
+      const modifiers = statusEffectModifiers(status)
+      // Same blast plan the TNT service makes: player and TNT at (0, 64, 0) in an
+      // all-air world, so exposure is 1 and the raw damage is
+      // (0.775 ** 2 + 0.775) / 2 * 7 * 4 + 1 = 20.25875.
+      const blastPlan = Result.getOrThrow(planExplosion({
+        center: position(PositionAxis(0), PositionAxis(64), PositionAxis(0)),
+        radius: TNT_EXPLOSION_POWER,
+        seed: 0,
+        blocks: () => ({ resistance: 0, destructible: true }),
+        entities: [{
+          id: EntityId('test:absorbed-tnt-player'),
+          feetPosition: position(PositionAxis(0), PositionAxis(64), PositionAxis(0)),
+        }],
+      }))
+      const preMitigation = blastPlan.entityEffects
+        .find(({ id }) => id === EntityId('test:absorbed-tnt-player'))?.damage
+      if (preMitigation === undefined) throw new Error('the TNT blast did not expose the player')
+      // Iron helmet: 2 armor points and 0 toughness give 1 - 0.4 / 25 = 0.984;
+      // Resistance I gives 0.8.
+      const expectedDamage = Result.getOrThrow(prepareArmorHit(
+        storage.equipment,
+        { amount: preMitigation, cause: 'explosion' },
+        modifiers.damageTakenMultiplier,
+      )).damage.amount
+      expect(preMitigation).toBeCloseTo(20.25875)
+      expect(expectedDamage).toBeCloseTo(15.947688)
       const explosion = damages.find((event) => event._tag === 'Explosion')
-      expect(explosion?.damage.amount).toBeCloseTo(15.947688)
+      expect(explosion?.damage.amount).toBeCloseTo(expectedDamage)
       expect(vitals.state.vitals.healthPoints).toBe(20)
-      expect(effects.state.absorptionHealthPoints).toBeCloseTo(188.052312)
+      expect(effects.state.absorptionHealthPoints).toBeCloseTo(modifiers.absorptionHealthPoints - expectedDamage)
     }).pipe(Effect.provide(Layer.orDie(productionTntWorld))),
   )
 
-  it.effect('suppresses TNT blast damage through Resistance V in the production entity stage', () =>
+  it.effect('suppresses TNT blast damage and emits no Explosion event at Resistance V in the production entity stage', () =>
     Effect.gen(function* () {
       const resistance = Result.getOrThrow(applyStatusEffect(emptyStatusEffectState(), {
         type: 'resistance',
@@ -873,7 +904,9 @@ describe('full-composition enchantment coverage', () => {
       expect(tntAfter.state.tnts[0]?.state).toStrictEqual({ kind: 'detonated' })
       expect(modifiers.damageTakenMultiplier).toBe(0)
       expect(after.state.vitals.healthPoints).toBe(before.state.vitals.healthPoints)
-      expect(damages).toContainEqual(expect.objectContaining({ _tag: 'Explosion', damage: { amount: 0, cause: 'explosion' } }))
+      // Resistance V zeroes the damage multiplier, so the blast emits no
+      // Explosion event, the same contract as melee, projectile and fire.
+      expect(damages.filter(({ _tag }) => _tag === 'Explosion')).toStrictEqual([])
     }).pipe(Effect.provide(Layer.orDie(productionTntWorld))),
   )
 
