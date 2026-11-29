@@ -948,3 +948,13 @@ kernel が答えを持っている: `blockTypeOfId` が数を名前にし、`ite
 **変異テストで確かめてある。** `resolveDrop` の tier 判定を外す、`blockLoot` に常に最良の道具を渡す、
 ボーナス行を基本ドロップの有無でゲートする、fortune のシルクタッチ排他を外す —— の 4 通りで、
 それぞれ対応するテストが落ちる。
+
+---
+
+## DN-GP-14 Absorption の残量とダメージ
+
+Absorption の残量は状態効果の owner に保存し、軽減後のダメージを残量から先に差し引く。残量が 0 になっても効果は継続し、効果の失効時に残量を消す。
+
+参照実装の `packages/entity/domain/status-effect.ts` はレベルごとに 4 HP を与え、`packages/entity/domain/player-health-resolution.ts` は吸収後の超過分を体力から引く。参照の `packages/entity/application/health-service.ts` は効果が切れたとき残量を 0 にする。
+
+`test/absorption.test.ts` は残量とダメージが等しい場合、超過する場合、残量が 0 の場合、期限切れを確認する。`test/entities-stage-enchantment-coverage.test.ts` は防具と Resistance の軽減後に吸収することを確認する。

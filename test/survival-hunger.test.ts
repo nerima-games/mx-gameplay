@@ -42,6 +42,7 @@ import {
   ExperienceOrbVitalsOwnerSnapshotSchema,
   vitalsOwnerRegistration,
 } from '../src/domain/entities/xp-orb'
+import { applyStatusEffect, emptyStatusEffectState, statusEffectModifiers, StatusEffectStateSchema } from '../src/domain/status-effect'
 import type { MobBehaviour } from '../src/domain/entities/mob-frame'
 import { makeGameplayFrameState } from '../src/stages/registration'
 import type { GameplayStageContext } from '../src/stages/registration-core'
@@ -105,6 +106,60 @@ const makeReplicatedRuntime = (
   })
 
 describe('survival hunger', () => {
+  it.effect('rejects a mismatched status revision without changing health or absorption', () =>
+    Effect.gen(function* () {
+      const statusOwner = makeReplicatedOwnerId('survival-hunger-status-conflict')
+      const status = Result.getOrThrow(applyStatusEffect(emptyStatusEffectState(), {
+        type: 'absorption', durationSecs: 10,
+      })).state
+      const coordinator = yield* makeWorldCommitCoordinator({
+        world: WorldId('survival-hunger-conflict'),
+        owners: [
+          vitalsOwnerRegistration(REPLICATED_VITALS_OWNER, { vitals: SPAWN_PLAYER_VITALS }),
+          { ownerId: statusOwner, schema: StatusEffectStateSchema, initialState: status },
+        ],
+      })
+      const actualRevision = yield* coordinator.revision
+      const mismatched: WorldCommitCoordinatorApi = {
+        ...coordinator,
+        snapshot: (ownerId, schema) => Effect.map(coordinator.snapshot(ownerId, schema), (snapshot) =>
+          ownerId === statusOwner
+            ? { ...snapshot, revision: Schema.decodeUnknownSync(WorldRevisionSchema)(Number(actualRevision) + 1) }
+            : snapshot),
+      }
+      const runtime = yield* makeReplicatedSurvivalHungerRuntime(mismatched, REPLICATED_VITALS_OWNER, 'normal', statusOwner)
+      const result = yield* Effect.result(runtime.damage({ amount: 3, cause: 'fall' }))
+      expect(Result.isFailure(result)).toBe(true)
+      expect((yield* coordinator.snapshot(statusOwner, StatusEffectStateSchema)).state.absorptionHealthPoints).toBe(4)
+      expect((yield* coordinator.snapshot(REPLICATED_VITALS_OWNER, ExperienceOrbVitalsOwnerSnapshotSchema)).state.vitals.healthPoints).toBe(20)
+    }),
+  )
+
+  it.effect('commits absorption with player damage and forwards only excess to health', () =>
+    Effect.gen(function* () {
+      const statusOwner = makeReplicatedOwnerId('survival-hunger-status')
+      const status = Result.getOrThrow(applyStatusEffect(emptyStatusEffectState(), {
+        type: 'absorption', durationSecs: 10,
+      })).state
+      const coordinator = yield* makeWorldCommitCoordinator({
+        world: WorldId('survival-hunger-absorption'),
+        owners: [
+          vitalsOwnerRegistration(REPLICATED_VITALS_OWNER, { vitals: SPAWN_PLAYER_VITALS }),
+          { ownerId: statusOwner, schema: StatusEffectStateSchema, initialState: status },
+        ],
+      })
+      const modifiers = yield* Ref.make(statusEffectModifiers(status))
+      const runtime = yield* makeReplicatedSurvivalHungerRuntime(coordinator, REPLICATED_VITALS_OWNER, 'normal', statusOwner, modifiers)
+      const first = yield* runtime.damage({ amount: 3, cause: 'fall' })
+      expect(first.vitals.healthPoints).toBe(20)
+      expect((yield* coordinator.snapshot(statusOwner, StatusEffectStateSchema)).state.absorptionHealthPoints).toBe(1)
+      expect((yield* Ref.get(modifiers)).absorptionHealthPoints).toBe(1)
+      const second = yield* runtime.damage({ amount: 3, cause: 'fall' })
+      expect(second.vitals.healthPoints).toBe(18)
+      expect((yield* coordinator.snapshot(statusOwner, StatusEffectStateSchema)).state.absorptionHealthPoints).toBe(0)
+    }),
+  )
+
   it.effect('rejects malformed standalone initial state and difficulty before creating a runtime', () =>
     Effect.gen(function* () {
       for (const difficulty of [null, undefined, 'unknown', 'constructor']) {

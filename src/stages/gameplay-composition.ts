@@ -5,7 +5,7 @@ import { makeGameplayFrameStateForOwner } from './registration-core.js'
 import type { ChunkStore, EntityManager, GameplayFrameState, TimeService } from './registration-core.js'
 import { GameplayBlockStateWorld } from './gameplay-block-state-world.js'
 import { makeGameplayStagesWithState } from './gameplay-stage-composition.js'
-import { GAMEPLAY_VITALS_OWNER_ID } from './gameplay-owner-registrations.js'
+import { GAMEPLAY_STATUS_EFFECTS_OWNER_ID, GAMEPLAY_VITALS_OWNER_ID } from './gameplay-owner-registrations.js'
 
 export type GameplayComposition = Readonly<{
   state: GameplayFrameState
@@ -29,6 +29,7 @@ export const makeGameplayComposition: Effect.Effect<
   const state = yield* makeGameplayFrameStateForOwner({
     coordinator,
     vitalsOwnerId: GAMEPLAY_VITALS_OWNER_ID,
+    statusEffectsOwnerId: GAMEPLAY_STATUS_EFFECTS_OWNER_ID,
   })
   const stages = yield* makeGameplayStagesWithState(state, blockStateWorld)
   return { state, stages }

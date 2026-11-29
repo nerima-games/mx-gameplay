@@ -517,6 +517,72 @@ describe('registration-core public paths omitted from focused coverage', () => {
     }),
   )
 
+  for (const { durationSecs, health } of [
+    { durationSecs: 1.2, health: 19 },
+    { durationSecs: 1.25, health: 19 },
+    { durationSecs: 2, health: 20 },
+  ]) {
+    it.effect(`resolves absorption expiry at ${durationSecs}s around the poison pulse`, () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness(world([]), true)
+        const commit = harness.commit
+        if (commit?.vitalsOwnerId === undefined) throw new Error('vitals owner missing')
+        yield* requestStatusEffect(harness.state, { type: 'absorption', durationSecs })
+        yield* requestStatusEffect(harness.state, { type: 'poison', durationSecs: 3 })
+        yield* runInteractions(harness.interactions, 2)
+        const vitals = yield* commit.coordinator.snapshot(commit.vitalsOwnerId, ExperienceOrbVitalsOwnerSnapshotSchema)
+        expect(vitals.state.vitals.healthPoints).toBe(health)
+      }),
+    )
+  }
+
+  it.effect('does not consume absorption on a dead player', () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness(world([]), true, {
+        vitals: { ...SPAWN_VITALS, healthPoints: EntityHealthPoints(0) },
+      })
+      const commit = harness.commit
+      if (commit?.statusEffectsOwnerId === undefined) throw new Error('status owner missing')
+      yield* requestStatusEffect(harness.state, { type: 'absorption', durationSecs: 10 })
+      yield* requestStatusEffect(harness.state, { type: 'instant_damage', durationSecs: 0 })
+      yield* requestStatusEffect(harness.state, { type: 'poison', durationSecs: 10 })
+      yield* runInteractions(harness.interactions, 1.25)
+      const status = yield* commit.coordinator.snapshot(commit.statusEffectsOwnerId, StatusEffectStateSchema)
+      expect(status.state.absorptionHealthPoints).toBe(4)
+    }),
+  )
+
+  it.effect('keeps poison from reducing health below one after absorption is depleted', () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness(world([]), true, {
+        vitals: { ...SPAWN_VITALS, healthPoints: EntityHealthPoints(1) },
+      })
+      const commit = harness.commit
+      if (commit?.statusEffectsOwnerId === undefined || commit.vitalsOwnerId === undefined) throw new Error('owners missing')
+      yield* requestStatusEffect(harness.state, { type: 'absorption', durationSecs: 10 })
+      yield* requestStatusEffect(harness.state, { type: 'poison', durationSecs: 10, amplifier: 4 })
+      yield* runInteractions(harness.interactions, 0.25)
+      expect((yield* commit.coordinator.snapshot(commit.statusEffectsOwnerId, StatusEffectStateSchema)).state.absorptionHealthPoints).toBe(0)
+      expect((yield* commit.coordinator.snapshot(commit.vitalsOwnerId, ExperienceOrbVitalsOwnerSnapshotSchema)).state.vitals.healthPoints).toBe(1)
+    }),
+  )
+
+  it.effect('applies instant damage and poison to absorption before health', () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness(world([]), true)
+      const commit = harness.commit
+      if (commit?.statusEffectsOwnerId === undefined || commit.vitalsOwnerId === undefined) throw new Error('owners missing')
+      yield* requestStatusEffect(harness.state, { type: 'absorption', durationSecs: 10, amplifier: 1 })
+      yield* requestStatusEffect(harness.state, { type: 'instant_damage', durationSecs: 0 })
+      yield* requestStatusEffect(harness.state, { type: 'poison', durationSecs: 10 })
+      yield* runInteractions(harness.interactions, 1.25)
+      const status = yield* commit.coordinator.snapshot(commit.statusEffectsOwnerId, StatusEffectStateSchema)
+      const vitals = yield* commit.coordinator.snapshot(commit.vitalsOwnerId, ExperienceOrbVitalsOwnerSnapshotSchema)
+      expect(status.state.absorptionHealthPoints).toBe(1)
+      expect(vitals.state.vitals.healthPoints).toBe(20)
+    }),
+  )
+
   it.effect('commits poison, regeneration, hunger, and speed applications with their tick effects', () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness(world([]), true)
@@ -1076,6 +1142,29 @@ describe('registration-core public paths omitted from focused coverage', () => {
         expect.objectContaining({ id: 'player', kind: 'player' }),
       )
       expect(yield* Ref.get(harness.state.operationFailures)).toStrictEqual([])
+    }),
+  )
+
+  it.effect('consumes absorption before emitting fire damage', () =>
+    Effect.gen(function* () {
+      const firePosition = fixtureBlockPosition(0, 64, 0)
+      const harness = yield* makeHarness(world([]), true)
+      const commit = harness.commit
+      if (commit?.statusEffectsOwnerId === undefined) throw new Error('status owner missing')
+      const fire = fireStageWithCommit(harness, commit)
+      if (fire === undefined) throw new Error('fire stage was not registered')
+      yield* requestStatusEffect(harness.state, { type: 'absorption', durationSecs: 3 })
+      yield* runInteractions(harness.interactions, 0)
+      yield* Ref.set(harness.state.fireLifecycle, {
+        ...makeFireLifecycleState([], 19),
+        burningActors: [{
+          id: 'player', kind: 'player', position: firePosition,
+          remainingTicks: FIRE_DAMAGE_INTERVAL_TICKS, damageCooldownTicks: 0,
+        }],
+      })
+      yield* fire.run(DeltaTimeSecs(FIRE_TICK_INTERVAL_SECS)).pipe(Effect.provide(FrameServicesLayer))
+      expect(yield* drainPlayerDamages(harness.state)).toStrictEqual([])
+      expect((yield* commit.coordinator.snapshot(commit.statusEffectsOwnerId, StatusEffectStateSchema)).state.absorptionHealthPoints).toBe(3)
     }),
   )
 

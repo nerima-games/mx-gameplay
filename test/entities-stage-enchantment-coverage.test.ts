@@ -707,6 +707,34 @@ describe('full-composition enchantment coverage', () => {
     }).pipe(Effect.provide(Layer.orDie(productionWorld))),
   )
 
+  it.effect('consumes absorption after armor and Resistance during mob contact', () =>
+    Effect.gen(function* () {
+      const absorption = Result.getOrThrow(applyStatusEffect(emptyStatusEffectState(), {
+        type: 'absorption', durationSecs: 20,
+      })).state
+      const status = Result.getOrThrow(applyStatusEffect(absorption, {
+        type: 'resistance', durationSecs: 20,
+      })).state
+      const { coordinator, stages, state } = yield* makeProductionScenario({
+        storage: enchantedHelmetStorage('minecraft:unbreaking'),
+        statusEffects: status,
+        zombieHealth: 20,
+      })
+      yield* runFrame(stages, DeltaTimeSecs(0.25))
+      const [vitals, effects, damages] = yield* Effect.all([
+        coordinator.snapshot(GAMEPLAY_VITALS_OWNER_ID, ExperienceOrbVitalsOwnerSnapshotSchema),
+        coordinator.snapshot(GAMEPLAY_STATUS_EFFECTS_OWNER_ID, StatusEffectStateSchema),
+        Ref.get(state.playerDamages),
+      ])
+      const hit = damages.find((event) => event._tag === 'HostileContact')
+      if (hit === undefined) throw new Error('mob contact was not emitted')
+      expect(hit.damage.amount).toBeGreaterThan(0)
+      expect(hit.damage.amount).toBeLessThan(4)
+      expect(vitals.state.vitals.healthPoints).toBe(20)
+      expect(effects.state.absorptionHealthPoints).toBeCloseTo(4 - hit.damage.amount)
+    }).pipe(Effect.provide(Layer.orDie(productionWorld))),
+  )
+
   it.effect('applies Resistance V before mob-contact damage reaches player vitals', () =>
     Effect.gen(function* () {
       const resistance = Result.getOrThrow(applyStatusEffect(emptyStatusEffectState(), {
@@ -735,6 +763,33 @@ describe('full-composition enchantment coverage', () => {
       expect(after.state.vitals.lastDamageCause).toBe(before.state.vitals.lastDamageCause)
       expect(storage.state.equipment.slots.head?.durability?.current).toBe(100)
     }).pipe(Effect.provide(Layer.orDie(productionWorld))),
+  )
+
+  it.effect('consumes absorption when TNT detonates', () =>
+    Effect.gen(function* () {
+      const absorption = Result.getOrThrow(applyStatusEffect(emptyStatusEffectState(), {
+        type: 'absorption', durationSecs: 20, amplifier: 50,
+      })).state
+      const tnt = Schema.decodeUnknownSync(TntServiceSnapshotSchema)({
+        tnts: [{
+          id: EntityId('test:absorbed-tnt'), dimension: 'overworld',
+          center: { x: 0, y: 64, z: 0 }, state: { kind: 'primed', remainingFuseSecs: 0.05 },
+        }],
+      })
+      const { coordinator, stages, state } = yield* makeProductionScenario({
+        storage: emptyPlayerStorage(), statusEffects: absorption, zombieHealth: 20, tnt,
+      })
+      yield* runFrame(stages, DeltaTimeSecs(0.25))
+      const [vitals, effects, damages] = yield* Effect.all([
+        coordinator.snapshot(GAMEPLAY_VITALS_OWNER_ID, ExperienceOrbVitalsOwnerSnapshotSchema),
+        coordinator.snapshot(GAMEPLAY_STATUS_EFFECTS_OWNER_ID, StatusEffectStateSchema),
+        Ref.get(state.playerDamages),
+      ])
+      expect(damages).toContainEqual(expect.objectContaining({ _tag: 'Explosion' }))
+      expect(vitals.state.vitals.healthPoints).toBe(20)
+      expect(effects.state.absorptionHealthPoints).toBeLessThan(204)
+      expect(effects.state.absorptionHealthPoints).toBeGreaterThan(0)
+    }).pipe(Effect.provide(Layer.orDie(productionTntWorld))),
   )
 
   it.effect('suppresses TNT blast damage through Resistance V in the production entity stage', () =>

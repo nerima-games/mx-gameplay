@@ -30,7 +30,8 @@ import {
   type PlayerServiceApi,
   type WorldCommitCoordinatorApi,
 } from '@nerima-games/mc-sim'
-import { Effect, Exit, Option, Ref, Schema, Stream } from 'effect'
+import { Effect, Exit, Option, Ref, Result, Schema, Stream } from 'effect'
+import { applyStatusEffect, emptyStatusEffectState, StatusEffectStateSchema } from '../../src/domain/status-effect'
 import type { ChunkStoreApi } from '@nerima-games/mc-worldgen'
 import {
   CREEPER_KIND,
@@ -71,6 +72,7 @@ import {
   GAMEPLAY_DROPPED_ITEMS_OWNER_ID,
   GAMEPLAY_PLAYER_OWNER_ID,
   GAMEPLAY_VITALS_OWNER_ID,
+  GAMEPLAY_STATUS_EFFECTS_OWNER_ID,
   GameplayEntityRosterSchema,
 } from '../../src/stages/gameplay-owner-registrations'
 import {
@@ -1015,6 +1017,60 @@ describe('mob lifecycle gameplay scenarios', () => {
       expect(yield* Ref.get(harness.state.mobDrops)).toStrictEqual([])
       expect(yield* Ref.get(harness.state.mobExperience)).toStrictEqual([])
       expect(yield* harness.store.blockAt(blockPosition(5, 63, 5))).toBeUndefined()
+    }),
+  )
+
+  it.effect('retries a projectile impact without consuming absorption on a rejected commit', () =>
+    Effect.gen(function* () {
+      let attempts = 0
+      let rejectedPool: number | undefined
+      let rejectedHealth: number | undefined
+      const harness = yield* makeHarness(
+        position(0.5, 64, 0.5), floorWorld(0, 12), ['0,0'], 'overworld',
+        (coordinator) => ({
+          ...coordinator,
+          commit: (request) => {
+            const entityCandidate = request.changes.find(({ ownerId }) => ownerId === GAMEPLAY_ENTITIES_OWNER_ID)?.state
+            const resolvedIds = typeof entityCandidate === 'object' && entityCandidate !== null
+              ? Reflect.get(entityCandidate, 'resolvedMobProjectileIds')
+              : undefined
+            const impact = Array.isArray(resolvedIds) && resolvedIds.length > 0 &&
+              request.changes.some(({ ownerId }) => ownerId === GAMEPLAY_STATUS_EFFECTS_OWNER_ID)
+            if (!impact) return coordinator.commit(request)
+            attempts += 1
+            if (attempts !== 1) return coordinator.commit(request)
+            return Effect.gen(function* () {
+              const status = yield* coordinator.snapshot(GAMEPLAY_STATUS_EFFECTS_OWNER_ID, StatusEffectStateSchema)
+              const vitals = yield* coordinator.snapshot(GAMEPLAY_VITALS_OWNER_ID, ExperienceOrbVitalsOwnerSnapshotSchema)
+              rejectedPool = status.state.absorptionHealthPoints
+              rejectedHealth = vitals.state.vitals.healthPoints
+              return yield* Effect.fail(new WorldRevisionConflict({
+                expected: request.expectedRevision,
+                actual: Schema.decodeUnknownSync(WorldRevisionSchema)(Number(request.expectedRevision) + 1),
+              }))
+            })
+          },
+        }),
+      )
+      const status = yield* harness.commit.coordinator.snapshot(GAMEPLAY_STATUS_EFFECTS_OWNER_ID, StatusEffectStateSchema)
+      const absorption = Result.getOrThrow(applyStatusEffect(emptyStatusEffectState(), {
+        type: 'absorption', durationSecs: 10,
+      })).state
+      yield* harness.commit.coordinator.commit({
+        expectedRevision: status.revision, expectedDimensions: [],
+        changes: [{ ownerId: GAMEPLAY_STATUS_EFFECTS_OWNER_ID, state: absorption }],
+      })
+      yield* harness.time.setTimeOfDay(InterpolationFraction(0.9))
+      yield* requestMobSpawn(harness.state, spawnAttempt(SKELETON_KIND, position(10.5, 64, 0.5)))
+      yield* runFrame(harness.stages, DeltaTimeSecs(0))
+      for (let tick = 0; tick < 5; tick += 1) yield* runFrame(harness.stages, DeltaTimeSecs(1 / 20))
+      const finalStatus = yield* harness.commit.coordinator.snapshot(GAMEPLAY_STATUS_EFFECTS_OWNER_ID, StatusEffectStateSchema)
+      const finalVitals = yield* harness.commit.coordinator.snapshot(GAMEPLAY_VITALS_OWNER_ID, ExperienceOrbVitalsOwnerSnapshotSchema)
+      expect(attempts).toBe(2)
+      expect(rejectedPool).toBe(4)
+      expect(rejectedHealth).toBe(20)
+      expect(finalStatus.state.absorptionHealthPoints).toBe(1)
+      expect(finalVitals.state.vitals.healthPoints).toBe(20)
     }),
   )
 

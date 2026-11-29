@@ -1,8 +1,10 @@
 import { Brand, Effect, Ref, Result, Schema } from 'effect'
 import type { Damage } from './death-cause.js'
+import { absorbStatusEffectDamage, emptyStatusEffectState, statusEffectModifiers, ValidatedStatusEffectStateSchema, type StatusEffectModifiers, type ValidatedStatusEffectState } from './status-effect.js'
 import { DeltaTimeSecs, FoodNutrition } from '@nerima-games/mc-kernel'
 import {
   DamageAmount,
+  WorldRevisionConflict,
   DamageCause as SimDamageCause,
   ExhaustionAmount,
   HealthAmount,
@@ -320,7 +322,14 @@ export function makeReplicatedSurvivalHungerRuntime(
 export function makeReplicatedSurvivalHungerRuntime(
   coordinator: WorldCommitCoordinatorApi,
   ownerId: ReplicatedOwnerId,
-  ...initialDifficultyInput: readonly [] | readonly [SurvivalDifficulty]
+  initialDifficulty: SurvivalDifficulty,
+  statusEffectsOwnerId: ReplicatedOwnerId,
+  modifiers?: Ref.Ref<StatusEffectModifiers>,
+): Effect.Effect<SurvivalHungerRuntimeApi, SurvivalHungerError>
+export function makeReplicatedSurvivalHungerRuntime(
+  coordinator: WorldCommitCoordinatorApi,
+  ownerId: ReplicatedOwnerId,
+  ...initialDifficultyInput: readonly [] | readonly [SurvivalDifficulty] | readonly [SurvivalDifficulty, ReplicatedOwnerId, (Ref.Ref<StatusEffectModifiers> | undefined)?]
 ): Effect.Effect<SurvivalHungerRuntimeApi, SurvivalHungerError> {
   return Effect.gen(function* () {
     const initialDifficulty = initialDifficultyInput.length === 0
@@ -328,24 +337,38 @@ export function makeReplicatedSurvivalHungerRuntime(
       : yield* Schema.decodeUnknownEffect(SurvivalDifficultySchema)(initialDifficultyInput[0])
     const difficulty = yield* Ref.make<SurvivalDifficulty>(initialDifficulty)
     const pending = yield* Ref.make<PendingSurvivalActivities>({ nextSequence: 0, queue: [] })
+    const statusEffectsOwnerId = initialDifficultyInput[1]
+    const modifiers = initialDifficultyInput[2]
 
     const transact = <A>(
-      operation: (vitals: PlayerVitals) => Effect.Effect<
-        Readonly<{ vitals: PlayerVitals; result: A }>,
+      operation: (vitals: PlayerVitals, status: ValidatedStatusEffectState) => Effect.Effect<
+        Readonly<{ vitals: PlayerVitals; result: A; status?: ValidatedStatusEffectState }>,
         SurvivalHungerError
       >,
     ): Effect.Effect<A, SurvivalHungerError> =>
       Effect.gen(function* () {
         const observed = yield* coordinator.snapshot(ownerId, ExperienceOrbVitalsOwnerSnapshotSchema)
-        const planned = yield* operation(observed.state.vitals)
+        const observedStatus = statusEffectsOwnerId === undefined
+          ? undefined
+          : yield* coordinator.snapshot(statusEffectsOwnerId, ValidatedStatusEffectStateSchema)
+        if (observedStatus !== undefined && observedStatus.revision !== observed.revision) {
+          return yield* Effect.fail(new WorldRevisionConflict({ expected: observed.revision, actual: observedStatus.revision }))
+        }
+        const planned = yield* operation(observed.state.vitals, observedStatus?.state ?? emptyStatusEffectState())
         const candidate = yield* Schema.decodeUnknownEffect(ExperienceOrbVitalsOwnerSnapshotSchema)({
           vitals: planned.vitals,
         })
         yield* coordinator.commit({
           expectedRevision: observed.revision,
           expectedDimensions: [],
-          changes: [{ ownerId, state: candidate }],
+          changes: [
+            { ownerId, state: candidate },
+            ...(planned.status === undefined || statusEffectsOwnerId === undefined ? [] : [{ ownerId: statusEffectsOwnerId, state: planned.status }]),
+          ],
         })
+        if (planned.status !== undefined && modifiers !== undefined) {
+          yield* Ref.set(modifiers, statusEffectModifiers(planned.status))
+        }
         return planned.result
       })
 
@@ -353,7 +376,9 @@ export function makeReplicatedSurvivalHungerRuntime(
       initial: PlayerVitals,
       currentDifficulty: SurvivalDifficulty,
       dt: DeltaTimeSecs,
+      initialStatus: ValidatedStatusEffectState,
     ): Effect.Effect<Readonly<{
+      status: ValidatedStatusEffectState
       vitals: PlayerVitals
       foodTicks: number
       regeneratedHealth: number
@@ -361,6 +386,7 @@ export function makeReplicatedSurvivalHungerRuntime(
       died: boolean
     }>, Brand.BrandError> => Effect.gen(function* () {
       let vitals = initial
+      let status = initialStatus
       let remaining = dt as number
       let foodTicks = 0
       let regeneratedHealth = 0
@@ -385,16 +411,20 @@ export function makeReplicatedSurvivalHungerRuntime(
           const damageAmount = Math.min(1, Math.max(0, vitals.healthPoints - starvationHealthFloor(currentDifficulty)))
           starvationDamage += damageAmount
           if (damageAmount > 0) {
-            const amount = yield* Effect.fromResult(DamageAmount.result(damageAmount))
-            const cause = yield* Effect.fromResult(SimDamageCause.result('starvation'))
-            const before = vitals.healthPoints
-            vitals = applyVitalsDamage(vitals, { amount, cause })
-            died ||= before > 0 && vitals.healthPoints <= 0
+            const absorbed = absorbStatusEffectDamage(status, damageAmount)
+            status = absorbed.state
+            if (absorbed.damage > 0) {
+              const amount = yield* Effect.fromResult(DamageAmount.result(absorbed.damage))
+              const cause = yield* Effect.fromResult(SimDamageCause.result('starvation'))
+              const before = vitals.healthPoints
+              vitals = applyVitalsDamage(vitals, { amount, cause })
+              died ||= before > 0 && vitals.healthPoints <= 0
+            }
           }
         }
       }
 
-      return { vitals, foodTicks, regeneratedHealth, starvationDamage, died }
+      return { status, vitals, foodTicks, regeneratedHealth, starvationDamage, died }
     })
 
     const tick = (dt: DeltaTimeSecs): Effect.Effect<SurvivalHungerTickOutcome, SurvivalHungerError> =>
@@ -402,7 +432,7 @@ export function makeReplicatedSurvivalHungerRuntime(
         const elapsed = yield* Effect.fromResult(DeltaTimeSecs.result(dt))
         const currentDifficulty = yield* Ref.get(difficulty)
         const batch = (yield* Ref.get(pending)).queue
-        const outcome = yield* transact((before) => Effect.gen(function* () {
+        const outcome = yield* transact((before, status) => Effect.gen(function* () {
           const exhaustionAdded = currentDifficulty === 'peaceful' || before.healthPoints <= 0
             ? 0
             : batch.reduce((total, entry) => total + entry.exhaustion, 0)
@@ -412,8 +442,9 @@ export function makeReplicatedSurvivalHungerRuntime(
                 yield* Effect.fromResult(ExhaustionAmount.result(exhaustionAdded)),
               )
             : before
-          const food = yield* simulateFoodTicks(exhausted, currentDifficulty, elapsed)
+          const food = yield* simulateFoodTicks(exhausted, currentDifficulty, elapsed, status)
           return {
+            status: food.status,
             vitals: food.vitals,
             result: {
               difficulty: currentDifficulty,
@@ -457,11 +488,15 @@ export function makeReplicatedSurvivalHungerRuntime(
           const candidate = vitals.healthPoints > 0 ? eatVitals(vitals, food, saturation) : vitals
           return { vitals: candidate, result: candidate }
         })),
-      damage: (damage) => transact((vitals) => Effect.gen(function* () {
+      damage: (damage) => transact((vitals, status) => Effect.gen(function* () {
         const amount = yield* Effect.fromResult(DamageAmount.result(damage.amount))
         const cause = yield* Effect.fromResult(SimDamageCause.result(damage.cause))
-        const candidate = applyVitalsDamage(vitals, { amount, cause })
+        const absorbed = absorbStatusEffectDamage(status, vitals.healthPoints > 0 ? amount : 0)
+        const candidate = absorbed.damage > 0
+          ? applyVitalsDamage(vitals, { amount: yield* Effect.fromResult(DamageAmount.result(absorbed.damage)), cause })
+          : vitals
         return {
+          status: absorbed.state,
           vitals: candidate,
           result: { vitals: candidate, died: vitals.healthPoints > 0 && candidate.healthPoints <= 0 },
         }

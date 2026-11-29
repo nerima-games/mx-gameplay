@@ -54,17 +54,20 @@ import {
   GAMEPLAY_PLAYER_OWNER_ID,
   GAMEPLAY_PLAYER_STORAGE_OWNER_ID,
   GAMEPLAY_VITALS_OWNER_ID,
+  GAMEPLAY_STATUS_EFFECTS_OWNER_ID,
   GameplayEntityRosterSchema,
   type GameplayOwnerInitialState,
 } from '../src/stages/gameplay-owner-registrations'
 import { ExperienceOrbVitalsOwnerSnapshotSchema } from '../src/domain/entities/xp-orb'
+import { applyStatusEffect, emptyStatusEffectState, StatusEffectStateSchema } from '../src/domain/status-effect'
+import { SPAWN_PLAYER_VITALS } from '../src/domain/in-memory-vitals'
 import { makeChunkStoreDouble } from './support/chunk-store-double'
 import { makeEntityManagerDouble } from './support/entity-manager-double'
 import { makePlayerServiceDouble } from './support/player-service-double'
 import { makeInventoryDouble } from './support/inventory-service-double'
 import { makeGameplayCommitServices } from './support/transactional-stage-doubles'
 import { runFrame } from './support/frame-runner'
-import { itemStack, position, PositionAxis, StackCount, type BlockId, type Position } from '@nerima-games/mc-kernel'
+import { EntityHealthPoints, itemStack, position, PositionAxis, StackCount, type BlockId, type Position } from '@nerima-games/mc-kernel'
 
 const ORIGIN = position(PositionAxis(10), PositionAxis(64), PositionAxis(10))
 const applyDamage = (...args: Parameters<typeof applyDamageResult>) =>
@@ -318,6 +321,43 @@ describe('the endermite is NOT a naturally spawning hostile', () => {
 // ---------------------------------------------------------------------------
 
 describe('gameplay:interactions — the pearl arm', () => {
+  it.effect('does not consume absorption when a dead player throws a pearl', () =>
+    Effect.gen(function* () {
+      const absorption = Result.getOrThrow(applyStatusEffect(emptyStatusEffectState(), {
+        type: 'absorption', durationSecs: 10,
+      })).state
+      const { state, commit, stages } = yield* scene(inventoryWithPearl(), {
+        statusEffects: absorption,
+        vitals: { ...SPAWN_PLAYER_VITALS, healthPoints: EntityHealthPoints(0) },
+      })
+      yield* requestEnderPearlThrow(state, throwPearl({
+        dirX: 0, dirY: 0, dirZ: 1, hitDistance: 8,
+        inventory: { mode: 'survival', slotIndex: 0 },
+      }))
+      yield* runFrame(stages)
+      expect((yield* Ref.get(state.enderPearlOutcomes))).toHaveLength(1)
+      expect((yield* ownerStorage(commit)).inventory.slots[0]).toBeUndefined()
+      expect((yield* ownerVitals(commit)).vitals.healthPoints).toBe(0)
+      expect((yield* commit.coordinator.snapshot(GAMEPLAY_STATUS_EFFECTS_OWNER_ID, StatusEffectStateSchema)).state.absorptionHealthPoints).toBe(4)
+    }),
+  )
+
+  it.effect('applies pearl damage to absorption before health', () =>
+    Effect.gen(function* () {
+      const absorption = Result.getOrThrow(applyStatusEffect(emptyStatusEffectState(), {
+        type: 'absorption', durationSecs: 10,
+      })).state
+      const { state, commit, stages } = yield* scene(inventoryWithPearl(), { statusEffects: absorption })
+      yield* requestEnderPearlThrow(state, throwPearl({
+        dirX: 0, dirY: 0, dirZ: 1, hitDistance: 8,
+        inventory: { mode: 'survival', slotIndex: 0 },
+      }))
+      yield* runFrame(stages)
+      expect((yield* ownerVitals(commit)).vitals.healthPoints).toBe(19)
+      expect((yield* commit.coordinator.snapshot(GAMEPLAY_STATUS_EFFECTS_OWNER_ID, StatusEffectStateSchema)).state.absorptionHealthPoints).toBe(0)
+    }),
+  )
+
   it.effect('a throw produces a displacement and its cost in the outbox', () =>
     Effect.gen(function* () {
       const { state, commit, inventory, stages } = yield* scene(inventoryWithPearl())
