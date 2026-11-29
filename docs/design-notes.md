@@ -959,7 +959,9 @@ Absorption の残量は状態効果の owner に保存し、軽減後のダメ�
 
 `test/absorption.test.ts` は残量とダメージが等しい場合、超過する場合、残量が 0 の場合、期限切れを確認する。`test/entities-stage-enchantment-coverage.test.ts` は防具と Resistance の軽減後に吸収することを確認する。
 
-投射物には Resistance を適用し、火による投射物には Fire Resistance も適用する。`PlayerDamageEvent.damage.amount` は防具と Resistance による軽減後、Absorption による吸収前の値であり、全量を吸収した場合もイベントを出す。fire の体力更新は stage が行うため、ホストは fire イベントを適用済みとして扱う必要がある。
+ダメージは防具 → Resistance → Absorption の順に軽減される。投射物には Resistance を適用し、火による投射物には Fire Resistance も適用する。`PlayerDamageEvent.damage.amount` は防具と Resistance による軽減後、Absorption による吸収前の値であり、全量を吸収した場合もイベントを出す。
+
+**Breaking:** fire stage が `FireContact` ダメージをプレイヤーの体力へ直接適用するようになった。`FireContact` ダメージを体力から差し引いているホストは、二重適用になるため、その処理を止めなければならない。`vitalsOwnerId` が未指定の場合、`FireContact` ダメージを生む fire tick は commit されず、その tick の燃焼と延焼も進まない（以前は `vitalsOwnerId` が無くても fire は進んだ）。
 
 survival-hunger runtime で starvation や `damage` のダメージに Absorption を適用するには、ホストが `makeGameplayFrameStateForOwner` に `statusEffectsOwnerId` を渡す必要がある。省略した場合は吸収されない。
 
