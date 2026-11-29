@@ -958,3 +958,9 @@ Absorption の残量は状態効果の owner に保存し、軽減後のダメ�
 参照実装の `packages/entity/domain/status-effect.ts` はレベルごとに 4 HP を与え、`packages/entity/domain/player-health-resolution.ts` は吸収後の超過分を体力から引く。参照の `packages/entity/application/health-service.ts` は効果が切れたとき残量を 0 にする。
 
 `test/absorption.test.ts` は残量とダメージが等しい場合、超過する場合、残量が 0 の場合、期限切れを確認する。`test/entities-stage-enchantment-coverage.test.ts` は防具と Resistance の軽減後に吸収することを確認する。
+
+投射物には Resistance を適用し、火による投射物には Fire Resistance も適用する。`PlayerDamageEvent.damage.amount` は防具と Resistance による軽減後、Absorption による吸収前の値であり、全量を吸収した場合もイベントを出す。fire の体力更新は stage が行うため、ホストは fire イベントを適用済みとして扱う必要がある。
+
+survival-hunger runtime で starvation や `damage` のダメージに Absorption を適用するには、ホストが `makeGameplayFrameStateForOwner` に `statusEffectsOwnerId` を渡す必要がある。省略した場合は吸収されない。
+
+保存状態の `absorptionHealthPoints` は有限数を受け付け、整数に限らない。Absorption 効果がない状態で正の残量を持つデータは拒否する。旧版はこの新しいキーを読めないため、保存後にダウングレードするとデータを読み込めない。

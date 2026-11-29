@@ -1339,7 +1339,7 @@ describe('mob lifecycle gameplay scenarios', () => {
     }),
   )
 
-  it.effect('recovers a persisted arrow impact and retires resolved projectiles', () =>
+  it.effect('applies Resistance to a recovered arrow impact and retires resolved projectiles', () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness(position(0.5, 64, 0.5), floorWorld(0, 12), ['0,0'])
       const projectileId = Schema.decodeUnknownSync(ProjectileIdSchema)('mx-gameplay:mob:arrow:skeleton-0:0')
@@ -1403,6 +1403,9 @@ describe('mob lifecycle gameplay scenarios', () => {
         changes: [
           { ownerId: GAMEPLAY_ENTITIES_OWNER_ID, state: entityCandidate },
           { ownerId: PROJECTILE_REPLICATED_OWNER_ID, state: projectileSnapshot },
+          { ownerId: GAMEPLAY_STATUS_EFFECTS_OWNER_ID, state: Result.getOrThrow(applyStatusEffect(emptyStatusEffectState(), {
+            type: 'resistance', durationSecs: 10,
+          })).state },
         ],
       })
 
@@ -1420,7 +1423,7 @@ describe('mob lifecycle gameplay scenarios', () => {
       expect(entities.state.pendingMobProjectileImpacts).toStrictEqual([])
       expect(entities.state.resolvedMobProjectileIds).toStrictEqual([projectileId])
       expect(projectiles.state.projectiles).toStrictEqual([])
-      expect(vitals.state.vitals.healthPoints).toBe(17)
+      expect(vitals.state.vitals.healthPoints).toBeCloseTo(17.6)
       expect((yield* Ref.get(harness.state.playerDamages)).filter(({ damage }) => damage.cause === 'projectile')).toHaveLength(1)
     }),
   )
