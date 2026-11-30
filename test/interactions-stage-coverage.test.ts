@@ -34,6 +34,7 @@ import {
   WorldCommitCoordinator,
   type WorldCommitCoordinatorApi,
   durabilityForItem,
+  equipmentItem,
   itemStack,
   launchProjectile,
   makeTimeService,
@@ -193,6 +194,81 @@ const productionMeleeWorld = Layer.provideMerge(
 /** Server ticks to mine a block without a tier gate by hand: ceil(hardness × 30 / speed 1). */
 const handMiningTicks = (blockId: BlockId): number =>
   Math.ceil(Result.getOrThrow(propertyOfBlockId(blockId, 'hardness')) * 30)
+
+const miningPlayerPose = {
+  feetPosition: fixturePosition(0, 64, 0),
+  yawRadians: 0,
+  pitchRadians: 0,
+} as const
+
+const aquaAffinityHelmetStorage = (
+  storage: Schema.Schema.Type<typeof PlayerStorageSnapshotSchema>,
+): Schema.Schema.Type<typeof PlayerStorageSnapshotSchema> => {
+  const enchantments = Result.getOrThrow(enchantmentsComponent({ 'minecraft:aqua_affinity': 1 }))
+  const components = Result.getOrThrow(itemComponents('iron_helmet', { enchantments }))
+  const helmet = Result.getOrThrow(equipmentItem(
+    Result.getOrThrow(itemStack('iron_helmet', 1, { components })),
+  ))
+  return {
+    ...storage,
+    equipment: {
+      ...storage.equipment,
+      slots: { ...storage.equipment.slots, head: helmet },
+    },
+  }
+}
+
+const productionMiningWorld = (
+  storeLayer: Layer.Layer<ChunkStore>,
+  aquaAffinity: boolean,
+) => Layer.provideMerge(
+  Layer.effect(
+    WorldCommitCoordinator,
+    Effect.gen(function* () {
+      const store = yield* ChunkStore
+      const inventory = yield* InventoryService
+      const initialStorage = yield* inventory.storageSnapshot
+      const playerStorage = aquaAffinity ? aquaAffinityHelmetStorage(initialStorage) : initialStorage
+      const services = yield* makeGameplayCommitServices(store, inventory, {
+        playerPose: miningPlayerPose,
+        playerStorage,
+      })
+      return services.coordinator
+    }),
+  ),
+  Layer.mergeAll(
+    storeLayer,
+    emptyRosterLayer,
+    Layer.effect(TimeService, makeTimeService()),
+    emptyInventoryLayer,
+    Layer.succeed(DomainEventBus, eventBus),
+  ),
+)
+
+/** Run one hand-mining tick against dirt with water at the player's eye block. */
+const underwaterHandMiningFraction = (aquaAffinity: boolean) =>
+  Effect.gen(function* () {
+    const dirt = Option.getOrThrow(blockIdOf('dirt'))
+    const position = blockPosition(1, 64, 1)
+    const eyePosition = blockPosition(0, 65, 0)
+    const transactionalStore = yield* makeTransactionalChunkStoreDouble(
+      world([[eyePosition, WATER], [position, dirt]]),
+      ['0,0'],
+    )
+    return yield* Effect.gen(function* () {
+      const coordinator = yield* WorldCommitCoordinator
+      const state = yield* makeGameplayFrameStateForOwner({
+        coordinator,
+        vitalsOwnerId: GAMEPLAY_VITALS_OWNER_ID,
+      })
+      const dimension = Schema.decodeUnknownSync(DimensionIdSchema)('overworld')
+      const stages = yield* makeGameplayStagesWithState(state)
+
+      yield* requestBlockMining(state, { position, dimension })
+      yield* runFrame(stages, DeltaTimeSecs(1 / 20))
+      return yield* getMiningProgressFraction(state)
+    }).pipe(Effect.provide(Layer.orDie(productionMiningWorld(transactionalStore.layer, aquaAffinity))))
+  })
 
 describe('production interactions-stage coverage', () => {
   it.effect('routes arthropod damage, Unbreaking preservation, and Fire Aspect through a melee request', () =>
@@ -460,6 +536,24 @@ describe('production interactions-stage coverage', () => {
     }),
   )
 
+  it.effect('mines underwater at full speed when the helmet has Aqua Affinity', () =>
+    Effect.gen(function* () {
+      const dirt = Option.getOrThrow(blockIdOf('dirt'))
+      const dryFraction = 1 / (Result.getOrThrow(propertyOfBlockId(dirt, 'hardness')) * 30)
+
+      expect(yield* underwaterHandMiningFraction(true)).toBeCloseTo(dryFraction, 12)
+    }),
+  )
+
+  it.effect('mines underwater at one fifth speed without Aqua Affinity', () =>
+    Effect.gen(function* () {
+      const dirt = Option.getOrThrow(blockIdOf('dirt'))
+      const dryFraction = 1 / (Result.getOrThrow(propertyOfBlockId(dirt, 'hardness')) * 30)
+
+      expect(yield* underwaterHandMiningFraction(false)).toBeCloseTo(dryFraction / 5, 12)
+    }),
+  )
+
   it.effect('keeps the target block and reports a storage snapshot failure in production mining', () =>
     Effect.gen(function* () {
       const position = blockPosition(1, 64, 1)
@@ -499,6 +593,55 @@ describe('production interactions-stage coverage', () => {
         expect(yield* Ref.get(state.pendingBlockMiningAttempt)).toBeNull()
         const failure = (yield* Ref.get(state.operationFailures)).find((entry) =>
           entry._tag === 'Failed' && entry.operation === 'OwnerSnapshot' && entry.subject === 'Mining',
+        )
+        expect(failure?._tag).toBe('Failed')
+        expect(failure?.error).toMatchObject({ _tag: 'ReplicatedOwnerUnknown' })
+      }).pipe(Effect.provide(Layer.orDie(productionWorldWithStore(transactionalStore.layer))))
+    }),
+  )
+
+  it.effect('keeps the target block and reports a player snapshot failure in production mining', () =>
+    Effect.gen(function* () {
+      const position = blockPosition(1, 64, 1)
+      const torch = Option.getOrThrow(blockIdOf('torch'))
+      const transactionalStore = yield* makeTransactionalChunkStoreDouble(
+        world([[position, torch]]),
+        ['0,0'],
+      )
+
+      return yield* Effect.gen(function* () {
+        const coordinator = yield* WorldCommitCoordinator
+        const store = yield* ChunkStore
+        const state = yield* makeGameplayFrameStateForOwner({
+          coordinator,
+          vitalsOwnerId: GAMEPLAY_VITALS_OWNER_ID,
+        })
+        let playerSnapshotCalls = 0
+        const snapshotFailingCoordinator: WorldCommitCoordinatorApi = {
+          ...coordinator,
+          snapshot: (ownerId, schema) => {
+            if (ownerId === GAMEPLAY_PLAYER_OWNER_ID) {
+              playerSnapshotCalls += 1
+              if (playerSnapshotCalls === 2) {
+                return Effect.fail(new ReplicatedOwnerUnknown({ ownerId }))
+              }
+            }
+            return coordinator.snapshot(ownerId, schema)
+          },
+        }
+        const stages = yield* makeGameplayStagesWithState(state).pipe(
+          Effect.provideService(WorldCommitCoordinator, snapshotFailingCoordinator),
+        )
+        const dimension = Schema.decodeUnknownSync(DimensionIdSchema)('overworld')
+
+        yield* requestBlockMining(state, { position, dimension })
+        yield* runFrame(stages, DeltaTimeSecs(1.5))
+
+        expect(yield* store.getBlock(position)).toStrictEqual({ _tag: 'Block', block: torch })
+        expect(yield* getMiningProgressFraction(state)).toBe(0)
+        expect(yield* Ref.get(state.pendingBlockMiningAttempt)).toBeNull()
+        const failure = (yield* Ref.get(state.operationFailures)).find((entry) =>
+          entry._tag === 'Failed' && entry.operation === 'OwnerSnapshot' && entry.subject === 'Player',
         )
         expect(failure?._tag).toBe('Failed')
         expect(failure?.error).toMatchObject({ _tag: 'ReplicatedOwnerUnknown' })

@@ -2,6 +2,8 @@ import { describe, expect, it } from '@effect/vitest'
 import { Effect, Result, Schema } from 'effect'
 import * as FastCheck from 'fast-check'
 import { DeltaTimeSecs } from '@nerima-games/mc-kernel'
+import { EnchantmentLevel } from '@nerima-games/mc-kernel/domain/quantities'
+import type { EnchantmentSource } from '../src/domain/enchantment'
 import {
   advancePlayerSwimming,
   applyPlayerSwimming,
@@ -29,6 +31,9 @@ const advanceInput = (
   deltaSecs: 1,
   ...overrides,
 })
+
+const respirationSource = (level: number): EnchantmentSource =>
+  [{ id: 'respiration', level: EnchantmentLevel(level) }]
 
 const input = (overrides: Partial<PlayerSwimmingInput> = {}): PlayerSwimmingInput => ({
   velocity: { x: 0, y: 0, z: 0 },
@@ -199,6 +204,65 @@ describe('advancePlayerSwimming: oxygen and drowning boundaries', () => {
       expect(surfaced.state.drowningElapsedSecs).toBe(0)
       expect(surfaced.drowningDamagePoints).toBe(0)
       expect(surfaced.state.velocity).toStrictEqual({ x: 0, y: 0, z: 0 })
+    }),
+  )
+
+  it.effect('respiration does not slow the submerged oxygen drain', () =>
+    Effect.sync(() => {
+      const deltaSecs = 6
+      const withoutRespiration = advancePlayerSwimming(
+        initialPlayerSwimmingState(),
+        advanceInput({ deltaSecs }),
+      ).state
+      const withRespiration = advancePlayerSwimming(
+        initialPlayerSwimmingState(),
+        advanceInput({ deltaSecs, respiration: respirationSource(3) }),
+      ).state
+
+      expect(withRespiration.oxygenSecs).toBeCloseTo(withoutRespiration.oxygenSecs, 9)
+      expect(withRespiration.oxygenSecs).toBeCloseTo(MAX_SWIMMING_OXYGEN_SECS - deltaSecs, 9)
+    }),
+  )
+
+  it.effect('respiration extends the recovery ceiling beyond the base maximum', () =>
+    Effect.sync(() => {
+      const level = 3
+      const ceiling = MAX_SWIMMING_OXYGEN_SECS + (300 * level) / 20
+      const recovered = advancePlayerSwimming(
+        initialPlayerSwimmingState(),
+        advanceInput({
+          feetInWater: false,
+          eyesInWater: false,
+          deltaSecs: 30,
+          respiration: respirationSource(level),
+        }),
+      )
+
+      expect(ceiling).toBeGreaterThan(MAX_SWIMMING_OXYGEN_SECS)
+      expect(recovered.state.oxygenSecs).toBe(ceiling)
+    }),
+  )
+
+  it.effect('surfacing never shrinks oxygen below its current value when the ceiling drops', () =>
+    Effect.sync(() => {
+      const start = { ...initialPlayerSwimmingState(), oxygenSecs: 60 }
+
+      const unequipped = advancePlayerSwimming(
+        start,
+        advanceInput({ feetInWater: false, eyesInWater: false, deltaSecs: 0 }),
+      )
+      expect(unequipped.state.oxygenSecs).toBe(60)
+
+      const lowered = advancePlayerSwimming(
+        start,
+        advanceInput({
+          feetInWater: false,
+          eyesInWater: false,
+          deltaSecs: 0,
+          respiration: respirationSource(1),
+        }),
+      )
+      expect(lowered.state.oxygenSecs).toBe(60)
     }),
   )
 

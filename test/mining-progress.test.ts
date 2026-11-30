@@ -45,8 +45,11 @@ const STONE_HARDNESS = Result.getOrThrow(propertyOfBlockId(STONE.blockId, 'hardn
 const DIRT = { position: atBlockPosition(1, 64, 3), blockId: registeredBlockId('dirt') }
 const DIRT_AT_STONE_POSITION = { position: STONE.position, blockId: DIRT.blockId }
 const END_GATEWAY = { position: atBlockPosition(3, 64, 2), blockId: registeredBlockId('end_gateway') }
-const miningSpeed = (tool: Parameters<typeof effectiveMiningSpeed>[0], requirement: HarvestToolRequirement) =>
-  Result.getOrThrow(effectiveMiningSpeed(tool, requirement))
+const miningSpeed = (
+  tool: Parameters<typeof effectiveMiningSpeed>[0],
+  requirement: HarvestToolRequirement,
+  underwater = false,
+) => Result.getOrThrow(effectiveMiningSpeed(tool, requirement, underwater))
 const miningSpeedMultiplier = (value: number): MiningSpeedMultiplier =>
   Result.getOrThrow(Schema.decodeUnknownResult(MiningSpeedMultiplierSchema)(value))
 const enchantmentLevel = (value: number) => Result.getOrThrow(EnchantmentLevel.result(value))
@@ -236,6 +239,37 @@ describe('mining duration', () => {
       expect(miningDurationSecsForBlock(obsidian, 'diamond_pickaxe')).toBe(
         Math.ceil(obsidianHardness * 30 / 8) / MINING_TICKS_PER_SECOND,
       )
+    }),
+  )
+
+  it.effect('underwater mining is 1/5 speed through progress unless Aqua Affinity is equipped', () =>
+    Effect.sync(() => {
+      type ProgressInput = Parameters<typeof advanceMiningProgress>[0]
+      const work = (
+        target: ProgressInput['target'],
+        selectedItem: ProgressInput['selectedItem'],
+        underwater = false,
+        aquaAffinity = false,
+      ) => advanceMiningProgress({
+        current: null,
+        target,
+        isMining: true,
+        selectedItem,
+        underwater,
+        aquaAffinity,
+        deltaSecs: deltaTimeSecs(0.1),
+      }).nextProgress?.accumulatedWork ?? 0
+
+      const obsidian = { position: STONE.position, blockId: registeredBlockId('obsidian') }
+
+      // Suitable pickaxe, no Aqua Affinity: underwater work is dry work / 5.
+      expect(work(STONE, 'wooden_pickaxe', true)).toBeCloseTo(work(STONE, 'wooden_pickaxe') / 5, 12)
+      // Suitable pickaxe with Aqua Affinity: the underwater penalty is removed.
+      expect(work(STONE, 'wooden_pickaxe', true, true)).toBeCloseTo(work(STONE, 'wooden_pickaxe'), 12)
+      // Bare hand: underwater work is dry hand work / 5.
+      expect(work(STONE, null, true)).toBeCloseTo(work(STONE, null) / 5, 12)
+      // Unsuitable tool (wooden pickaxe cannot harvest obsidian): underwater work is dry work / 5.
+      expect(work(obsidian, 'wooden_pickaxe', true)).toBeCloseTo(work(obsidian, 'wooden_pickaxe') / 5, 12)
     }),
   )
 
@@ -617,6 +651,31 @@ describe('delta-time progress', () => {
 
       expect(first.nextProgress?.accumulatedWork).toBeCloseTo(2 / (STONE_HARDNESS * 30))
       expect(enchanted.nextProgress?.accumulatedWork).toBeCloseTo(9 / (STONE_HARDNESS * 30))
+    }),
+  )
+
+  it.effect('underwater progress accumulates one fifth of the dry-land work', () =>
+    Effect.sync(() => {
+      const dry = advanceMiningProgress({
+        current: null,
+        target: STONE,
+        isMining: true,
+        selectedItem: 'wooden_pickaxe',
+        deltaSecs: deltaTimeSecs(0.1),
+      })
+      const underwater = advanceMiningProgress({
+        current: null,
+        target: STONE,
+        isMining: true,
+        selectedItem: 'wooden_pickaxe',
+        underwater: true,
+        deltaSecs: deltaTimeSecs(0.1),
+      })
+
+      expect(underwater.nextProgress?.accumulatedWork).toBeCloseTo(
+        (dry.nextProgress?.accumulatedWork ?? 0) / 5,
+        12,
+      )
     }),
   )
 

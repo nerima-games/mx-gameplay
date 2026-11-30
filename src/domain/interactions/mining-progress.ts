@@ -21,6 +21,7 @@ import {
 
 export const MINING_TICKS_PER_SECOND = 20
 const NO_EFFICIENCY_LEVEL = Result.getOrThrow(EnchantmentLevel.result(0))
+const AQUA_AFFINITY_LEVEL = Result.getOrThrow(EnchantmentLevel.result(1))
 
 export type MiningProgressFraction = number & Brand.Brand<'MiningProgressFraction'>
 
@@ -108,6 +109,8 @@ export type AdvanceMiningProgressInput = {
   readonly selectedItem: ItemType | null
   readonly efficiencyLevel?: EnchantmentLevelValue
   readonly miningSpeedMultiplier?: MiningSpeedMultiplierValue
+  readonly underwater?: boolean
+  readonly aquaAffinity?: boolean
   readonly deltaSecs: DeltaTimeSecsValue
 }
 
@@ -168,6 +171,8 @@ export const miningLootContextForItem = (item: ItemType | null): BlockLootContex
 export const effectiveMiningSpeed = (
   tool: MiningToolProfile,
   requirement: HarvestToolRequirement,
+  underwater = false,
+  aquaAffinity = false,
 ): Result.Result<number, EffectiveMiningSpeedError> => {
   if (!Number.isFinite(tool.speedMultiplier) || tool.speedMultiplier <= 0) {
     return Result.fail('invalid-speed-multiplier')
@@ -175,16 +180,17 @@ export const effectiveMiningSpeed = (
   const suitableTool = requirement.category !== 'none' &&
     tool.category === requirement.category &&
     satisfiesHarvestTier(requirement, tool.tier)
-  if (!suitableTool) {
-    return Result.succeed(HAND_MINING_TOOL.speedMultiplier)
-  }
-  const efficiency = tool.efficiencyLevel === undefined
-    ? []
-    : [{ id: 'efficiency' as const, level: tool.efficiencyLevel }]
+  const enchantments: ReadonlyArray<{ id: 'efficiency' | 'aqua_affinity'; level: EnchantmentLevelValue }> = [
+    ...(tool.efficiencyLevel === undefined
+      ? []
+      : [{ id: 'efficiency' as const, level: tool.efficiencyLevel }]),
+    ...(aquaAffinity ? [{ id: 'aqua_affinity' as const, level: AQUA_AFFINITY_LEVEL }] : []),
+  ]
   return Result.succeed(miningSpeedWithEnchantments(
-    tool.speedMultiplier,
-    efficiency,
+    suitableTool ? tool.speedMultiplier : HAND_MINING_TOOL.speedMultiplier,
+    enchantments,
     suitableTool,
+    underwater,
   ))
 }
 
@@ -223,12 +229,14 @@ const miningSpeedForBlock = (
   item: ItemType | null,
   efficiencyLevel: EnchantmentLevelValue,
   miningSpeedMultiplier: MiningSpeedMultiplierValue,
+  underwater = false,
+  aquaAffinity = false,
 ): Readonly<{ hardness: number; speed: number; divisor: number }> => {
   const tool = miningToolForItem(item, efficiencyLevel)
   const requirement = harvestToolRequirementOfBlockId(blockId)
   return {
     hardness: hardnessOfBlockId(blockId),
-    speed: Result.getOrThrow(effectiveMiningSpeed(tool, requirement)) *
+    speed: Result.getOrThrow(effectiveMiningSpeed(tool, requirement, underwater, aquaAffinity)) *
       miningSpeedMultiplier,
     divisor: canHarvestWithTool(tool, requirement) ? 30 : 100,
   }
@@ -249,6 +257,8 @@ export const advanceMiningProgress = ({
   selectedItem,
   efficiencyLevel = NO_EFFICIENCY_LEVEL,
   miningSpeedMultiplier = DEFAULT_MINING_SPEED_MULTIPLIER,
+  underwater = false,
+  aquaAffinity = false,
   deltaSecs,
 }: AdvanceMiningProgressInput): AdvanceMiningProgressResult => {
   if (!isMining || target === null) {
@@ -262,6 +272,8 @@ export const advanceMiningProgress = ({
     selectedItem,
     efficiencyLevel,
     miningSpeedMultiplier,
+    underwater,
+    aquaAffinity,
   )
   if (sameTarget && current.completed) {
     const elapsedSecs = normaliseElapsedSecs(current.elapsedSecs)

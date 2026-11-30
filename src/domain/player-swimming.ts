@@ -1,3 +1,8 @@
+import {
+  respirationBonusAirTicks,
+  type EnchantmentSource,
+} from './enchantment.js'
+
 export type SwimmingVelocity = Readonly<{
   x: number
   y: number
@@ -96,6 +101,7 @@ export type AdvancePlayerSwimmingInput = Readonly<{
   horizontalInput: HorizontalSwimmingInput
   verticalInput: number
   deltaSecs: number
+  respiration?: EnchantmentSource
 }>
 
 export type AdvancePlayerSwimmingResult = Readonly<{
@@ -129,11 +135,16 @@ export const advancePlayerSwimming = (
   }
 
   const deltaSecs = finiteOrZero(input.deltaSecs) > 0 ? input.deltaSecs : 0
+  const respirationSource: EnchantmentSource = input.respiration ?? []
+  // Respiration raises the recovery ceiling; its bonus is expressed in ticks,
+  // converted to seconds at 20 ticks per second.
+  const oxygenCeiling =
+    MAX_SWIMMING_OXYGEN_SECS + respirationBonusAirTicks(respirationSource) / 20
   const active = input.feetInWater || input.eyesInWater
   const fullySubmerged = active && input.eyesInWater
   const oxygenSecs = fullySubmerged
     ? Math.max(0, state.oxygenSecs - deltaSecs)
-    : Math.min(MAX_SWIMMING_OXYGEN_SECS, state.oxygenSecs + SWIMMING_OXYGEN_RECOVERY_PER_SEC * deltaSecs)
+    : Math.max(state.oxygenSecs, Math.min(oxygenCeiling, state.oxygenSecs + SWIMMING_OXYGEN_RECOVERY_PER_SEC * deltaSecs))
   const shouldDrown = oxygenSecs === 0 && fullySubmerged
   const previousDrowningElapsedSecs = Number.isFinite(state.drowningElapsedSecs)
     ? Math.max(0, state.drowningElapsedSecs)

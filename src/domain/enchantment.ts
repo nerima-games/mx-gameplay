@@ -662,10 +662,12 @@ export const miningSpeedWithEnchantments = (
   baseSpeed: number,
   source: EnchantmentSource,
   suitableTool = true,
+  underwater = false,
 ): number => {
   const normalizedBase = Number.isFinite(baseSpeed) && baseSpeed > 0 ? baseSpeed : 1
   const level = suitableTool ? enchantmentLevel(source, 'efficiency') : 0
-  return normalizedBase + (level === 0 ? 0 : level * level + 1)
+  const speed = normalizedBase + (level === 0 ? 0 : level * level + 1)
+  return underwater && !aquaAffinityEnabled(source) ? speed / 5 : speed
 }
 
 export type DurabilityItemKind = 'tool' | 'armor'
