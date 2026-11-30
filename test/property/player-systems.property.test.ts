@@ -1,10 +1,18 @@
 import { describe, it } from '@effect/vitest'
 import { Result } from 'effect'
 import * as FastCheck from 'fast-check'
-import { EnchantmentLevel, DeltaTimeSecs, type ItemType } from '@nerima-games/mc-kernel'
+import {
+  EnchantmentLevel,
+  DeltaTimeSecs,
+  VANILLA_BREWING_RECIPES,
+  type ItemType,
+} from '@nerima-games/mc-kernel'
 import { durabilityForItem } from '@nerima-games/mc-sim'
 import {
   BREWING_DURATION_SECS,
+  BREWING_INGREDIENTS,
+  POTION_TYPES,
+  potionItem,
   tickBrewingStand,
   type BrewingBottle,
   type BrewingIngredient,
@@ -38,16 +46,38 @@ import {
   type VillagerTradeState,
 } from '../../src/domain/villager-trade'
 
+const potionByItem: ReadonlyMap<ItemType, PotionType> = new Map<ItemType, PotionType>(
+  POTION_TYPES.map((potion) => [potionItem[potion], potion] as const),
+)
+const brewingIngredients: ReadonlySet<ItemType> = new Set<ItemType>(BREWING_INGREDIENTS)
+
+const isBrewingIngredient = (item: ItemType): item is BrewingIngredient =>
+  brewingIngredients.has(item)
+
+const potionOfItem = (item: ItemType): PotionType => {
+  const potion = potionByItem.get(item)
+  if (potion === undefined) throw new Error(`Vanilla brewing item is not a potion: ${item}`)
+  return potion
+}
+
+const bottleOfInput = (input: ItemType): BrewingBottle =>
+  input === 'water_bottle' ? 'water_bottle' : { potion: potionOfItem(input) }
+
+// Derive every vanilla recipe so a kernel addition the local vocabulary cannot express fails at load.
 const supportedBrewingRecipes: ReadonlyArray<{
   readonly bottle: BrewingBottle
   readonly ingredient: BrewingIngredient
   readonly output: PotionType
-}> = [
-  { bottle: 'water_bottle', ingredient: 'nether_wart', output: 'awkward' },
-  { bottle: { potion: 'awkward' }, ingredient: 'sugar', output: 'speed' },
-  { bottle: { potion: 'awkward' }, ingredient: 'spider_eye', output: 'poison' },
-  { bottle: { potion: 'awkward' }, ingredient: 'ghast_tear', output: 'regeneration' },
-]
+}> = VANILLA_BREWING_RECIPES.map((recipe) => {
+  if (!isBrewingIngredient(recipe.ingredient)) {
+    throw new Error(`Vanilla brewing ingredient is not supported: ${recipe.ingredient}`)
+  }
+  return {
+    bottle: bottleOfInput(recipe.input),
+    ingredient: recipe.ingredient,
+    output: potionOfItem(recipe.output),
+  }
+})
 
 const expectedVillagerOfferTables = {
   farmer: [
