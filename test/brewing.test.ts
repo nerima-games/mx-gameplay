@@ -4,7 +4,9 @@ import {
   BrewingBottleCollectionResultSchema,
   BrewingBottleCollectionRequestSchema,
   BREWING_DURATION_SECS,
+  BREWING_INGREDIENTS,
   POTION_EFFECT_DURATION_SECS,
+  brewingOutput,
   collectBrewingBottleWithStorage,
   collectBrewingBottle,
   copyBrewingStandState,
@@ -14,14 +16,18 @@ import {
   acceptBrewingBottle,
   acceptBrewingFuel,
   acceptBrewingIngredient,
+  potionItem,
   statusEffectOfPotion,
   tickBrewingStand,
+  type BrewingBottle,
   type BrewingIngredient,
   type BrewingStandState,
+  type PotionType,
 } from '../src/domain/brewing'
 import {
   DeltaTimeSecs,
   StackCount,
+  VANILLA_BREWING_RECIPES,
   WorldIdSchema,
   WorldRevisionSchema,
   itemStack,
@@ -348,8 +354,7 @@ describe('basic brewing runtime', () => {
     expect(tickBrewingStand(started, forgedDelta)).toStrictEqual(started)
   })
 
-  it('derives the status effect of a potion, or no effect for an awkward potion', () => {
-    expect(statusEffectOfPotion('awkward')).toBeUndefined()
+  it('derives the status effect of a potion, or no effect for a potion without one', () => {
     expect(statusEffectOfPotion('speed')).toStrictEqual({
       type: 'speed',
       durationSecs: POTION_EFFECT_DURATION_SECS.speed,
@@ -362,6 +367,68 @@ describe('basic brewing runtime', () => {
       type: 'regeneration',
       durationSecs: POTION_EFFECT_DURATION_SECS.regeneration,
     })
+    for (const potion of ['awkward', 'speed_ii', 'speed_long', 'healing', 'healing_ii'] as const) {
+      expect(statusEffectOfPotion(potion)).toBeUndefined()
+    }
+  })
+
+  it('brews and drinks every vanilla brewing recipe', () => {
+    const recipes: ReadonlyArray<{
+      readonly bottle: BrewingBottle
+      readonly ingredient: BrewingIngredient
+      readonly output: PotionType
+    }> = [
+      { bottle: 'water_bottle', ingredient: 'nether_wart', output: 'awkward' },
+      { bottle: { potion: 'awkward' }, ingredient: 'sugar', output: 'speed' },
+      { bottle: { potion: 'speed' }, ingredient: 'glowstone_dust', output: 'speed_ii' },
+      { bottle: { potion: 'speed' }, ingredient: 'redstone_dust', output: 'speed_long' },
+      { bottle: { potion: 'awkward' }, ingredient: 'spider_eye', output: 'poison' },
+      { bottle: { potion: 'awkward' }, ingredient: 'ghast_tear', output: 'regeneration' },
+      { bottle: { potion: 'awkward' }, ingredient: 'glistering_melon_slice', output: 'healing' },
+      { bottle: { potion: 'healing' }, ingredient: 'glowstone_dust', output: 'healing_ii' },
+      { bottle: { potion: 'awkward' }, ingredient: 'glowstone_dust', output: 'healing' },
+    ]
+
+    for (const { bottle, ingredient, output } of recipes) {
+      expect(brewingOutput(bottle, ingredient)).toBe(output)
+      const [, drink] = drinkBrewingPotion({ ...emptyBrewingStandState(), bottle: { potion: output } })
+      const effect = statusEffectOfPotion(output)
+      expect(drink).toStrictEqual(effect === undefined
+        ? { _tag: 'Rejected', reason: 'NoEffect' }
+        : { _tag: 'Consumed', consumed: { item: potionItem[output], count: 1 }, effect })
+    }
+  })
+
+  it('rejects an ingredient that cannot advance a healing or terminal potion', () => {
+    const healing: BrewingStandState = {
+      fuelUnits: 1,
+      bottle: { potion: 'healing' },
+      ingredient: undefined,
+      brewing: undefined,
+    }
+    expect(acceptBrewingIngredient(healing, 'sugar')[1]).toStrictEqual({
+      _tag: 'Rejected',
+      reason: 'InvalidRecipe',
+    })
+
+    const terminal: BrewingStandState = {
+      fuelUnits: 1,
+      bottle: { potion: 'poison' },
+      ingredient: undefined,
+      brewing: undefined,
+    }
+    expect(acceptBrewingIngredient(terminal, 'glowstone_dust')[1]).toStrictEqual({
+      _tag: 'Rejected',
+      reason: 'InvalidRecipe',
+    })
+  })
+
+  it('matches mc-kernel vanilla brewing ingredients and outputs', () => {
+    const kernelIngredients = new Set(VANILLA_BREWING_RECIPES.map((recipe) => recipe.ingredient))
+    expect(kernelIngredients).toEqual(new Set(BREWING_INGREDIENTS))
+
+    const kernelOutputs = new Set(VANILLA_BREWING_RECIPES.map((recipe) => recipe.output))
+    expect(kernelOutputs).toEqual(new Set(Object.values(potionItem)))
   })
 
   it('rejects drinking while brewing, while empty, or a bottle with no effect', () => {

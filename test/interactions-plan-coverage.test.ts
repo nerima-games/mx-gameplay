@@ -141,6 +141,7 @@ import {
   GameplayVillagerTradeSnapshotSchema,
 } from '../src/stages/gameplay-owner-registrations.js'
 import { GAMEPLAY_STAGE_IDS } from '../src/stages/stage-ids.js'
+import { potionItem } from '../src/domain/brewing.js'
 import { INITIAL_DIMENSION, INITIAL_PLAYER_POSE } from '../src/domain/in-memory-player.js'
 import { ENDERMITE_KIND, type MobBehaviour } from '../src/domain/entities/mob-frame.js'
 import { MOB_MOVEMENT_POLICIES } from '../src/domain/mob/mob-ecosystem.js'
@@ -2041,6 +2042,92 @@ describe('registered Brewing item plans in the interactions stage', () => {
       expect(harness.commitCalls()).toBe(0)
       expect(await Effect.runPromise(harness.coordinator.revision)).toBe(revisionBefore)
       expect(await Effect.runPromise(Ref.get(harness.state.pendingItemUses))).toStrictEqual([])
+    }))
+  })
+
+  it('inserts speed_ii, speed_long, healing, and healing_ii as brewing bottles through the stage', async () => {
+    const potions = ['speed_ii', 'speed_long', 'healing', 'healing_ii'] as const
+
+    await Promise.all(potions.map(async (potion) => {
+      const harness = await Effect.runPromise(makeHarness({
+        playerStorage: playerStorageWithItem(potionItem[potion], 1),
+      }))
+      const revisionBefore = await Effect.runPromise(harness.coordinator.revision)
+      const requestId = `insert-${potion}-bottle`
+      await Effect.runPromise(insertBrewingBottle(harness.state, requestId, 0, { potion }))
+
+      await harness.run()
+
+      expect(await Effect.runPromise(drainItemUseResults(harness.state))).toStrictEqual([{
+        action: 'InsertBrewingBottle',
+        requestId,
+        success: true,
+        outcome: undefined,
+      }])
+      const brewing = await Effect.runPromise(harness.coordinator.snapshot(
+        GAMEPLAY_BREWING_OWNER_ID,
+        BrewingServiceStateSchema,
+      ))
+      const storage = await Effect.runPromise(harness.coordinator.snapshot(
+        GAMEPLAY_PLAYER_STORAGE_OWNER_ID,
+        PlayerStorageSnapshotSchema,
+      ))
+      expect(brewing.state.bottles[0]).toMatchObject({ item: potionItem[potion], count: 1 })
+      expect(storage.state.inventory.slots[0]).toBeUndefined()
+      expect(harness.commitCalls()).toBe(1)
+      expect(harness.lastRequest()?.changes.map(({ ownerId }) => ownerId)).toEqual(expect.arrayContaining([
+        GAMEPLAY_BREWING_OWNER_ID,
+        GAMEPLAY_PLAYER_STORAGE_OWNER_ID,
+      ]))
+      expect(await Effect.runPromise(harness.coordinator.revision)).toBe(revisionBefore + 1)
+    }))
+  })
+
+  it('rejects drinking speed_ii, speed_long, healing, and healing_ii without consuming or committing', async () => {
+    const potions = ['speed_ii', 'speed_long', 'healing', 'healing_ii'] as const
+
+    await Promise.all(potions.map(async (potion) => {
+      const harness = await Effect.runPromise(makeHarness({
+        playerStorage: playerStorageWithItem(potionItem[potion], 1),
+      }))
+      const storageBefore = await Effect.runPromise(harness.coordinator.snapshot(
+        GAMEPLAY_PLAYER_STORAGE_OWNER_ID,
+        PlayerStorageSnapshotSchema,
+      ))
+      const statusBefore = await Effect.runPromise(harness.coordinator.snapshot(
+        GAMEPLAY_STATUS_EFFECTS_OWNER_ID,
+        StatusEffectStateSchema,
+      ))
+      const revisionBefore = await Effect.runPromise(harness.coordinator.revision)
+      const requestId = `drink-${potion}`
+      await Effect.runPromise(useBrewingPotion(harness.state, {
+        requestId,
+        actor: FISHER,
+        tick: Schema.decodeUnknownSync(SimulationTickSchema)(6),
+        slotIndex: 0,
+      }))
+
+      await harness.run()
+
+      expect(await Effect.runPromise(drainItemUseResults(harness.state))).toStrictEqual([{
+        action: 'DrinkPotion',
+        requestId,
+        success: false,
+        failure: { _tag: 'PotionDrinkNotDrinkable', slotIndex: 0, item: potionItem[potion] },
+      }])
+      expect(storageBefore.state.inventory.slots[0]).toMatchObject({ item: potionItem[potion], count: 1 })
+      expect(await Effect.runPromise(harness.coordinator.snapshot(
+        GAMEPLAY_PLAYER_STORAGE_OWNER_ID,
+        PlayerStorageSnapshotSchema,
+      ))).toStrictEqual(storageBefore)
+      expect(await Effect.runPromise(harness.coordinator.snapshot(
+        GAMEPLAY_STATUS_EFFECTS_OWNER_ID,
+        StatusEffectStateSchema,
+      ))).toStrictEqual(statusBefore)
+      expect(harness.commitCalls()).toBe(0)
+      expect(await Effect.runPromise(harness.coordinator.revision)).toBe(revisionBefore)
+      expect(await Effect.runPromise(Ref.get(harness.state.pendingItemUses))).toStrictEqual([])
+      expect(await Effect.runPromise(Ref.get(harness.publishedEvents))).toStrictEqual([])
     }))
   })
 
