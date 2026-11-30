@@ -76,10 +76,10 @@ export const BrewingBottleCollectionResultSchema: Schema.ConstraintDecoder<
   Schema.Struct({ _tag: Schema.Literal('InvalidStack') }),
 ])
 
-export const BREWING_INGREDIENTS = ['nether_wart', 'sugar', 'spider_eye', 'ghast_tear'] as const
+export const BREWING_INGREDIENTS = ['nether_wart', 'sugar', 'spider_eye', 'ghast_tear', 'glistering_melon_slice', 'glowstone_dust', 'redstone_dust'] as const
 export type BrewingIngredient = (typeof BREWING_INGREDIENTS)[number]
 
-export const POTION_TYPES = ['awkward', 'speed', 'poison', 'regeneration'] as const
+export const POTION_TYPES = ['awkward', 'speed', 'speed_ii', 'speed_long', 'poison', 'regeneration', 'healing', 'healing_ii'] as const
 export type PotionType = (typeof POTION_TYPES)[number]
 export type BrewingBottle = 'water_bottle' | { readonly potion: PotionType }
 
@@ -90,8 +90,12 @@ export type BrewingItem = Extract<
   | 'water_bottle'
   | 'awkward_potion'
   | 'potion_of_swiftness'
+  | 'potion_of_swiftness_ii'
+  | 'potion_of_swiftness_long'
   | 'potion_of_poison'
   | 'potion_of_regeneration'
+  | 'potion_of_healing'
+  | 'potion_of_healing_ii'
 >
 
 export type BrewingStack = {
@@ -125,17 +129,21 @@ export type BrewingDrinkResult =
   | { readonly _tag: 'Rejected'; readonly reason: 'Empty' | 'Brewing' | 'NoEffect' }
 
 export const BREWING_DURATION_SECS = 20
-export const POTION_EFFECT_DURATION_SECS: Readonly<Record<Exclude<PotionType, 'awkward'>, number>> = {
+export const POTION_EFFECT_DURATION_SECS: Readonly<Record<'speed' | 'poison' | 'regeneration', number>> = {
   speed: 180,
   poison: 45,
   regeneration: 45,
 }
 
-const potionItem = (potion: PotionType): BrewingItem => {
-  if (potion === 'awkward') return 'awkward_potion'
-  if (potion === 'speed') return 'potion_of_swiftness'
-  if (potion === 'poison') return 'potion_of_poison'
-  return 'potion_of_regeneration'
+export const potionItem: Readonly<Record<PotionType, BrewingItem>> = {
+  awkward: 'awkward_potion',
+  speed: 'potion_of_swiftness',
+  speed_ii: 'potion_of_swiftness_ii',
+  speed_long: 'potion_of_swiftness_long',
+  poison: 'potion_of_poison',
+  regeneration: 'potion_of_regeneration',
+  healing: 'potion_of_healing',
+  healing_ii: 'potion_of_healing_ii',
 }
 
 export const emptyBrewingStandState = (): BrewingStandState => ({
@@ -157,10 +165,22 @@ export const brewingOutput = (
   ingredient: BrewingIngredient,
 ): PotionType | undefined => {
   if (bottle === 'water_bottle') return ingredient === 'nether_wart' ? 'awkward' : undefined
-  if (bottle.potion !== 'awkward') return undefined
-  if (ingredient === 'sugar') return 'speed'
-  if (ingredient === 'spider_eye') return 'poison'
-  if (ingredient === 'ghast_tear') return 'regeneration'
+  if (bottle.potion === 'awkward') {
+    if (ingredient === 'sugar') return 'speed'
+    if (ingredient === 'spider_eye') return 'poison'
+    if (ingredient === 'ghast_tear') return 'regeneration'
+    if (ingredient === 'glistering_melon_slice') return 'healing'
+    if (ingredient === 'glowstone_dust') return 'healing'
+    return undefined
+  }
+  if (bottle.potion === 'speed') {
+    if (ingredient === 'glowstone_dust') return 'speed_ii'
+    if (ingredient === 'redstone_dust') return 'speed_long'
+    return undefined
+  }
+  if (bottle.potion === 'healing') {
+    return ingredient === 'glowstone_dust' ? 'healing_ii' : undefined
+  }
   return undefined
 }
 
@@ -232,7 +252,7 @@ export const acceptBrewingBottle = (
   if (state.ingredient !== undefined && brewingOutput(bottle, state.ingredient) === undefined) {
     return [state, { _tag: 'Rejected', reason: 'InvalidRecipe' }]
   }
-  const item = bottle === 'water_bottle' ? bottle : potionItem(bottle.potion)
+  const item = bottle === 'water_bottle' ? bottle : potionItem[bottle.potion]
   return [{ ...state, bottle }, { _tag: 'Accepted', consumed: { item, count: 1 } }]
 }
 
@@ -256,7 +276,7 @@ export const collectBrewingBottle = (
 ): readonly [BrewingStandState, BrewingCollectionResult] => {
   if (state.brewing !== undefined) return [state, { _tag: 'Rejected', reason: 'Brewing' }]
   if (state.bottle === undefined) return [state, { _tag: 'Rejected', reason: 'Empty' }]
-  const item = state.bottle === 'water_bottle' ? state.bottle : potionItem(state.bottle.potion)
+  const item = state.bottle === 'water_bottle' ? state.bottle : potionItem[state.bottle.potion]
   return [{ ...state, bottle: undefined }, { _tag: 'Collected', returned: { item, count: 1 } }]
 }
 
@@ -357,11 +377,10 @@ export const tickBrewingStand = (
 }
 
 export const statusEffectOfPotion = (potion: PotionType): StatusEffectApplication | undefined => {
-  if (potion === 'awkward') return undefined
-  return {
-    type: potion,
-    durationSecs: POTION_EFFECT_DURATION_SECS[potion],
-  }
+  if (potion === 'speed') return { type: 'speed', durationSecs: POTION_EFFECT_DURATION_SECS.speed }
+  if (potion === 'poison') return { type: 'poison', durationSecs: POTION_EFFECT_DURATION_SECS.poison }
+  if (potion === 'regeneration') return { type: 'regeneration', durationSecs: POTION_EFFECT_DURATION_SECS.regeneration }
+  return undefined
 }
 
 export const drinkBrewingPotion = (
@@ -376,7 +395,7 @@ export const drinkBrewingPotion = (
     { ...state, bottle: undefined },
     {
       _tag: 'Consumed',
-      consumed: { item: potionItem(state.bottle.potion), count: 1 },
+      consumed: { item: potionItem[state.bottle.potion], count: 1 },
       effect,
     },
   ]

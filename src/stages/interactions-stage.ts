@@ -195,6 +195,7 @@ import {
   type AttackDamageBonus,
   type ValidatedStatusEffectState,
 } from '../domain/status-effect.js'
+import { potionItem } from '../domain/brewing.js'
 import { applyBoneMeal } from '../domain/interactions/bone-meal.js'
 import {
   BlockStateRandomRollSchema,
@@ -2314,15 +2315,9 @@ const processBrewingItemUse = (
         yield* recordRejected('Occupied')
         return
       }
-      const potionItems = {
-        awkward: 'awkward_potion',
-        speed: 'potion_of_swiftness',
-        poison: 'potion_of_poison',
-        regeneration: 'potion_of_regeneration',
-      } as const
       requestedItem = request.bottle === 'water_bottle'
         ? request.bottle
-        : potionItems[request.bottle.potion]
+        : potionItem[request.bottle.potion]
       const bottle = singleItemStack(requestedItem)
       const plan = yield* Effect.result(context.brewingService.planSetBottle(
         brewingSnapshot,

@@ -753,6 +753,7 @@ gameplay stage の各経路は、採掘とアイテム使用の overflow、近�
 | export | 種別 | 備考 |
 | --- | --- | --- |
 | `BrewingBottleCollectionRequest` / `BrewingBottleCollectionResult` と各 `Schema` / `collectBrewingBottleWithStorage` | 内部(可視) | brewing bottle と player storage の変更候補を `WorldCommitCoordinator` の 1 回の commit で確定する |
+| `potionItem` | 内部(可視) | `PotionType` から potion item への網羅的な対応表。brewing bottle を item id に写す単一の情報源で、interactions stage と共有する |
 
 ### domain/interactions/fishing.ts
 
