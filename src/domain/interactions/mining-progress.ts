@@ -108,6 +108,7 @@ export type AdvanceMiningProgressInput = {
   readonly selectedItem: ItemType | null
   readonly efficiencyLevel?: EnchantmentLevelValue
   readonly miningSpeedMultiplier?: MiningSpeedMultiplierValue
+  readonly underwater?: boolean
   readonly deltaSecs: DeltaTimeSecsValue
 }
 
@@ -168,6 +169,7 @@ export const miningLootContextForItem = (item: ItemType | null): BlockLootContex
 export const effectiveMiningSpeed = (
   tool: MiningToolProfile,
   requirement: HarvestToolRequirement,
+  underwater = false,
 ): Result.Result<number, EffectiveMiningSpeedError> => {
   if (!Number.isFinite(tool.speedMultiplier) || tool.speedMultiplier <= 0) {
     return Result.fail('invalid-speed-multiplier')
@@ -185,6 +187,7 @@ export const effectiveMiningSpeed = (
     tool.speedMultiplier,
     efficiency,
     suitableTool,
+    underwater,
   ))
 }
 
@@ -223,12 +226,13 @@ const miningSpeedForBlock = (
   item: ItemType | null,
   efficiencyLevel: EnchantmentLevelValue,
   miningSpeedMultiplier: MiningSpeedMultiplierValue,
+  underwater = false,
 ): Readonly<{ hardness: number; speed: number; divisor: number }> => {
   const tool = miningToolForItem(item, efficiencyLevel)
   const requirement = harvestToolRequirementOfBlockId(blockId)
   return {
     hardness: hardnessOfBlockId(blockId),
-    speed: Result.getOrThrow(effectiveMiningSpeed(tool, requirement)) *
+    speed: Result.getOrThrow(effectiveMiningSpeed(tool, requirement, underwater)) *
       miningSpeedMultiplier,
     divisor: canHarvestWithTool(tool, requirement) ? 30 : 100,
   }
@@ -249,6 +253,7 @@ export const advanceMiningProgress = ({
   selectedItem,
   efficiencyLevel = NO_EFFICIENCY_LEVEL,
   miningSpeedMultiplier = DEFAULT_MINING_SPEED_MULTIPLIER,
+  underwater = false,
   deltaSecs,
 }: AdvanceMiningProgressInput): AdvanceMiningProgressResult => {
   if (!isMining || target === null) {
@@ -262,6 +267,7 @@ export const advanceMiningProgress = ({
     selectedItem,
     efficiencyLevel,
     miningSpeedMultiplier,
+    underwater,
   )
   if (sameTarget && current.completed) {
     const elapsedSecs = normaliseElapsedSecs(current.elapsedSecs)

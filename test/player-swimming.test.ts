@@ -2,6 +2,8 @@ import { describe, expect, it } from '@effect/vitest'
 import { Effect, Result, Schema } from 'effect'
 import * as FastCheck from 'fast-check'
 import { DeltaTimeSecs } from '@nerima-games/mc-kernel'
+import { EnchantmentLevel } from '@nerima-games/mc-kernel/domain/quantities'
+import type { EnchantmentSource } from '../src/domain/enchantment'
 import {
   advancePlayerSwimming,
   applyPlayerSwimming,
@@ -29,6 +31,9 @@ const advanceInput = (
   deltaSecs: 1,
   ...overrides,
 })
+
+const respirationSource = (level: number): EnchantmentSource =>
+  [{ id: 'respiration', level: EnchantmentLevel(level) }]
 
 const input = (overrides: Partial<PlayerSwimmingInput> = {}): PlayerSwimmingInput => ({
   velocity: { x: 0, y: 0, z: 0 },
@@ -199,6 +204,43 @@ describe('advancePlayerSwimming: oxygen and drowning boundaries', () => {
       expect(surfaced.state.drowningElapsedSecs).toBe(0)
       expect(surfaced.drowningDamagePoints).toBe(0)
       expect(surfaced.state.velocity).toStrictEqual({ x: 0, y: 0, z: 0 })
+    }),
+  )
+
+  it.effect('respiration slows the submerged oxygen drain by its consumption chance', () =>
+    Effect.sync(() => {
+      const deltaSecs = 6
+      const withoutRespiration = advancePlayerSwimming(
+        initialPlayerSwimmingState(),
+        advanceInput({ deltaSecs }),
+      ).state
+      const withRespiration = advancePlayerSwimming(
+        initialPlayerSwimmingState(),
+        advanceInput({ deltaSecs, respiration: respirationSource(3) }),
+      ).state
+
+      // Level 3 chance is 1 / (3 + 1), so six seconds drain only a quarter.
+      expect(withRespiration.oxygenSecs).toBeCloseTo(MAX_SWIMMING_OXYGEN_SECS - deltaSecs / 4, 9)
+      expect(withRespiration.oxygenSecs).toBeGreaterThan(withoutRespiration.oxygenSecs)
+    }),
+  )
+
+  it.effect('respiration extends the recovery ceiling beyond the base maximum', () =>
+    Effect.sync(() => {
+      const level = 3
+      const ceiling = MAX_SWIMMING_OXYGEN_SECS + (300 * level) / 20
+      const recovered = advancePlayerSwimming(
+        initialPlayerSwimmingState(),
+        advanceInput({
+          feetInWater: false,
+          eyesInWater: false,
+          deltaSecs: 30,
+          respiration: respirationSource(level),
+        }),
+      )
+
+      expect(ceiling).toBeGreaterThan(MAX_SWIMMING_OXYGEN_SECS)
+      expect(recovered.state.oxygenSecs).toBe(ceiling)
     }),
   )
 

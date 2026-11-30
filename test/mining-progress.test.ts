@@ -14,6 +14,7 @@ import {
 import { EnchantmentLevel } from '@nerima-games/mc-kernel/domain/quantities'
 import { blockPosition as atBlockPosition } from './support/coordinate-fixtures'
 import { blockLoot as resolveBlockLoot } from '../src/domain/interactions/block-loot'
+import { miningSpeedWithEnchantments } from '../src/domain/enchantment'
 import { MiningSpeedMultiplierSchema, type MiningSpeedMultiplier } from '../src/domain/status-effect.js'
 import { type requestBlockBreak } from '../src/stages/registration'
 import {
@@ -45,8 +46,11 @@ const STONE_HARDNESS = Result.getOrThrow(propertyOfBlockId(STONE.blockId, 'hardn
 const DIRT = { position: atBlockPosition(1, 64, 3), blockId: registeredBlockId('dirt') }
 const DIRT_AT_STONE_POSITION = { position: STONE.position, blockId: DIRT.blockId }
 const END_GATEWAY = { position: atBlockPosition(3, 64, 2), blockId: registeredBlockId('end_gateway') }
-const miningSpeed = (tool: Parameters<typeof effectiveMiningSpeed>[0], requirement: HarvestToolRequirement) =>
-  Result.getOrThrow(effectiveMiningSpeed(tool, requirement))
+const miningSpeed = (
+  tool: Parameters<typeof effectiveMiningSpeed>[0],
+  requirement: HarvestToolRequirement,
+  underwater = false,
+) => Result.getOrThrow(effectiveMiningSpeed(tool, requirement, underwater))
 const miningSpeedMultiplier = (value: number): MiningSpeedMultiplier =>
   Result.getOrThrow(Schema.decodeUnknownResult(MiningSpeedMultiplierSchema)(value))
 const enchantmentLevel = (value: number) => Result.getOrThrow(EnchantmentLevel.result(value))
@@ -236,6 +240,25 @@ describe('mining duration', () => {
       expect(miningDurationSecsForBlock(obsidian, 'diamond_pickaxe')).toBe(
         Math.ceil(obsidianHardness * 30 / 8) / MINING_TICKS_PER_SECOND,
       )
+    }),
+  )
+
+  it.effect('underwater mining is 1/5 speed unless Aqua Affinity is equipped', () =>
+    Effect.sync(() => {
+      const requirement: HarvestToolRequirement = { category: 'pickaxe', minTier: 'wooden' }
+      const tool = miningToolForItem('wooden_pickaxe')
+      const drySpeed = miningSpeed(tool, requirement)
+
+      // Head submerged with no Aqua Affinity: one fifth of the dry-land speed.
+      expect(miningSpeed(tool, requirement, true)).toBe(drySpeed / 5)
+
+      // Aqua Affinity (level > 0) removes the underwater penalty entirely.
+      const aquaAffinity = [{ id: 'aqua_affinity' as const, level: enchantmentLevel(1) }]
+      expect(miningSpeedWithEnchantments(drySpeed, aquaAffinity, true, true)).toBe(drySpeed)
+      expect(miningSpeedWithEnchantments(drySpeed, [], true, true)).toBe(drySpeed / 5)
+
+      // The default (no underwater flag) keeps the existing behavior.
+      expect(miningSpeed(tool, requirement)).toBe(drySpeed)
     }),
   )
 
@@ -617,6 +640,31 @@ describe('delta-time progress', () => {
 
       expect(first.nextProgress?.accumulatedWork).toBeCloseTo(2 / (STONE_HARDNESS * 30))
       expect(enchanted.nextProgress?.accumulatedWork).toBeCloseTo(9 / (STONE_HARDNESS * 30))
+    }),
+  )
+
+  it.effect('underwater progress accumulates one fifth of the dry-land work', () =>
+    Effect.sync(() => {
+      const dry = advanceMiningProgress({
+        current: null,
+        target: STONE,
+        isMining: true,
+        selectedItem: 'wooden_pickaxe',
+        deltaSecs: deltaTimeSecs(0.1),
+      })
+      const underwater = advanceMiningProgress({
+        current: null,
+        target: STONE,
+        isMining: true,
+        selectedItem: 'wooden_pickaxe',
+        underwater: true,
+        deltaSecs: deltaTimeSecs(0.1),
+      })
+
+      expect(underwater.nextProgress?.accumulatedWork).toBeCloseTo(
+        (dry.nextProgress?.accumulatedWork ?? 0) / 5,
+        12,
+      )
     }),
   )
 
