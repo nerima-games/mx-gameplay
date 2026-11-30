@@ -1,5 +1,5 @@
 import { Brand } from 'effect'
-import { forwardVector, hotbarSlotIndex, HOTBAR_START, itemStack as makeHotbarStack } from '@nerima-games/mc-sim'
+import { EYE_LEVEL_OFFSET, forwardVector, hotbarSlotIndex, HOTBAR_START, itemStack as makeHotbarStack } from '@nerima-games/mc-sim'
 import { itemStackEqualsIgnoringCount } from '@nerima-games/mc-kernel'
 import { itemForPickedBlock } from '../domain/interactions/pick-block-item.js'
 import {
@@ -230,6 +230,7 @@ import {
 } from '../domain/interactions/bow-shot.js'
 import { bowCharge, bowDamage, canFireBow } from '../domain/interactions/draw-bow.js'
 import {
+  aquaAffinityEnabled,
   bowDamageWithEnchantments,
   durabilityWearWithEnchantments,
   enchantmentLevel,
@@ -2905,6 +2906,8 @@ const processEnderPearlThrow = (
     yield* Ref.update(state.enderPearlOutcomes, (outcomes) => [...outcomes, outcome])
   })
 
+const WATER_BLOCK_ID: BlockId = Option.getOrThrow(blockIdOf('water'))
+
 const advanceBlockMiningAttempt = (
   state: GameplayStageContext['state'],
   commit: GameplayStageContext['commit'],
@@ -2950,6 +2953,22 @@ const advanceBlockMiningAttempt = (
     : undefined
   const item = heldStack?.item ?? null
   const enchantments: EnchantmentSource = heldStack?.components?.enchantments ?? []
+  const helmetEnchantments: EnchantmentSource =
+    snapshot.success.state.equipment.slots.head?.components?.enchantments ?? []
+  const aquaAffinity = aquaAffinityEnabled(helmetEnchantments)
+  const playerState = yield* gameplayPlayerStateForStage(state, commit)
+  if (playerState === undefined) {
+    yield* Ref.set(state.miningProgress, null)
+    return
+  }
+  const pose = playerState.pose
+  const eyePosition = blockPosition(
+    BlockAxis(Math.floor(pose.feetPosition.x)),
+    BlockAxis(Math.floor(pose.feetPosition.y + EYE_LEVEL_OFFSET)),
+    BlockAxis(Math.floor(pose.feetPosition.z)),
+  )
+  const eyeReading = yield* store.getBlock(eyePosition)
+  const underwater = eyeReading._tag === 'Block' && eyeReading.block === WATER_BLOCK_ID
   const modifiers = yield* Ref.get(state.playerStatusEffectModifiers)
   const progress = advanceMiningProgress({
     current: yield* Ref.get(state.miningProgress),
@@ -2958,6 +2977,8 @@ const advanceBlockMiningAttempt = (
     selectedItem: item,
     efficiencyLevel: enchantmentLevel(enchantments, 'efficiency'),
     miningSpeedMultiplier: modifiers.miningSpeedMultiplier,
+    underwater,
+    aquaAffinity,
     deltaSecs: dt,
   })
   yield* Ref.set(state.miningProgress, progress.nextProgress)

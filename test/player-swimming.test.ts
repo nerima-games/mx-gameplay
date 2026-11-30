@@ -207,7 +207,7 @@ describe('advancePlayerSwimming: oxygen and drowning boundaries', () => {
     }),
   )
 
-  it.effect('respiration slows the submerged oxygen drain by its consumption chance', () =>
+  it.effect('respiration does not slow the submerged oxygen drain', () =>
     Effect.sync(() => {
       const deltaSecs = 6
       const withoutRespiration = advancePlayerSwimming(
@@ -219,9 +219,8 @@ describe('advancePlayerSwimming: oxygen and drowning boundaries', () => {
         advanceInput({ deltaSecs, respiration: respirationSource(3) }),
       ).state
 
-      // Level 3 chance is 1 / (3 + 1), so six seconds drain only a quarter.
-      expect(withRespiration.oxygenSecs).toBeCloseTo(MAX_SWIMMING_OXYGEN_SECS - deltaSecs / 4, 9)
-      expect(withRespiration.oxygenSecs).toBeGreaterThan(withoutRespiration.oxygenSecs)
+      expect(withRespiration.oxygenSecs).toBeCloseTo(withoutRespiration.oxygenSecs, 9)
+      expect(withRespiration.oxygenSecs).toBeCloseTo(MAX_SWIMMING_OXYGEN_SECS - deltaSecs, 9)
     }),
   )
 
@@ -241,6 +240,29 @@ describe('advancePlayerSwimming: oxygen and drowning boundaries', () => {
 
       expect(ceiling).toBeGreaterThan(MAX_SWIMMING_OXYGEN_SECS)
       expect(recovered.state.oxygenSecs).toBe(ceiling)
+    }),
+  )
+
+  it.effect('surfacing never shrinks oxygen below its current value when the ceiling drops', () =>
+    Effect.sync(() => {
+      const start = { ...initialPlayerSwimmingState(), oxygenSecs: 60 }
+
+      const unequipped = advancePlayerSwimming(
+        start,
+        advanceInput({ feetInWater: false, eyesInWater: false, deltaSecs: 0 }),
+      )
+      expect(unequipped.state.oxygenSecs).toBe(60)
+
+      const lowered = advancePlayerSwimming(
+        start,
+        advanceInput({
+          feetInWater: false,
+          eyesInWater: false,
+          deltaSecs: 0,
+          respiration: respirationSource(1),
+        }),
+      )
+      expect(lowered.state.oxygenSecs).toBe(60)
     }),
   )
 

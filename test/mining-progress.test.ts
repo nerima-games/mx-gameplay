@@ -14,7 +14,6 @@ import {
 import { EnchantmentLevel } from '@nerima-games/mc-kernel/domain/quantities'
 import { blockPosition as atBlockPosition } from './support/coordinate-fixtures'
 import { blockLoot as resolveBlockLoot } from '../src/domain/interactions/block-loot'
-import { miningSpeedWithEnchantments } from '../src/domain/enchantment'
 import { MiningSpeedMultiplierSchema, type MiningSpeedMultiplier } from '../src/domain/status-effect.js'
 import { type requestBlockBreak } from '../src/stages/registration'
 import {
@@ -243,22 +242,34 @@ describe('mining duration', () => {
     }),
   )
 
-  it.effect('underwater mining is 1/5 speed unless Aqua Affinity is equipped', () =>
+  it.effect('underwater mining is 1/5 speed through progress unless Aqua Affinity is equipped', () =>
     Effect.sync(() => {
-      const requirement: HarvestToolRequirement = { category: 'pickaxe', minTier: 'wooden' }
-      const tool = miningToolForItem('wooden_pickaxe')
-      const drySpeed = miningSpeed(tool, requirement)
+      type ProgressInput = Parameters<typeof advanceMiningProgress>[0]
+      const work = (
+        target: ProgressInput['target'],
+        selectedItem: ProgressInput['selectedItem'],
+        underwater = false,
+        aquaAffinity = false,
+      ) => advanceMiningProgress({
+        current: null,
+        target,
+        isMining: true,
+        selectedItem,
+        underwater,
+        aquaAffinity,
+        deltaSecs: deltaTimeSecs(0.1),
+      }).nextProgress?.accumulatedWork ?? 0
 
-      // Head submerged with no Aqua Affinity: one fifth of the dry-land speed.
-      expect(miningSpeed(tool, requirement, true)).toBe(drySpeed / 5)
+      const obsidian = { position: STONE.position, blockId: registeredBlockId('obsidian') }
 
-      // Aqua Affinity (level > 0) removes the underwater penalty entirely.
-      const aquaAffinity = [{ id: 'aqua_affinity' as const, level: enchantmentLevel(1) }]
-      expect(miningSpeedWithEnchantments(drySpeed, aquaAffinity, true, true)).toBe(drySpeed)
-      expect(miningSpeedWithEnchantments(drySpeed, [], true, true)).toBe(drySpeed / 5)
-
-      // The default (no underwater flag) keeps the existing behavior.
-      expect(miningSpeed(tool, requirement)).toBe(drySpeed)
+      // Suitable pickaxe, no Aqua Affinity: underwater work is dry work / 5.
+      expect(work(STONE, 'wooden_pickaxe', true)).toBeCloseTo(work(STONE, 'wooden_pickaxe') / 5, 12)
+      // Suitable pickaxe with Aqua Affinity: the underwater penalty is removed.
+      expect(work(STONE, 'wooden_pickaxe', true, true)).toBeCloseTo(work(STONE, 'wooden_pickaxe'), 12)
+      // Bare hand: underwater work is dry hand work / 5.
+      expect(work(STONE, null, true)).toBeCloseTo(work(STONE, null) / 5, 12)
+      // Unsuitable tool (wooden pickaxe cannot harvest obsidian): underwater work is dry work / 5.
+      expect(work(obsidian, 'wooden_pickaxe', true)).toBeCloseTo(work(obsidian, 'wooden_pickaxe') / 5, 12)
     }),
   )
 
