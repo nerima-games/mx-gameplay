@@ -212,8 +212,10 @@ export const GHAST_DROPS: ReadonlyArray<MobDropRule> = [
 /** `mobs/ghast.ts:17`. */
 export const GHAST_XP_REWARD = 5
 
-/** Blaze rods are absent from kernel, so there is no supported blaze item drop. */
-export const BLAZE_DROPS: ReadonlyArray<MobDropRule> = []
+/** A player-killed blaze drops zero or one blaze rod. */
+export const BLAZE_DROPS: ReadonlyArray<MobDropRule> = [
+  { item: 'blaze_rod', count: 0, maxCount: 1, playerKillOnly: true, lootingCountIncrease: true },
+]
 
 /** `mobs/blaze.ts:18`. Double a creeper's, for a mob half as common. */
 export const BLAZE_XP_REWARD = 10
@@ -445,7 +447,7 @@ export const MOB_DROP_TABLES: Readonly<Record<string, MobDropTable>> = withDropS
   spider: { rules: SPIDER_DROPS },
   wolf: { rules: [] },
   zombified_piglin: { rules: ZOMBIFIED_PIGLIN_DROPS, pools: [ZOMBIFIED_PIGLIN_RARE_POOL] },
-  blaze: { rules: BLAZE_DROPS, unsupportedItemIds: unsupportedDropItemIds('blaze_rod') },
+  blaze: { rules: BLAZE_DROPS },
   bogged: { rules: BOGGED_DROPS },
   breeze: { rules: [] },
   creeper: {

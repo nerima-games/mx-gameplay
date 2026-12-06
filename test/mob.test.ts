@@ -1026,11 +1026,23 @@ describe('mob drop tables', () => {
     }),
   )
 
-  it.effect('blaze rods are omitted while kernel has no blaze_rod item', () =>
+  it.effect('blazes drop zero or one rod on a player kill, with Looting increasing the count', () =>
     Effect.sync(() => {
-      expect(BLAZE_DROPS).toStrictEqual([])
+      expect(ITEM_TYPES).toContain('blaze_rod')
       expect(BLAZE_XP_REWARD).toBe(10)
-      expect(rollMobDrops(BLAZE_DROPS, SLAIN, () => LOWEST_ROLLS)).toStrictEqual([])
+      expect(MOB_DROP_TABLES['blaze']?.unsupportedItemIds).toStrictEqual([])
+      const playerKill = { ...SLAIN, playerKill: true }
+      expect(rollDropsOfKind(BLAZE_KIND, playerKill, [0, 0.5])).toStrictEqual(
+        Result.succeed([{ item: 'blaze_rod', count: 1 }]),
+      )
+      expect(rollMobDrops(BLAZE_DROPS, SLAIN, () => ({ chance: 0, count: 0.99 }))).toStrictEqual([])
+      expect(rollMobDrops(BLAZE_DROPS, playerKill, () => ({ chance: 0, count: 0.49 }))).toStrictEqual([])
+      expect(rollMobDrops(BLAZE_DROPS, playerKill, () => ({ chance: 0, count: 0.5 }))).toStrictEqual([
+        { item: 'blaze_rod', count: 1 },
+      ])
+      expect(rollMobDrops(BLAZE_DROPS, { ...playerKill, lootingLevel: enchantmentLevel(3) },
+        () => ({ chance: 0, count: 0.99 }))).toStrictEqual([{ item: 'blaze_rod', count: 4 }])
+      expect(rollMobDrops(BLAZE_DROPS, SELF_DESTRUCT, () => ({ chance: 0, count: 0.99 }))).toStrictEqual([])
     }),
   )
 
