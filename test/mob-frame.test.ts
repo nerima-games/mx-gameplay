@@ -256,6 +256,24 @@ describe('mob drops through frame death paths', () => {
     }),
   )
 
+  it.effect('a player-credited blaze death resolves its rod drop', () =>
+    Effect.sync(() => {
+      const blaze = {
+        id: EntityId('e:blaze'),
+        kind: BLAZE_KIND,
+        at: ORIGIN,
+        killCredit: 'player' as const,
+        lastHitTick: SimulationTick(100),
+        deathTick: SimulationTick(200),
+      }
+      expect(rollCasualtyDrops([blaze], 7)).toStrictEqual({
+        _tag: 'Resolved',
+        drops: [{ item: 'blaze_rod', count: 1, source: blaze.id, kind: BLAZE_KIND, at: ORIGIN }],
+        seed: 1977326743,
+      })
+    }),
+  )
+
   it.effect('normal deaths generate zombie and enderman drops', () =>
     Effect.gen(function* () {
       const roster = yield* makeEntityManagerDouble<MobBehaviour>()
@@ -525,18 +543,6 @@ describe('dropRulesOfKind and xpRewardOfKind: an unknown kind', () => {
         .toStrictEqual({ _tag: 'Unsupported', drops: [], seed: 7, issues: [unknown] })
       expect(experienceOfCasualties([{ id: EntityId('e:unknown'), kind: NO_RULE_KIND, at: ORIGIN }]))
         .toStrictEqual({ _tag: 'Unsupported', experience: [], issues: [unknown] })
-      expect(rollCasualtyDrops([{ id: EntityId('e:blaze'), kind: BLAZE_KIND, at: ORIGIN }], 7))
-        .toStrictEqual({
-          _tag: 'Unsupported',
-          drops: [],
-          seed: 7,
-          issues: [{
-            _tag: 'UnsupportedDropItemIds',
-            kind: 'blaze',
-            itemIds: ['blaze_rod'],
-          }],
-        })
-
       expect(xpRewardOfKind(ZOMBIE_KIND)).toStrictEqual(Result.succeed(ZOMBIE_XP_REWARD))
       expect(xpRewardOfKind(ENDERMAN_KIND)).toStrictEqual(Result.succeed(ENDERMAN_XP_REWARD))
     }),
