@@ -461,18 +461,11 @@ kernel 監査 §4.9 が `solid` への統合を禁じている理由がその行
 | `MobDropRule` / `MobDrop` / `MobKill` / `DropRolls` / `LOWEST_ROLLS` | 内部(可視) | `MobKill` は `Slain{lootingLevel}` か `SelfDestruct` |
 | `CREEPER_DROPS` / `CREEPER_XP_REWARD` | 内部(可視) | 火薬 1 個 / 5。`item` の型は **kernel の `ItemType`**（`domain/item-vocabulary.ts` 経由） |
 | `GHAST_DROPS` / `GHAST_XP_REWARD` | 内部(可視) | 火薬 1 個 / 5。参照実装 `mobs/ghast.ts:16-17`。**同じ名前を 2 体が共有する**のが語彙の効いている証拠 |
-| `BLAZE_DROPS` / `BLAZE_XP_REWARD` | 内部(可視) | `blaze_powder` 1 個・**確率 0.5** / 10。参照実装 `mobs/blaze.ts:17-18`。実在の表で `chance` を使う最初の 1 本 |
+| `BLAZE_DROPS` / `BLAZE_XP_REWARD` | 内部(可視) | プレイヤーによる討伐時に `blaze_rod` 0〜1 個。Looting レベル n では 0〜(1+n) 個。経験値は 10 |
 
 **自爆したクリーパーは何も落とさない。** 参照実装ではこれはどこにも書かれておらず、
 2 つのファイルの実行順から落ちてくる（`entity-manager-combat.ts:56-64` が
 ドロップ経路より先にエンティティを削除する）。挙動は正しく、機構は偶然なので、ここでは引数の場合分けにしてある。
-
-**ブレイズだけ品目が参照実装と違う。** 参照実装は `BLAZE_ROD` を落とすが `blaze_rod` は kernel の
-`ItemType` に無く、`blaze_powder` は**「mob drops」という注記つきで kernel が追加したもの**である
-（`domain/item-vocabulary.ts` 冒頭が引用している）。**ルール（1 個・0.5）はそのまま、名詞だけが動いた**。
-逆に**エンダーマンとシュルカーのドロップ表はここに無い** —— `ender_pearl` / `shulker_shell` は
-`ItemType` に無く、綴れる名前で代用するのは別のルールを書くことだからである。kernel の表に 1 行増えれば
-このリポジトリの編集は 0 行で済む（`domain/mob/hostile-spawn.ts` がブロック名について言っているのと同じ話）。
 
 ### domain/mob/enderman-teleport.ts（**位置を持たないテレポート**）
 
