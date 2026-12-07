@@ -166,3 +166,39 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: nix develop --command pnpm package:verify
+
+  # Publishing is a separate job so that the write token never reaches the
+  # install, build and test steps, which run code from the pull request. It
+  # runs only on the head of main; status-publish checks the ref and the SHA
+  # again before it touches the release.
+  status:
+    needs: tests
+    if: ${{ github.ref == 'refs/heads/main' && !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout
+        # status-publish reads the version from package.json.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # No ledger row is published yet. DoD-1 needs the package test and a
+      # mc-host-web E2E for every row the plan gives an E2E (55 §4.3), and the
+      # status site turns a row green from one passing result under that ID, so
+      # a package-only pass would overstate it. mx-gameplay owns no row whose
+      # E2E column in parity-ledger-plan.md of mc-compose is N/A. The empty
+      # array still publishes the run, so the expected (mx-gameplay, ci) source
+      # is present; add a check here when a row qualifies.
+      - name: Write status checks
+        run: echo '[]' > status-checks.json
+
+      # Pinned to a commit, not a mutable tag.
+      - name: Publish status
+        uses: nerima-games/mc-compose/.github/actions/status-publish@cae54a6f4d54f2f2ac30c44508d6259a02f12f28
+        with:
+          workflow: ci
+          checks-file: status-checks.json
