@@ -38,5 +38,6 @@ overrides:
   launch-editor: '2.14.2'
   shell-quote: '1.11.0'
   # Stryker's current dependency constraints still select versions flagged by pnpm audit.
-  '@stryker-mutator/core>minimatch': '11.0.1'
+  '@stryker-mutator/core>minimatch': '11.0.10'
+  'execa>cross-spawn': '7.1.2'
   'typed-rest-client>qs': '6.16.1'
