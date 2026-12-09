@@ -1,5 +1,29 @@
 # @nerima-games/mx-gameplay
 
+## 0.15.0
+
+### Minor Changes
+
+- Apply Absorption before player health damage. Projectile damage now respects Resistance and Fire Resistance. Pass `statusEffectsOwnerId` to `makeGameplayFrameStateForOwner` to enable Absorption for starvation and survival-hunger runtime damage. TNT `Explosion` events now report damage after armor and Resistance (previously before mitigation).
+  
+  **Breaking:** the fire stage now applies `FireContact` damage to player vitals; hosts that subtract `FireContact` damage from health must stop, or the damage is applied twice. `FireContact` events report the amount after armor and Resistance and before Absorption, so use them for notification only.
+  
+  The no-argument `makeGameplayFrameState` does not enable Absorption; use `makeGameplayFrameStateForOwner` with `statusEffectsOwnerId` to enable it.
+
+- Widen the brewing union types to cover every vanilla brewing recipe in `@nerima-games/mc-kernel`: `BREWING_INGREDIENTS` gains `glistering_melon_slice`, `glowstone_dust`, and `redstone_dust`, and `POTION_TYPES` gains `speed_ii`, `speed_long`, `healing`, and `healing_ii`. The four new potions can be brewed and bottled. The interactions stage's drink path rejects them with `PotionDrinkNotDrinkable` until mc-sim's `potionEffectFor` defines them. The widening is non-breaking.
+
+- Wire the previously unused Respiration and Aqua Affinity enchantment effects into their effect calculations.
+  
+  `advancePlayerSwimming` accepts an optional `respiration` enchantment source (defaults to none). While fully submerged, oxygen drains at the full rate; while surfacing, oxygen recovers up to an extended ceiling of `15 + 15 * level` seconds, and never shrinks when that ceiling drops (such as when the helmet is removed).
+  
+  `advanceMiningProgress` accepts optional `underwater` and `aquaAffinity` inputs (both default to `false`), forwarded through `miningSpeedForBlock`, `effectiveMiningSpeed`, and `miningSpeedWithEnchantments`. When `underwater` is set and Aqua Affinity is absent, the mining speed is divided by 5, including bare-hand and unsuitable-tool mining. The interactions stage now passes the player's eye-in-water reading and the helmet's Aqua Affinity.
+  
+  Both changes are additive: the new inputs are optional and default to the previous behavior. A new parity test pins the reference implementation's 24 enchantment ids against the exported `ENCHANTMENT_IDS` and `ENCHANTMENT_REGISTRY`.
+
+### Patch Changes
+
+- Drop blaze rods when a player kills a blaze. The base count is 0–1, with Looting increasing the count.
+
 ## 0.14.0
 
 ### Minor Changes
