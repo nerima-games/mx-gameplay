@@ -103,6 +103,8 @@ jobs:
   tests:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    outputs:
+      content_checks: ${{ steps.content.outputs.checks }}
 
     steps:
       - name: Checkout
@@ -131,7 +133,18 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Install dependencies
+        id: install
         run: nix develop --command pnpm install --frozen-lockfile
+
+      # The count does not depend on the tests, so a failing test still
+      # publishes it. The status job installs nothing, so it reads the check
+      # from this job's output.
+      - name: Measure enchantment count
+        id: content
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: |
+          nix develop --command pnpm status:enchantments --out content-checks.json
+          echo "checks=$(jq -c . content-checks.json)" >> "$GITHUB_OUTPUT"
 
       - name: Install Chromium for browser-backed scenarios
         run: nix develop --command pnpm exec playwright install --with-deps chromium
@@ -211,11 +224,20 @@ jobs:
       # mc-host-web E2E for every row the plan gives an E2E (55 §4.3), and the
       # status site turns a row green from one passing result under that ID, so
       # a package-only pass would overstate it. mx-gameplay owns no row whose
-      # E2E column in parity-ledger-plan.md of mc-compose is N/A. The empty
+      # E2E column in parity-ledger-plan.md of mc-compose is N/A. The only check
+      # is `content/enchantments`, from the tests job's Measure enchantment
+      # count step; when that step did not run the list stays empty. The empty
       # array still publishes the run, so the expected (mx-gameplay, ci) source
       # is present; add a check here when a row qualifies.
       - name: Write status checks
-        run: echo '[]' > status-checks.json
+        env:
+          CONTENT_CHECKS: ${{ needs.tests.outputs.content_checks }}
+        run: |
+          if [ -n "${CONTENT_CHECKS}" ]; then
+            jq -n --argjson content "${CONTENT_CHECKS}" '$content' > status-checks.json
+          else
+            echo '[]' > status-checks.json
+          fi
 
       # Pinned to a commit, not a mutable tag.
       - name: Publish status
