@@ -17,6 +17,29 @@ import type { MobBehaviour } from '../src/domain/entities/mob-frame'
 const SEED = NoiseSeed(424242)
 
 describe('generated world composition', () => {
+  it.effect('evicts the oldest chunk when the configured capacity is reached', () =>
+    Effect.gen(function* () {
+      const chunkSource: ChunkSource = (coord) => Effect.succeed({ coord, blocks: emptyBlocks(), biomes: [] })
+      const world = yield* makeGeneratedWorld<MobBehaviour>({ chunkSource, chunkCapacity: 2 })
+      for (let x = 0; x < 3; x++) yield* world.chunkStore.load(chunkCoord(x, 0))
+      expect(yield* world.chunkStore.isLoaded(chunkCoord(0, 0))).toBe(false)
+      expect(yield* world.chunkStore.isLoaded(chunkCoord(1, 0))).toBe(true)
+      expect(yield* world.chunkStore.isLoaded(chunkCoord(2, 0))).toBe(true)
+    }),
+  )
+
+  it.effect('defaults to a capacity of 256 chunks', () =>
+    Effect.gen(function* () {
+      const chunkSource: ChunkSource = (coord) => Effect.succeed({ coord, blocks: emptyBlocks(), biomes: [] })
+      const world = yield* makeGeneratedWorld<MobBehaviour>({ chunkSource })
+      for (let x = 0; x < 256; x++) yield* world.chunkStore.load(chunkCoord(x, 0))
+      expect(yield* world.chunkStore.isLoaded(chunkCoord(0, 0))).toBe(true)
+      yield* world.chunkStore.load(chunkCoord(256, 0))
+      expect(yield* world.chunkStore.isLoaded(chunkCoord(0, 0))).toBe(false)
+      expect(yield* world.chunkStore.isLoaded(chunkCoord(256, 0))).toBe(true)
+    }),
+  )
+
   it.effect('uses generated chunks by default and shares writes and dirty notifications', () =>
     Effect.gen(function* () {
       const world = yield* makeGeneratedWorld<MobBehaviour>({ seed: SEED, spawnX: 0.5, spawnZ: 0.5 })
