@@ -3,6 +3,7 @@ import { InventoryService, craftGrid } from '@nerima-games/mc-sim'
 import {
   CHUNK_HEIGHT,
   CHUNK_SIZE_XZ,
+  ChunkCapacity,
   NoiseSeed,
   surfaceHeightAt,
   type ChunkSource,
@@ -20,7 +21,7 @@ describe('generated world composition', () => {
   it.effect('evicts the oldest chunk when the configured capacity is reached', () =>
     Effect.gen(function* () {
       const chunkSource: ChunkSource = (coord) => Effect.succeed({ coord, blocks: emptyBlocks(), biomes: [] })
-      const world = yield* makeGeneratedWorld<MobBehaviour>({ chunkSource, chunkCapacity: 2 })
+      const world = yield* makeGeneratedWorld<MobBehaviour>({ chunkSource, chunkCapacity: ChunkCapacity(2) })
       for (let x = 0; x < 3; x++) yield* world.chunkStore.load(chunkCoord(x, 0))
       expect(yield* world.chunkStore.isLoaded(chunkCoord(0, 0))).toBe(false)
       expect(yield* world.chunkStore.isLoaded(chunkCoord(1, 0))).toBe(true)
