@@ -51,6 +51,7 @@
     "preview": "tsx apps/preview-mining-site/main.ts",
     "preview:browser": "vite --config apps/browser-debug/vite.config.ts",
     "test:browser": "playwright test",
+    "status:enchantments": "tsx scripts/status/enchantment-effects.ts",
     "check:catalog": "node scripts/check-catalog.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
