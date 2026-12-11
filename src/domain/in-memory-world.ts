@@ -63,6 +63,7 @@ import {
   CHUNK_VOLUME,
   ChunkStore,
   ChunkCapacity,
+  type ChunkCapacity as ChunkCapacityType,
   ChunkStoreLayer,
   NoiseSeed,
   blockIndex,
@@ -146,7 +147,7 @@ export type InMemoryWorldOptions = {
 export type GeneratedWorldOptions = {
   readonly seed?: number
   /** Maximum resident chunk columns; defaults to 256. Must be a positive safe integer. */
-  readonly chunkCapacity?: number
+  readonly chunkCapacity?: ChunkCapacityType
   readonly chunkSource?: ChunkSource
   readonly spawnX?: number
   readonly spawnZ?: number
