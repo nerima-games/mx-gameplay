@@ -1,5 +1,11 @@
 # @nerima-games/mx-gameplay
 
+## 0.16.0
+
+### Minor Changes
+
+- Allow generated worlds to configure chunk capacity, defaulting to 256 columns.
+
 ## 0.15.0
 
 ### Minor Changes
