@@ -63,6 +63,7 @@ import {
   CHUNK_VOLUME,
   ChunkStore,
   ChunkCapacity,
+  type ChunkCapacity as ChunkCapacityType,
   ChunkStoreLayer,
   NoiseSeed,
   blockIndex,
@@ -145,6 +146,8 @@ export type InMemoryWorldOptions = {
 /** Options for a deterministic generated overworld. */
 export type GeneratedWorldOptions = {
   readonly seed?: number
+  /** Maximum resident chunk columns; defaults to 256. Must be a positive safe integer. */
+  readonly chunkCapacity?: ChunkCapacityType
   readonly chunkSource?: ChunkSource
   readonly spawnX?: number
   readonly spawnZ?: number
@@ -162,6 +165,7 @@ export type WorldInputFailure = Readonly<{
     | 'world.blocks'
     | 'world.loaded'
     | 'seed'
+    | 'chunkCapacity'
     | 'spawnX'
     | 'spawnZ'
     | 'spawnPose'
@@ -364,6 +368,7 @@ export const makeGeneratedWorld = <S>(
   | EntitySerialExhausted
 > => Effect.gen(function* () {
     const seedInput = Object.hasOwn(options, 'seed') ? options.seed : 8675309
+    const capacityInput = Object.hasOwn(options, 'chunkCapacity') ? options.chunkCapacity : GENERATED_WORLD_CHUNK_CAPACITY
     const spawnXInput = Object.hasOwn(options, 'spawnX') ? options.spawnX : 0.5
     const spawnZInput = Object.hasOwn(options, 'spawnZ') ? options.spawnZ : 0.5
     if (seedInput === undefined) return yield* Effect.fail(worldInputFailure('seed', 'undefined'))
@@ -373,6 +378,10 @@ export const makeGeneratedWorld = <S>(
     const seedResult = NoiseSeed.result(seedInput)
     if (Result.isFailure(seedResult)) return yield* Effect.fail(worldInputFailure('seed', 'invalid'))
     const seed = seedResult.success
+    if (capacityInput === undefined) return yield* Effect.fail(worldInputFailure('chunkCapacity', 'undefined'))
+    if (typeof capacityInput !== 'number') return yield* Effect.fail(worldInputFailure('chunkCapacity', 'invalid'))
+    const capacityResult = ChunkCapacity.result(capacityInput)
+    if (Result.isFailure(capacityResult)) return yield* Effect.fail(worldInputFailure('chunkCapacity', 'invalid'))
     if (spawnXInput === undefined) return yield* Effect.fail(worldInputFailure('spawnX', 'undefined'))
     if (typeof spawnXInput !== 'number' || !Number.isFinite(spawnXInput)) {
       return yield* Effect.fail(worldInputFailure('spawnX', 'invalid'))
@@ -397,7 +406,7 @@ export const makeGeneratedWorld = <S>(
     if (typeof chunkSource !== 'function') {
       return yield* Effect.fail(worldInputFailure('chunkSource', 'invalid'))
     }
-    const worldgenStore = yield* makeChunkStore(chunkSource, GENERATED_WORLD_CHUNK_CAPACITY)
+    const worldgenStore = yield* makeChunkStore(chunkSource, capacityResult.success)
     const chunkStore = adaptGeneratedChunkStore(worldgenStore)
     const yawRadians = Object.hasOwn(options, 'yawRadians') ? options.yawRadians : 0
     const pitchRadians = Object.hasOwn(options, 'pitchRadians') ? options.pitchRadians : 0

@@ -30,6 +30,7 @@ describe('in-memory world input boundaries', () => {
 
       const generatedOptions = [
         { options: { seed: undefined }, field: 'seed' },
+        { options: { chunkCapacity: undefined }, field: 'chunkCapacity' },
         { options: { spawnX: undefined }, field: 'spawnX' },
         { options: { spawnZ: undefined }, field: 'spawnZ' },
         { options: { chunkSource: undefined }, field: 'chunkSource' },
@@ -49,10 +50,12 @@ describe('in-memory world input boundaries', () => {
     }),
   )
 
-  it.effect('returns typed failures for invalid generated seed and spawn coordinates', () =>
+  it.effect('returns typed failures for invalid generated seed, capacity and spawn coordinates', () =>
     Effect.gen(function* () {
       const cases = [
         { options: { seed: Number.NaN }, field: 'seed' },
+        ...[Number.NaN, Infinity, 0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, null, '2'].map((chunkCapacity) =>
+          ({ options: { chunkCapacity }, field: 'chunkCapacity' })),
         { options: { spawnX: Number.POSITIVE_INFINITY }, field: 'spawnX' },
         { options: { spawnZ: Number.NaN }, field: 'spawnZ' },
       ]
