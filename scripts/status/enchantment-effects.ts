@@ -1,4 +1,5 @@
 import { writeFileSync } from 'node:fs'
+import { isDeepStrictEqual } from 'node:util'
 import { parseArgs } from 'node:util'
 import * as enchantmentModule from '../../src/domain/enchantment.js'
 
@@ -7,8 +8,9 @@ import * as enchantmentModule from '../../src/domain/enchantment.js'
 // and where each applies; the effect of each one is implemented here, in
 // src/domain/enchantment.ts. This table names, per enchantment ID, the function
 // that applies its effect. An ID counts only when the table lists it, the ID is
-// in the kernel vocabulary, and the named function is exported by the module,
-// so a stale row lowers the count and never raises it.
+// in the kernel vocabulary, the named function is exported by the module,
+// and the function's result changes when that enchantment is applied, so a
+// stale row lowers the count and never raises it.
 //
 // The check compares a count only. mc-compose's reference inventory has no
 // enchantment ID list yet, so there is no ID-set comparison.
@@ -52,13 +54,91 @@ export const ENCHANTMENT_EFFECTS: ReadonlyArray<EnchantmentEffect> = [
   { id: 'mending', effect: 'mendOneItemFromExperience' },
 ]
 
-/** Rows whose ID is in the vocabulary and whose function the module exports. */
+type AppliedEnchantment = { readonly id: string; readonly level: number }
+
+/**
+ * Builds the argument list for one effect function, given the enchantments
+ * applied to the item. The same inputs are used with and without the
+ * enchantment, so only the enchantment can change the result.
+ */
+export type EffectInputs = (id: string, applied: ReadonlyArray<AppliedEnchantment>) => ReadonlyArray<unknown>
+
+const sourceOnly: EffectInputs = (_id, applied) => [applied]
+
+const MELEE_TARGETS: Readonly<Record<string, string>> = { smite: 'undead', bane_of_arthropods: 'arthropod' }
+const PROTECTION_CATEGORIES: Readonly<Record<string, string>> = {
+  fire_protection: 'fire',
+  blast_protection: 'explosion',
+  projectile_protection: 'projectile',
+  feather_falling: 'fall',
+}
+
+/**
+ * One input builder per effect function named in ENCHANTMENT_EFFECTS. A
+ * function without an entry is never counted.
+ */
+export const EFFECT_INPUTS: Readonly<Record<string, EffectInputs>> = {
+  meleeDamageWithEnchantments: (id, applied) => [10, applied, MELEE_TARGETS[id] ?? 'other'],
+  bowDamageWithEnchantments: (_id, applied) => [10, applied],
+  enchantmentProtectionFactor: (id, applied) => [[applied], PROTECTION_CATEGORIES[id] ?? 'generic'],
+  miningSpeedWithEnchantments: (_id, applied) => [10, applied, true, false],
+  durabilityWearWithEnchantments: (_id, applied) => [1, applied, [0], 'tool'],
+  fortuneDropCountWithEnchantments: (_id, applied) => [1, applied, 0.99],
+  mendOneItemFromExperience: (_id, applied) => [
+    [{ slot: 'main_hand', durability: { current: 0, max: 100 }, enchantments: applied }],
+    10,
+    0,
+  ],
+  aquaAffinityEnabled: sourceOnly,
+  fireAspectDurationTicks: sourceOnly,
+  lootingLevel: sourceOnly,
+  luckOfTheSeaLevel: sourceOnly,
+  silkTouchEnabled: sourceOnly,
+  infinityPreventsArrowConsumption: sourceOnly,
+  flameDurationTicks: sourceOnly,
+  knockbackLevel: sourceOnly,
+  punchKnockbackBonus: sourceOnly,
+  sweepingEdgeDamageMultiplier: sourceOnly,
+  respirationBonusAirTicks: sourceOnly,
+  depthStriderLevel: sourceOnly,
+  soulSpeedLevel: sourceOnly,
+  swiftSneakLevel: sourceOnly,
+  thornsRetaliationChance: sourceOnly,
+  bindingCurseBlocksRemoval: sourceOnly,
+  vanishingCurseRemovesOnDeath: sourceOnly,
+  lureWaitReductionTicks: sourceOnly,
+  frostWalkerFreezeRadius: sourceOnly,
+}
+
+/** True when applying `id` at level 1 changes what the exported `effect` function returns. */
+export const effectChangesResult = (
+  { id, effect }: EnchantmentEffect,
+  exports: Readonly<Record<string, unknown>>,
+  inputs: Readonly<Record<string, EffectInputs>> = EFFECT_INPUTS,
+): boolean => {
+  const fn = exports[effect]
+  const buildInputs = inputs[effect]
+  if (typeof fn !== 'function' || buildInputs === undefined) {
+    return false
+  }
+  const without: unknown = Reflect.apply(fn, undefined, buildInputs(id, []))
+  const applied: unknown = Reflect.apply(fn, undefined, buildInputs(id, [{ id, level: 1 }]))
+  return !isDeepStrictEqual(without, applied)
+}
+
+/** Rows whose ID is in the vocabulary and whose exported function reacts to that ID. */
 export const effectBearingEnchantments = (
   effects: ReadonlyArray<EnchantmentEffect>,
   vocabulary: ReadonlyArray<string>,
   exports: Readonly<Record<string, unknown>>,
-): ReadonlyArray<string> =>
-  [...new Set(effects.filter(({ id, effect }) => vocabulary.includes(id) && typeof exports[effect] === 'function').map(({ id }) => id))]
+  inputs: Readonly<Record<string, EffectInputs>> = EFFECT_INPUTS,
+): ReadonlyArray<string> => [
+  ...new Set(
+    effects
+      .filter((row) => vocabulary.includes(row.id) && effectChangesResult(row, exports, inputs))
+      .map(({ id }) => id),
+  ),
+]
 
 export type EnchantmentCountCheck = {
   readonly id: 'content/enchantments'

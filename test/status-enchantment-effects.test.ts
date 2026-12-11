@@ -3,7 +3,9 @@ import * as enchantmentModule from '../src/domain/enchantment'
 import {
   ENCHANTMENT_EFFECTS,
   EFFECT_BEARING_ENCHANTMENT_THRESHOLD,
+  EFFECT_INPUTS,
   effectBearingEnchantments,
+  effectChangesResult,
   measureEnchantments,
 } from '../scripts/status/enchantment-effects'
 
@@ -26,6 +28,15 @@ describe('ENCHANTMENT_EFFECTS table', () => {
     expect(new Set(ids).size).toBe(ids.length)
   })
 
+  it('has an input builder for every function it names and none for others', () => {
+    const named = new Set(ENCHANTMENT_EFFECTS.map(({ effect }) => effect))
+    expect(Object.keys(EFFECT_INPUTS).sort()).toEqual([...named].sort())
+  })
+
+  it.each(ENCHANTMENT_EFFECTS)('$id changes the result of $effect when applied', (row) => {
+    expect(effectChangesResult(row, enchantmentModule)).toBe(true)
+  })
+
   it('reaches the DoD-2 threshold against the real module', () => {
     const counted = effectBearingEnchantments(
       ENCHANTMENT_EFFECTS,
@@ -44,20 +55,48 @@ describe('effectBearingEnchantments', () => {
     { id: 'not_in_vocabulary', effect: 'melee' },
     { id: 'power', effect: 'missingFunction' },
     { id: 'lure', effect: 'notAFunction' },
+    { id: 'looting', effect: 'ignoresEnchantment' },
+    { id: 'knockback', effect: 'noInputBuilder' },
   ]
-  const vocabulary = ['sharpness', 'smite', 'power', 'lure', 'unlisted']
+  const vocabulary = ['sharpness', 'smite', 'power', 'lure', 'looting', 'knockback', 'unlisted']
+  const levelOf = (applied: ReadonlyArray<{ readonly id: string; readonly level: number }>, id: string) =>
+    applied.find((entry) => entry.id === id)?.level ?? 0
+  const fakeModule = {
+    melee: (applied: ReadonlyArray<{ readonly id: string; readonly level: number }>) => 10 + levelOf(applied, 'sharpness'),
+    notAFunction: 1,
+    ignoresEnchantment: () => 0,
+    noInputBuilder: () => 1,
+  }
+  const inputs = {
+    melee: (_id: string, applied: ReadonlyArray<unknown>) => [applied],
+    ignoresEnchantment: (_id: string, applied: ReadonlyArray<unknown>) => [applied],
+  }
 
-  it('counts a row only when its ID is in the vocabulary and its function exists', () => {
-    expect(effectBearingEnchantments(rows, vocabulary, { melee: () => 0, notAFunction: 1 })).toEqual(['sharpness', 'smite'])
+  it('counts a row only when its ID is in the vocabulary and its function reacts to it', () => {
+    expect(effectBearingEnchantments(rows, vocabulary, fakeModule, inputs)).toEqual(['sharpness'])
+  })
+
+  it('does not count a row whose function ignores the enchantment', () => {
+    const sharpnessRow = { id: 'sharpness', effect: 'melee' }
+    expect(effectChangesResult(sharpnessRow, { melee: () => 10 }, inputs)).toBe(false)
+  })
+
+  it('stops counting the melee enchantments when the real melee function drops them', () => {
+    const stale = { ...enchantmentModule, meleeDamageWithEnchantments: (baseDamage: number) => baseDamage }
+    const counted = effectBearingEnchantments(ENCHANTMENT_EFFECTS, enchantmentModule.ENCHANTMENT_IDS, stale)
+    expect(counted).not.toContain('sharpness')
+    expect(counted).not.toContain('smite')
+    expect(counted).not.toContain('bane_of_arthropods')
+    expect(counted).toHaveLength(ENCHANTMENT_EFFECTS.length - 3)
   })
 
   it('counts an ID once even when it is listed twice', () => {
     const doubled = [{ id: 'sharpness', effect: 'melee' }, { id: 'sharpness', effect: 'melee' }]
-    expect(effectBearingEnchantments(doubled, vocabulary, { melee: () => 0 })).toEqual(['sharpness'])
+    expect(effectBearingEnchantments(doubled, vocabulary, fakeModule, inputs)).toEqual(['sharpness'])
   })
 
   it('does not count an ID the table leaves out', () => {
-    expect(effectBearingEnchantments([], vocabulary, { melee: () => 0 })).toEqual([])
+    expect(effectBearingEnchantments([], vocabulary, fakeModule, inputs)).toEqual([])
   })
 })
 
