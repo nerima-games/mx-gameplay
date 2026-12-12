@@ -9,13 +9,13 @@ import { runtimeBlockStateWorld } from '../src/headless/world.js'
 import { makeInMemoryWorld } from '../src/domain/in-memory-world.js'
 import type { MobBehaviour } from '../src/domain/entities/mob-frame.js'
 import { makeHeadlessRuntime, requestEnderPearlThrow } from '../src/index.js'
-import { position } from './support/coordinate-fixtures.js'
+import { position as fixturePosition } from './support/coordinate-fixtures.js'
 import { FrameServicesLayer } from './support/frame-services.js'
 import { injectRawBlockId } from './support/transactional-stage-doubles.js'
 import hostMovement from './fixtures/headless/host-movement.json'
 
 const stone = Option.getOrThrow(blockIdOf('stone'))
-const spawnPose = { feetPosition: position(2.5, 66, 4.5), yawRadians: 0, pitchRadians: 0 }
+const spawnPose = { feetPosition: fixturePosition(2.5, 66, 4.5), yawRadians: 0, pitchRadians: 0 }
 const contents = () => {
   const blocks = new Map<string, typeof stone>()
   for (let x = 0; x < 8; x += 1) {
@@ -80,7 +80,7 @@ describe('headless runtime', () => {
     }
     const world = yield* makeInMemoryWorld<MobBehaviour>({
       world: { blocks, loaded: ['0,0'] },
-      spawnPose: { feetPosition: position(14.5, 64, 8.5), yawRadians: -Math.PI / 2, pitchRadians: 0 },
+      spawnPose: { feetPosition: fixturePosition(14.5, 64, 8.5), yawRadians: -Math.PI / 2, pitchRadians: 0 },
     })
     const runtime = yield* makeHeadlessRuntime(world, 42)
     for (let i = 0; i < 40; i += 1) yield* runtime.tick(input)
@@ -95,7 +95,7 @@ describe('headless runtime', () => {
     const water = Option.getOrThrow(blockIdOf('water'))
     const world = yield* makeInMemoryWorld<MobBehaviour>({
       world: { blocks: new Map([['2,64,4', water], ['2,65,4', water]]), loaded: ['0,0'] },
-      spawnPose: { feetPosition: position(2.5, 64, 4.5), yawRadians: 0, pitchRadians: 0 },
+      spawnPose: { feetPosition: fixturePosition(2.5, 64, 4.5), yawRadians: 0, pitchRadians: 0 },
     })
     const runtime = yield* makeHeadlessRuntime(world, 42)
     yield* runtime.tick({ ...input, movement: { forward: 0, strafe: 0 }, jump: true })
@@ -168,7 +168,7 @@ describe('headless runtime', () => {
     for (let y = 0; y < 256; y += 1) blocks.set(`2,${y},4`, water)
     const world = yield* makeInMemoryWorld<MobBehaviour>({
       world: { blocks, loaded: ['0,0'] },
-      spawnPose: { feetPosition: position(2.5, 64, 4.5), yawRadians: 0, pitchRadians: 0 },
+      spawnPose: { feetPosition: fixturePosition(2.5, 64, 4.5), yawRadians: 0, pitchRadians: 0 },
     })
     const runtime = yield* makeHeadlessRuntime(world, 42)
     const still = { ...input, movement: { forward: 0, strafe: 0 } }
@@ -186,13 +186,13 @@ describe('headless runtime', () => {
     const water = Option.getOrThrow(blockIdOf('water'))
     const world = yield* makeInMemoryWorld<MobBehaviour>({
       world: { blocks: new Map([['2,64,4', water], ['2,65,4', water]]), loaded: ['0,0'] },
-      spawnPose: { feetPosition: position(2.5, 64, 4.5), yawRadians: 0, pitchRadians: 0 },
+      spawnPose: { feetPosition: fixturePosition(2.5, 64, 4.5), yawRadians: 0, pitchRadians: 0 },
     })
     const runtime = yield* makeHeadlessRuntime(world, 42)
     yield* requestEnderPearlThrow(runtime.state, { requestId: 'pearl', dirX: 0, dirY: 0, dirZ: 1, hitDistance: 2, inventory: { mode: 'creative', slotIndex: 0 } })
     yield* runtime.tick({ ...input, jump: true })
     const result = yield* runtime.observe
-    expect(result.pose.feetPosition).toEqual(position(2.5, 64, 6.5))
+    expect(result.pose.feetPosition).toEqual(fixturePosition(2.5, 64, 6.5))
   }))
 
   it.effect('disables physics after death and accepts sprint input', () => Effect.gen(function* () {
