@@ -1,7 +1,7 @@
 import { describe, expect, it } from '@effect/vitest'
 import { BlockAxis, BlockId, WorldIdSchema, blockIdOf, blockPosition, defaultBlockState } from '@nerima-games/mc-kernel'
 import { Effect, Option, Ref, Result, Schema } from 'effect'
-import { makeCropService, makeWorldCommitCoordinator, simStages } from '@nerima-games/mc-sim'
+import { WorldCommitCoordinator, makeCropService, makeWorldCommitCoordinator, simStages } from '@nerima-games/mc-sim'
 import { gameplayStages } from '../src/stages/gameplay-stages.js'
 import { GAMEPLAY_OWNER_REGISTRATIONS } from '../src/stages/gameplay-owner-registrations.js'
 import { makeOwnerPlayer } from '../src/headless/owner-player.js'
@@ -133,11 +133,11 @@ describe('headless runtime', () => {
     yield* player.restore(spawnPose, 'overworld')
     expect(yield* player.pose).toEqual(spawnPose)
     expect(yield* Effect.provide(player.cameraPose, FrameServicesLayer)).toBeDefined()
-    const snapshot = yield* player.snapshot
+    const snapshot = yield* Effect.provideService(player.snapshot, WorldCommitCoordinator, runtime.coordinator)
     expect(yield* player.replicatedCandidate).toEqual(snapshot.state)
     const revision = yield* runtime.coordinator.revision
     const dimensionRevision = yield* runtime.coordinator.dimensionRevision('overworld')
-    yield* player.submitReplicatedCandidate(revision, dimensionRevision)
+    yield* Effect.provideService(player.submitReplicatedCandidate(revision, dimensionRevision), WorldCommitCoordinator, runtime.coordinator)
     yield* player.reset
     expect(yield* player.dimension).toBe('overworld')
   }))
@@ -229,7 +229,7 @@ describe('headless runtime', () => {
     const concurrentStore = {
       ...store,
       publish: (prepared: Parameters<typeof store.publish>[0]) => Effect.gen(function* () {
-        yield* store.setBlock(position, stone)
+        yield* Effect.orDie(store.setBlock(position, stone))
         return yield* store.publish(prepared)
       }),
     }
