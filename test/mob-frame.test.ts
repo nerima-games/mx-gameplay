@@ -2272,6 +2272,24 @@ describe('planEndermanTeleportRoster', () => {
 })
 
 describe('mob spawn application and owner roster planning', () => {
+  it('spawns each new ground hostile with its own health and ticks its attack', () => {
+    for (const [name, health, distance, mode] of [
+      ['witch', 26, 10, 'projectile'],
+      ['zombie_villager', 20, 1, 'melee'],
+    ] as const) {
+      const kind = EntityKind(name)
+      const spawned = Result.getOrThrow(planSpawnAttemptsOnRoster(mobRoster([], 0), [
+        { candidate: SPAWN_CANDIDATE, kind, feetPosition: away(distance) },
+      ]))
+      expect(spawned.outcomes[0]?._tag, name).toBe('Spawned')
+      expect(spawned.roster.entities[0]?.healthPoints, name).toBe(health)
+      const ticked = planMobRosterSweep(spawned.roster, {
+        target: ORIGIN, simulationTick: SimulationTick(1), dt: DeltaTimeSecs(0.05),
+        endermanGaze: { target: undefined, looking: new Set(), visible: new Set() },
+      }, RandomSeed(7))
+      expect(ticked.attacks, name).toEqual([expect.objectContaining({ attackerKind: kind, mode })])
+    }
+  })
   it.effect('refuses daylight, then re-counts all hostile kinds between accepted attempts', () =>
     Effect.gen(function* () {
       const fullExceptOne = Array.from({ length: 8 }, (_, index) =>

@@ -676,6 +676,7 @@ export const ENDERMAN_MAX_HEALTH = 40
  */
 export const maxHealthOfKind = (kind: EntityKind): EntityHealthPoints => {
   if (kind === ENDERMAN_KIND) return EntityHealthPoints(ENDERMAN_MAX_HEALTH)
+  if (kind === EntityKind('witch')) return EntityHealthPoints(26)
   if (kind === ZOMBIE_KIND) return EntityHealthPoints(ZOMBIE_MAX_HEALTH)
   if (kind === EntityKind('spider')) return EntityHealthPoints(16)
   if (kind === EntityKind('cow') || kind === EntityKind('pig')) return EntityHealthPoints(10)
@@ -1451,7 +1452,7 @@ const advanceUndeadBurn = (
   state: EcosystemMobState,
   senses: MobFrameSenses,
 ): EcosystemMobState => {
-  if (kind !== ZOMBIE_KIND && kind !== SKELETON_KIND) return state
+  if (kind !== ZOMBIE_KIND && kind !== SKELETON_KIND && kind !== EntityKind('zombie_villager')) return state
   const exposure = senses.undeadDaylight?.get(id)
   if (exposure === undefined) return state
   if (exposure.inWater) return { ...state, burningTicks: NonNegativeTickCount(0) }

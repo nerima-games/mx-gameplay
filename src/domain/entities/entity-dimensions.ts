@@ -22,7 +22,7 @@ export const entityDimensionsOf = (kind: EntityKind): EntityBodyDimensions => {
 
 export const entityMovementDimensionsOf = (kind: EntityKind): EntityBodyDimensions => {
   const dimensions = entityDimensionsOf(kind)
-  return kind === 'zombie' || kind === 'skeleton' || kind === 'zombified_piglin'
+  return kind === 'zombie' || kind === 'zombie_villager' || kind === 'skeleton' || kind === 'zombified_piglin'
     ? { ...dimensions, height: BlockLength(1.95) }
     : dimensions
 }

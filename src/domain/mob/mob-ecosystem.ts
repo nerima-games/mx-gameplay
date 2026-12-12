@@ -15,6 +15,8 @@ export const BLAZE_KIND: EntityKind = EntityKind('blaze')
 export const ENDERMAN_KIND: EntityKind = EntityKind('enderman')
 export const ENDERMITE_KIND: EntityKind = EntityKind('endermite')
 export const VILLAGER_KIND: EntityKind = EntityKind('villager')
+export const WITCH_KIND: EntityKind = EntityKind('witch')
+export const ZOMBIE_VILLAGER_KIND: EntityKind = EntityKind('zombie_villager')
 
 export const SKELETON_ATTACK_INTERVAL_TICKS = 60
 export const SKELETON_ATTACK_DAMAGE = 3
@@ -85,7 +87,7 @@ export const PASSIVE_MOB_KINDS: readonly [EntityKind, EntityKind, EntityKind, En
   SHEEP_KIND,
   CHICKEN_KIND,
 ]
-export const OVERWORLD_ECOSYSTEM_HOSTILE_KINDS: readonly [EntityKind, EntityKind] = [SKELETON_KIND, SPIDER_KIND]
+export const OVERWORLD_ECOSYSTEM_HOSTILE_KINDS: readonly [EntityKind, EntityKind, EntityKind, EntityKind] = [SKELETON_KIND, SPIDER_KIND, WITCH_KIND, ZOMBIE_VILLAGER_KIND]
 export const NETHER_ECOSYSTEM_HOSTILE_KINDS: readonly [EntityKind, EntityKind] = [
   ZOMBIFIED_PIGLIN_KIND,
   BLAZE_KIND,
@@ -121,6 +123,8 @@ export const MOB_MOVEMENT_POLICIES: ReadonlyMap<EntityKind, MobMovementPolicy> =
   [SHEEP_KIND, PASSIVE_MOVEMENT_POLICY],
   [CHICKEN_KIND, PASSIVE_MOVEMENT_POLICY],
   [ZOMBIE_KIND, { _tag: 'Approach', attackDistance: mobMovementDistance(1.5), followRange: mobMovementDistance(35) }],
+  [ZOMBIE_VILLAGER_KIND, { _tag: 'Approach', attackDistance: mobMovementDistance(1.5), followRange: mobMovementDistance(35) }],
+  [WITCH_KIND, { _tag: 'RangedSpacing', minDistance: mobMovementDistance(8), maxDistance: mobMovementDistance(16), followRange: mobMovementDistance(16) }],
   [CREEPER_KIND, { _tag: 'Approach', attackDistance: mobMovementDistance(3), followRange: mobMovementDistance(16) }],
   [SPIDER_KIND, { _tag: 'Approach', attackDistance: mobMovementDistance(1.5), followRange: mobMovementDistance(16) }],
   [SKELETON_KIND, { _tag: 'RangedSpacing', minDistance: mobMovementDistance(8), maxDistance: mobMovementDistance(16), followRange: mobMovementDistance(16) }],
@@ -318,6 +322,7 @@ export const movementGoalForEcosystemMob = (
 const MOB_MELEE_DAMAGE: ReadonlyMap<EntityKind, number> = new Map([
   [SPIDER_KIND, SPIDER_ATTACK_DAMAGE],
   [ZOMBIE_KIND, 3],
+  [ZOMBIE_VILLAGER_KIND, 3],
   [ZOMBIFIED_PIGLIN_KIND, 5],
   [ENDERMAN_KIND, 7],
 ])
@@ -379,7 +384,7 @@ export const stepEcosystemMob = (
   if (target === undefined) return { state: nextState(), feetPosition: self, jumping: false }
   if (policy === undefined) return { state: nextState(), feetPosition: self, jumping: false }
   if (policy._tag === 'ProvokedApproach' && !state.provoked) return { state: nextState(), feetPosition: self, jumping: false }
-  if (policy._tag === 'RangedSpacing' && cooldown === 0 && distance >= policy.minDistance && distance <= policy.maxDistance)
+  if (policy._tag === 'RangedSpacing' && cooldown === 0 && (kind === WITCH_KIND || distance >= policy.minDistance) && distance <= policy.maxDistance)
     return attack(
       'projectile',
       kind === BLAZE_KIND ? 6 : SKELETON_ATTACK_DAMAGE,

@@ -126,7 +126,7 @@ export const hostileSpawnSearchDue = (
   )
 }
 
-const OVERWORLD_HOSTILES = ['creeper', 'enderman', 'zombie', 'skeleton', 'spider'] as const
+const OVERWORLD_HOSTILES = ['creeper', 'enderman', 'zombie', 'skeleton', 'spider', 'witch', 'zombie_villager'] as const
 const FARM_ANIMALS = ['cow', 'pig', 'sheep'] as const
 
 /**

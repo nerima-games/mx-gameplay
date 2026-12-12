@@ -22,7 +22,7 @@ import {
   drawRolls,
 } from './registration-core.js'
 import type { FrameRollFailure } from '../domain/frame-rolls.js'
-import { absorbStatusEffectDamage, emptyStatusEffectState, statusEffectModifiers, ValidatedStatusEffectStateSchema, type ValidatedStatusEffectState } from '../domain/status-effect.js'
+import { absorbStatusEffectDamage, applyStatusEffectToValidatedState, emptyStatusEffectState, persistentStatusEffectApplicationFromValidatedFields, statusEffectModifiers, validateStatusEffectApplication, ValidatedStatusEffectStateSchema, type ValidatedStatusEffectState } from '../domain/status-effect.js'
 import { Brand, Equal, Option, Result, Schema } from 'effect'
 import { BlockLength, COLLISION_SHAPE_AABBS, voxelRaycast } from '@nerima-games/mc-physics'
 import type { LightQueueUnderflowError } from '@nerima-games/mc-worldgen'
@@ -154,7 +154,7 @@ import {
 import { mobMovementCell, mobMovementWorldFromChunkWindow } from '../domain/entities/mob-movement-world.js'
 import { burnsInDaylight } from '../domain/mob/undead-daylight.js'
 import { isLookingAtEnderman } from '../domain/mob/enderman-gaze.js'
-import { BLAZE_KIND, SKELETON_KIND, MOB_MOVEMENT_POLICIES, isWithinMobMeleeRange } from '../domain/mob/mob-ecosystem.js'
+import { BLAZE_KIND, SKELETON_KIND, WITCH_KIND, MOB_MOVEMENT_POLICIES, isWithinMobMeleeRange } from '../domain/mob/mob-ecosystem.js'
 import { PLAYER_DIMENSIONS, ENDERMAN_DIMENSIONS, entityDimensionsOf } from '../domain/entities/entity-dimensions.js'
 import type { BurningActor } from '../domain/fire-lifecycle.js'
 import {
@@ -341,7 +341,7 @@ const mobHasStoredMovement = (entity: MobRoster['entities'][number]): boolean =>
 
 const hasUndeadDaylightCandidates = (roster: GameplayEntityRoster, dimension: string): boolean =>
   roster.entities.some((entity) =>
-    entity.dimension === dimension && (entity.kind === 'zombie' || entity.kind === 'skeleton'),
+    entity.dimension === dimension && (entity.kind === 'zombie' || entity.kind === 'skeleton' || entity.kind === 'zombie_villager'),
   )
 
 const undeadDaylightChunkCoords = (
@@ -350,7 +350,7 @@ const undeadDaylightChunkCoords = (
 ): ReadonlyArray<ReturnType<typeof chunkCoordsAround>[number]> => {
   const coords = new Map<string, ReturnType<typeof chunkCoordsAround>[number]>()
   for (const entity of roster.entities) {
-    if (entity.dimension !== dimension || (entity.kind !== 'zombie' && entity.kind !== 'skeleton')) continue
+    if (entity.dimension !== dimension || (entity.kind !== 'zombie' && entity.kind !== 'skeleton' && entity.kind !== 'zombie_villager')) continue
     for (const coord of chunkCoordsAround(entity.feetPosition, 0)) {
       coords.set(`${Number(coord.cx)},${Number(coord.cz)}`, coord)
     }
@@ -379,7 +379,7 @@ const undeadDaylightFacts = (
     const facts = new Map<import('@nerima-games/mc-sim').EntityId, Readonly<{ exposed: boolean; inWater: boolean }>>()
     const faults: Array<UndeadDaylightFault> = []
     for (const entity of roster.entities) {
-      if ((entity.kind !== 'zombie' && entity.kind !== 'skeleton') || entity.dimension !== dimension) continue
+      if ((entity.kind !== 'zombie' && entity.kind !== 'skeleton' && entity.kind !== 'zombie_villager') || entity.dimension !== dimension) continue
       const feetX = BlockAxis.result(Math.floor(entity.feetPosition.x))
       const feetY = BlockAxis.result(Math.floor(entity.feetPosition.y))
       const feetZ = BlockAxis.result(Math.floor(entity.feetPosition.z))
@@ -715,8 +715,8 @@ const projectileWorldFor = (
   }
 }
 
-const mobProjectileId = (source: string, tick: number, fireball: boolean): string =>
-  `mx-gameplay:mob:${fireball ? 'fireball' : 'arrow'}:${source}:${tick}`
+const mobProjectileId = (source: string, tick: number, kind: 'fireball' | 'arrow' | 'potion'): string =>
+  `mx-gameplay:mob:${kind}:${source}:${tick}`
 
 type MobProjectileStep = Readonly<{
   readonly impacts: ReadonlyArray<MobProjectilePendingImpact>
@@ -740,7 +740,7 @@ const pendingMobProjectileImpact = (
   return {
     id,
     source,
-    kind: String(id).includes(':fireball:') ? BLAZE_KIND : SKELETON_KIND,
+    kind: String(id).split(':')[2] === 'fireball' ? BLAZE_KIND : String(id).split(':')[2] === 'potion' ? WITCH_KIND : SKELETON_KIND,
     hit: hit.kind === 'entity'
       ? { kind: 'entity', entityId: hit.entityId, point }
       : { kind: 'block', point },
@@ -795,6 +795,14 @@ const launchAndStepMobProjectiles = (
   const hasUnresolvedMobProjectiles = unresolvedMobProjectiles.length > 0
   const pendingForDimension = (roster.pendingMobProjectileImpacts ?? [])
     .filter(({ hit }) => hit.point.dimension === dimension)
+  if (commit.statusEffectsOwnerId === undefined && (
+    ranged.some(({ attackerKind }) => attackerKind === WITCH_KIND) ||
+    unresolvedMobProjectiles.some(({ id }) => String(id).split(':')[2] === 'potion') ||
+    pendingForDimension.some(({ kind }) => kind === WITCH_KIND)
+  )) {
+    yield* unsupportedMobSimulation(context.state, 'OwnerRegistrationUnavailable')
+    return noMobProjectileStep
+  }
   if (ranged.length > 0 || hasUnresolvedMobProjectiles || pendingForDimension.length > 0) {
     if (commit.entitiesOwnerId === undefined || commit.playerOwnerId === undefined ||
       commit.playerStorageOwnerId === undefined || commit.vitalsOwnerId === undefined ||
@@ -832,7 +840,6 @@ const launchAndStepMobProjectiles = (
   for (const attack of ranged) {
     const source = sourceById.get(attack.source)
     if (source === undefined) continue
-    // `stepEcosystemMob` emits projectile attacks only for skeletons and blazes.
     const eyeY = projectileAxis(source.feetPosition.y + (source.kind === BLAZE_KIND ? 1.5 : PLAYER_DIMENSIONS.eyeHeight))
     const targetY = projectileAxis(playerPosition.y + PLAYER_DIMENSIONS.eyeHeight)
     const from = position(PositionAxis(source.feetPosition.x), eyeY, PositionAxis(source.feetPosition.z))
@@ -849,9 +856,8 @@ const launchAndStepMobProjectiles = (
     const dy = to.y - from.y
     const dz = to.z - from.z
     const horizontal = Math.hypot(dx, dz)
-    // Ranged policies only emit inside finite distance bands with a positive minimum.
     const fireball = source.kind === BLAZE_KIND
-    const rawId = mobProjectileId(String(source.id), Number(tick), fireball)
+    const rawId = mobProjectileId(String(source.id), Number(tick), fireball ? 'fireball' : source.kind === WITCH_KIND ? 'potion' : 'arrow')
     const projectileId = Schema.decodeUnknownSync(ProjectileIdSchema)(rawId)
     if (existingIds.has(rawId) || resolvedProjectileIds.has(projectileId)) continue
     const request: ProjectileLaunchRequest = {
@@ -1052,10 +1058,10 @@ const resolveMobProjectileImpactsOnce = (
       actual: projectileSnapshot.revision,
     }))
   }
-  const playerImpacts = pendingImpacts.filter(({ hit }) => hit.kind === 'entity' && hit.entityId === PLAYER_BLAST_ENTITY_ID)
+  const playerImpacts = pendingImpacts.filter(({ kind, hit }) => kind === WITCH_KIND || (hit.kind === 'entity' && hit.entityId === PLAYER_BLAST_ENTITY_ID))
   const entityById = new Map(entitySnapshot.state.entities.map((entity) => [entity.id, entity]))
   const mobHits: MobDamageHit[] = pendingImpacts.flatMap((impact) => {
-    if (impact.hit.kind !== 'entity' || !entityById.has(impact.hit.entityId)) return []
+    if (impact.kind === WITCH_KIND || impact.hit.kind !== 'entity' || !entityById.has(impact.hit.entityId)) return []
     return [{
       id: impact.hit.entityId,
       damage: { amount: impact.kind === BLAZE_KIND ? 6 : 3, cause: impact.kind === BLAZE_KIND ? 'in_fire' : 'projectile' },
@@ -1066,7 +1072,7 @@ const resolveMobProjectileImpactsOnce = (
   // The frame seed and generated casualties contain no external roll counts or overrides.
   const casualtyDrops = Result.getOrThrow(rollCasualtyDrops(damagePlan.casualties, seed))
   const casualtyExperience = Result.getOrThrow(rollCasualtyExperience(damagePlan.casualties, casualtyDrops.seed))
-  const nextRewardSeed = casualtyExperience.seed
+  let nextRewardSeed = casualtyExperience.seed
   const entityCandidate = Result.getOrThrow(restoreGameplayEntityMetadata(
     damagePlan.roster,
     entitySnapshot.state,
@@ -1139,6 +1145,44 @@ const resolveMobProjectileImpactsOnce = (
     for (const impact of playerImpacts) {
       const attacker = entityById.get(impact.source)
       const attackerAt = attacker?.feetPosition ?? impact.hit.point
+      if (impact.kind === WITCH_KIND) {
+        const direct = impact.hit.kind === 'entity' && impact.hit.entityId === PLAYER_BLAST_ENTITY_ID
+        const impactDistance = Math.hypot(impact.hit.point.x - playerPose.feetPosition.x, impact.hit.point.y - playerPose.feetPosition.y, impact.hit.point.z - playerPose.feetPosition.z)
+        const intensity = direct ? 1 : Math.max(0, 1 - impactDistance / 4)
+        if (intensity === 0 || vitals.healthPoints <= 0) continue
+        const status = projectileStatus!
+        const has = (type: 'poison' | 'slowness' | 'weakness') => status.effects.some((effect) => effect.type === type)
+        const targetDistance = Math.hypot(attackerAt.x - playerPose.feetPosition.x, attackerAt.y - playerPose.feetPosition.y, attackerAt.z - playerPose.feetPosition.z)
+        let potion: 'poison' | 'slowness' | 'weakness' | 'instant_damage'
+        if (vitals.healthPoints > 8 && !has('poison')) potion = 'poison'
+        else if (targetDistance >= 3 && !has('slowness')) potion = 'slowness'
+        else if (vitals.healthPoints >= 8 && !has('weakness')) {
+          const batch = yield* Effect.fromResult(drawRolls(nextRewardSeed, 1))
+          nextRewardSeed = batch.seed
+          potion = (yield* Effect.fromResult(rollAt(batch, 0))) < 0.25 ? 'weakness' : 'instant_damage'
+        } else potion = 'instant_damage'
+        if (potion === 'instant_damage') {
+          const application = yield* Effect.fromResult(validateStatusEffectApplication({ type: potion, durationSecs: 0 }))
+          const outcome = applyStatusEffectToValidatedState(status, application)
+          projectileStatus = outcome.state
+          for (const instant of outcome.instantEffects) {
+            const modifiers = statusEffectModifiers(projectileStatus)
+            const absorbed = absorbStatusEffectDamage(projectileStatus, 6 * 2 ** instant.amplifier * intensity * modifiers.damageTakenMultiplier)
+            projectileStatus = absorbed.state
+            if (absorbed.damage > 0) {
+              vitals = applyVitalsDamage(vitals, {
+                amount: yield* Effect.fromResult(DamageAmount.result(absorbed.damage)),
+                cause: yield* Effect.fromResult(DamageCause.result('generic')),
+              })
+            }
+          }
+        } else {
+          projectileStatus = applyStatusEffectToValidatedState(status, persistentStatusEffectApplicationFromValidatedFields({
+            type: potion, durationSecs: FixedDurationSecs((potion === 'poison' ? 45 : 90) * intensity),
+          })).state
+        }
+        continue
+      }
       const burning = impact.kind === BLAZE_KIND
       const incoming = {
         attacker: impact.source,
@@ -1962,7 +2006,7 @@ const runMobSimulation = (
     entities: blast.roster.entities.filter(({ id }) => !blastFaultEntityIds.has(id)),
   }
   const undeadBurnHits: ReadonlyArray<MobDamageHit> = blastRoster.entities.flatMap((entity) => {
-    if (entity.kind !== 'zombie' && entity.kind !== 'skeleton') return []
+    if (entity.kind !== 'zombie' && entity.kind !== 'skeleton' && entity.kind !== 'zombie_villager') return []
     const behaviour = isHostileMobSnapshot(entity.behaviour) ? entity.behaviour.behaviour : entity.behaviour
     if (behaviour?._tag !== 'EcosystemMob' || behaviour.burningTicks === 0 || behaviour.burningTicks % 20 !== 0) return []
     return [{ id: entity.id, damage: { amount: 1, cause: 'on_fire' }, burning: true }]

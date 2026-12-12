@@ -1110,6 +1110,59 @@ describe('mob lifecycle gameplay scenarios', () => {
     }),
   )
 
+  it.effect('applies poison when a witch projectile reaches the player', () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness(position(0.5, 64, 0.5), floorWorld(0, 12), ['0,0'])
+      yield* harness.time.setTimeOfDay(InterpolationFraction(0.9))
+      yield* requestMobSpawn(harness.state, spawnAttempt(EntityKind('witch'), position(10.5, 64, 0.5)))
+      yield* runFrame(harness.stages, DeltaTimeSecs(0))
+      for (let tick = 0; tick < 5; tick += 1) yield* runFrame(harness.stages, DeltaTimeSecs(1 / 20))
+      const status = yield* harness.commit.coordinator.snapshot(GAMEPLAY_STATUS_EFFECTS_OWNER_ID, StatusEffectStateSchema)
+      expect(status.state.effects).toContainEqual(expect.objectContaining({ type: 'poison' }))
+    }),
+  )
+
+  for (const scenario of [
+    { name: 'slowness', health: 20, distance: 10, initial: ['poison'], seed: 1 },
+    { name: 'weakness', health: 20, distance: 2.5, initial: ['poison'], seed: 31943 },
+    { name: 'weakness', health: 8, distance: 2.5, initial: [], seed: 1 },
+    { name: 'instant_damage', health: 7, distance: 2.5, initial: [], seed: 1 },
+    { name: 'instant_damage', health: 20, distance: 2.5, initial: ['poison', 'weakness'], seed: 1 },
+    { name: 'instant_damage', health: 20, distance: 2.5, initial: ['poison'], seed: 31944 },
+  ] as const) {
+    it.effect(`applies witch ${scenario.name} at health ${scenario.health} with seed ${scenario.seed}`, () =>
+      Effect.gen(function* () {
+        const results: Array<{ effects: unknown; health: number; seed: number }> = []
+        for (let replay = 0; replay < 2; replay += 1) {
+          const harness = yield* makeHarness(position(0.5, 64, 0.5), floorWorld(0, 12), ['0,0'])
+          const status = yield* harness.commit.coordinator.snapshot(GAMEPLAY_STATUS_EFFECTS_OWNER_ID, StatusEffectStateSchema)
+          const vitals = yield* harness.commit.coordinator.snapshot(GAMEPLAY_VITALS_OWNER_ID, ExperienceOrbVitalsOwnerSnapshotSchema)
+          let initial = emptyStatusEffectState()
+          for (const type of scenario.initial) initial = Result.getOrThrow(applyStatusEffect(initial, { type, durationSecs: 100 })).state
+          yield* harness.commit.coordinator.commit({ expectedRevision: status.revision, expectedDimensions: [], changes: [
+            { ownerId: GAMEPLAY_STATUS_EFFECTS_OWNER_ID, state: initial },
+            { ownerId: GAMEPLAY_VITALS_OWNER_ID, state: { vitals: { ...vitals.state.vitals, healthPoints: EntityHealthPoints(scenario.health) } } },
+          ] })
+          yield* harness.time.setTimeOfDay(InterpolationFraction(0.9))
+          yield* requestMobSpawn(harness.state, spawnAttempt(EntityKind('witch'), position(0.5 + scenario.distance, 64, 0.5)))
+          yield* Ref.set(harness.state.rollSeed, scenario.seed)
+          yield* runFrame(harness.stages, DeltaTimeSecs(0))
+          for (let tick = 0; tick < 5; tick += 1) yield* runFrame(harness.stages, DeltaTimeSecs(1 / 20))
+          const afterStatus = yield* harness.commit.coordinator.snapshot(GAMEPLAY_STATUS_EFFECTS_OWNER_ID, StatusEffectStateSchema)
+          const afterVitals = yield* harness.commit.coordinator.snapshot(GAMEPLAY_VITALS_OWNER_ID, ExperienceOrbVitalsOwnerSnapshotSchema)
+          if (scenario.name === 'instant_damage') expect(afterVitals.state.vitals.healthPoints).toBeLessThan(scenario.health)
+          else expect(afterStatus.state.effects).toContainEqual(expect.objectContaining({ type: scenario.name }))
+          results.push({ effects: afterStatus.state.effects, health: afterVitals.state.vitals.healthPoints, seed: yield* Ref.get(harness.state.rollSeed) })
+        }
+        expect(results).toHaveLength(2)
+        expect(results[1]).toStrictEqual(results[0])
+        if (scenario.seed === 31943 || scenario.seed === 31944) {
+          expect(results[0]?.seed).toBe(scenario.seed * 16807)
+        }
+      }),
+    )
+  }
+
   it.effect('launches a physical skeleton arrow and applies damage when it reaches the player', () =>
     Effect.gen(function* () {
       // Vanilla oracle: Java Edition 26.3 skeletons fire arrow projectile entities.
