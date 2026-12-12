@@ -1,3 +1,5 @@
+import { BALANCE_HARNESS_TICKS_PER_SECOND } from './gameplay-harness.js'
+
 export const PROGRESSION_GOALS = [
   'first-log', 'wooden-pickaxe', 'stone-tools', 'first-cooked-food', 'first-night',
   'first-iron', 'bed', 'death-risk-shelter', 'death-risk-no-shelter', 'hostile-damage-before-dusk',
@@ -43,17 +45,19 @@ export type GoalResult = Readonly<{ verdict: Verdict; reason: string }>
 export type ProgressionResults = Readonly<Record<ProgressionGoal, GoalResult>>
 
 const limits: Readonly<Record<Exclude<TimedGoal, 'bed'>, number>> = {
-  'first-log': 600,
-  'wooden-pickaxe': 3000,
-  'stone-tools': 4800,
-  'first-cooked-food': 8400,
-  'first-night': 9600,
-  'first-iron': 18000,
+  'first-log': 30 * BALANCE_HARNESS_TICKS_PER_SECOND,
+  'wooden-pickaxe': 150 * BALANCE_HARNESS_TICKS_PER_SECOND,
+  'stone-tools': 240 * BALANCE_HARNESS_TICKS_PER_SECOND,
+  'first-cooked-food': 420 * BALANCE_HARNESS_TICKS_PER_SECOND,
+  'first-night': 480 * BALANCE_HARNESS_TICKS_PER_SECOND,
+  'first-iron': 900 * BALANCE_HARNESS_TICKS_PER_SECOND,
 }
 
 const unavailable = (reason: string): GoalResult => ({ verdict: 'unmeasurable', reason })
 const judged = (pass: boolean): GoalResult => ({ verdict: pass ? 'pass' : 'fail', reason: pass ? 'All trials meet the target' : 'Target not met' })
 const validTick = (value: number): boolean => Number.isSafeInteger(value) && value >= 0
+const hasDamage = (value: Trial['damageBeforeDusk']): boolean =>
+  (value.status === 'observed' || value.status === 'partial') && Number.isSafeInteger(value.value) && value.value > 0
 
 export const aggregateProgression = (
   start: number,
@@ -62,7 +66,7 @@ export const aggregateProgression = (
   bots: ReadonlyArray<Trial>,
 ): ProgressionResults => {
   const knownDamage = [...shards.flatMap((shard) => shard.trials), ...bots].some(({ damageBeforeDusk: value }) =>
-    (value.status === 'observed' || value.status === 'partial') && Number.isSafeInteger(value.value) && value.value > 0,
+    hasDamage(value),
   )
   const invalid = (reason: string): ProgressionResults => Object.fromEntries(
     PROGRESSION_GOALS.map((goal) => [goal, goal === 'hostile-damage-before-dusk' && knownDamage ? judged(false) : unavailable(reason)]),
@@ -106,7 +110,7 @@ export const aggregateProgression = (
     if (goal === 'hostile-damage-before-dusk') {
       const values = trials.map((trial) => trial.damageBeforeDusk)
       const unknown = values.find((value) => value.status !== 'observed')
-      if (values.some((value) => (value.status === 'observed' || value.status === 'partial') && Number.isSafeInteger(value.value) && value.value > 0)) results[goal] = judged(false)
+      if (values.some(hasDamage)) results[goal] = judged(false)
       else if (unknown !== undefined) results[goal] = unavailable(`${unknown.status}: ${unknown.reason}`)
       else if (values.some((value) => value.status === 'observed' && (!Number.isSafeInteger(value.value) || value.value < 0))) results[goal] = unavailable('Invalid damage count')
       else results[goal] = judged(values.every((value) => value.status === 'observed' && value.value === 0))

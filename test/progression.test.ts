@@ -21,6 +21,45 @@ describe('progression aggregation', () => {
     expect(PROGRESSION_GOALS).toHaveLength(10)
     for (const goal of PROGRESSION_GOALS) expect(result[goal].verdict, goal).toBe('pass')
   })
+  it('judges death-rate boundaries independently for seeds and bots', () => {
+    const cases = [
+      { field: 'shelterDeath', goal: 'death-risk-shelter', seedDeaths: 1000, botDeaths: 2, verdict: 'pass' },
+      { field: 'shelterDeath', goal: 'death-risk-shelter', seedDeaths: 1001, botDeaths: 2, verdict: 'fail' },
+      { field: 'shelterDeath', goal: 'death-risk-shelter', seedDeaths: 1000, botDeaths: 3, verdict: 'fail' },
+      { field: 'exposedDeath', goal: 'death-risk-no-shelter', seedDeaths: 3000, botDeaths: 6, verdict: 'pass' },
+      { field: 'exposedDeath', goal: 'death-risk-no-shelter', seedDeaths: 5000, botDeaths: 10, verdict: 'pass' },
+      { field: 'exposedDeath', goal: 'death-risk-no-shelter', seedDeaths: 2999, botDeaths: 6, verdict: 'fail' },
+      { field: 'exposedDeath', goal: 'death-risk-no-shelter', seedDeaths: 5001, botDeaths: 10, verdict: 'fail' },
+      { field: 'exposedDeath', goal: 'death-risk-no-shelter', seedDeaths: 3000, botDeaths: 5, verdict: 'fail' },
+      { field: 'exposedDeath', goal: 'death-risk-no-shelter', seedDeaths: 5000, botDeaths: 11, verdict: 'fail' },
+    ] as const
+    for (const { field, goal, seedDeaths, botDeaths, verdict } of cases) {
+      const seedFixture = trials.map((item, index) => ({ ...item, [field]: observed(index < seedDeaths) }))
+      const botFixture = bots.map((item, index) => ({ ...item, [field]: observed(index < botDeaths) }))
+      expect(aggregateProgression(0, 10_000, [shard(seedFixture)], botFixture)[goal].verdict, `${goal}: ${seedDeaths}, ${botDeaths}`).toBe(verdict)
+    }
+  })
+  it('marks either unobserved death branch unmeasurable', () => {
+    for (const [field, goal] of [['shelterDeath', 'death-risk-shelter'], ['exposedDeath', 'death-risk-no-shelter']] as const) {
+      for (const source of ['seed', 'bot'] as const) {
+        const unknown = { status: 'unobserved' as const, reason: 'not recorded' }
+        const seedFixture = source === 'seed' ? [{ ...trials[0]!, [field]: unknown }, ...trials.slice(1)] : trials
+        const botFixture = source === 'bot' ? [{ ...bots[0]!, [field]: unknown }, ...bots.slice(1)] : bots
+        expect(aggregateProgression(0, 10_000, [shard(seedFixture)], botFixture)[goal].verdict, `${goal}: ${source}`).toBe('unmeasurable')
+      }
+    }
+  })
+  it('marks invalid counts and unavailable time observations unmeasurable', () => {
+    for (const result of [aggregateProgression(0, 10_000, [shard()], bots.slice(0, 19)), aggregateProgression(0, 9_999, [shard()], bots)]) {
+      for (const goal of PROGRESSION_GOALS) expect(result[goal].verdict, goal).toBe('unmeasurable')
+    }
+    const noNightEnd: Trial = { ...trials[0]!, nightEndTick: { status: 'unobserved', reason: 'not recorded' } }
+    expect(aggregateProgression(0, 10_000, [shard([noNightEnd, ...trials.slice(1)])], bots).bed).toEqual({ verdict: 'unmeasurable', reason: 'Night end not observed' })
+    for (const value of [-1, 1.5, Number.NaN]) {
+      const invalid: Trial = { ...trials[0]!, goals: { ...trials[0]!.goals, 'first-log': observed(value) } }
+      expect(aggregateProgression(0, 10_000, [shard([invalid, ...trials.slice(1)])], bots)['first-log']).toEqual({ verdict: 'unmeasurable', reason: 'Invalid tick' })
+    }
+  })
   it('rejects omitted, duplicated and interrupted trials', () => {
     for (const input of [shard(trials.slice(1)), shard([...trials.slice(0, -1), trials[0]!]), { ...shard(), complete: false }]) {
       const result = aggregateProgression(0, 10_000, [input], bots)
