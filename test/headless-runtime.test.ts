@@ -26,7 +26,7 @@ const contents = () => {
   }
   return { blocks, loaded: ['0,0'] }
 }
-const input = { movement: { forward: 1, strafe: 0 }, jump: false, sprint: false }
+const input = { movement: { forward: 1, strafe: 0 }, jump: false, sneak: false, sprint: false }
 
 describe('headless runtime', () => {
   it.effect('registers the simulation and gameplay stages in order', () => Effect.gen(function* () {
@@ -98,6 +98,45 @@ describe('headless runtime', () => {
     expect(result.velocity.x).toBe(0)
     expect(result.velocity.z).toBe(0)
     expect(result.tick).toBe(1)
+  }))
+
+  it.effect('descends underwater when sneaking and rises without input', () => Effect.gen(function* () {
+    const run = (sneak: boolean) => Effect.gen(function* () {
+      const water = Option.getOrThrow(blockIdOf('water'))
+      const world = yield* makeInMemoryWorld<MobBehaviour>({
+        world: { blocks: new Map([['2,63,4', water], ['2,64,4', water], ['2,65,4', water]]), loaded: ['0,0'] },
+        spawnPose: { feetPosition: fixturePosition(2.5, 64, 4.5), yawRadians: 0, pitchRadians: 0 },
+      })
+      const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42))
+      yield* runtime.tick({ ...input, movement: { forward: 0, strafe: 0 }, sneak })
+      return (yield* runtime.observe).velocity.y
+    })
+    const rising = yield* run(false)
+    const descending = yield* run(true)
+    expect(rising).toBeGreaterThan(0)
+    expect(descending).toBeLessThan(0)
+    expect(rising).toBeCloseTo((4 + 8 * (0 - 0)) * 0.05 * (1 - 2 * 0.05))
+    expect(descending).toBeCloseTo((4 + 8 * (0 - 1)) * 0.05 * (1 - 2 * 0.05))
+  }))
+
+  it.effect('normalizes forward movement before rotating it underwater', () => Effect.gen(function* () {
+    const run = (forward: number) => Effect.gen(function* () {
+      const water = Option.getOrThrow(blockIdOf('water'))
+      const world = yield* makeInMemoryWorld<MobBehaviour>({
+        world: { blocks: new Map([['2,63,4', water], ['2,64,4', water], ['2,65,4', water]]), loaded: ['0,0'] },
+        spawnPose: { feetPosition: fixturePosition(2.5, 64, 4.5), yawRadians: Math.PI / 4, pitchRadians: 0 },
+      })
+      const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42))
+      yield* runtime.tick({ ...input, movement: { forward, strafe: 0 } })
+      return (yield* runtime.observe).velocity
+    })
+    const normalized = yield* run(1)
+    const outOfRange = yield* run(2)
+    const expected = -Math.sin(Math.PI / 4) * 10 * 0.05 * (1 - 2 * 0.05)
+    expect(outOfRange.x).toBeCloseTo(expected)
+    expect(outOfRange.z).toBeCloseTo(expected)
+    expect(outOfRange.x).toBeCloseTo(normalized.x)
+    expect(outOfRange.z).toBeCloseTo(normalized.z)
   }))
 
   it.effect('normalizes non-finite and out-of-range movement on both axes', () => Effect.gen(function* () {

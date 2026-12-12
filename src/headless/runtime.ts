@@ -27,7 +27,7 @@ import { runtimeBlockStateWorld, runtimePhysics } from './world.js'
 
 const TICK = DeltaTimeSecs(1 / 20)
 const WORLD = Schema.decodeUnknownSync(WorldIdSchema)('headless-runtime')
-export type HeadlessInput = Readonly<{ movement: MovementIntent; jump: boolean; sprint: boolean }>
+export type HeadlessInput = Readonly<{ movement: MovementIntent; jump: boolean; sneak: boolean; sprint: boolean }>
 export type HeadlessRuntime = Readonly<{
   tick: (input: HeadlessInput) => Effect.Effect<void, Brand.BrandError | SurvivalHungerError | Effect.Error<ReturnType<PlayerServiceApi['moveTo']>>>
   observe: Effect.Effect<Readonly<{ pose: PlayerPose; time: TimeState; velocity: VelocityVector; grounded: boolean; tick: SimulationTick; seed: RandomSeed }>>
@@ -97,7 +97,7 @@ export const makeHeadlessRuntime = (world: InMemoryWorld<MobBehaviour>, seed: Ra
         x: -Math.sin(pose.yawRadians) * movement.forward + Math.cos(pose.yawRadians) * movement.strafe,
         z: -Math.cos(pose.yawRadians) * movement.forward - Math.sin(pose.yawRadians) * movement.strafe,
       },
-      verticalInput: Number(input.jump),
+      verticalInput: Number(input.jump) - Number(input.sneak),
       deltaSecs: TICK,
     })
     yield* Ref.set(swimming, swimmingTick.state)
