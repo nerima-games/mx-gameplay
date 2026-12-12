@@ -1,4 +1,4 @@
-import { BlockAxis, DeltaTimeSecs, EpochMillis, FixedClockLayer, MonotonicTimeSecs, PositionAxis, WorldIdSchema, blockPosition, blockTypeOfId, position, type StageRegistration } from '@nerima-games/mc-kernel'
+import { BlockAxis, DeltaTimeSecs, EpochMillis, FixedClockLayer, MonotonicTimeSecs, PositionAxis, WorldIdSchema, blockPosition, blockTypeOfId, position } from '@nerima-games/mc-kernel'
 import {
   makeCropService, makeSimFrameState, makeWorldCommitCoordinator, simStages,
   type MovementIntent, type PlayerPose, type PlayerServiceApi, type TimeState, type SimFrameState, type SimPhysicsConfig,
@@ -27,23 +27,6 @@ import { runtimeBlockStateWorld, runtimePhysics } from './world.js'
 
 const TICK = DeltaTimeSecs(1 / 20)
 const WORLD = Schema.decodeUnknownSync(WorldIdSchema)('headless-runtime')
-const STAGE_ORDER = [
-  'sim:physics', 'gameplay:vehicles', 'gameplay:interactions', 'gameplay:block-state-rules',
-  'gameplay:fire', 'gameplay:survival-hunger', 'gameplay:entities', 'gameplay:ender-dragon',
-  'gameplay:fluids', 'gameplay:time-weather',
-] as const
-
-type StageRosterFailure = Readonly<{ _tag: 'UnexpectedStageRoster'; id: string }>
-
-const orderStages = (stages: ReadonlyArray<StageRegistration>): Effect.Effect<ReadonlyArray<StageRegistration>, StageRosterFailure> =>
-  Effect.forEach(STAGE_ORDER, (id) => {
-    const matches = stages.filter((stage) => stage.id === id)
-    const match = matches[0]
-    return matches.length !== 1 || stages.length !== STAGE_ORDER.length || match === undefined
-      ? Effect.fail({ _tag: 'UnexpectedStageRoster', id } as const)
-      : Effect.succeed(match)
-  })
-
 type HeadlessInput = Readonly<{ movement: MovementIntent; jump: boolean; sneak: boolean; sprint: boolean }>
 type HeadlessRuntime = Readonly<{
   tick: (input: HeadlessInput) => Effect.Effect<void, Brand.BrandError | SurvivalHungerError | Effect.Error<ReturnType<PlayerServiceApi['moveTo']>>>
@@ -54,7 +37,7 @@ type HeadlessRuntime = Readonly<{
   physics: SimPhysicsConfig
 }>
 
-const createHeadlessRuntime = (world: InMemoryWorld<MobBehaviour>, seed: number): Effect.Effect<HeadlessRuntime, GameplayOwnerRegistrationFailure | StageRosterFailure> => Effect.gen(function* () {
+const createHeadlessRuntime = (world: InMemoryWorld<MobBehaviour>, seed: number): Effect.Effect<HeadlessRuntime, GameplayOwnerRegistrationFailure> => Effect.gen(function* () {
   const [playerPose, dimension, playerStorage, entities] = yield* Effect.all([
     world.player.pose, world.player.dimension, world.inventory.storageSnapshot, world.entities.snapshot,
   ])
@@ -84,12 +67,12 @@ const createHeadlessRuntime = (world: InMemoryWorld<MobBehaviour>, seed: number)
     villagerTradesOwnerId: GAMEPLAY_VILLAGER_TRADES_OWNER_ID,
     brewingOwnerId: GAMEPLAY_BREWING_OWNER_ID,
   }
-  const stages = yield* orderStages([
+  const stages = [
     ...simStages(sim, world.time, player, crops),
     ...gameplayStages(state, world.chunkStore, world.entities, undefined, undefined, world.time,
       undefined, { droppedItemPickup: false, mobSimulation: true }, commit,
       runtimeBlockStateWorld(world.chunkStore, coordinator)),
-  ])
+  ]
   const tick = (input: Readonly<{ movement: MovementIntent; jump: boolean; sneak: boolean; sprint: boolean }>) => Effect.gen(function* () {
     const pose = yield* player.pose
     const velocityBefore = yield* Ref.get(sim.velocity)
@@ -122,7 +105,7 @@ const createHeadlessRuntime = (world: InMemoryWorld<MobBehaviour>, seed: number)
     yield* Ref.set(state.timeOfDay, yield* world.time.timeOfDay)
     yield* Ref.set(state.weatherAdvanced, undefined)
     const elapsed = (yield* Ref.get(state.tickCount)) / 20
-    const clock = FixedClockLayer({ monotonicSecs: MonotonicTimeSecs(elapsed), wallClockEpochMillis: EpochMillis(elapsed * 1000) })
+    const clock = FixedClockLayer({ monotonicSecs: MonotonicTimeSecs(elapsed), wallClockEpochMillis: EpochMillis((yield* Ref.get(state.tickCount)) * 50) })
     const pearlOutcomesBefore = yield* Ref.get(state.enderPearlOutcomes)
     for (const stage of stages) yield* Effect.provide(stage.run(TICK), clock)
     if (swimmingTick.state.active) {
