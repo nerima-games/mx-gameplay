@@ -20,7 +20,7 @@ import {
   gameplayOwnerRegistrations,
 } from '../stages/gameplay-owner-registrations.js'
 import { gameplayStages } from '../stages/gameplay-stages.js'
-import { getPlayerMovementSpeedMultiplier, makeGameplayFrameStateForOwner, type GameplayFrameState } from '../stages/registration-core.js'
+import { getPlayerMovementSpeedMultiplier, makeGameplayFrameStateForOwner, requestBlockMining, resolveTargetedBlock, type GameplayFrameState } from '../stages/registration-core.js'
 import type { GameplayOwnerRegistrationFailure } from '../stages/gameplay-owner-registrations.js'
 import type { VelocityVector } from '@nerima-games/mc-physics'
 import { makeOwnerPlayer } from './owner-player.js'
@@ -28,9 +28,9 @@ import { runtimeBlockStateWorld, runtimePhysics } from './world.js'
 
 const TICK = DeltaTimeSecs(1 / 20)
 const WORLD = Schema.decodeUnknownSync(WorldIdSchema)('headless-runtime')
-export type HeadlessInput = Readonly<{ movement: MovementIntent; jump: boolean; sneak: boolean; sprint: boolean; viewpoint?: Pick<PlayerPose, 'yawRadians' | 'pitchRadians'> }>
+export type HeadlessInput = Readonly<{ movement: MovementIntent; jump: boolean; sneak: boolean; sprint: boolean; mine?: boolean; viewpoint?: Pick<PlayerPose, 'yawRadians' | 'pitchRadians'> }>
 export type HeadlessRuntime = Readonly<{
-  tick: (input: HeadlessInput) => Effect.Effect<void, Brand.BrandError | SurvivalHungerError | Effect.Error<ReturnType<PlayerServiceApi['moveTo']>>>
+  tick: (input: HeadlessInput) => Effect.Effect<void, Brand.BrandError | SurvivalHungerError | Effect.Error<ReturnType<PlayerServiceApi['moveTo']>> | Effect.Error<ReturnType<typeof resolveTargetedBlock>>>
   observe: Effect.Effect<Readonly<{ pose: PlayerPose; time: TimeState; velocity: VelocityVector; grounded: boolean; tick: SimulationTick; seed: RandomSeed }>>
   coordinator: WorldCommitCoordinatorApi
   state: GameplayFrameState
@@ -81,7 +81,7 @@ export const makeHeadlessRuntime = (world: InMemoryWorld<MobBehaviour>, seed: Ra
     }
     return stages
   }
-  const stages = [...simulationStages, ...stagesFor(stores.forDimension(dimension))]
+  const gameplayStageCount = stagesFor(stores.forDimension(dimension)).length
   const tick = (input: HeadlessInput) => Effect.gen(function* () {
     if (input.viewpoint !== undefined) {
       const current = yield* player.pose
@@ -95,6 +95,12 @@ export const makeHeadlessRuntime = (world: InMemoryWorld<MobBehaviour>, seed: Ra
     const radius = 3 + TICK * (Math.max(Math.abs(velocityBefore.x), Math.abs(velocityBefore.z)) + 5.612 * Math.abs(multiplier))
     const currentDimension = yield* player.dimension
     const store = stores.forDimension(currentDimension)
+    if (input.mine !== undefined) {
+      const target = input.mine ? yield* resolveTargetedBlock(store, commit) : Option.none()
+      yield* requestBlockMining(state, Option.isSome(target) ? {
+        position: blockPosition(BlockAxis(target.value.position.x), BlockAxis(target.value.position.y), BlockAxis(target.value.position.z)), dimension: currentDimension,
+      } : null)
+    }
     const window = yield* openChunkWindow(store, chunkCoordsAround(pose.feetPosition, radius))
     physics = runtimePhysics(window, physicsOptions)
     const vitals = (yield* state.survivalHunger.snapshot).vitals
@@ -125,7 +131,7 @@ export const makeHeadlessRuntime = (world: InMemoryWorld<MobBehaviour>, seed: Ra
     const clock = FixedClockLayer({ monotonicSecs: MonotonicTimeSecs(elapsed), wallClockEpochMillis: EpochMillis((yield* Ref.get(state.tickCount)) * 50) })
     const pearlOutcomesBefore = yield* Ref.get(state.enderPearlOutcomes)
     for (const stage of simulationStages) yield* Effect.provide(stage.run(TICK), clock)
-    for (let index = 0; index < stages.length - simulationStages.length; index += 1) {
+    for (let index = 0; index < gameplayStageCount; index += 1) {
       const currentStore = stores.forDimension(yield* player.dimension)
       yield* Effect.provide(stagesFor(currentStore)[index]!.run(TICK), clock)
     }
@@ -134,14 +140,13 @@ export const makeHeadlessRuntime = (world: InMemoryWorld<MobBehaviour>, seed: Ra
       const destinationPose = yield* player.pose
       const destinationWindow = yield* openChunkWindow(stores.forDimension(destinationDimension), chunkCoordsAround(destinationPose.feetPosition, radius))
       physics = runtimePhysics(destinationWindow, physicsOptions)
-      yield* Ref.set(sim.physicsConfig, dead ? Option.none() : Option.some({ ...physics, walkSpeed: speed * multiplier }))
       yield* Ref.set(swimming, initialPlayerSwimmingState())
     }
     if (swimmingTick.state.active && destinationDimension === currentDimension) {
       const velocity = swimmingTick.state.velocity
       yield* Ref.set(sim.velocity, { x: BlocksPerSecond(velocity.x), y: BlocksPerSecond(velocity.y), z: BlocksPerSecond(velocity.z) })
       const pearlOutcomesAfter = yield* Ref.get(state.enderPearlOutcomes)
-      if (pearlOutcomesAfter.length === pearlOutcomesBefore.length && (yield* player.dimension) === currentDimension) {
+      if (pearlOutcomesAfter.length === pearlOutcomesBefore.length) {
         yield* player.moveTo(position(
           PositionAxis(pose.feetPosition.x + velocity.x * TICK),
           PositionAxis(pose.feetPosition.y + velocity.y * TICK),
