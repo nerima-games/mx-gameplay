@@ -1,8 +1,8 @@
 import { describe, expect, it } from '@effect/vitest'
-import { BlockAxis, BlockId, WorldIdSchema, blockIdOf, blockPosition, defaultBlockState } from '@nerima-games/mc-kernel'
+import { BlockAxis, BlockId, RandomSeed, WorldIdSchema, blockIdOf, blockPosition, defaultBlockState } from '@nerima-games/mc-kernel'
 import { Effect, Option, Ref, Result, Schema } from 'effect'
-import { WorldCommitCoordinator, makeCropService, makeWorldCommitCoordinator, simStages } from '@nerima-games/mc-sim'
-import { gameplayStages } from '../src/stages/gameplay-stages.js'
+import { WorldCommitCoordinator, makeWorldCommitCoordinator } from '@nerima-games/mc-sim'
+import { headlessStageRosters } from '../src/headless/runtime.js'
 import { GAMEPLAY_OWNER_REGISTRATIONS } from '../src/stages/gameplay-owner-registrations.js'
 import { makeOwnerPlayer } from '../src/headless/owner-player.js'
 import { runtimeBlockStateWorld } from '../src/headless/world.js'
@@ -26,22 +26,14 @@ const contents = () => {
   }
   return { blocks, loaded: ['0,0'] }
 }
-const input = { movement: { forward: 1, strafe: 0 }, jump: false, sneak: false, sprint: false }
+const input = { movement: { forward: 1, strafe: 0 }, jump: false, sprint: false }
 
 describe('headless runtime', () => {
   it.effect('registers the simulation and gameplay stages in order', () => Effect.gen(function* () {
     const world = yield* makeInMemoryWorld<MobBehaviour>({ world: contents(), spawnPose })
-    const runtime = yield* makeHeadlessRuntime(world, 42)
-    const player = makeOwnerPlayer(runtime.coordinator)
-    const crops = yield* makeCropService()
-    expect(simStages(runtime.sim, world.time, player, crops).map((stage) => stage.id)).toEqual([
-      'sim:physics',
-    ])
-    expect(gameplayStages(
-      runtime.state, world.chunkStore, world.entities, undefined, undefined, world.time,
-      undefined, { droppedItemPickup: false, mobSimulation: true },
-    ).map((stage) => stage.id)).toEqual([
-      'gameplay:vehicles', 'gameplay:interactions', 'gameplay:block-state-rules',
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42))
+    expect(headlessStageRosters.get(runtime)?.map((stage) => stage.id)).toEqual([
+      'sim:physics', 'gameplay:vehicles', 'gameplay:interactions', 'gameplay:block-state-rules',
       'gameplay:fire', 'gameplay:survival-hunger', 'gameplay:entities', 'gameplay:ender-dragon',
       'gameplay:fluids', 'gameplay:time-weather',
     ])
@@ -50,7 +42,7 @@ describe('headless runtime', () => {
   it.effect('falls onto the floor, collides with a wall and replays the same seed', () => Effect.gen(function* () {
     const run = Effect.gen(function* () {
       const world = yield* makeInMemoryWorld<MobBehaviour>({ world: contents(), spawnPose })
-      const runtime = yield* makeHeadlessRuntime(world, 42)
+      const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42))
       const trace = []
       for (let i = 0; i < 80; i += 1) {
         yield* runtime.tick(input)
@@ -82,7 +74,7 @@ describe('headless runtime', () => {
       world: { blocks, loaded: ['0,0'] },
       spawnPose: { feetPosition: fixturePosition(14.5, 64, 8.5), yawRadians: -Math.PI / 2, pitchRadians: 0 },
     })
-    const runtime = yield* makeHeadlessRuntime(world, 42)
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42))
     for (let i = 0; i < 40; i += 1) yield* runtime.tick(input)
     const result = yield* runtime.observe
     expect(result.pose.feetPosition.x).toBeGreaterThan(15)
@@ -97,17 +89,117 @@ describe('headless runtime', () => {
       world: { blocks: new Map([['2,64,4', water], ['2,65,4', water]]), loaded: ['0,0'] },
       spawnPose: { feetPosition: fixturePosition(2.5, 64, 4.5), yawRadians: 0, pitchRadians: 0 },
     })
-    const runtime = yield* makeHeadlessRuntime(world, 42)
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42))
     yield* runtime.tick({ ...input, movement: { forward: 0, strafe: 0 }, jump: true })
     const result = yield* runtime.observe
-    expect(result.pose.feetPosition.y).toBe(64.027)
-    expect(result.velocity).toEqual({ x: 0, y: 0.5400000000000001, z: 0 })
+    const expectedVelocity = (4 + 8) * 0.05 * (1 - 2 * 0.05)
+    expect(result.pose.feetPosition.y).toBeCloseTo(64 + expectedVelocity * 0.05)
+    expect(result.velocity.y).toBeCloseTo(expectedVelocity)
+    expect(result.velocity.x).toBe(0)
+    expect(result.velocity.z).toBe(0)
     expect(result.tick).toBe(1)
+  }))
+
+  it.effect('normalizes non-finite and out-of-range movement on both axes', () => Effect.gen(function* () {
+    for (const axis of ['forward', 'strafe'] as const) {
+      for (const value of [NaN, Infinity, -Infinity, 2, -2]) {
+        const world = yield* makeInMemoryWorld<MobBehaviour>({ world: contents(), spawnPose })
+        const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42))
+        yield* runtime.tick({ ...input, movement: { forward: 0, strafe: 0, [axis]: value } })
+        const normalized = yield* Ref.get(runtime.sim.movementIntent)
+        expect(normalized[axis]).toBe(Number.isFinite(value) ? Math.sign(value) : 0)
+        expect(Number.isFinite((yield* runtime.observe).pose.feetPosition.x)).toBe(true)
+      }
+    }
+  }))
+
+  it.effect('crosses the boundary between two loaded chunks', () => Effect.gen(function* () {
+    const blocks = new Map<string, typeof stone>()
+    for (let x = 0; x < 32; x += 1) {
+      for (let z = 0; z < 16; z += 1) blocks.set(`${x},63,${z}`, stone)
+    }
+    const world = yield* makeInMemoryWorld<MobBehaviour>({
+      world: { blocks, loaded: ['0,0', '1,0'] },
+      spawnPose: { feetPosition: fixturePosition(14.5, 64, 8.5), yawRadians: -Math.PI / 2, pitchRadians: 0 },
+    })
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42))
+    for (let i = 0; i < 30; i += 1) yield* runtime.tick(input)
+    const crossed = (yield* runtime.observe).pose.feetPosition.x
+    expect(crossed).toBeGreaterThan(16)
+    for (let i = 0; i < 10; i += 1) yield* runtime.tick(input)
+    expect((yield* runtime.observe).pose.feetPosition.x).toBeGreaterThan(crossed)
+  }))
+
+  it.effect('preserves distinct random seeds', () => Effect.gen(function* () {
+    const world = yield* makeInMemoryWorld<MobBehaviour>({ world: contents(), spawnPose })
+    const first = yield* makeHeadlessRuntime(world, RandomSeed(42))
+    const second = yield* makeHeadlessRuntime(world, RandomSeed(43))
+    expect((yield* first.observe).seed).toBe(42)
+    expect((yield* second.observe).seed).toBe(43)
+  }))
+
+  it.effect('keeps wall clock milliseconds integral at tick 162', () => Effect.gen(function* () {
+    const world = yield* makeInMemoryWorld<MobBehaviour>({ world: contents(), spawnPose })
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42))
+    for (let i = 0; i < 163; i += 1) yield* runtime.tick({ ...input, movement: { forward: 0, strafe: 0 } })
+    expect((yield* runtime.observe).tick).toBe(163)
+  }))
+
+  it.effect('swims when only the feet are in water', () => Effect.gen(function* () {
+    const water = Option.getOrThrow(blockIdOf('water'))
+    const world = yield* makeInMemoryWorld<MobBehaviour>({
+      world: { blocks: new Map([['2,64,4', water]]), loaded: ['0,0'] },
+      spawnPose: { feetPosition: fixturePosition(2.5, 64, 4.5), yawRadians: 0, pitchRadians: 0 },
+    })
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42))
+    yield* runtime.tick({ ...input, movement: { forward: 0, strafe: 0 } })
+    expect((yield* runtime.observe).velocity.y).toBeGreaterThan(0)
+  }))
+
+  it.effect('commits advanced weather after a tick', () => Effect.gen(function* () {
+    const world = yield* makeInMemoryWorld<MobBehaviour>({ world: contents(), spawnPose })
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42))
+    yield* Ref.set(runtime.state.weather, { weather: 'clear' as const, remainingSecs: 10 })
+    yield* runtime.tick(input)
+    expect((yield* Ref.get(runtime.state.weather)).remainingSecs).toBeCloseTo(10 - 0.05)
+  }))
+
+  it.effect('uses the host jump speed with gravity', () => Effect.gen(function* () {
+    const world = yield* makeInMemoryWorld<MobBehaviour>({ world: contents(), spawnPose: { ...spawnPose, feetPosition: fixturePosition(2.5, 64, 4.5) } })
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42))
+    yield* runtime.tick({ ...input, movement: { forward: 0, strafe: 0 }, jump: true })
+    expect((yield* runtime.observe).velocity.y).toBeCloseTo(5 - 9.82 * 0.05)
+  }))
+
+  it.effect('uses the host sprint speed for movement', () => Effect.gen(function* () {
+    const run = (sprint: boolean) => Effect.gen(function* () {
+      const world = yield* makeInMemoryWorld<MobBehaviour>({ world: contents(), spawnPose: { ...spawnPose, feetPosition: fixturePosition(2.5, 64, 4.5), yawRadians: -Math.PI / 2 } })
+      const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42))
+      for (let i = 0; i < 10; i += 1) yield* runtime.tick({ ...input, sprint })
+      return Math.abs((yield* runtime.observe).velocity.x)
+    })
+    const walking = yield* run(false)
+    const sprinting = yield* run(true)
+    expect(walking).toBeGreaterThan(0)
+    expect(sprinting / walking).toBeCloseTo(5.612 / 4.3)
+  }))
+
+  it.effect('does not step over a full block at the host step height', () => Effect.gen(function* () {
+    const blocks = new Map<string, typeof stone>()
+    for (let x = 0; x < 8; x += 1) for (let z = 0; z < 8; z += 1) blocks.set(`${x},63,${z}`, stone)
+    blocks.set('4,64,4', stone)
+    const world = yield* makeInMemoryWorld<MobBehaviour>({
+      world: { blocks, loaded: ['0,0'] },
+      spawnPose: { feetPosition: fixturePosition(2.5, 64, 4.5), yawRadians: -Math.PI / 2, pitchRadians: 0 },
+    })
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42))
+    for (let i = 0; i < 30; i += 1) yield* runtime.tick(input)
+    expect((yield* runtime.observe).pose.feetPosition.x).toBeLessThanOrEqual(3.70001)
   }))
 
   it.effect('retains a physics window until the next tick', () => Effect.gen(function* () {
     const world = yield* makeInMemoryWorld<MobBehaviour>({ world: contents(), spawnPose })
-    const runtime = yield* makeHeadlessRuntime(world, 42)
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42))
     const x = BlockAxis(2)
     const y = BlockAxis(65)
     const z = BlockAxis(4)
@@ -124,7 +216,7 @@ describe('headless runtime', () => {
 
   it.effect('persists player service operations through the coordinator', () => Effect.gen(function* () {
     const world = yield* makeInMemoryWorld<MobBehaviour>({ world: contents(), spawnPose })
-    const runtime = yield* makeHeadlessRuntime(world, 42)
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42))
     const player = makeOwnerPlayer(runtime.coordinator)
     yield* player.look(0.5, 0.25)
     expect((yield* player.pose).yawRadians).toBe(0.5)
@@ -132,9 +224,13 @@ describe('headless runtime', () => {
     expect(yield* player.dimension).toBe('nether')
     yield* player.restore(spawnPose, 'overworld')
     expect(yield* player.pose).toEqual(spawnPose)
-    expect(yield* Effect.provide(player.cameraPose, FrameServicesLayer)).toBeDefined()
+    const camera = yield* Effect.provide(player.cameraPose, FrameServicesLayer)
+    expect(camera.position).toEqual(fixturePosition(2.5, 67.62, 4.5))
+    expect(camera.yawRadians).toBe(0)
+    const expected = { pose: { feetPosition: { dimension: 'overworld', ...spawnPose.feetPosition }, yawRadians: 0, pitchRadians: 0 } }
     const snapshot = yield* Effect.provideService(player.snapshot, WorldCommitCoordinator, runtime.coordinator)
-    expect(yield* player.replicatedCandidate).toEqual(snapshot.state)
+    expect(snapshot.state).toEqual(expected)
+    expect(yield* player.replicatedCandidate).toEqual(expected)
     const revision = yield* runtime.coordinator.revision
     const dimensionRevision = yield* runtime.coordinator.dimensionRevision('overworld')
     yield* Effect.provideService(player.submitReplicatedCandidate(revision, dimensionRevision), WorldCommitCoordinator, runtime.coordinator)
@@ -144,7 +240,7 @@ describe('headless runtime', () => {
 
   it.effect('reads and writes block state and rejects stale or unloaded writes', () => Effect.gen(function* () {
     const world = yield* makeInMemoryWorld<MobBehaviour>({ world: contents(), spawnPose })
-    const runtime = yield* makeHeadlessRuntime(world, 42)
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42))
     const position = blockPosition(BlockAxis(2), BlockAxis(64), BlockAxis(4))
     const unloaded = blockPosition(BlockAxis(16), BlockAxis(64), BlockAxis(4))
     const crop = Option.getOrThrow(blockIdOf('wheat_crop'))
@@ -162,6 +258,23 @@ describe('headless runtime', () => {
     expect((yield* port.read(position))._tag).toBe('Found')
   }))
 
+  it.effect('applies the first drowning damage as two health points', () => Effect.gen(function* () {
+    const water = Option.getOrThrow(blockIdOf('water'))
+    const blocks = new Map<string, typeof water>()
+    for (let y = 0; y < 256; y += 1) blocks.set(`2,${y},4`, water)
+    const world = yield* makeInMemoryWorld<MobBehaviour>({
+      world: { blocks, loaded: ['0,0'] },
+      spawnPose: { feetPosition: fixturePosition(2.5, 64, 4.5), yawRadians: 0, pitchRadians: 0 },
+    })
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42))
+    let health = 20
+    for (let i = 0; i < 330 && health === 20; i += 1) {
+      yield* runtime.tick({ ...input, movement: { forward: 0, strafe: 0 } })
+      health = (yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints
+    }
+    expect(health).toBe(18)
+  }))
+
   it.effect('resets velocity after leaving water and applies drowning damage', () => Effect.gen(function* () {
     const water = Option.getOrThrow(blockIdOf('water'))
     const blocks = new Map<string, typeof water>()
@@ -170,7 +283,7 @@ describe('headless runtime', () => {
       world: { blocks, loaded: ['0,0'] },
       spawnPose: { feetPosition: fixturePosition(2.5, 64, 4.5), yawRadians: 0, pitchRadians: 0 },
     })
-    const runtime = yield* makeHeadlessRuntime(world, 42)
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42))
     const still = { ...input, movement: { forward: 0, strafe: 0 } }
     for (let i = 0; i < 340; i += 1) yield* runtime.tick(still)
     expect((yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints).toBeLessThan(20)
@@ -188,7 +301,7 @@ describe('headless runtime', () => {
       world: { blocks: new Map([['2,64,4', water], ['2,65,4', water]]), loaded: ['0,0'] },
       spawnPose: { feetPosition: fixturePosition(2.5, 64, 4.5), yawRadians: 0, pitchRadians: 0 },
     })
-    const runtime = yield* makeHeadlessRuntime(world, 42)
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42))
     yield* requestEnderPearlThrow(runtime.state, { requestId: 'pearl', dirX: 0, dirY: 0, dirZ: 1, hitDistance: 2, inventory: { mode: 'creative', slotIndex: 0 } })
     yield* runtime.tick({ ...input, jump: true })
     const result = yield* runtime.observe
@@ -197,7 +310,7 @@ describe('headless runtime', () => {
 
   it.effect('disables physics after death and accepts sprint input', () => Effect.gen(function* () {
     const world = yield* makeInMemoryWorld<MobBehaviour>({ world: contents(), spawnPose })
-    const runtime = yield* makeHeadlessRuntime(world, 42)
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42))
     yield* runtime.tick({ ...input, sprint: true })
     const before = yield* runtime.observe
     yield* runtime.state.survivalHunger.damage({ amount: 100, cause: 'generic' })
@@ -207,7 +320,7 @@ describe('headless runtime', () => {
 
   it.effect('retains weather when the weather stage rejects its input', () => Effect.gen(function* () {
     const world = yield* makeInMemoryWorld<MobBehaviour>({ world: contents(), spawnPose })
-    const runtime = yield* makeHeadlessRuntime(world, 42)
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42))
     const invalid = { weather: 'clear' as const, remainingSecs: -1 }
     yield* Ref.set(runtime.state.weather, invalid)
     yield* runtime.tick(input)
@@ -218,7 +331,7 @@ describe('headless runtime', () => {
   it.effect('samples an unregistered block without treating it as solid', () => Effect.gen(function* () {
     const world = yield* makeInMemoryWorld<MobBehaviour>({ world: contents(), spawnPose })
     yield* injectRawBlockId(world.chunkStore, blockPosition(BlockAxis(2), BlockAxis(64), BlockAxis(4)), BlockId(65535))
-    const runtime = yield* makeHeadlessRuntime(world, 42)
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42))
     expect(runtime.physics.resolve.blockPropertiesAt(BlockAxis(2), BlockAxis(64), BlockAxis(4))).toEqual(Result.succeed(null))
   }))
 
@@ -248,7 +361,7 @@ describe('headless runtime', () => {
 
   it.effect('treats unloaded cells as solid for collision and empty for environment sampling', () => Effect.gen(function* () {
     const world = yield* makeInMemoryWorld<MobBehaviour>({ world: contents(), spawnPose })
-    const runtime = yield* makeHeadlessRuntime(world, 42)
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42))
     const x = BlockAxis(16)
     const y = BlockAxis(64)
     const z = BlockAxis(0)

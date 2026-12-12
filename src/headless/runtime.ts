@@ -1,6 +1,6 @@
-import { BlockAxis, DeltaTimeSecs, EpochMillis, FixedClockLayer, MonotonicTimeSecs, PositionAxis, WorldIdSchema, blockPosition, blockTypeOfId, position } from '@nerima-games/mc-kernel'
+import { BlockAxis, DeltaTimeSecs, EpochMillis, FixedClockLayer, MonotonicTimeSecs, PositionAxis, RandomSeed, SimulationTick, WorldIdSchema, blockPosition, blockTypeOfId, position } from '@nerima-games/mc-kernel'
 import {
-  makeCropService, makeSimFrameState, makeWorldCommitCoordinator, simStages,
+  makeCropService, makeSimFrameState, makeSimInputPort, makeWorldCommitCoordinator, simStages,
   type MovementIntent, type PlayerPose, type PlayerServiceApi, type TimeState, type SimFrameState, type SimPhysicsConfig,
   type WorldCommitCoordinatorApi,
 } from '@nerima-games/mc-sim'
@@ -27,17 +27,17 @@ import { runtimeBlockStateWorld, runtimePhysics } from './world.js'
 
 const TICK = DeltaTimeSecs(1 / 20)
 const WORLD = Schema.decodeUnknownSync(WorldIdSchema)('headless-runtime')
-type HeadlessInput = Readonly<{ movement: MovementIntent; jump: boolean; sneak: boolean; sprint: boolean }>
-type HeadlessRuntime = Readonly<{
+export type HeadlessInput = Readonly<{ movement: MovementIntent; jump: boolean; sprint: boolean }>
+export type HeadlessRuntime = Readonly<{
   tick: (input: HeadlessInput) => Effect.Effect<void, Brand.BrandError | SurvivalHungerError | Effect.Error<ReturnType<PlayerServiceApi['moveTo']>>>
-  observe: Effect.Effect<Readonly<{ pose: PlayerPose; time: TimeState; velocity: VelocityVector; grounded: boolean; tick: number; seed: number }>>
+  observe: Effect.Effect<Readonly<{ pose: PlayerPose; time: TimeState; velocity: VelocityVector; grounded: boolean; tick: SimulationTick; seed: RandomSeed }>>
   coordinator: WorldCommitCoordinatorApi
   state: GameplayFrameState
   sim: SimFrameState
   physics: SimPhysicsConfig
 }>
 
-const createHeadlessRuntime = (world: InMemoryWorld<MobBehaviour>, seed: number): Effect.Effect<HeadlessRuntime, GameplayOwnerRegistrationFailure> => Effect.gen(function* () {
+export const makeHeadlessRuntime = (world: InMemoryWorld<MobBehaviour>, seed: RandomSeed): Effect.Effect<HeadlessRuntime, GameplayOwnerRegistrationFailure> => Effect.gen(function* () {
   const [playerPose, dimension, playerStorage, entities] = yield* Effect.all([
     world.player.pose, world.player.dimension, world.inventory.storageSnapshot, world.entities.snapshot,
   ])
@@ -49,6 +49,7 @@ const createHeadlessRuntime = (world: InMemoryWorld<MobBehaviour>, seed: number)
   const state = yield* makeGameplayFrameStateForOwner({ coordinator, vitalsOwnerId: GAMEPLAY_VITALS_OWNER_ID })
   yield* Ref.set(state.rollSeed, seed)
   const sim = yield* makeSimFrameState
+  const simInput = makeSimInputPort(sim)
   const swimming = yield* Ref.make(initialPlayerSwimmingState())
   const physicsOptions = { stepHeight: BlockLength(0.6), walkSpeed: BlocksPerSecond(4.3), jumpSpeed: BlocksPerSecond(5) }
   const initialWindow = yield* openChunkWindow(world.chunkStore, chunkCoordsAround(playerPose.feetPosition, 3))
@@ -73,7 +74,9 @@ const createHeadlessRuntime = (world: InMemoryWorld<MobBehaviour>, seed: number)
       undefined, { droppedItemPickup: false, mobSimulation: true }, commit,
       runtimeBlockStateWorld(world.chunkStore, coordinator)),
   ]
-  const tick = (input: Readonly<{ movement: MovementIntent; jump: boolean; sneak: boolean; sprint: boolean }>) => Effect.gen(function* () {
+  const tick = (input: HeadlessInput) => Effect.gen(function* () {
+    yield* simInput.setMovementIntent(input.movement)
+    const movement = yield* Ref.get(sim.movementIntent)
     const pose = yield* player.pose
     const velocityBefore = yield* Ref.get(sim.velocity)
     const multiplier = yield* getPlayerMovementSpeedMultiplier(state)
@@ -91,16 +94,16 @@ const createHeadlessRuntime = (world: InMemoryWorld<MobBehaviour>, seed: number)
       eyesInWater: !dead && (yield* waterAt(pose.feetPosition.y + EYE_LEVEL_OFFSET)),
       dead,
       horizontalInput: {
-        x: -Math.sin(pose.yawRadians) * input.movement.forward + Math.cos(pose.yawRadians) * input.movement.strafe,
-        z: -Math.cos(pose.yawRadians) * input.movement.forward - Math.sin(pose.yawRadians) * input.movement.strafe,
+        x: -Math.sin(pose.yawRadians) * movement.forward + Math.cos(pose.yawRadians) * movement.strafe,
+        z: -Math.cos(pose.yawRadians) * movement.forward - Math.sin(pose.yawRadians) * movement.strafe,
       },
-      verticalInput: Number(input.jump) - Number(input.sneak),
+      verticalInput: Number(input.jump),
       deltaSecs: TICK,
     })
     yield* Ref.set(swimming, swimmingTick.state)
-    yield* Ref.set(sim.movementIntent, swimmingTick.state.active ? { forward: 0, strafe: 0 } : input.movement)
+    yield* Ref.set(sim.movementIntent, swimmingTick.state.active ? { forward: 0, strafe: 0 } : movement)
     yield* Ref.set(sim.jumpIntent, input.jump)
-    const speed = input.sprint && input.movement.forward > 0 ? 5.612 : 4.3
+    const speed = input.sprint && movement.forward > 0 ? 5.612 : 4.3
     yield* Ref.set(sim.physicsConfig, dead || swimmingTick.state.active ? Option.none() : Option.some({ ...physics, walkSpeed: speed * multiplier }))
     yield* Ref.set(state.timeOfDay, yield* world.time.timeOfDay)
     yield* Ref.set(state.weatherAdvanced, undefined)
@@ -133,10 +136,12 @@ const createHeadlessRuntime = (world: InMemoryWorld<MobBehaviour>, seed: number)
     time: world.time.snapshot,
     velocity: Ref.get(sim.velocity),
     grounded: Ref.get(sim.isGrounded),
-    tick: Ref.get(state.tickCount),
-    seed: Ref.get(state.rollSeed),
+    tick: Effect.map(Ref.get(state.tickCount), SimulationTick),
+    seed: Effect.map(Ref.get(state.rollSeed), RandomSeed),
   })
-  return { tick, observe, coordinator, state, sim, get physics() { return physics } }
+  const runtime = { tick, observe, coordinator, state, sim, get physics() { return physics } }
+  headlessStageRosters.set(runtime, stages)
+  return runtime
 })
 
-export const makeHeadlessRuntime: typeof createHeadlessRuntime = createHeadlessRuntime
+export const headlessStageRosters: WeakMap<HeadlessRuntime, ReadonlyArray<{ readonly id: string }>> = new WeakMap()
