@@ -2929,6 +2929,11 @@ const advanceBlockMiningAttempt = (
     })
     return
   }
+  const playerState = yield* gameplayPlayerStateForStage(state, commit)
+  if (playerState === undefined || playerState.pose.feetPosition.dimension !== attempt.dimension) {
+    yield* Ref.set(state.miningProgress, null)
+    return
+  }
   const reading = yield* store.getBlock(attempt.position)
   if (reading._tag !== 'Block' || reading.block === AIR_BLOCK_ID) {
     yield* Ref.set(state.miningProgress, null)
@@ -2956,11 +2961,6 @@ const advanceBlockMiningAttempt = (
   const helmetEnchantments: EnchantmentSource =
     snapshot.success.state.equipment.slots.head?.components?.enchantments ?? []
   const aquaAffinity = aquaAffinityEnabled(helmetEnchantments)
-  const playerState = yield* gameplayPlayerStateForStage(state, commit)
-  if (playerState === undefined) {
-    yield* Ref.set(state.miningProgress, null)
-    return
-  }
   const pose = playerState.pose
   const eyePosition = blockPosition(
     BlockAxis(Math.floor(pose.feetPosition.x)),
