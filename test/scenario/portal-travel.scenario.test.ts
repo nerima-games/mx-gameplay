@@ -2,12 +2,13 @@ import { describe, expect, it } from '@effect/vitest'
 import { DeltaTimeSecs, BlockAxis, BlockId, PositionAxis, blockPosition, blockIdOf, type BlockPosition } from '@nerima-games/mc-kernel'
 import { makeTimeService, PlayerServiceSnapshotSchema, type PlayerPose } from '@nerima-games/mc-sim'
 import { END_PORTAL_BLOCK, type Dimension } from '@nerima-games/mc-worldgen'
-import { Effect, Option } from 'effect'
+import { Effect, Option, Ref } from 'effect'
 import {
   drainEndPortalTravels,
   drainPortalTravels,
   gameplayStages,
   makeGameplayFrameState,
+  requestBlockMining,
 } from '../../src/stages/registration'
 import type { GameplayStageCommitServices } from '../../src/stages/registration-core'
 import { makeGameplayCommitServices, makeTransactionalChunkStoreDouble } from '../support/transactional-stage-doubles'
@@ -72,6 +73,24 @@ describe('portal travel through gameplay stages', () => {
   const cooldownFrames = framesFor(PORTAL_REENTRY_COOLDOWN_SECS)
   const cooldownProbeFrames = Math.max(0, cooldownFrames - 1)
   const framesAfterCooldownProbe = cooldownFrames - cooldownProbeFrames + framesFor(PORTAL_ACTIVATION_SECS)
+
+  it.effect('cancels mining when portal travel changes the player dimension', () =>
+    Effect.gen(function* () {
+      const portal = atBlockPosition(8, 64, 8)
+      const target = atBlockPosition(9, 64, 8)
+      const netherPortal = Option.getOrThrow(blockIdOf('nether_portal'))
+      const dirt = Option.getOrThrow(blockIdOf('dirt'))
+      const { commit, state, stages } = yield* makePortalScenario(
+        [[portal, netherPortal], [target, dirt]], portal, 'overworld',
+      )
+      yield* Ref.set(state.portalDwell, { _tag: 'Standing', dwelledSecs: PORTAL_ACTIVATION_SECS - frameSeconds })
+      yield* requestBlockMining(state, { position: target, dimension: 'overworld' })
+      yield* runFrames(stages, 1, delta)
+      expect((yield* snapshot(commit)).state.pose.feetPosition.dimension).toBe('nether')
+      expect(yield* Ref.get(state.miningProgress)).toBeNull()
+      expect(yield* Ref.get(state.pendingBreaks)).toEqual([])
+    }),
+  )
 
   it.effect('crosses a Nether portal both ways and waits out cooldown before returning', () =>
     Effect.gen(function* () {
