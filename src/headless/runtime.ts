@@ -127,9 +127,7 @@ export const makeHeadlessRuntime = (world: InMemoryWorld<MobBehaviour>, seed: Ra
     for (const stage of simulationStages) yield* Effect.provide(stage.run(TICK), clock)
     for (let index = 0; index < stages.length - simulationStages.length; index += 1) {
       const currentStore = stores.forDimension(yield* player.dimension)
-      const stage = stagesFor(currentStore)[index]
-      if (stage === undefined) return yield* Effect.die(new Error('Missing gameplay stage'))
-      yield* Effect.provide(stage.run(TICK), clock)
+      yield* Effect.provide(stagesFor(currentStore)[index]!.run(TICK), clock)
     }
     const destinationDimension = yield* player.dimension
     if (destinationDimension !== currentDimension) {

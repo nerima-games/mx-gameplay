@@ -425,6 +425,23 @@ describe('headless runtime', () => {
     expect(yield* nether.chunkStore.getBlock(blockPosition(BlockAxis(1), BlockAxis(65), BlockAxis(0)))).toEqual({ _tag: 'Block', block: 0 })
   }))
 
+  it.effect('keeps physics disabled when a dead player travels through a portal', () => Effect.gen(function* () {
+    const portal = Option.getOrThrow(blockIdOf('nether_portal'))
+    const overworld = yield* makeInMemoryWorld<MobBehaviour>({
+      world: { blocks: new Map([['8,64,8', portal], ['8,63,8', stone]]), loaded: ['0,0'] },
+      spawnPose: { feetPosition: fixturePosition(8.5, 64, 8.5), yawRadians: 0, pitchRadians: 0 },
+    })
+    const nether = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks: new Map(), loaded: ['0,0'] } })
+    const stores = { forDimension: (dimension: 'overworld' | 'nether' | 'end') =>
+      dimension === 'overworld' ? overworld.chunkStore : nether.chunkStore }
+    const runtime = yield* makeHeadlessRuntime(overworld, RandomSeed(42), stores)
+    yield* runtime.state.survivalHunger.damage({ amount: 100, cause: 'generic' })
+    yield* Ref.set(runtime.state.portalDwell, { _tag: 'Standing', dwelledSecs: PORTAL_ACTIVATION_SECS })
+    yield* runtime.tick({ ...input, movement: { forward: 0, strafe: 0 } })
+    expect(yield* makeOwnerPlayer(runtime.coordinator).dimension).toBe('nether')
+    expect(Option.isNone(yield* Ref.get(runtime.sim.physicsConfig))).toBe(true)
+  }))
+
   it.effect('keeps an unloaded portal destination unavailable', () => Effect.gen(function* () {
     const portal = Option.getOrThrow(blockIdOf('nether_portal'))
     const overworld = yield* makeInMemoryWorld<MobBehaviour>({
