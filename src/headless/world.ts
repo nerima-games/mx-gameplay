@@ -1,24 +1,26 @@
-import { BLOCK_PROPERTY_DEFAULTS, DimensionIdSchema, blockPosition, isEmpty, resolvedBlockOfId } from '@nerima-games/mc-kernel'
-import { blockEnvironmentFromKernel, BlockLength, HalfHeight, type BlockIdAt } from '@nerima-games/mc-physics'
+/** Physics reads a fixed chunk window for one tick; the runtime opens a new window at the next tick. */
+import { BLOCK_PROPERTY_DEFAULTS, DimensionIdSchema, isEmpty, resolvedBlockOfId } from '@nerima-games/mc-kernel'
+import { blockEnvironmentFromKernel, BlockLength, BlocksPerSecond, HalfHeight, type BlockIdAt } from '@nerima-games/mc-physics'
 import type { SimPhysicsConfig, WorldCommitCoordinatorApi } from '@nerima-games/mc-sim'
 import type { ChunkStoreApi } from '@nerima-games/mc-worldgen'
 import { Effect, Result, Schema } from 'effect'
 import { PLAYER_HALF_HEIGHT, PLAYER_HALF_WIDTH } from '../domain/interactions/place-block.js'
+import { UNREADABLE_BLOCK, type ChunkWindow } from '../domain/chunk-window.js'
 import type { GameplayBlockStateWorldApi } from '../stages/gameplay-block-state-world.js'
 
 export const runtimePhysics = (
-  store: ChunkStoreApi,
-  options: Readonly<{ stepHeight: number; walkSpeed: number; jumpSpeed: number }>,
+  window: ChunkWindow,
+  options: Readonly<{ stepHeight: BlockLength; walkSpeed: BlocksPerSecond; jumpSpeed: BlocksPerSecond }>,
 ): SimPhysicsConfig => {
   const blockPropertiesAt: SimPhysicsConfig['resolve']['blockPropertiesAt'] = (x, y, z) => {
-    const reading = Effect.runSync(store.getBlock(blockPosition(x, y, z)))
-    if (reading._tag !== 'Block') return Result.succeed(BLOCK_PROPERTY_DEFAULTS)
-    if (isEmpty(reading.block)) return Result.succeed(null)
-    return Result.map(resolvedBlockOfId(reading.block), (resolved) => resolved?.properties ?? null)
+    const block = window.blockAt(x, y, z)
+    if (block === UNREADABLE_BLOCK) return Result.succeed(BLOCK_PROPERTY_DEFAULTS)
+    if (isEmpty(block)) return Result.succeed(null)
+    return Result.map(resolvedBlockOfId(block), (resolved) => resolved?.properties ?? null)
   }
   const blockIdAt: BlockIdAt = (x, y, z) => {
-    const reading = Effect.runSync(store.getBlock(blockPosition(x, y, z)))
-    return reading._tag === 'Block' ? reading.block : null
+    const block = window.blockAt(x, y, z)
+    return block === UNREADABLE_BLOCK ? null : block
   }
   return {
     resolve: {
@@ -26,7 +28,7 @@ export const runtimePhysics = (
       environment: blockEnvironmentFromKernel(blockIdAt),
       halfWidth: BlockLength(PLAYER_HALF_WIDTH),
       halfHeight: HalfHeight(PLAYER_HALF_HEIGHT),
-      stepHeight: BlockLength(options.stepHeight),
+      stepHeight: options.stepHeight,
     },
     walkSpeed: options.walkSpeed,
     jumpSpeed: options.jumpSpeed,

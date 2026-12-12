@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@effect/vitest'
-import { BlockAxis, blockIdOf } from '@nerima-games/mc-kernel'
+import { BlockAxis, blockIdOf, blockPosition } from '@nerima-games/mc-kernel'
 import { Effect, Option, Result } from 'effect'
 import { makeInMemoryWorld } from '../src/domain/in-memory-world.js'
 import type { MobBehaviour } from '../src/domain/entities/mob-frame.js'
@@ -75,8 +75,26 @@ describe('headless runtime', () => {
     const runtime = yield* makeHeadlessRuntime(world, 42)
     yield* runtime.tick({ ...input, movement: { forward: 0, strafe: 0 }, jump: true })
     const result = yield* runtime.observe
-    expect(result.pose.feetPosition.y).toBeGreaterThan(64)
-    expect(result.velocity.y).toBeGreaterThan(0)
+    expect(result.pose.feetPosition.y).toBe(64.027)
+    expect(result.velocity).toEqual({ x: 0, y: 0.5400000000000001, z: 0 })
+    expect(result.tick).toBe(1)
+  }))
+
+  it.effect('retains a physics window until the next tick', () => Effect.gen(function* () {
+    const world = yield* makeInMemoryWorld<MobBehaviour>({ world: contents(), spawnPose })
+    const runtime = yield* makeHeadlessRuntime(world, 42)
+    const x = BlockAxis(2)
+    const y = BlockAxis(65)
+    const z = BlockAxis(4)
+    const before = runtime.physics
+    expect(before.resolve.blockPropertiesAt(x, y, z)).toEqual(Result.succeed(null))
+    yield* world.chunkStore.setBlock(blockPosition(x, y, z), stone)
+    expect(before.resolve.blockPropertiesAt(x, y, z)).toEqual(Result.succeed(null))
+    yield* runtime.tick({ ...input, movement: { forward: 0, strafe: 0 } })
+    const after = runtime.physics.resolve.blockPropertiesAt(x, y, z)
+    expect(Result.isSuccess(after)).toBe(true)
+    if (Result.isSuccess(after)) expect(after.success?.collisionShape).toBe('full')
+    expect(before.resolve.blockPropertiesAt(x, y, z)).toEqual(Result.succeed(null))
   }))
 
   it.effect('treats unloaded cells as solid for collision and empty for environment sampling', () => Effect.gen(function* () {

@@ -5,7 +5,8 @@ import {
   type WorldCommitCoordinatorApi,
 } from '@nerima-games/mc-sim'
 import { Effect, Option, Ref, Result, Schema, type Brand } from 'effect'
-import { BlocksPerSecond } from '@nerima-games/mc-physics'
+import { BlockLength, BlocksPerSecond } from '@nerima-games/mc-physics'
+import { chunkCoordsAround, openChunkWindow } from '../domain/chunk-window.js'
 import { advancePlayerSwimming, initialPlayerSwimmingState } from '../domain/player-swimming.js'
 import { EYE_LEVEL_OFFSET } from '../domain/in-memory-player.js'
 import type { InMemoryWorld } from '../domain/in-memory-world.js'
@@ -32,11 +33,15 @@ const STAGE_ORDER = [
   'gameplay:fluids', 'gameplay:time-weather',
 ] as const
 
-const orderStages = (stages: ReadonlyArray<StageRegistration>): ReadonlyArray<StageRegistration> =>
-  STAGE_ORDER.map((id) => {
+type StageRosterFailure = Readonly<{ _tag: 'UnexpectedStageRoster'; id: string }>
+
+const orderStages = (stages: ReadonlyArray<StageRegistration>): Effect.Effect<ReadonlyArray<StageRegistration>, StageRosterFailure> =>
+  Effect.forEach(STAGE_ORDER, (id) => {
     const matches = stages.filter((stage) => stage.id === id)
-    if (matches.length !== 1 || stages.length !== STAGE_ORDER.length) throw new Error(`unexpected stage roster: ${id}`)
-    return matches[0]!
+    const match = matches[0]
+    return matches.length !== 1 || stages.length !== STAGE_ORDER.length || match === undefined
+      ? Effect.fail({ _tag: 'UnexpectedStageRoster', id } as const)
+      : Effect.succeed(match)
   })
 
 type HeadlessInput = Readonly<{ movement: MovementIntent; jump: boolean; sneak: boolean; sprint: boolean }>
@@ -49,7 +54,7 @@ type HeadlessRuntime = Readonly<{
   physics: SimPhysicsConfig
 }>
 
-const createHeadlessRuntime = (world: InMemoryWorld<MobBehaviour>, seed: number): Effect.Effect<HeadlessRuntime, GameplayOwnerRegistrationFailure> => Effect.gen(function* () {
+const createHeadlessRuntime = (world: InMemoryWorld<MobBehaviour>, seed: number): Effect.Effect<HeadlessRuntime, GameplayOwnerRegistrationFailure | StageRosterFailure> => Effect.gen(function* () {
   const [playerPose, dimension, playerStorage, entities] = yield* Effect.all([
     world.player.pose, world.player.dimension, world.inventory.storageSnapshot, world.entities.snapshot,
   ])
@@ -62,7 +67,9 @@ const createHeadlessRuntime = (world: InMemoryWorld<MobBehaviour>, seed: number)
   yield* Ref.set(state.rollSeed, seed)
   const sim = yield* makeSimFrameState
   const swimming = yield* Ref.make(initialPlayerSwimmingState())
-  const physics = runtimePhysics(world.chunkStore, { stepHeight: 0.6, walkSpeed: 4.3, jumpSpeed: 5 })
+  const physicsOptions = { stepHeight: BlockLength(0.6), walkSpeed: BlocksPerSecond(4.3), jumpSpeed: BlocksPerSecond(5) }
+  const initialWindow = yield* openChunkWindow(world.chunkStore, chunkCoordsAround(playerPose.feetPosition, 3))
+  let physics = runtimePhysics(initialWindow, physicsOptions)
   yield* Ref.set(sim.physicsConfig, Option.some(physics))
   const crops = yield* makeCropService()
   const commit = {
@@ -77,7 +84,7 @@ const createHeadlessRuntime = (world: InMemoryWorld<MobBehaviour>, seed: number)
     villagerTradesOwnerId: GAMEPLAY_VILLAGER_TRADES_OWNER_ID,
     brewingOwnerId: GAMEPLAY_BREWING_OWNER_ID,
   }
-  const stages = orderStages([
+  const stages = yield* orderStages([
     ...simStages(sim, world.time, player, crops),
     ...gameplayStages(state, world.chunkStore, world.entities, undefined, undefined, world.time,
       undefined, { droppedItemPickup: false, mobSimulation: true }, commit,
@@ -85,6 +92,11 @@ const createHeadlessRuntime = (world: InMemoryWorld<MobBehaviour>, seed: number)
   ])
   const tick = (input: Readonly<{ movement: MovementIntent; jump: boolean; sneak: boolean; sprint: boolean }>) => Effect.gen(function* () {
     const pose = yield* player.pose
+    const velocityBefore = yield* Ref.get(sim.velocity)
+    const multiplier = yield* getPlayerMovementSpeedMultiplier(state)
+    const radius = 3 + TICK * (Math.max(Math.abs(velocityBefore.x), Math.abs(velocityBefore.z)) + 5.612 * Math.abs(multiplier))
+    const window = yield* openChunkWindow(world.chunkStore, chunkCoordsAround(pose.feetPosition, radius))
+    physics = runtimePhysics(window, physicsOptions)
     const vitals = (yield* state.survivalHunger.snapshot).vitals
     const waterAt = (y: number) => Effect.map(world.chunkStore.getBlock(blockPosition(
       BlockAxis(Math.floor(pose.feetPosition.x)), BlockAxis(Math.floor(y)), BlockAxis(Math.floor(pose.feetPosition.z)),
@@ -106,7 +118,6 @@ const createHeadlessRuntime = (world: InMemoryWorld<MobBehaviour>, seed: number)
     yield* Ref.set(sim.movementIntent, swimmingTick.state.active ? { forward: 0, strafe: 0 } : input.movement)
     yield* Ref.set(sim.jumpIntent, input.jump)
     const speed = input.sprint && input.movement.forward > 0 ? 5.612 : 4.3
-    const multiplier = yield* getPlayerMovementSpeedMultiplier(state)
     yield* Ref.set(sim.physicsConfig, dead || swimmingTick.state.active ? Option.none() : Option.some({ ...physics, walkSpeed: speed * multiplier }))
     yield* Ref.set(state.timeOfDay, yield* world.time.timeOfDay)
     yield* Ref.set(state.weatherAdvanced, undefined)
@@ -142,7 +153,7 @@ const createHeadlessRuntime = (world: InMemoryWorld<MobBehaviour>, seed: number)
     tick: Ref.get(state.tickCount),
     seed: Ref.get(state.rollSeed),
   })
-  return { tick, observe, coordinator, state, sim, physics }
+  return { tick, observe, coordinator, state, sim, get physics() { return physics } }
 })
 
 export const makeHeadlessRuntime: typeof createHeadlessRuntime = createHeadlessRuntime
