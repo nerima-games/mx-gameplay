@@ -106,7 +106,7 @@ import {
   rollCasualtyDrops as rollCasualtyDropsResult,
 } from '../src/domain/entities/mob-frame.js'
 import { FRESH_PRIMED_TNT } from '../src/domain/mob/primed-tnt.js'
-import { BLAZE_KIND, initialEcosystemMobState, SKELETON_KIND, SPIDER_KIND } from '../src/domain/mob/mob-ecosystem.js'
+import { BLAZE_KIND, initialEcosystemMobState, SKELETON_KIND, SPIDER_KIND, WITCH_KIND } from '../src/domain/mob/mob-ecosystem.js'
 import { ZOMBIE_KIND } from '../src/domain/mob/hostile-combat.js'
 import { COW_KIND } from '../src/domain/mob/mob-ecosystem.js'
 import {
@@ -620,7 +620,7 @@ const expectEntityStagePlanBuildFailure = async (
 const seedPendingMobProjectileImpact = async (
   coordinator: WorldCommitCoordinatorApi,
   impact: Readonly<{
-    readonly kind?: typeof BLAZE_KIND | typeof SKELETON_KIND
+    readonly kind?: typeof BLAZE_KIND | typeof SKELETON_KIND | typeof WITCH_KIND
     readonly entityId?: ReturnType<typeof EntityId>
     readonly point?: ReturnType<typeof position>
   }> = {},
@@ -2525,6 +2525,21 @@ describe('entities stage owner-backed MobSimulation', () => {
     ))
 
     expect(await Effect.runPromise(drainGameplayUnsupportedOperations(harness.state))).toStrictEqual([])
+  })
+
+  it('retains a witch impact when the status effect owner is unavailable', async () => {
+    const harness = await Effect.runPromise(makeHarness({ entity: null, projectileService: true }))
+    const projectileId = await seedPendingMobProjectileImpact(harness.coordinator, { kind: WITCH_KIND })
+
+    await Effect.runPromise(harness.stage.run(makeDeltaTimeSecs(0.05)).pipe(
+      Effect.provide(FrameServicesLayer),
+    ))
+
+    expect(await Effect.runPromise(drainGameplayUnsupportedOperations(harness.state))).toContainEqual(
+      expect.objectContaining({ action: 'MobSimulation', reason: 'OwnerRegistrationUnavailable' }),
+    )
+    const roster = await Effect.runPromise(strictRoster(harness.coordinator))
+    expect(roster.state.pendingMobProjectileImpacts).toContainEqual(expect.objectContaining({ id: projectileId }))
   })
 
   it('fails closed when projectile support has no dropped item owner', async () => {

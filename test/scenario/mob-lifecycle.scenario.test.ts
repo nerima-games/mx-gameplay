@@ -1110,6 +1110,32 @@ describe('mob lifecycle gameplay scenarios', () => {
     }),
   )
 
+  for (const hitX of [0.5, 4.5]) {
+    it.effect(`applies witch splash only within four blocks of the player (x=${hitX})`, () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness(position(0.5, 64, 0.5), floorWorld(0, 12), ['0,0'])
+        const entities = yield* harness.commit.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)
+        const id = Schema.decodeUnknownSync(ProjectileIdSchema)('mx-gameplay:mob:potion:missing-witch:0')
+        const candidate = Schema.decodeUnknownSync(GameplayEntityRosterSchema)({
+          ...entities.state,
+          pendingMobProjectileImpacts: [{
+            id, source: EntityId('missing-witch'), kind: EntityKind('witch'),
+            hit: { kind: 'block', point: { dimension: 'overworld', x: hitX, y: 64, z: 0.5 } },
+          }],
+        })
+        yield* harness.commit.coordinator.commit({
+          expectedRevision: entities.revision, expectedDimensions: [],
+          changes: [{ ownerId: GAMEPLAY_ENTITIES_OWNER_ID, state: candidate }],
+        })
+        yield* runFrame(harness.stages, DeltaTimeSecs(0))
+        const status = yield* harness.commit.coordinator.snapshot(GAMEPLAY_STATUS_EFFECTS_OWNER_ID, StatusEffectStateSchema)
+        const after = yield* harness.commit.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)
+        expect(status.state.effects.some(({ type }) => type === 'poison')).toBe(hitX === 0.5)
+        expect(after.state.resolvedMobProjectileIds).toContain(id)
+      }),
+    )
+  }
+
   it.effect('applies poison when a witch projectile reaches the player', () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness(position(0.5, 64, 0.5), floorWorld(0, 12), ['0,0'])
@@ -1128,6 +1154,7 @@ describe('mob lifecycle gameplay scenarios', () => {
     { name: 'weakness', health: 8, distance: 2.5, initial: [], seed: 1 },
     { name: 'instant_damage', health: 7, distance: 2.5, initial: [], seed: 1 },
     { name: 'instant_damage', health: 20, distance: 2.5, initial: ['poison', 'weakness'], seed: 1 },
+    { name: 'absorbed', health: 20, distance: 2.5, initial: ['poison', 'weakness', 'absorption'], seed: 1 },
     { name: 'instant_damage', health: 20, distance: 2.5, initial: ['poison'], seed: 31944 },
   ] as const) {
     it.effect(`applies witch ${scenario.name} at health ${scenario.health} with seed ${scenario.seed}`, () =>
@@ -1138,7 +1165,7 @@ describe('mob lifecycle gameplay scenarios', () => {
           const status = yield* harness.commit.coordinator.snapshot(GAMEPLAY_STATUS_EFFECTS_OWNER_ID, StatusEffectStateSchema)
           const vitals = yield* harness.commit.coordinator.snapshot(GAMEPLAY_VITALS_OWNER_ID, ExperienceOrbVitalsOwnerSnapshotSchema)
           let initial = emptyStatusEffectState()
-          for (const type of scenario.initial) initial = Result.getOrThrow(applyStatusEffect(initial, { type, durationSecs: 100 })).state
+          for (const type of scenario.initial) initial = Result.getOrThrow(applyStatusEffect(initial, { type, durationSecs: 100, amplifier: type === 'absorption' ? 1 : 0 })).state
           yield* harness.commit.coordinator.commit({ expectedRevision: status.revision, expectedDimensions: [], changes: [
             { ownerId: GAMEPLAY_STATUS_EFFECTS_OWNER_ID, state: initial },
             { ownerId: GAMEPLAY_VITALS_OWNER_ID, state: { vitals: { ...vitals.state.vitals, healthPoints: EntityHealthPoints(scenario.health) } } },
@@ -1150,7 +1177,10 @@ describe('mob lifecycle gameplay scenarios', () => {
           for (let tick = 0; tick < 5; tick += 1) yield* runFrame(harness.stages, DeltaTimeSecs(1 / 20))
           const afterStatus = yield* harness.commit.coordinator.snapshot(GAMEPLAY_STATUS_EFFECTS_OWNER_ID, StatusEffectStateSchema)
           const afterVitals = yield* harness.commit.coordinator.snapshot(GAMEPLAY_VITALS_OWNER_ID, ExperienceOrbVitalsOwnerSnapshotSchema)
-          if (scenario.name === 'instant_damage') expect(afterVitals.state.vitals.healthPoints).toBeLessThan(scenario.health)
+          if (scenario.name === 'absorbed') {
+            expect(afterVitals.state.vitals.healthPoints).toBe(scenario.health)
+            expect(afterStatus.state.absorptionHealthPoints).toBe(2)
+          } else if (scenario.name === 'instant_damage') expect(afterVitals.state.vitals.healthPoints).toBeLessThan(scenario.health)
           else expect(afterStatus.state.effects).toContainEqual(expect.objectContaining({ type: scenario.name }))
           results.push({ effects: afterStatus.state.effects, health: afterVitals.state.vitals.healthPoints, seed: yield* Ref.get(harness.state.rollSeed) })
         }
