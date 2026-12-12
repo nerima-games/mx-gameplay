@@ -1,18 +1,53 @@
 import { describe, expect, it } from '@effect/vitest'
-import { BlockAxis, BlockId, RandomSeed, WorldIdSchema, blockIdOf, blockPosition, defaultBlockState } from '@nerima-games/mc-kernel'
+import { BlockAxis, BlockId, EntityHealthPoints, RandomSeed, WorldIdSchema, blockIdOf, blockPosition, defaultBlockState } from '@nerima-games/mc-kernel'
 import { Effect, Option, Ref, Result, Schema } from 'effect'
 import { WorldCommitCoordinator, makeWorldCommitCoordinator } from '@nerima-games/mc-sim'
-import { headlessStageRosters } from '../src/headless/runtime.js'
-import { GAMEPLAY_OWNER_REGISTRATIONS } from '../src/stages/gameplay-owner-registrations.js'
+import { vi } from 'vitest'
+
+const headlessStageRosters = vi.hoisted(() => new WeakMap<object, ReadonlyArray<{ readonly id: string }>>())
+const headlessStageRuns = vi.hoisted(() => new WeakMap<object, Array<{ id: string; store: object }>>())
+vi.mock('../src/stages/gameplay-stages.js', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../src/stages/gameplay-stages.js')>()
+  return {
+    ...original,
+    gameplayStages: (...args: Parameters<typeof original.gameplayStages>) => {
+      const stages = original.gameplayStages(...args)
+      headlessStageRosters.set(args[0], stages)
+      return stages.map((stage) => ({
+        ...stage,
+        run: (...runArgs: Parameters<typeof stage.run>) => {
+          const runs = headlessStageRuns.get(args[0]) ?? []
+          runs.push({ id: stage.id, store: args[1] })
+          headlessStageRuns.set(args[0], runs)
+          return stage.run(...runArgs)
+        },
+      }))
+    },
+  }
+})
+vi.mock('@nerima-games/mc-sim', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@nerima-games/mc-sim')>()
+  return {
+    ...original,
+    simStages: (...args: Parameters<typeof original.simStages>) => {
+      const stages = original.simStages(...args)
+      headlessStageRosters.set(args[0], stages)
+      return stages
+    },
+  }
+})
+import { GAMEPLAY_OWNER_REGISTRATIONS, GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema } from '../src/stages/gameplay-owner-registrations.js'
 import { makeOwnerPlayer } from '../src/headless/owner-player.js'
 import { runtimeBlockStateWorld } from '../src/headless/world.js'
 import { makeInMemoryWorld } from '../src/domain/in-memory-world.js'
-import type { MobBehaviour } from '../src/domain/entities/mob-frame.js'
-import { makeHeadlessRuntime, requestEnderPearlThrow } from '../src/index.js'
+import { hostileMobSnapshot, type MobBehaviour } from '../src/domain/entities/mob-frame.js'
+import { ZOMBIE_KIND } from '../src/domain/mob/hostile-combat.js'
+import { makeHeadlessRuntime, requestBlockMining, requestEnderPearlThrow, requestTargetedBlockBreak } from '../src/index.js'
 import { position as fixturePosition } from './support/coordinate-fixtures.js'
 import { FrameServicesLayer } from './support/frame-services.js'
 import { injectRawBlockId } from './support/transactional-stage-doubles.js'
 import hostMovement from './fixtures/headless/host-movement.json'
+import { PORTAL_ACTIVATION_SECS } from '../src/domain/portal-dwell.js'
 
 const stone = Option.getOrThrow(blockIdOf('stone'))
 const spawnPose = { feetPosition: fixturePosition(2.5, 66, 4.5), yawRadians: 0, pitchRadians: 0 }
@@ -31,18 +66,18 @@ const input = { movement: { forward: 1, strafe: 0 }, jump: false, sneak: false, 
 describe('headless runtime', () => {
   it.effect('registers the simulation and gameplay stages in order', () => Effect.gen(function* () {
     const world = yield* makeInMemoryWorld<MobBehaviour>({ world: contents(), spawnPose })
-    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42))
-    expect(headlessStageRosters.get(runtime)?.map((stage) => stage.id)).toEqual([
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
+    expect([...(headlessStageRosters.get(runtime.sim) ?? []), ...(headlessStageRosters.get(runtime.state) ?? [])].map((stage) => stage.id)).toEqual([
       'sim:physics', 'gameplay:vehicles', 'gameplay:interactions', 'gameplay:block-state-rules',
       'gameplay:fire', 'gameplay:survival-hunger', 'gameplay:entities', 'gameplay:ender-dragon',
       'gameplay:fluids', 'gameplay:time-weather',
     ])
   }))
 
-  it.effect('falls onto the floor, collides with a wall and replays the same seed', () => Effect.gen(function* () {
+  it.effect('matches the 80-tick host physics fixture from PR #118 and replays the same seed', () => Effect.gen(function* () {
     const run = Effect.gen(function* () {
       const world = yield* makeInMemoryWorld<MobBehaviour>({ world: contents(), spawnPose })
-      const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42))
+      const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
       const trace = []
       for (let i = 0; i < 80; i += 1) {
         yield* runtime.tick(input)
@@ -74,7 +109,7 @@ describe('headless runtime', () => {
       world: { blocks, loaded: ['0,0'] },
       spawnPose: { feetPosition: fixturePosition(14.5, 64, 8.5), yawRadians: -Math.PI / 2, pitchRadians: 0 },
     })
-    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42))
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
     for (let i = 0; i < 40; i += 1) yield* runtime.tick(input)
     const result = yield* runtime.observe
     expect(result.pose.feetPosition.x).toBeGreaterThan(15)
@@ -89,7 +124,7 @@ describe('headless runtime', () => {
       world: { blocks: new Map([['2,64,4', water], ['2,65,4', water]]), loaded: ['0,0'] },
       spawnPose: { feetPosition: fixturePosition(2.5, 64, 4.5), yawRadians: 0, pitchRadians: 0 },
     })
-    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42))
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
     yield* runtime.tick({ ...input, movement: { forward: 0, strafe: 0 }, jump: true })
     const result = yield* runtime.observe
     const expectedVelocity = (4 + 8) * 0.05 * (1 - 2 * 0.05)
@@ -107,7 +142,7 @@ describe('headless runtime', () => {
         world: { blocks: new Map([['2,63,4', water], ['2,64,4', water], ['2,65,4', water]]), loaded: ['0,0'] },
         spawnPose: { feetPosition: fixturePosition(2.5, 64, 4.5), yawRadians: 0, pitchRadians: 0 },
       })
-      const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42))
+      const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
       yield* runtime.tick({ ...input, movement: { forward: 0, strafe: 0 }, sneak })
       return (yield* runtime.observe).velocity.y
     })
@@ -126,7 +161,7 @@ describe('headless runtime', () => {
         world: { blocks: new Map([['2,63,4', water], ['2,64,4', water], ['2,65,4', water]]), loaded: ['0,0'] },
         spawnPose: { feetPosition: fixturePosition(2.5, 64, 4.5), yawRadians: Math.PI / 4, pitchRadians: 0 },
       })
-      const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42))
+      const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
       yield* runtime.tick({ ...input, movement: { forward, strafe: 0 } })
       return (yield* runtime.observe).velocity
     })
@@ -143,7 +178,7 @@ describe('headless runtime', () => {
     for (const axis of ['forward', 'strafe'] as const) {
       for (const value of [NaN, Infinity, -Infinity, 2, -2]) {
         const world = yield* makeInMemoryWorld<MobBehaviour>({ world: contents(), spawnPose })
-        const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42))
+        const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
         yield* runtime.tick({ ...input, movement: { forward: 0, strafe: 0, [axis]: value } })
         const normalized = yield* Ref.get(runtime.sim.movementIntent)
         expect(normalized[axis]).toBe(Number.isFinite(value) ? Math.sign(value) : 0)
@@ -161,7 +196,7 @@ describe('headless runtime', () => {
       world: { blocks, loaded: ['0,0', '1,0'] },
       spawnPose: { feetPosition: fixturePosition(14.5, 64, 8.5), yawRadians: -Math.PI / 2, pitchRadians: 0 },
     })
-    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42))
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
     for (let i = 0; i < 30; i += 1) yield* runtime.tick(input)
     const crossed = (yield* runtime.observe).pose.feetPosition.x
     expect(crossed).toBeGreaterThan(16)
@@ -169,17 +204,106 @@ describe('headless runtime', () => {
     expect((yield* runtime.observe).pose.feetPosition.x).toBeGreaterThan(crossed)
   }))
 
+  it.effect('applies the viewpoint before movement', () => Effect.gen(function* () {
+    const world = yield* makeInMemoryWorld<MobBehaviour>({ world: contents(), spawnPose })
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
+    yield* runtime.tick({ ...input, viewpoint: { yawRadians: Math.PI / 2, pitchRadians: 0.25 } })
+    const observed = yield* runtime.observe
+    expect(observed.pose.yawRadians).toBeCloseTo(Math.PI / 2)
+    expect(observed.pose.pitchRadians).toBeCloseTo(0.25)
+    expect(observed.velocity.x).toBeLessThan(0)
+    yield* runtime.tick({ ...input, viewpoint: { yawRadians: Math.PI / 2, pitchRadians: 0.25 } })
+    expect((yield* runtime.observe).pose.yawRadians).toBeCloseTo(Math.PI / 2)
+  }))
+
+  it.effect('respects reach and occlusion when targeting a block', () => Effect.gen(function* () {
+    const dirt = Option.getOrThrow(blockIdOf('dirt'))
+    const world = yield* makeInMemoryWorld<MobBehaviour>({
+      world: { blocks: new Map([['2,65,-2', dirt]]), loaded: ['0,0', '0,-1'] },
+      spawnPose: { feetPosition: fixturePosition(2.5, 64, 4.5), yawRadians: 0, pitchRadians: 0 },
+    })
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
+    const context = { coordinator: runtime.coordinator, playerOwnerId: GAMEPLAY_PLAYER_OWNER_ID, entitiesOwnerId: GAMEPLAY_ENTITIES_OWNER_ID }
+    expect(Option.isNone(yield* requestTargetedBlockBreak(runtime.state, world.chunkStore, context))).toBe(true)
+    const hidden = blockPosition(BlockAxis(2), BlockAxis(65), BlockAxis(0))
+    yield* world.chunkStore.setBlock(hidden, dirt)
+    const wall = blockPosition(BlockAxis(2), BlockAxis(65), BlockAxis(2))
+    yield* world.chunkStore.setBlock(wall, stone)
+    const target = yield* requestTargetedBlockBreak(runtime.state, world.chunkStore, context)
+    expect(Option.getOrUndefined(target)?.position).toEqual(wall)
+    yield* runtime.tick({ ...input, movement: { forward: 0, strafe: 0 } })
+    expect(yield* world.chunkStore.getBlock(hidden)).toEqual({ _tag: 'Block', block: dirt })
+    expect(yield* world.chunkStore.getBlock(blockPosition(BlockAxis(2), BlockAxis(65), BlockAxis(-2)))).toEqual({ _tag: 'Block', block: dirt })
+  }))
+
+  it.effect('moves a hostile mob in its dimension and records its damage source', () => Effect.gen(function* () {
+    const blocks = new Map<string, typeof stone>()
+    for (let x = 0; x < 12; x += 1) for (let z = 0; z < 12; z += 1) blocks.set(`${x},63,${z}`, stone)
+    const world = yield* makeInMemoryWorld<MobBehaviour>({
+      world: { blocks, loaded: ['0,0'] }, dimension: 'nether',
+      spawnPose: { feetPosition: fixturePosition(2.5, 64, 4.5), yawRadians: 0, pitchRadians: 0 },
+    })
+    const other = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks: new Map(), loaded: [] } })
+    yield* world.time.restore({ ticks: 18000, dayLengthTicks: 24000 })
+    const zombie = yield* world.entities.spawn({
+      kind: ZOMBIE_KIND, feetPosition: fixturePosition(5.5, 64, 4.5),
+      healthPoints: EntityHealthPoints(20), behaviour: hostileMobSnapshot(undefined),
+    })
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), {
+      forDimension: (dimension) => dimension === 'nether' ? world.chunkStore : other.chunkStore,
+    })
+    for (let tick = 0; tick < 100; tick += 1) yield* runtime.tick({ ...input, movement: { forward: 0, strafe: 0 } })
+    const roster = yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)
+    const moved = roster.state.entities.find((entity) => entity.id === zombie.id)
+    expect(moved?.feetPosition.x).toBeLessThan(5.5)
+    expect(yield* Ref.get(runtime.state.playerDamages)).toContainEqual(expect.objectContaining({
+      _tag: 'HostileContact', source: zombie.id, kind: ZOMBIE_KIND,
+    }))
+    expect((yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints).toBeLessThan(20)
+  }))
+
+  it.effect('keeps a hostile mob and its damage behind a wall', () => Effect.gen(function* () {
+    const blocks = new Map<string, typeof stone>()
+    for (let x = 0; x < 12; x += 1) for (let z = 0; z < 16; z += 1) blocks.set(`${x},63,${z}`, stone)
+    for (let z = 0; z < 16; z += 1) for (let y = 64; y < 68; y += 1) blocks.set(`4,${y},${z}`, stone)
+    const world = yield* makeInMemoryWorld<MobBehaviour>({
+      world: { blocks, loaded: ['0,0'] },
+      spawnPose: { feetPosition: fixturePosition(2.5, 64, 4.5), yawRadians: 0, pitchRadians: 0 },
+    })
+    yield* world.time.restore({ ticks: 18000, dayLengthTicks: 24000 })
+    const zombie = yield* world.entities.spawn({
+      kind: ZOMBIE_KIND, feetPosition: fixturePosition(5.5, 64, 4.5),
+      healthPoints: EntityHealthPoints(20), behaviour: hostileMobSnapshot(undefined),
+    })
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
+    for (let tick = 0; tick < 100; tick += 1) yield* runtime.tick({ ...input, movement: { forward: 0, strafe: 0 } })
+    const roster = yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)
+    expect(roster.state.entities.find((entity) => entity.id === zombie.id)?.feetPosition.x).toBeGreaterThan(4)
+    expect(yield* Ref.get(runtime.state.playerDamages)).toEqual([])
+    expect((yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints).toBe(20)
+  }))
+
+  it.effect('advances the clock once across the day boundary', () => Effect.gen(function* () {
+    const world = yield* makeInMemoryWorld<MobBehaviour>({ world: contents(), spawnPose })
+    yield* world.time.restore({ ticks: 23999, dayLengthTicks: 24000 })
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
+    yield* runtime.tick({ ...input, movement: { forward: 0, strafe: 0 } })
+    expect((yield* runtime.observe).time).toEqual({ ticks: 24000, dayLengthTicks: 24000 })
+    yield* runtime.tick({ ...input, movement: { forward: 0, strafe: 0 } })
+    expect((yield* runtime.observe).time).toEqual({ ticks: 24001, dayLengthTicks: 24000 })
+  }))
+
   it.effect('preserves distinct random seeds', () => Effect.gen(function* () {
     const world = yield* makeInMemoryWorld<MobBehaviour>({ world: contents(), spawnPose })
-    const first = yield* makeHeadlessRuntime(world, RandomSeed(42))
-    const second = yield* makeHeadlessRuntime(world, RandomSeed(43))
+    const first = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
+    const second = yield* makeHeadlessRuntime(world, RandomSeed(43), { forDimension: () => world.chunkStore })
     expect((yield* first.observe).seed).toBe(42)
     expect((yield* second.observe).seed).toBe(43)
   }))
 
   it.effect('keeps wall clock milliseconds integral at tick 162', () => Effect.gen(function* () {
     const world = yield* makeInMemoryWorld<MobBehaviour>({ world: contents(), spawnPose })
-    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42))
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
     for (let i = 0; i < 163; i += 1) yield* runtime.tick({ ...input, movement: { forward: 0, strafe: 0 } })
     expect((yield* runtime.observe).tick).toBe(163)
   }))
@@ -190,14 +314,14 @@ describe('headless runtime', () => {
       world: { blocks: new Map([['2,64,4', water]]), loaded: ['0,0'] },
       spawnPose: { feetPosition: fixturePosition(2.5, 64, 4.5), yawRadians: 0, pitchRadians: 0 },
     })
-    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42))
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
     yield* runtime.tick({ ...input, movement: { forward: 0, strafe: 0 } })
     expect((yield* runtime.observe).velocity.y).toBeGreaterThan(0)
   }))
 
   it.effect('commits advanced weather after a tick', () => Effect.gen(function* () {
     const world = yield* makeInMemoryWorld<MobBehaviour>({ world: contents(), spawnPose })
-    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42))
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
     yield* Ref.set(runtime.state.weather, { weather: 'clear' as const, remainingSecs: 10 })
     yield* runtime.tick(input)
     expect((yield* Ref.get(runtime.state.weather)).remainingSecs).toBeCloseTo(10 - 0.05)
@@ -205,7 +329,7 @@ describe('headless runtime', () => {
 
   it.effect('uses the host jump speed with gravity', () => Effect.gen(function* () {
     const world = yield* makeInMemoryWorld<MobBehaviour>({ world: contents(), spawnPose: { ...spawnPose, feetPosition: fixturePosition(2.5, 64, 4.5) } })
-    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42))
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
     yield* runtime.tick({ ...input, movement: { forward: 0, strafe: 0 }, jump: true })
     expect((yield* runtime.observe).velocity.y).toBeCloseTo(5 - 9.82 * 0.05)
   }))
@@ -213,7 +337,7 @@ describe('headless runtime', () => {
   it.effect('uses the host sprint speed for movement', () => Effect.gen(function* () {
     const run = (sprint: boolean) => Effect.gen(function* () {
       const world = yield* makeInMemoryWorld<MobBehaviour>({ world: contents(), spawnPose: { ...spawnPose, feetPosition: fixturePosition(2.5, 64, 4.5), yawRadians: -Math.PI / 2 } })
-      const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42))
+      const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
       for (let i = 0; i < 10; i += 1) yield* runtime.tick({ ...input, sprint })
       return Math.abs((yield* runtime.observe).velocity.x)
     })
@@ -231,14 +355,14 @@ describe('headless runtime', () => {
       world: { blocks, loaded: ['0,0'] },
       spawnPose: { feetPosition: fixturePosition(2.5, 64, 4.5), yawRadians: -Math.PI / 2, pitchRadians: 0 },
     })
-    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42))
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
     for (let i = 0; i < 30; i += 1) yield* runtime.tick(input)
     expect((yield* runtime.observe).pose.feetPosition.x).toBeLessThanOrEqual(3.70001)
   }))
 
   it.effect('retains a physics window until the next tick', () => Effect.gen(function* () {
     const world = yield* makeInMemoryWorld<MobBehaviour>({ world: contents(), spawnPose })
-    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42))
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
     const x = BlockAxis(2)
     const y = BlockAxis(65)
     const z = BlockAxis(4)
@@ -253,9 +377,77 @@ describe('headless runtime', () => {
     expect(before.resolve.blockPropertiesAt(x, y, z)).toEqual(Result.succeed(null))
   }))
 
+  it.effect('switches stores on a portal tick and preserves dimension isolation', () => Effect.gen(function* () {
+    const portal = Option.getOrThrow(blockIdOf('nether_portal'))
+    const dirt = Option.getOrThrow(blockIdOf('dirt'))
+    const overworld = yield* makeInMemoryWorld<MobBehaviour>({
+      world: { blocks: new Map([['8,64,8', portal], ['9,64,8', dirt], ['8,63,8', stone]]), loaded: ['0,0'] },
+      spawnPose: { feetPosition: fixturePosition(8.5, 64, 8.5), yawRadians: 0, pitchRadians: 0 },
+    })
+    const nether = yield* makeInMemoryWorld<MobBehaviour>({
+      world: { blocks: new Map([['1,63,1', stone], ['1,64,1', dirt], ['1,65,0', dirt]]), loaded: ['0,0'] },
+    })
+    const stores = { forDimension: (dimension: 'overworld' | 'nether' | 'end') =>
+      dimension === 'overworld' ? overworld.chunkStore : nether.chunkStore }
+    const runtime = yield* makeHeadlessRuntime(overworld, RandomSeed(42), stores)
+    const target = blockPosition(BlockAxis(9), BlockAxis(64), BlockAxis(8))
+    yield* Ref.set(runtime.state.portalDwell, { _tag: 'Standing', dwelledSecs: PORTAL_ACTIVATION_SECS })
+    yield* requestBlockMining(runtime.state, { position: target, dimension: 'overworld' })
+    yield* runtime.tick({ ...input, movement: { forward: 0, strafe: 0 } })
+    expect(yield* makeOwnerPlayer(runtime.coordinator).dimension).toBe('nether')
+    expect(headlessStageRuns.get(runtime.state)?.map(({ id, store }) => [id, store === overworld.chunkStore ? 'overworld' : 'nether'])).toEqual([
+      ['gameplay:vehicles', 'overworld'], ['gameplay:interactions', 'overworld'],
+      ['gameplay:block-state-rules', 'nether'], ['gameplay:fire', 'nether'],
+      ['gameplay:survival-hunger', 'nether'], ['gameplay:entities', 'nether'],
+      ['gameplay:ender-dragon', 'nether'], ['gameplay:fluids', 'nether'],
+      ['gameplay:time-weather', 'nether'],
+    ])
+    expect(yield* Ref.get(runtime.state.miningProgress)).toBeNull()
+    expect(yield* overworld.chunkStore.getBlock(target)).toEqual({ _tag: 'Block', block: dirt })
+    const adapter = runtimeBlockStateWorld(stores, runtime.coordinator)
+    const destination = blockPosition(BlockAxis(1), BlockAxis(64), BlockAxis(1))
+    expect((yield* adapter.forDimension('nether').read(destination))).toMatchObject({ _tag: 'Found', cell: { block: dirt } })
+    expect((yield* adapter.forDimension('overworld').read(destination))).toMatchObject({ _tag: 'Found', cell: { block: 0 } })
+    const wheat = Option.getOrThrow(blockIdOf('wheat_crop'))
+    const empty = blockPosition(BlockAxis(2), BlockAxis(64), BlockAxis(2))
+    expect(yield* adapter.forDimension('nether').write([{ position: empty, block: wheat, state: Result.getOrThrow(defaultBlockState(wheat)) }])).toEqual({ _tag: 'Written' })
+    expect(yield* nether.chunkStore.getBlock(empty)).toEqual({ _tag: 'Block', block: wheat })
+    expect(yield* overworld.chunkStore.getBlock(empty)).toEqual({ _tag: 'Block', block: 0 })
+    const unloaded = blockPosition(BlockAxis(16), BlockAxis(64), BlockAxis(0))
+    expect(yield* adapter.forDimension('nether').read(unloaded)).toEqual({ _tag: 'Unavailable', reason: 'ChunkNotLoaded' })
+    const collision = runtime.physics.resolve.blockPropertiesAt(BlockAxis(1), BlockAxis(64), BlockAxis(1))
+    expect(Result.isSuccess(collision) && collision.success?.collisionShape).toBe('full')
+    const aimed = yield* requestTargetedBlockBreak(runtime.state, nether.chunkStore, {
+      coordinator: runtime.coordinator, playerOwnerId: GAMEPLAY_PLAYER_OWNER_ID, entitiesOwnerId: GAMEPLAY_ENTITIES_OWNER_ID,
+    })
+    expect(Option.getOrUndefined(aimed)?.position).toEqual(blockPosition(BlockAxis(1), BlockAxis(65), BlockAxis(0)))
+    yield* runtime.tick({ ...input, movement: { forward: 0, strafe: 0 } })
+    expect(yield* nether.chunkStore.getBlock(blockPosition(BlockAxis(1), BlockAxis(65), BlockAxis(0)))).toEqual({ _tag: 'Block', block: 0 })
+  }))
+
+  it.effect('keeps an unloaded portal destination unavailable', () => Effect.gen(function* () {
+    const portal = Option.getOrThrow(blockIdOf('nether_portal'))
+    const overworld = yield* makeInMemoryWorld<MobBehaviour>({
+      world: { blocks: new Map([['8,64,8', portal], ['8,63,8', stone]]), loaded: ['0,0'] },
+      spawnPose: { feetPosition: fixturePosition(8.5, 64, 8.5), yawRadians: 0, pitchRadians: 0 },
+    })
+    const nether = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks: new Map(), loaded: [] } })
+    const stores = { forDimension: (dimension: 'overworld' | 'nether' | 'end') =>
+      dimension === 'overworld' ? overworld.chunkStore : nether.chunkStore }
+    const runtime = yield* makeHeadlessRuntime(overworld, RandomSeed(42), stores)
+    yield* Ref.set(runtime.state.portalDwell, { _tag: 'Standing', dwelledSecs: PORTAL_ACTIVATION_SECS })
+    yield* runtime.tick({ ...input, movement: { forward: 0, strafe: 0 } })
+    expect(yield* makeOwnerPlayer(runtime.coordinator).dimension).toBe('nether')
+    const destination = blockPosition(BlockAxis(1), BlockAxis(64), BlockAxis(1))
+    expect(yield* runtimeBlockStateWorld(stores, runtime.coordinator).forDimension('nether').read(destination))
+      .toEqual({ _tag: 'Unavailable', reason: 'ChunkNotLoaded' })
+    const collision = runtime.physics.resolve.blockPropertiesAt(destination.x, destination.y, destination.z)
+    expect(Result.isSuccess(collision) && collision.success?.collisionShape).toBe('full')
+  }))
+
   it.effect('persists player service operations through the coordinator', () => Effect.gen(function* () {
     const world = yield* makeInMemoryWorld<MobBehaviour>({ world: contents(), spawnPose })
-    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42))
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
     const player = makeOwnerPlayer(runtime.coordinator)
     yield* player.look(0.5, 0.25)
     expect((yield* player.pose).yawRadians).toBe(0.5)
@@ -279,12 +471,12 @@ describe('headless runtime', () => {
 
   it.effect('reads and writes block state and rejects stale or unloaded writes', () => Effect.gen(function* () {
     const world = yield* makeInMemoryWorld<MobBehaviour>({ world: contents(), spawnPose })
-    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42))
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
     const position = blockPosition(BlockAxis(2), BlockAxis(64), BlockAxis(4))
     const unloaded = blockPosition(BlockAxis(16), BlockAxis(64), BlockAxis(4))
     const crop = Option.getOrThrow(blockIdOf('wheat_crop'))
     const state = Result.getOrThrow(defaultBlockState(crop))
-    const adapter = runtimeBlockStateWorld(world.chunkStore, runtime.coordinator)
+    const adapter = runtimeBlockStateWorld({ forDimension: () => world.chunkStore }, runtime.coordinator)
     const revision = yield* runtime.coordinator.revision
     const stale = adapter.forDimension('overworld', [], revision)
     const port = adapter.forDimension('overworld')
@@ -305,7 +497,7 @@ describe('headless runtime', () => {
       world: { blocks, loaded: ['0,0'] },
       spawnPose: { feetPosition: fixturePosition(2.5, 64, 4.5), yawRadians: 0, pitchRadians: 0 },
     })
-    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42))
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
     let health = 20
     for (let i = 0; i < 330 && health === 20; i += 1) {
       yield* runtime.tick({ ...input, movement: { forward: 0, strafe: 0 } })
@@ -322,7 +514,7 @@ describe('headless runtime', () => {
       world: { blocks, loaded: ['0,0'] },
       spawnPose: { feetPosition: fixturePosition(2.5, 64, 4.5), yawRadians: 0, pitchRadians: 0 },
     })
-    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42))
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
     const still = { ...input, movement: { forward: 0, strafe: 0 } }
     for (let i = 0; i < 340; i += 1) yield* runtime.tick(still)
     expect((yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints).toBeLessThan(20)
@@ -340,7 +532,7 @@ describe('headless runtime', () => {
       world: { blocks: new Map([['2,64,4', water], ['2,65,4', water]]), loaded: ['0,0'] },
       spawnPose: { feetPosition: fixturePosition(2.5, 64, 4.5), yawRadians: 0, pitchRadians: 0 },
     })
-    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42))
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
     yield* requestEnderPearlThrow(runtime.state, { requestId: 'pearl', dirX: 0, dirY: 0, dirZ: 1, hitDistance: 2, inventory: { mode: 'creative', slotIndex: 0 } })
     yield* runtime.tick({ ...input, jump: true })
     const result = yield* runtime.observe
@@ -349,7 +541,7 @@ describe('headless runtime', () => {
 
   it.effect('disables physics after death and accepts sprint input', () => Effect.gen(function* () {
     const world = yield* makeInMemoryWorld<MobBehaviour>({ world: contents(), spawnPose })
-    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42))
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
     yield* runtime.tick({ ...input, sprint: true })
     const before = yield* runtime.observe
     yield* runtime.state.survivalHunger.damage({ amount: 100, cause: 'generic' })
@@ -359,7 +551,7 @@ describe('headless runtime', () => {
 
   it.effect('retains weather when the weather stage rejects its input', () => Effect.gen(function* () {
     const world = yield* makeInMemoryWorld<MobBehaviour>({ world: contents(), spawnPose })
-    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42))
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
     const invalid = { weather: 'clear' as const, remainingSecs: -1 }
     yield* Ref.set(runtime.state.weather, invalid)
     yield* runtime.tick(input)
@@ -370,7 +562,7 @@ describe('headless runtime', () => {
   it.effect('samples an unregistered block without treating it as solid', () => Effect.gen(function* () {
     const world = yield* makeInMemoryWorld<MobBehaviour>({ world: contents(), spawnPose })
     yield* injectRawBlockId(world.chunkStore, blockPosition(BlockAxis(2), BlockAxis(64), BlockAxis(4)), BlockId(65535))
-    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42))
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
     expect(runtime.physics.resolve.blockPropertiesAt(BlockAxis(2), BlockAxis(64), BlockAxis(4))).toEqual(Result.succeed(null))
   }))
 
@@ -392,7 +584,7 @@ describe('headless runtime', () => {
     })
     const crop = Option.getOrThrow(blockIdOf('wheat_crop'))
     const state = Result.getOrThrow(defaultBlockState(crop))
-    const port = runtimeBlockStateWorld(store, coordinator).forDimension('overworld')
+    const port = runtimeBlockStateWorld({ forDimension: () => store }, coordinator).forDimension('overworld')
     const result = yield* Effect.exit(port.write([{ position, block: crop, state }]))
     expect(result._tag).toBe('Failure')
     expect((yield* store.getBlock(position))).toEqual({ _tag: 'Block', block: stone })
@@ -400,7 +592,7 @@ describe('headless runtime', () => {
 
   it.effect('treats unloaded cells as solid for collision and empty for environment sampling', () => Effect.gen(function* () {
     const world = yield* makeInMemoryWorld<MobBehaviour>({ world: contents(), spawnPose })
-    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42))
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
     const x = BlockAxis(16)
     const y = BlockAxis(64)
     const z = BlockAxis(0)

@@ -2,7 +2,7 @@
 import { BLOCK_PROPERTY_DEFAULTS, DimensionIdSchema, isEmpty, resolvedBlockOfId } from '@nerima-games/mc-kernel'
 import { blockEnvironmentFromKernel, BlockLength, BlocksPerSecond, HalfHeight, type BlockIdAt } from '@nerima-games/mc-physics'
 import type { SimPhysicsConfig, WorldCommitCoordinatorApi } from '@nerima-games/mc-sim'
-import type { ChunkStoreApi } from '@nerima-games/mc-worldgen'
+import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { Effect, Result, Schema } from 'effect'
 import { PLAYER_HALF_HEIGHT, PLAYER_HALF_WIDTH } from '../domain/interactions/place-block.js'
 import { UNREADABLE_BLOCK, type ChunkWindow } from '../domain/chunk-window.js'
@@ -36,11 +36,11 @@ export const runtimePhysics = (
 }
 
 export const runtimeBlockStateWorld = (
-  store: ChunkStoreApi,
+  stores: ChunkStoreRegistryApi,
   coordinator: WorldCommitCoordinatorApi,
 ): GameplayBlockStateWorldApi => ({
   forDimension: (dimension, boundChanges, expectedRevision) => ({
-    read: (position) => store.getBlockWithState(position).pipe(
+    read: (position) => stores.forDimension(dimension).getBlockWithState(position).pipe(
       Effect.map((reading) => reading._tag === 'Block'
         ? { _tag: 'Found' as const, cell: { block: reading.block, state: reading.state ?? {} } }
         : { _tag: 'Unavailable' as const, reason: reading._tag }),
