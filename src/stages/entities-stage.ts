@@ -155,7 +155,7 @@ import {
 import { mobMovementCell, mobMovementWorldFromChunkWindow } from '../domain/entities/mob-movement-world.js'
 import { burnsInDaylight } from '../domain/mob/undead-daylight.js'
 import { isLookingAtEnderman } from '../domain/mob/enderman-gaze.js'
-import { BEE_KIND, BLAZE_KIND, GHAST_KIND, SHULKER_KIND, SKELETON_KIND, WITCH_KIND, MOB_MOVEMENT_POLICIES, isWithinMobMeleeRange } from '../domain/mob/mob-ecosystem.js'
+import { BEE_KIND, BLAZE_KIND, GHAST_KIND, SHULKER_KIND, SHULKER_ATTACK_DAMAGE, SKELETON_KIND, WITCH_KIND, MOB_MOVEMENT_POLICIES, isWithinMobMeleeRange } from '../domain/mob/mob-ecosystem.js'
 import { PLAYER_DIMENSIONS, ENDERMAN_DIMENSIONS, entityDimensionsOf } from '../domain/entities/entity-dimensions.js'
 import type { BurningActor } from '../domain/fire-lifecycle.js'
 import {
@@ -1065,7 +1065,7 @@ const resolveMobProjectileImpactsOnce = (
     if (impact.kind === WITCH_KIND || impact.hit.kind !== 'entity' || !entityById.has(impact.hit.entityId)) return []
     return [{
       id: impact.hit.entityId,
-      damage: { amount: impact.kind === BLAZE_KIND ? 6 : impact.kind === SHULKER_KIND ? 4 : 3, cause: impact.kind === BLAZE_KIND ? 'in_fire' : 'projectile' },
+      damage: { amount: impact.kind === BLAZE_KIND ? 6 : impact.kind === SHULKER_KIND ? SHULKER_ATTACK_DAMAGE : 3, cause: impact.kind === BLAZE_KIND ? 'in_fire' : 'projectile' },
       burning: impact.kind === BLAZE_KIND,
     }]
   })
@@ -1189,7 +1189,7 @@ const resolveMobProjectileImpactsOnce = (
         attacker: impact.source,
         attackerPosition: Schema.decodeUnknownSync(WorldPositionSchema)({ dimension, ...attackerAt }),
         kind: 'projectile' as const,
-        amount: burning ? 6 : impact.kind === SHULKER_KIND ? 4 : 3,
+        amount: burning ? 6 : impact.kind === SHULKER_KIND ? SHULKER_ATTACK_DAMAGE : 3,
       }
       const intent = {
         _tag: 'SetShieldBlocking' as const,

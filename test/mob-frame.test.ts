@@ -89,7 +89,7 @@ import {
 } from '../src/domain/mob/explosion'
 import { ZOMBIE_KIND } from '../src/domain/mob/hostile-combat'
 import { isPrimedTnt } from '../src/domain/mob/primed-tnt'
-import { SkyLightLevel, type SpawnCandidate } from '../src/domain/mob/hostile-spawn'
+import { canMobSpawnAt, SkyLightLevel, type SpawnCandidate } from '../src/domain/mob/hostile-spawn'
 import { CREEPER_FUSE_SECS, DORMANT_FUSE } from '../src/domain/mob/creeper-fuse'
 import { FRESH_PRIMED_TNT } from '../src/domain/mob/primed-tnt'
 import { AIR_BLOCK_ID, BlockAxis, BlockId, blockPosition as makeBlockPosition, DeltaTimeSecs, EntityHealthPoints, EntitySerial, SimulationTick, RandomSeed } from '@nerima-games/mc-kernel'
@@ -2300,6 +2300,16 @@ describe('planEndermanTeleportRoster', () => {
 })
 
 describe('mob spawn application and owner roster planning', () => {
+  it('allows shulkers in bright End daytime', () => {
+    const candidate = { ...SPAWN_CANDIDATE, biome: 'END' as const, dimension: 'end' as const,
+      blockLight: 14, skyLight: SkyLightLevel(15), timeOfDay: 0.5 }
+    expect(canMobSpawnAt(EntityKind('shulker'), candidate)).toEqual({ _tag: 'Spawn' })
+  })
+  it.each(['overworld', 'nether'] as const)('refuses a shulker in %s even with an End biome', (dimension) => {
+    const candidate = { ...SPAWN_CANDIDATE, biome: 'END' as const, dimension,
+      blockLight: 14, skyLight: SkyLightLevel(15), timeOfDay: 0.5 }
+    expect(canMobSpawnAt(EntityKind('shulker'), candidate)).toEqual({ _tag: 'Refused', reason: 'wrong-dimension' })
+  })
   it('opens a shulker shell, fires at range, observes its cooldown and shuts when hurt', () => {
     const kind = EntityKind('shulker')
     const candidate = { ...SPAWN_CANDIDATE, biome: 'END' as const, dimension: 'end' as const }
@@ -2334,6 +2344,21 @@ describe('mob spawn application and owner roster planning', () => {
     const far = planMobRosterSweep(firing.roster, { ...senses, target: away(18) }, RandomSeed(7))
     expect(far.attacks).toEqual([])
     expect(far.roster.entities[0]?.behaviour).toMatchObject({ shulker: { shell: { _tag: 'Closed' } } })
+  })
+  it('keeps a shulker shell open after damage above half health', () => {
+    const kind = EntityKind('shulker')
+    const behaviour = hostileMobSnapshot(undefined, { shulker: {
+      shell: { _tag: 'Open' }, cooldownTicks: NonNegativeTickCount(0), damaged: false,
+    } })
+    const entity = mobEntity('open:shulker', kind, 30, behaviour, away(1))
+    const damaged = planMobDamageRoster(mobRoster([entity]),
+      [{ id: entity.id, damage: { amount: 11, cause: 'projectile' } }], SimulationTick(1))
+    expect(damaged.roster.entities[0]?.healthPoints).toBe(19)
+    const ticked = planMobRosterSweep(damaged.roster, {
+      target: ORIGIN, simulationTick: SimulationTick(1), dt: DeltaTimeSecs(0.05),
+      endermanGaze: { target: undefined, looking: new Set(), visible: new Set() },
+    }, RandomSeed(7))
+    expect(ticked.roster.entities[0]?.behaviour).toMatchObject({ shulker: { shell: { _tag: 'Open' }, damaged: false } })
   })
   it('repairs legacy shulkers and records a hit even before their first frame', () => {
     const kind = EntityKind('shulker')

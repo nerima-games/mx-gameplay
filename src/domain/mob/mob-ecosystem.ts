@@ -27,6 +27,9 @@ export const SHULKER_KIND: EntityKind = EntityKind('shulker')
 export const SKELETON_ATTACK_INTERVAL_TICKS = 60
 export const SKELETON_ATTACK_DAMAGE = 3
 export const SPIDER_ATTACK_DAMAGE = 2
+export const SHULKER_ATTACK_RANGE_BLOCKS = 16
+export const SHULKER_ATTACK_INTERVAL_TICKS = 60
+export const SHULKER_ATTACK_DAMAGE = 4
 
 export type MobMovementDistance = number & Brand.Brand<'MobMovementDistance'>
 const mobMovementDistance = Brand.nominal<MobMovementDistance>()

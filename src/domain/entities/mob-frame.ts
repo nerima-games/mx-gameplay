@@ -296,6 +296,9 @@ import {
   PASSIVE_MOB_KINDS,
   SKELETON_KIND,
   SHULKER_KIND,
+  SHULKER_ATTACK_RANGE_BLOCKS,
+  SHULKER_ATTACK_INTERVAL_TICKS,
+  SHULKER_ATTACK_DAMAGE,
   movementGoalForEcosystemMob,
   repairEcosystemMobState,
   repairMobMovementState,
@@ -1651,21 +1654,21 @@ const makeMobFrameSweep = (senses: MobFrameSenses, seed: number): MobFrameSweep 
           (entity.behaviour === undefined || (snapshot !== undefined && behaviour === undefined))) {
           const current = snapshot?.shulker ?? initialShulkerState()
           const shell = stepShulkerShell(current.shell, {
-            hasTarget: distance !== undefined && distance <= 16,
+            hasTarget: distance !== undefined && distance <= SHULKER_ATTACK_RANGE_BLOCKS,
             damageTakenThisTick: current.damaged ? 1 : 0,
             healthPoints: entity.healthPoints,
-            maxHealthPoints: 30,
+            maxHealthPoints: maxHealthOfKind(entity.kind),
           })
           const fire = shell.canFire && current.cooldownTicks === 0
           const shulker: ShulkerBehaviourState = {
             shell: shell.shell,
-            cooldownTicks: NonNegativeTickCount(fire ? 60 : Math.max(0, current.cooldownTicks - 1)),
+            cooldownTicks: NonNegativeTickCount(fire ? SHULKER_ATTACK_INTERVAL_TICKS : Math.max(0, current.cooldownTicks - 1)),
             damaged: false,
           }
           return {
             transition: changed({ feetPosition: entity.feetPosition, healthPoints: entity.healthPoints,
               behaviour: { ...(snapshot ?? hostileMobSnapshot(undefined)), shulker, ageTicks: ageTicks ?? 1 } }),
-            emit: fire ? { _tag: 'MobAttack', attackerKind: SHULKER_KIND, mode: 'projectile', damage: 4,
+            emit: fire ? { _tag: 'MobAttack', attackerKind: SHULKER_KIND, mode: 'projectile', damage: SHULKER_ATTACK_DAMAGE,
               source: entity.id, at: entity.feetPosition } : undefined,
           }
         }
@@ -2369,14 +2372,6 @@ export const resolveBlasts = (
         transition: changed({
           feetPosition: entity.feetPosition,
           healthPoints: EntityHealthPoints(vitals.healthPoints),
-          // THE ONLY BLOW THIS REPOSITORY CAN MEASURE. `endermanTeleportUrge`'s
-          // `damagedThisStep` is 「mc-sim's combat lane」 and there is no combat
-          // lane here: melee belongs in a `domain/combat/` that does not exist
-          // (`../mob/shulker-shell` puts the armour formula there for the same
-          // reason), and a projectile has no producer. A blast is the one hit the
-          // frame both delivers and knows about, so it is the one that arms the
-          // flinch. `../mob/enderman-teleport` names water and daylight as the
-          // other triggers it declines to invent; this is the trigger it can have.
           behaviour: bruise(entity.behaviour, entity.kind),
         }),
         emit: undefined,
