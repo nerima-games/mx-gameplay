@@ -155,7 +155,7 @@ import {
 import { mobMovementCell, mobMovementWorldFromChunkWindow } from '../domain/entities/mob-movement-world.js'
 import { burnsInDaylight } from '../domain/mob/undead-daylight.js'
 import { isLookingAtEnderman } from '../domain/mob/enderman-gaze.js'
-import { BEE_KIND, BLAZE_KIND, GHAST_KIND, SKELETON_KIND, WITCH_KIND, MOB_MOVEMENT_POLICIES, isWithinMobMeleeRange } from '../domain/mob/mob-ecosystem.js'
+import { BEE_KIND, BLAZE_KIND, GHAST_KIND, SHULKER_KIND, SKELETON_KIND, WITCH_KIND, MOB_MOVEMENT_POLICIES, isWithinMobMeleeRange } from '../domain/mob/mob-ecosystem.js'
 import { PLAYER_DIMENSIONS, ENDERMAN_DIMENSIONS, entityDimensionsOf } from '../domain/entities/entity-dimensions.js'
 import type { BurningActor } from '../domain/fire-lifecycle.js'
 import {
@@ -716,7 +716,7 @@ const projectileWorldFor = (
   }
 }
 
-const mobProjectileId = (source: string, tick: number, kind: 'fireball' | 'ghast-fireball' | 'arrow' | 'potion'): string =>
+const mobProjectileId = (source: string, tick: number, kind: 'fireball' | 'ghast-fireball' | 'arrow' | 'potion' | 'shulker-bullet'): string =>
   `mx-gameplay:mob:${kind}:${source}:${tick}`
 
 type MobProjectileStep = Readonly<{
@@ -741,7 +741,7 @@ const pendingMobProjectileImpact = (
   return {
     id,
     source,
-    kind: String(id).split(':')[2] === 'ghast-fireball' ? GHAST_KIND : String(id).split(':')[2] === 'fireball' ? BLAZE_KIND : String(id).split(':')[2] === 'potion' ? WITCH_KIND : SKELETON_KIND,
+    kind: String(id).split(':')[2] === 'shulker-bullet' ? SHULKER_KIND : String(id).split(':')[2] === 'ghast-fireball' ? GHAST_KIND : String(id).split(':')[2] === 'fireball' ? BLAZE_KIND : String(id).split(':')[2] === 'potion' ? WITCH_KIND : SKELETON_KIND,
     hit: hit.kind === 'entity'
       ? { kind: 'entity', entityId: hit.entityId, point }
       : { kind: 'block', point },
@@ -858,7 +858,7 @@ const launchAndStepMobProjectiles = (
     const dz = to.z - from.z
     const horizontal = Math.hypot(dx, dz)
     const fireball = source.kind === BLAZE_KIND || source.kind === GHAST_KIND
-    const rawId = mobProjectileId(String(source.id), Number(tick), source.kind === GHAST_KIND ? 'ghast-fireball' : fireball ? 'fireball' : source.kind === WITCH_KIND ? 'potion' : 'arrow')
+    const rawId = mobProjectileId(String(source.id), Number(tick), source.kind === SHULKER_KIND ? 'shulker-bullet' : source.kind === GHAST_KIND ? 'ghast-fireball' : fireball ? 'fireball' : source.kind === WITCH_KIND ? 'potion' : 'arrow')
     const projectileId = Schema.decodeUnknownSync(ProjectileIdSchema)(rawId)
     if (existingIds.has(rawId) || resolvedProjectileIds.has(projectileId)) continue
     const request: ProjectileLaunchRequest = {
@@ -1065,7 +1065,7 @@ const resolveMobProjectileImpactsOnce = (
     if (impact.kind === WITCH_KIND || impact.hit.kind !== 'entity' || !entityById.has(impact.hit.entityId)) return []
     return [{
       id: impact.hit.entityId,
-      damage: { amount: impact.kind === BLAZE_KIND ? 6 : 3, cause: impact.kind === BLAZE_KIND ? 'in_fire' : 'projectile' },
+      damage: { amount: impact.kind === BLAZE_KIND ? 6 : impact.kind === SHULKER_KIND ? 4 : 3, cause: impact.kind === BLAZE_KIND ? 'in_fire' : 'projectile' },
       burning: impact.kind === BLAZE_KIND,
     }]
   })
@@ -1189,7 +1189,7 @@ const resolveMobProjectileImpactsOnce = (
         attacker: impact.source,
         attackerPosition: Schema.decodeUnknownSync(WorldPositionSchema)({ dimension, ...attackerAt }),
         kind: 'projectile' as const,
-        amount: burning ? 6 : 3,
+        amount: burning ? 6 : impact.kind === SHULKER_KIND ? 4 : 3,
       }
       const intent = {
         _tag: 'SetShieldBlocking' as const,

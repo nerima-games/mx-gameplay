@@ -150,7 +150,7 @@ export const MOB_BIOME_SPAWN_TABLE: Readonly<Record<ChunkBiomeType, ReadonlyArra
   TAIGA: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
   SAVANNA: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
   NETHER: ['enderman', 'zombified_piglin', 'blaze', 'ghast'],
-  END: [],
+  END: ['shulker'],
 
   // Exact kernel biome ids grouped by the nearest existing coarse policy.
   badlands: [...OVERWORLD_COMMON_KINDS],
@@ -170,9 +170,9 @@ export const MOB_BIOME_SPAWN_TABLE: Readonly<Record<ChunkBiomeType, ReadonlyArra
   deep_ocean: [...OVERWORLD_COMMON_KINDS, 'squid', 'drowned'],
   desert: [...OVERWORLD_COMMON_KINDS],
   dripstone_caves: [...OVERWORLD_COMMON_KINDS],
-  end_barrens: [],
-  end_highlands: [],
-  end_midlands: [],
+  end_barrens: ['shulker'],
+  end_highlands: ['shulker'],
+  end_midlands: ['shulker'],
   eroded_badlands: [...OVERWORLD_COMMON_KINDS],
   flower_forest: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
   forest: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
@@ -198,7 +198,7 @@ export const MOB_BIOME_SPAWN_TABLE: Readonly<Record<ChunkBiomeType, ReadonlyArra
   river: [...OVERWORLD_COMMON_KINDS, 'squid', 'drowned'],
   savanna_plateau: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
   savanna: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
-  small_end_islands: [],
+  small_end_islands: ['shulker'],
   snowy_beach: [...OVERWORLD_COMMON_KINDS],
   snowy_plains: [...OVERWORLD_COMMON_KINDS],
   snowy_slopes: [...OVERWORLD_COMMON_KINDS],
@@ -211,7 +211,7 @@ export const MOB_BIOME_SPAWN_TABLE: Readonly<Record<ChunkBiomeType, ReadonlyArra
   sunflower_plains: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
   swamp: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
   taiga: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
-  the_end: [],
+  the_end: ['shulker'],
   the_void: [],
   warm_ocean: [...OVERWORLD_COMMON_KINDS, 'squid', 'drowned'],
   warped_forest: ['enderman', 'zombified_piglin', 'blaze'],
@@ -394,7 +394,7 @@ export const canMobSpawnAt = (
     }
     return { _tag: 'Spawn' }
   }
-  if (!passive && !nether) {
+  if (!passive && !nether && kind !== 'shulker') {
     return canHostileSpawnAt(candidate)
   }
 

@@ -2473,6 +2473,35 @@ describe('entities stage owner-backed MobSimulation', () => {
     })
   })
 
+  it('launches a shulker bullet and applies its impact damage', async () => {
+    const shulker: MobEntity = {
+      id: EntityId('test:shulker'), kind: EntityKind('shulker'),
+      feetPosition: position(PositionAxis(12), PositionAxis(64), PositionAxis(0)),
+      healthPoints: EntityHealthPoints(30),
+      behaviour: hostileMobSnapshot(undefined, { shulker: {
+        shell: { _tag: 'Open' }, cooldownTicks: NonNegativeTickCount(0), damaged: false,
+      } }),
+    }
+    const harness = await Effect.runPromise(makeHarness({
+      entity: shulker, dimension: Schema.decodeUnknownSync(DimensionIdSchema)('end'),
+      projectileService: true, loadedChunks: ['-1,-1', '-1,0', '0,-1', '0,0', '1,-1', '1,0'],
+    }))
+    await harness.run(makeDeltaTimeSecs(0.05))
+    const projectiles = await Effect.runPromise(harness.coordinator.snapshot(PROJECTILE_REPLICATED_OWNER_ID, ProjectileServiceSnapshotSchema))
+    expect(projectiles.state.projectiles).toContainEqual(expect.objectContaining({
+      id: expect.stringContaining('mx-gameplay:mob:shulker-bullet:'), shooter: shulker.id,
+    }))
+    const healthByTick: number[] = []
+    await Effect.runPromise(Effect.forEach(Array.from({ length: 20 }, (_, index) => index + 1), (tick) =>
+      Effect.gen(function* () {
+        yield* Ref.set(harness.state.tickCount, SimulationTick(tick))
+        yield* Effect.promise(() => harness.run(makeDeltaTimeSecs(0.05)))
+        const vitals = yield* harness.coordinator.snapshot(GAMEPLAY_VITALS_OWNER_ID, ExperienceOrbVitalsOwnerSnapshotSchema)
+        healthByTick.push(vitals.state.vitals.healthPoints)
+      }), { concurrency: 1 }))
+    expect(healthByTick.find((health) => health < 20)).toBe(16)
+  })
+
   it('launches a ghast fireball through the projectile owner', async () => {
     const ghast: MobEntity = {
       id: EntityId('test:ghast'), kind: GHAST_KIND,
@@ -2509,6 +2538,28 @@ describe('entities stage owner-backed MobSimulation', () => {
     await Effect.runPromise(requestMobSpawn(harness.state, { ...attempt, candidate: { ...candidate, ghastBodySpace: 'clear' } }))
     await harness.run(makeDeltaTimeSecs(0))
     expect((await Effect.runPromise(strictRoster(harness.coordinator))).state.entities.map((entity) => entity.kind)).toEqual([GHAST_KIND])
+  })
+
+  it('accepts an externally offered End shulker spawn', async () => {
+    const harness = await Effect.runPromise(makeHarness({ entity: null, dimension: Schema.decodeUnknownSync(DimensionIdSchema)('end') }))
+    const candidate = { groundBlock: STONE, footBlock: AIR_BLOCK_ID, headBlock: AIR_BLOCK_ID,
+      blockLight: 0, skyLight: SkyLightLevel(0), biome: 'END' as const, dimension: 'end' as const,
+      timeOfDay: 0.9, distanceToPlayerBlocksXZ: 30 }
+    await Effect.runPromise(requestMobSpawn(harness.state, { candidate, kind: EntityKind('shulker'),
+      feetPosition: position(PositionAxis(30), PositionAxis(64), PositionAxis(0)) }))
+    await harness.run(makeDeltaTimeSecs(0))
+    expect((await Effect.runPromise(strictRoster(harness.coordinator))).state.entities)
+      .toContainEqual(expect.objectContaining({ kind: EntityKind('shulker'), healthPoints: 30 }))
+  })
+
+  it('applies a saved shulker bullet impact to another mob', async () => {
+    const victim: MobEntity = { id: EntityId('test:victim'), kind: EntityKind('zombie'),
+      feetPosition: position(PositionAxis(8), PositionAxis(64), PositionAxis(0)),
+      healthPoints: EntityHealthPoints(20), behaviour: initialBehaviourOfKind(EntityKind('zombie')) }
+    const harness = await Effect.runPromise(makeHarness({ entity: victim, projectileService: true }))
+    await seedPendingMobProjectileImpact(harness.coordinator, { kind: EntityKind('shulker'), entityId: victim.id })
+    await harness.run(makeDeltaTimeSecs(0.05))
+    expect((await Effect.runPromise(strictRoster(harness.coordinator))).state.entities[0]?.healthPoints).toBe(16)
   })
 
   it('resolves a saved ghast impact exactly once as an explosion', async () => {

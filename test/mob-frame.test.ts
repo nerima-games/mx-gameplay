@@ -82,7 +82,7 @@ import {
   dropRollsNeededForTable,
   ZOMBIE_XP_REWARD,
 } from '../src/domain/mob/mob-drop'
-import { BLAZE_KIND, COW_KIND, SKELETON_KIND, initialEcosystemMobState } from '../src/domain/mob/mob-ecosystem'
+import { BLAZE_KIND, COW_KIND, SKELETON_KIND, ECOSYSTEM_MOB_KINDS, PASSIVE_MOB_KINDS, initialEcosystemMobState } from '../src/domain/mob/mob-ecosystem'
 import {
   CREEPER_EXPLOSION_POWER,
   explosionDamageAmount as explosionDamageAmountResult,
@@ -94,7 +94,7 @@ import { CREEPER_FUSE_SECS, DORMANT_FUSE } from '../src/domain/mob/creeper-fuse'
 import { FRESH_PRIMED_TNT } from '../src/domain/mob/primed-tnt'
 import { AIR_BLOCK_ID, BlockAxis, BlockId, blockPosition as makeBlockPosition, DeltaTimeSecs, EntityHealthPoints, EntitySerial, SimulationTick, RandomSeed } from '@nerima-games/mc-kernel'
 import { EnchantmentLevel } from '@nerima-games/mc-kernel/domain/quantities'
-import { durabilityForItem, EntityId, EntityKind, MobMovementStateSchema, type Entity, type EntityRoster } from '@nerima-games/mc-sim'
+import { durabilityForItem, EntityId, EntityKind, MobMovementStateSchema, spawnEntity, type Entity, type EntityRoster } from '@nerima-games/mc-sim'
 import { makeChunkStoreDouble, STONE, world } from './support/chunk-store-double'
 import { makeEntityManagerDouble } from './support/entity-manager-double'
 
@@ -2300,6 +2300,116 @@ describe('planEndermanTeleportRoster', () => {
 })
 
 describe('mob spawn application and owner roster planning', () => {
+  it('opens a shulker shell, fires at range, observes its cooldown and shuts when hurt', () => {
+    const kind = EntityKind('shulker')
+    const candidate = { ...SPAWN_CANDIDATE, biome: 'END' as const, dimension: 'end' as const }
+    const attempt = { candidate, kind, feetPosition: away(1) }
+    let roster = Result.getOrThrow(planSpawnAttemptsOnRoster(mobRoster([], 0), [attempt])).roster
+    expect(roster.entities[0]?.healthPoints).toBe(30)
+    const senses = { target: ORIGIN, simulationTick: SimulationTick(1), dt: DeltaTimeSecs(0.05),
+      endermanGaze: { target: undefined, looking: new Set<EntityId>(), visible: new Set<EntityId>() } }
+    for (let tick = 0; tick < 21; tick += 1) {
+      const frame = planMobRosterSweep(roster, senses, RandomSeed(7))
+      expect(frame.attacks).toEqual([])
+      roster = frame.roster
+    }
+    const firing = planMobRosterSweep(roster, senses, RandomSeed(7))
+    expect(firing.attacks).toEqual([expect.objectContaining({ attackerKind: kind, mode: 'projectile', damage: 4 })])
+    const waiting = planMobRosterSweep(firing.roster, senses, RandomSeed(7))
+    expect(waiting.attacks).toEqual([])
+    let cooldownRoster = waiting.roster
+    for (let tick = 0; tick < 59; tick += 1) {
+      const frame = planMobRosterSweep(cooldownRoster, senses, RandomSeed(7))
+      expect(frame.attacks).toEqual([])
+      cooldownRoster = frame.roster
+    }
+    expect(planMobRosterSweep(cooldownRoster, senses, RandomSeed(7)).attacks)
+      .toEqual([expect.objectContaining({ attackerKind: kind, mode: 'projectile' })])
+    const entity = waiting.roster.entities[0]!
+    const damaged = planMobDamageRoster(waiting.roster, [{ id: entity.id, damage: { amount: 16, cause: 'projectile' } }], SimulationTick(1))
+    const closed = planMobRosterSweep(damaged.roster, senses, RandomSeed(7))
+    expect(closed.roster.entities[0]?.behaviour).toMatchObject({ shulker: { shell: { _tag: 'Closed' }, damaged: false } })
+    const far = planMobRosterSweep(firing.roster, { ...senses, target: away(18) }, RandomSeed(7))
+    expect(far.attacks).toEqual([])
+    expect(far.roster.entities[0]?.behaviour).toMatchObject({ shulker: { shell: { _tag: 'Closed' } } })
+  })
+  it('repairs legacy shulkers and records a hit even before their first frame', () => {
+    const kind = EntityKind('shulker')
+    const initial = initialBehaviourOfKind(kind)
+    expect(repairMobBehaviour(kind, undefined)).toEqual(initial)
+    expect(repairMobBehaviour(kind, initial)).toEqual(initial)
+    expect(repairMobBehaviour(kind, { _tag: 'Open' })).toMatchObject({ _tag: 'MobBehaviourRepairFault' })
+    expect(repairMobBehaviour(kind, { ...hostileMobSnapshot(undefined), behaviour: { _tag: 'Open' } }))
+      .toMatchObject({ _tag: 'MobBehaviourRepairFault' })
+    const legacy = mobEntity('legacy:shulker', kind, 14, undefined, away(1))
+    const untouched = planMobRosterSweep(mobRoster([legacy]), {
+      target: ORIGIN, simulationTick: SimulationTick(1), dt: DeltaTimeSecs(0.05),
+      endermanGaze: { target: undefined, looking: new Set(), visible: new Set() },
+    }, RandomSeed(7))
+    expect(untouched.roster.entities[0]?.behaviour).toMatchObject({ shulker: { shell: { _tag: 'Opening' } } })
+    for (const behaviour of [undefined, hostileMobSnapshot(undefined)]) {
+      const damaged = planMobDamageRoster(mobRoster([{ ...legacy, behaviour }]),
+        [{ id: legacy.id, damage: { amount: 1, cause: 'projectile' } }], SimulationTick(1))
+      expect(damaged.roster.entities[0]?.behaviour).toMatchObject({ shulker: { damaged: true } })
+    }
+  })
+  it('spawns, ticks and checks the population limit for every registered mob', () => {
+    const kinds = [...new Set([...HOSTILE_KINDS, ...ECOSYSTEM_MOB_KINDS])]
+    const health: Record<string, number> = {
+      creeper: 20, enderman: 40, zombie: 20, skeleton: 20, spider: 16, witch: 26,
+      zombie_villager: 20, drowned: 20, zombified_piglin: 20, blaze: 20, ghast: 10,
+      shulker: 30, cow: 10, pig: 10, sheep: 8, chicken: 4, squid: 10, bat: 6, bee: 10, endermite: 8,
+    }
+    const ranged = new Set(['skeleton', 'witch', 'blaze', 'ghast'])
+    const attackDamage: Record<string, number> = {
+      skeleton: 3, witch: 3, blaze: 6, ghast: 3, spider: 2, zombie_villager: 3, drowned: 3,
+    }
+    const goals: Record<string, number> = {
+      zombie: 1, skeleton: 10, spider: 1, witch: 10, zombie_villager: 1, drowned: 1,
+      zombified_piglin: 1, blaze: 10, ghast: 10, cow: 9, pig: 9, sheep: 9, chicken: 9,
+      squid: 9, bat: 9, bee: 5, endermite: 1,
+    }
+    expect(kinds.length).toBeGreaterThan(0)
+    expect(kinds).toHaveLength(20)
+    expect([...kinds].sort()).toEqual(Object.keys(health).sort())
+    for (const kind of kinds) {
+      const aquatic = kind === 'squid' || kind === 'drowned'
+      const nether = kind === 'ghast' || kind === 'blaze' || kind === 'zombified_piglin'
+      const candidate: SpawnCandidate = kind === 'shulker'
+        ? { ...SPAWN_CANDIDATE, biome: 'END', dimension: 'end' }
+        : nether ? { ...SPAWN_CANDIDATE, biome: 'NETHER', dimension: 'nether', ghastBodySpace: 'clear' }
+          : aquatic ? { ...SPAWN_CANDIDATE, biome: 'OCEAN', footBlock: BlockId(6), headBlock: BlockId(6) }
+            : SPAWN_CANDIDATE
+      const feetPosition = away(ranged.has(kind) ? 10 : 1)
+      const attempt = { candidate, kind, feetPosition }
+      const spawned = kind === ENDERMITE_KIND
+        ? Result.getOrThrow(spawnEntity(mobRoster([], 0), { kind, feetPosition: away(1),
+            healthPoints: EntityHealthPoints(8), behaviour: initialBehaviourOfKind(kind) })).roster
+        : Result.getOrThrow(planSpawnAttemptsOnRoster(mobRoster([], 0), [attempt])).roster
+      expect(spawned.entities, kind).toHaveLength(1)
+      expect(spawned.entities[0]?.healthPoints, kind).toBe(health[kind])
+      const ticked = planMobRosterSweep(spawned, {
+        target: ORIGIN, simulationTick: SimulationTick(1), dt: DeltaTimeSecs(0.05),
+        endermanGaze: { target: undefined, looking: new Set(), visible: new Set() },
+      }, RandomSeed(7))
+      expect(ticked.roster.entities[0]?.healthPoints, kind).toBe(health[kind])
+      if (kind === CREEPER_KIND) expect(ticked.roster.entities[0]?.behaviour, kind).toMatchObject({ behaviour: { _tag: 'Lit' } })
+      else if (kind === ENDERMAN_KIND) expect(ticked.roster.entities[0]?.behaviour, kind).toMatchObject({ behaviour: { _tag: 'Steady' }, ageTicks: 1 })
+      else if (kind === EntityKind('shulker')) expect(ticked.roster.entities[0]?.behaviour, kind).toMatchObject({ shulker: { shell: { _tag: 'Opening' } } })
+      else expect(ticked.roster.entities[0]?.behaviour, kind).toMatchObject({ behaviour: { motionPhase: 1, movementGoal: { x: goals[kind] } } })
+      if (attackDamage[kind] === undefined) expect(ticked.attacks, kind).toEqual([])
+      else expect(ticked.attacks, kind).toEqual([expect.objectContaining({ attackerKind: kind, damage: attackDamage[kind] })])
+      const passive = PASSIVE_MOB_KINDS.includes(kind)
+      const population = passive ? 16 : 9
+      const full = Array.from({ length: population }, (_, index) => mobEntity(`full:${String(index)}`, kind, health[kind]!, initialBehaviourOfKind(kind)))
+      if (kind === ENDERMITE_KIND) {
+        const ordinary = { candidate: SPAWN_CANDIDATE, kind: CREEPER_KIND, feetPosition: away(1) }
+        expect(Result.getOrThrow(planSpawnAttemptsOnRoster(mobRoster(full), [ordinary])).outcomes[0]?._tag, kind).toBe('Spawned')
+      } else {
+        expect(Result.getOrThrow(planSpawnAttemptsOnRoster(mobRoster(full), [attempt])).outcomes[0]?._tag, kind).toBe('AtCapacity')
+      }
+    }
+  })
   it.effect('requires a clear body space in both public ghast spawn paths', () => Effect.gen(function* () {
     const candidate = { ...SPAWN_CANDIDATE, biome: 'NETHER' as const, dimension: 'nether' as const }
     const attempt = { candidate, kind: EntityKind('ghast'), feetPosition: ORIGIN }

@@ -77,7 +77,7 @@ import {
   type MobProjectilePendingImpact,
   type MobRoster,
 } from '../domain/entities/mob-frame.js'
-import { BLAZE_KIND, GHAST_KIND, SKELETON_KIND, WITCH_KIND, repairEcosystemMobState } from '../domain/mob/mob-ecosystem.js'
+import { BLAZE_KIND, GHAST_KIND, SHULKER_KIND, SKELETON_KIND, WITCH_KIND, repairEcosystemMobState } from '../domain/mob/mob-ecosystem.js'
 import { isPrimedTnt } from '../domain/mob/primed-tnt.js'
 
 export const GAMEPLAY_PLAYER_STORAGE_OWNER_ID: ReplicatedOwnerId = makeReplicatedOwnerId('mx-gameplay-player-storage')
@@ -160,7 +160,7 @@ const isMobBehaviour = (value: unknown): value is MobBehaviour => {
   }
   if (value['_tag'] === 'HostileMob') {
     return isHostileMobSnapshot(value) &&
-      hasOnlyKeys(value, ['_tag', 'behaviour', 'movement', 'endermanAnger', 'ecosystem', 'ageTicks', 'persistent', 'named', 'tamed']) &&
+      hasOnlyKeys(value, ['_tag', 'behaviour', 'movement', 'endermanAnger', 'ecosystem', 'shulker', 'ageTicks', 'persistent', 'named', 'tamed']) &&
       ((value.endermanAnger === undefined && value.ecosystem === undefined) || isEndermanFlinch(value.behaviour)) &&
       !(Object.hasOwn(value, 'behaviour') && value['behaviour'] === undefined) &&
       !(Object.hasOwn(value, 'movement') && value['movement'] === undefined) &&
@@ -222,7 +222,7 @@ export const GameplayEntityRosterSchema: Schema.Codec<GameplayEntityRoster, unkn
     pendingMobProjectileImpacts: Schema.optionalKey(Schema.Array(Schema.Struct({
       id: ProjectileIdSchema,
       source: EntityIdSchema,
-      kind: Schema.Literals([SKELETON_KIND, BLAZE_KIND, WITCH_KIND, GHAST_KIND]),
+      kind: Schema.Literals([SKELETON_KIND, BLAZE_KIND, WITCH_KIND, GHAST_KIND, SHULKER_KIND]),
       hit: Schema.Union([
         Schema.Struct({
           kind: Schema.Literals(['entity']),
