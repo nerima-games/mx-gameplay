@@ -105,6 +105,7 @@ jobs:
     timeout-minutes: 20
     outputs:
       content_checks: ${{ steps.content.outputs.checks }}
+      status_checks: ${{ steps.suite-count.outputs.status_checks }}
 
     steps:
       - name: Checkout
@@ -153,7 +154,11 @@ jobs:
         run: nix develop --command pnpm test --reporter=dot
 
       - name: Coverage
-        run: nix develop --command pnpm test:coverage
+        run: nix develop --command pnpm test:coverage --reporter=json --outputFile=vitest-report.json
+
+      - name: Count unit tests
+        id: suite-count
+        run: nix develop --command pnpm exec tsx scripts/status/suite-count.ts mx-gameplay vitest-report.json >> "$GITHUB_OUTPUT"
 
       - name: Upload coverage report
         if: always()
@@ -239,6 +244,12 @@ jobs:
             echo '[]' > status-checks.json
           fi
 
+      - name: Add unit test count checks
+        env:
+          STATUS_CHECKS: ${{ needs.tests.outputs.status_checks }}
+        run: |
+          jq --argjson counts "${STATUS_CHECKS:-[]}" '. + $counts' status-checks.json > status-checks.merged.json
+          mv status-checks.merged.json status-checks.json
       # Pinned to a commit, not a mutable tag.
       - name: Publish status
         uses: nerima-games/mc-compose/.github/actions/status-publish@cae54a6f4d54f2f2ac30c44508d6259a02f12f28
