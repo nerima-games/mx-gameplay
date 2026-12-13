@@ -1,7 +1,9 @@
 import {
+  depthStriderLevel,
   respirationBonusAirTicks,
   type EnchantmentSource,
 } from './enchantment.js'
+import { PLAYER_WALK_SPEED } from './player-movement-constants.js'
 
 export type SwimmingVelocity = Readonly<{
   x: number
@@ -20,6 +22,7 @@ export type PlayerSwimmingInput = Readonly<{
   horizontalInput: HorizontalSwimmingInput
   isInWater: boolean
   deltaSeconds: number
+  depthStrider?: EnchantmentSource
 }>
 
 /** Upward acceleration in blocks per second squared while submerged. */
@@ -29,7 +32,7 @@ export const SWIMMING_BUOYANCY_BLOCKS_PER_S2 = 4
 export const SWIMMING_VERTICAL_ACCELERATION_BLOCKS_PER_S2 = 8
 
 /** Acceleration per horizontal input axis in blocks per second squared. */
-export const SWIMMING_HORIZONTAL_ACCELERATION_BLOCKS_PER_S2 = 10
+export const SWIMMING_HORIZONTAL_ACCELERATION_BLOCKS_PER_S2: number = PLAYER_WALK_SPEED / 0.9
 
 /** Fraction of velocity removed per second, capped at all velocity for long steps. */
 export const SWIMMING_DRAG_PER_SECOND = 2
@@ -56,11 +59,13 @@ export const applyPlayerSwimming = (input: PlayerSwimmingInput): SwimmingVelocit
   const horizontalX = unitInput(input.horizontalInput.x)
   const horizontalZ = unitInput(input.horizontalInput.z)
   const vertical = unitInput(input.verticalInput)
+  const horizontalAcceleration = SWIMMING_HORIZONTAL_ACCELERATION_BLOCKS_PER_S2 *
+    (1 + Math.min(3, depthStriderLevel(input.depthStrider ?? [])) / 3)
 
   return {
     x:
       (finiteOrZero(input.velocity.x) +
-        horizontalX * SWIMMING_HORIZONTAL_ACCELERATION_BLOCKS_PER_S2 * deltaSeconds) *
+        horizontalX * horizontalAcceleration * deltaSeconds) *
       drag,
     y:
       (finiteOrZero(input.velocity.y) +
@@ -70,7 +75,7 @@ export const applyPlayerSwimming = (input: PlayerSwimmingInput): SwimmingVelocit
       drag,
     z:
       (finiteOrZero(input.velocity.z) +
-        horizontalZ * SWIMMING_HORIZONTAL_ACCELERATION_BLOCKS_PER_S2 * deltaSeconds) *
+        horizontalZ * horizontalAcceleration * deltaSeconds) *
       drag,
   }
 }
@@ -102,6 +107,7 @@ export type AdvancePlayerSwimmingInput = Readonly<{
   verticalInput: number
   deltaSecs: number
   respiration?: EnchantmentSource
+  depthStrider?: EnchantmentSource
 }>
 
 export type AdvancePlayerSwimmingResult = Readonly<{
@@ -165,6 +171,7 @@ export const advancePlayerSwimming = (
     horizontalInput: input.horizontalInput,
     isInWater: active,
     deltaSeconds: deltaSecs,
+    ...(input.depthStrider === undefined ? {} : { depthStrider: input.depthStrider }),
   })
 
   return {

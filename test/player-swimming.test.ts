@@ -47,6 +47,27 @@ const input = (overrides: Partial<PlayerSwimmingInput> = {}): PlayerSwimmingInpu
 const NonNegativeFiniteSchema = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
 
 describe('player swimming', () => {
+  it.effect('increases horizontal swimming speed at each Depth Strider level up to walking speed', () =>
+    Effect.sync(() => {
+      const speeds = [0, 1, 2, 3].map((level) => {
+        const depthStrider: EnchantmentSource = level === 0 ? [] : [{ id: 'depth_strider', level: EnchantmentLevel(level) }]
+        let velocity = { x: 0, y: 0, z: 0 }
+        for (let tick = 0; tick < 300; tick += 1) {
+          velocity = applyPlayerSwimming(input({ velocity, horizontalInput: { x: 1, z: 0 }, deltaSeconds: 0.05, depthStrider }))
+        }
+        expect(velocity.z).toBe(0)
+        return velocity.x
+      })
+      expect(speeds[0]).toBeCloseTo(2.15, 9)
+      expect(speeds[1]).toBeCloseTo(2.8666666666666667, 9)
+      expect(speeds[2]).toBeCloseTo(3.5833333333333335, 9)
+      expect(speeds[3]).toBeCloseTo(4.3, 9)
+      expect(speeds[0]!).toBeLessThan(speeds[1]!)
+      expect(speeds[1]!).toBeLessThan(speeds[2]!)
+      expect(speeds[2]!).toBeLessThan(speeds[3]!)
+    }),
+  )
+
   it.effect('leaves velocity unchanged outside water', () =>
     Effect.sync(() => {
       const velocity = { x: Number.NaN, y: -2, z: 3 }

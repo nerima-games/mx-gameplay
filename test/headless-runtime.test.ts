@@ -1,7 +1,7 @@
 import { describe, expect, it } from '@effect/vitest'
-import { BlockAxis, BlockId, EntityHealthPoints, RandomSeed, WorldIdSchema, blockIdOf, blockPosition, defaultBlockState } from '@nerima-games/mc-kernel'
+import { BlockAxis, BlockId, EntityHealthPoints, RandomSeed, StackCount, WorldIdSchema, blockIdOf, blockPosition, defaultBlockState, enchantmentsComponent, itemComponents } from '@nerima-games/mc-kernel'
 import { Effect, Option, Ref, Result, Schema } from 'effect'
-import { WorldCommitCoordinator, makeWorldCommitCoordinator } from '@nerima-games/mc-sim'
+import { WorldCommitCoordinator, PlayerStorageSnapshotSchema, durability, equipmentItem, itemStack, makeWorldCommitCoordinator } from '@nerima-games/mc-sim'
 import { vi } from 'vitest'
 
 const headlessStageRosters = vi.hoisted(() => new WeakMap<object, ReadonlyArray<{ readonly id: string }>>())
@@ -36,7 +36,7 @@ vi.mock('@nerima-games/mc-sim', async (importOriginal) => {
     },
   }
 })
-import { GAMEPLAY_OWNER_REGISTRATIONS, GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema } from '../src/stages/gameplay-owner-registrations.js'
+import { GAMEPLAY_OWNER_REGISTRATIONS, GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID, GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema } from '../src/stages/gameplay-owner-registrations.js'
 import { makeOwnerPlayer } from '../src/headless/owner-player.js'
 import { runtimeBlockStateWorld } from '../src/headless/world.js'
 import { makeInMemoryWorld } from '../src/domain/in-memory-world.js'
@@ -65,6 +65,38 @@ const contents = () => {
 const input = { movement: { forward: 1, strafe: 0 }, jump: false, sneak: false, sprint: false }
 
 describe('headless runtime', () => {
+  it.effect('uses equipped Depth Strider boots when swimming', () => Effect.gen(function* () {
+    const run = (level: number) => Effect.gen(function* () {
+      const water = Option.getOrThrow(blockIdOf('water'))
+      const world = yield* makeInMemoryWorld<MobBehaviour>({
+        world: { blocks: new Map([['2,64,4', water], ['2,65,4', water]]), loaded: ['0,0'] },
+        spawnPose: { feetPosition: fixturePosition(2.5, 64, 4.5), yawRadians: 0, pitchRadians: 0 },
+      })
+      const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
+      if (level > 0) {
+        const storage = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)
+        const components = Result.getOrThrow(itemComponents('iron_boots', {
+          enchantments: Result.getOrThrow(enchantmentsComponent({ 'minecraft:depth_strider': level })),
+        }))
+        const boots = Result.getOrThrow(equipmentItem(
+          Result.getOrThrow(itemStack('iron_boots', StackCount(1), { components })),
+          Result.getOrThrow(durability(195, 195)),
+        ))
+        yield* runtime.coordinator.commit({ expectedRevision: storage.revision, expectedDimensions: [], changes: [{
+          ownerId: GAMEPLAY_PLAYER_STORAGE_OWNER_ID,
+          state: { ...storage.state, equipment: { ...storage.state.equipment,
+            slots: { ...storage.state.equipment.slots, feet: boots } } },
+        }] })
+      }
+      yield* runtime.tick(input)
+      return Math.abs((yield* runtime.observe).velocity.z)
+    })
+    const plain = yield* run(0)
+    const enchanted = yield* run(3)
+    expect(plain).toBeCloseTo(0.215, 9)
+    expect(enchanted).toBeCloseTo(0.43, 9)
+  }))
+
   it.effect('registers the simulation and gameplay stages in order', () => Effect.gen(function* () {
     const world = yield* makeInMemoryWorld<MobBehaviour>({ world: contents(), spawnPose })
     const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
@@ -168,7 +200,7 @@ describe('headless runtime', () => {
     })
     const normalized = yield* run(1)
     const outOfRange = yield* run(2)
-    const expected = -Math.sin(Math.PI / 4) * 10 * 0.05 * (1 - 2 * 0.05)
+    const expected = -Math.sin(Math.PI / 4) * 0.215
     expect(outOfRange.x).toBeCloseTo(expected)
     expect(outOfRange.z).toBeCloseTo(expected)
     expect(outOfRange.x).toBeCloseTo(normalized.x)

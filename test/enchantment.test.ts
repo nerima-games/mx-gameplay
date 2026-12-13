@@ -95,6 +95,11 @@ const enchantedItem = (
 
 const experienceAmount = (value: number) =>
   Result.getOrThrow(Schema.decodeUnknownResult(ExperienceAmountSchema)(value))
+const ENCHANTMENTS_WITHOUT_GAMEPLAY_PATH = [
+  'binding_curse', 'frost_walker', 'soul_speed', 'sweeping_edge', 'swift_sneak',
+  'breach', 'channeling', 'density', 'impaling', 'loyalty', 'lunge', 'multishot',
+  'piercing', 'quick_charge', 'riptide', 'wind_burst',
+] as const satisfies ReadonlyArray<EnchantmentId>
 const armorPoints = (value: number) =>
   Result.getOrThrow(Schema.decodeUnknownResult(ArmorPointsSchema)(value))
 const mendOneItem = (...args: Parameters<typeof mendOneItemFromExperience>) =>
@@ -183,6 +188,9 @@ describe('enchantment registry', () => {
       ['feather_falling', armorDamageWithEnchantments(
         { amount: 10, cause: 'fall' }, armorPoints(0), [source('feather_falling')],
       ).amount < 10],
+      ['respiration', respirationBonusAirTicks(source('respiration')) > 0],
+      ['aqua_affinity', miningSpeedWithEnchantments(1, source('aqua_affinity'), true, true) > miningSpeedWithEnchantments(1, [], true, true)],
+      ['depth_strider', depthStriderLevel(source('depth_strider')) > 0],
       ['sharpness', meleeDamageWithEnchantments(0, source('sharpness')) > 0],
       ['smite', meleeDamageWithEnchantments(0, source('smite'), 'undead') > 0],
       ['bane_of_arthropods', meleeDamageWithEnchantments(0, source('bane_of_arthropods'), 'arthropod') > 0],
@@ -204,8 +212,10 @@ describe('enchantment registry', () => {
       ['vanishing_curse', vanishingCurseRemovesOnDeath(source('vanishing_curse'))],
     ]
     const expectedProductionEffects: ReadonlyArray<EnchantmentId> = [
+      'aqua_affinity',
       'bane_of_arthropods',
       'blast_protection',
+      'depth_strider',
       'efficiency',
       'feather_falling',
       'fire_aspect',
@@ -221,6 +231,7 @@ describe('enchantment registry', () => {
       'power',
       'projectile_protection',
       'protection',
+      'respiration',
       'punch',
       'sharpness',
       'silk_touch',
@@ -232,6 +243,29 @@ describe('enchantment registry', () => {
 
     expect(effectiveEffects.filter(([, active]) => active).map(([id]) => id).sort())
       .toStrictEqual([...expectedProductionEffects].sort())
+    expect([...expectedProductionEffects, ...ENCHANTMENTS_WITHOUT_GAMEPLAY_PATH].sort())
+      .toStrictEqual([...ENCHANTMENT_IDS].sort())
+  })
+
+  it.each(ENCHANTMENTS_WITHOUT_GAMEPLAY_PATH)('keeps %s inert in the available gameplay effect channels', (id) => {
+    const effects = (source: ReturnType<typeof component>) => [
+      armorDamageWithEnchantments({ amount: 10, cause: 'mob' }, armorPoints(0), [source]).amount,
+      armorDamageWithEnchantments({ amount: 10, cause: 'fall' }, armorPoints(0), [source]).amount,
+      armorDamageWithEnchantments({ amount: 10, cause: 'in_fire' }, armorPoints(0), [source]).amount,
+      armorDamageWithEnchantments({ amount: 10, cause: 'explosion' }, armorPoints(0), [source]).amount,
+      armorDamageWithEnchantments({ amount: 10, cause: 'projectile' }, armorPoints(0), [source]).amount,
+      meleeDamageWithEnchantments(5, source), meleeDamageWithEnchantments(5, source, 'undead'),
+      meleeDamageWithEnchantments(5, source, 'arthropod'), bowDamageWithEnchantments(5, source),
+      miningSpeedWithEnchantments(1, source, true, true), fortuneDropCountWithEnchantments(1, source, 0.8),
+      durabilityWearWithEnchantments(1, source, [0]), respirationBonusAirTicks(source), depthStriderLevel(source),
+      fireAspectDurationTicks(source), flameDurationTicks(source), lootingLevel(source), luckOfTheSeaLevel(source),
+      silkTouchEnabled(source), infinityPreventsArrowConsumption(source), knockbackLevel(source),
+      punchKnockbackBonus(source), thornsRetaliationChance(source), vanishingCurseRemovesOnDeath(source),
+      lureWaitReductionTicks(source),
+      mendOneItem([{ slot: 'inventory:0', durability: { ...durabilityForItem('diamond_pickaxe'), current: 1 },
+        enchantments: source }], experienceAmount(1), interpolationFraction(0)).repairedCandidate,
+    ]
+    expect(effects(component([[id, 1]]))).toEqual(effects(component([])))
   })
 
   it('represents every shared 26.3 enchantment rule and preserves exact applicability', () => {

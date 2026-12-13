@@ -455,7 +455,7 @@ const SHULKER_BULLET_PROFILE: ProjectileProfile = {
   gravity: Schema.decodeUnknownSync(BlocksPerSecondSquaredSchema)(0),
   airDrag: 1,
   waterDrag: 1,
-  maxLifetimeSeconds: FixedDurationSecs(Number.MAX_SAFE_INTEGER),
+  maxLifetimeSeconds: ARROW_PROFILE.maxLifetimeSeconds,
   shooterGraceSeconds: FixedDurationSecs(0.25),
 }
 
@@ -746,7 +746,6 @@ type MobProjectileStep = Readonly<{
 }>
 
 const noMobProjectileStep: MobProjectileStep = { impacts: [], retiredIds: [] }
-const shulkerProjectileTickOffsets = new WeakMap<object, Map<string, number>>()
 
 const projectileLaunchTick = (id: string): number | undefined => {
   const launchTick = Number(id.slice(id.lastIndexOf(':') + 1))
@@ -929,11 +928,6 @@ const launchAndStepMobProjectiles = (
     return yield* Effect.fail({ _tag: 'InvalidShulkerBulletTracking', reason: 'unknown-projectile' })
   }
   const updatedProjectiles = new Map<string, typeof mobRecords[number]>()
-  let tickOffsets = shulkerProjectileTickOffsets.get(context.state)
-  if (tickOffsets === undefined) {
-    tickOffsets = new Map()
-    shulkerProjectileTickOffsets.set(context.state, tickOffsets)
-  }
   const currentPending = entitySnapshot.state.pendingMobProjectileImpacts ?? []
   const pendingById = new Map(currentPending.map((impact) => [impact.id, impact]))
   const newPending: MobProjectilePendingImpact[] = []
@@ -962,19 +956,13 @@ const launchAndStepMobProjectiles = (
     const launchTick = projectileLaunchTick(id)
     if (launchTick === undefined) continue
     const guided = id.split(':')[2] === 'shulker-bullet-guided'
-    let bulletTick = currentTick
-    if (guided) {
-      let offset = tickOffsets.get(id)
-      if (offset === undefined) {
-        const savedTick = tracking[id]?.lastSteeredTick ?? launchTick
-        offset = newlyLaunchedIds.has(id) ? 0 : Math.max(0, savedTick + 1 - currentTick)
-        tickOffsets.set(id, offset)
-      }
-      bulletTick += offset
-    }
+    const previousGuidance = tracking[id]
+    if (guided && previousGuidance?.lastSteeredTick === currentTick) continue
     if (launchTick === currentTick && !newlyLaunchedIds.has(id) && !guided) continue
-    const expectedAge = Math.max(0, (bulletTick - launchTick) * PROJECTILE_FIXED_STEP_SECONDS)
-    if (record.projectile.ageSeconds + PROJECTILE_AGE_TOLERANCE_SECONDS >= expectedAge + PROJECTILE_FIXED_STEP_SECONDS) continue
+    if (!guided) {
+      const expectedAge = Math.max(0, (currentTick - launchTick) * PROJECTILE_FIXED_STEP_SECONDS)
+      if (record.projectile.ageSeconds + PROJECTILE_AGE_TOLERANCE_SECONDS >= expectedAge + PROJECTILE_FIXED_STEP_SECONDS) continue
+    }
     if (projectileAdapter === undefined) {
       if (coords.length === 0) {
         const invalidPosition = mobMovementCell(record.projectile.position) === undefined
@@ -995,10 +983,10 @@ const launchAndStepMobProjectiles = (
       updatedGuidance = { target: PLAYER_BLAST_ENTITY_ID, steps: NonNegativeTickCount(10),
         direction: shulkerDirection(record.projectile.position, playerPosition), lastSteeredTick: Schema.decodeUnknownSync(SimulationTickSchema)(0) }
     }
-    if (updatedGuidance !== undefined && updatedGuidance.steps > 0 && updatedGuidance.lastSteeredTick < bulletTick && !playerAlive) {
+    if (updatedGuidance !== undefined && updatedGuidance.steps > 0 && (previousGuidance !== undefined || currentTick > 0) && !playerAlive) {
       guidedRecord = { ...record, profile: { ...record.profile, gravity: Schema.decodeUnknownSync(BlocksPerSecondSquaredSchema)(16) } }
-      updatedGuidance = { ...updatedGuidance, steps: NonNegativeTickCount(0), lastSteeredTick: Schema.decodeUnknownSync(SimulationTickSchema)(bulletTick) }
-    } else if (updatedGuidance !== undefined && updatedGuidance.steps > 0 && updatedGuidance.lastSteeredTick < bulletTick) {
+      updatedGuidance = { ...updatedGuidance, steps: NonNegativeTickCount(0), lastSteeredTick: Schema.decodeUnknownSync(SimulationTickSchema)(currentTick) }
+    } else if (updatedGuidance !== undefined && updatedGuidance.steps > 0 && (previousGuidance !== undefined || currentTick > 0)) {
       const bulletPosition = record.projectile.position
       const aim = { ...playerPosition, y: PositionAxis(playerPosition.y + PLAYER_DIMENSIONS.eyeHeight / 2) }
       const passedTarget = updatedGuidance.direction === 'east' ? bulletPosition.x >= aim.x
@@ -1018,8 +1006,9 @@ const launchAndStepMobProjectiles = (
         y: BlocksPerSecond(velocity.y + (components.y - velocity.y) * 0.2),
         z: BlocksPerSecond(velocity.z + (components.z - velocity.z) * 0.2),
       } } }
-      updatedGuidance = { ...updatedGuidance, direction, steps: NonNegativeTickCount(updatedGuidance.steps === 1 || passedTarget ? 10 : updatedGuidance.steps - 1), lastSteeredTick: Schema.decodeUnknownSync(SimulationTickSchema)(bulletTick) }
+      updatedGuidance = { ...updatedGuidance, direction, steps: NonNegativeTickCount(updatedGuidance.steps === 1 || passedTarget ? 10 : updatedGuidance.steps - 1), lastSteeredTick: Schema.decodeUnknownSync(SimulationTickSchema)(currentTick) }
     }
+    if (guided && updatedGuidance !== undefined) updatedGuidance = { ...updatedGuidance, lastSteeredTick: Schema.decodeUnknownSync(SimulationTickSchema)(currentTick) }
     projectileAdapter.resetUnloadedCells()
     const preview = stepProjectile(
       guidedRecord.projectile,
@@ -1037,7 +1026,7 @@ const launchAndStepMobProjectiles = (
       ? PROJECTILE_FIXED_STEP_SECONDS
       : Number(preview.hit.flightTimeSeconds) - Number(record.projectile.ageSeconds)
     if (unloadedEntry !== undefined && unloadedEntry * PROJECTILE_FIXED_STEP_SECONDS <= hitElapsed) continue
-    if (updatedGuidance !== undefined && guidedRecord !== record) {
+    if (guided && updatedGuidance !== undefined) {
       tracking[id] = updatedGuidance
       updatedProjectiles.set(id, guidedRecord)
     }
@@ -1377,7 +1366,6 @@ const resolveMobProjectileImpactsOnce = (
   // Non-empty impacts consume a pending roster entry, and retired IDs remove
   // a projectile record; this function only runs when one of those sets exists.
   yield* projectileCommit.coordinator.commit({ expectedRevision, expectedDimensions: [], changes })
-  for (const id of removedTrackingIds) shulkerProjectileTickOffsets.get(context.state)?.delete(id)
   if (projectileStatus !== undefined) {
     yield* Ref.set(context.state.playerStatusEffectModifiers, statusEffectModifiers(projectileStatus))
   }
@@ -3699,11 +3687,11 @@ export const makeEntitiesStage = (context: GameplayStageContext): StageRegistrat
           ])
         }
 
+        yield* advanceThrownItems(context, dt)
         yield* runTntSimulation(context, dt)
         yield* runMobSimulation(context, dt)
         yield* runPlayerDeathDrops(context)
         yield* spawnQueuedExperienceOrbs(context)
-        yield* advanceThrownItems(context, dt)
         // Last among the drop passes: this tick's pickups were committed above, so the
         // snapshot already excludes taken stacks, and items that just landed or spawned
         // merge before the next tick's pickup requests can see them.

@@ -396,6 +396,7 @@ const makeHarness = (options: Readonly<{
   let tntSnapshotCommits = 0
   let lastRequest: WorldCommitRequest | undefined
   let mismatchNextSnapshotOwnerId: ReturnType<typeof makeReplicatedOwnerId> | undefined
+  let mismatchSkipSnapshots = 0
   let mismatchSnapshotsRemaining = 0
   let mismatchedSnapshots = 0
   const snapshotsByOwner = new Map<ReturnType<typeof makeReplicatedOwnerId>, number>()
@@ -428,7 +429,9 @@ const makeHarness = (options: Readonly<{
             } as typeof snapshot.state,
           })
         }
-        const armedMismatch = ownerId === mismatchNextSnapshotOwnerId && mismatchSnapshotsRemaining > 0
+        const armedOwner = ownerId === mismatchNextSnapshotOwnerId && mismatchSnapshotsRemaining > 0
+        const armedMismatch = armedOwner && mismatchSkipSnapshots === 0
+        if (armedOwner && mismatchSkipSnapshots > 0) mismatchSkipSnapshots -= 1
         const scheduledMismatch = options.mismatchSnapshotAt?.ownerId === ownerId &&
           snapshotNumber >= options.mismatchSnapshotAt.snapshotNumber &&
           snapshotNumber < options.mismatchSnapshotAt.snapshotNumber + (options.mismatchSnapshotAt.count ?? 1)
@@ -552,8 +555,9 @@ const makeHarness = (options: Readonly<{
     stage: makeEntitiesStage(context),
     commits: () => commits,
     rejectCommits: (reject: boolean) => { rejectCommits = reject },
-    mismatchNextSnapshot: (ownerId: ReturnType<typeof makeReplicatedOwnerId>, count = 1) => {
+    mismatchNextSnapshot: (ownerId: ReturnType<typeof makeReplicatedOwnerId>, count = 1, skip = 0) => {
       mismatchNextSnapshotOwnerId = ownerId
+      mismatchSkipSnapshots = skip
       mismatchSnapshotsRemaining = count
     },
     mismatchedSnapshots: () => mismatchedSnapshots,
@@ -2122,7 +2126,7 @@ describe('entities stage owner-backed MobSimulation', () => {
       damages: Ref.get(harness.state.playerDamages),
       fallingBlocks: Ref.get(harness.state.fallingBlocks),
     }))
-    harness.mismatchNextSnapshot(GAMEPLAY_DROPPED_ITEMS_OWNER_ID)
+    harness.mismatchNextSnapshot(GAMEPLAY_DROPPED_ITEMS_OWNER_ID, 1, 1)
 
     const exit = await Effect.runPromiseExit(
       harness.stage.run(makeDeltaTimeSecs(0.02)).pipe(Effect.provide(FrameServicesLayer)),
@@ -2500,7 +2504,7 @@ describe('entities stage owner-backed MobSimulation', () => {
     }))
     const firstId = projectiles.state.projectiles[0]!.id
     expect(projectiles.state.projectiles[0]!.projectile.position.y).toBeCloseTo(65.62, 1)
-    expect(projectiles.state.projectiles[0]!.profile).toMatchObject({ gravity: 0, airDrag: 1, waterDrag: 1 })
+    expect(projectiles.state.projectiles[0]!.profile).toMatchObject({ gravity: 0, airDrag: 1, waterDrag: 1, maxLifetimeSeconds: 60 })
     const healthByTick: number[] = []
     await Effect.runPromise(Effect.forEach(Array.from({ length: 150 }, (_, index) => index + 1), (tick) =>
       Effect.gen(function* () {
@@ -2530,6 +2534,31 @@ describe('entities stage owner-backed MobSimulation', () => {
       if (present && entities.shulkerBulletTracking?.[firstId] !== undefined) sawFirstBullet = true
       return removedTogether
     })).toBe(true)
+  })
+
+  it('retires a shulker bullet at the 60 second lifetime', async () => {
+    const shulker: MobEntity = { id: EntityId('test:shulker-expiry'), kind: SHULKER_KIND,
+      feetPosition: position(PositionAxis(12), PositionAxis(64), PositionAxis(0)), healthPoints: EntityHealthPoints(30),
+      behaviour: hostileMobSnapshot(undefined, { shulker: {
+        shell: { _tag: 'Open' }, cooldownTicks: NonNegativeTickCount(0), damaged: false,
+      } }) }
+    const harness = await Effect.runPromise(makeHarness({ entity: shulker, dimension: Schema.decodeUnknownSync(DimensionIdSchema)('end'),
+      projectileService: true, statusEffects: true, loadedChunks: ['-1,-1', '-1,0', '0,-1', '0,0', '1,-1', '1,0'] }))
+    await harness.run(makeDeltaTimeSecs(0.05))
+    const saved = await Effect.runPromise(harness.coordinator.snapshot(PROJECTILE_REPLICATED_OWNER_ID, ProjectileServiceSnapshotSchema))
+    const bullet = saved.state.projectiles[0]!
+    await Effect.runPromise(harness.coordinator.commit({ expectedRevision: saved.revision, expectedDimensions: [], changes: [{
+      ownerId: PROJECTILE_REPLICATED_OWNER_ID,
+      state: { projectiles: [{ ...bullet, projectile: { ...bullet.projectile, ageSeconds: 59.95 } }] },
+    }] }))
+    await Effect.runPromise(Ref.set(harness.state.tickCount, SimulationTick(1)))
+    await harness.run(makeDeltaTimeSecs(0.05))
+    const expired = await Effect.runPromise(harness.coordinator.snapshot(PROJECTILE_REPLICATED_OWNER_ID, ProjectileServiceSnapshotSchema))
+    expect(expired.state.projectiles[0]?.projectile).toMatchObject({ state: 'despawned', reason: 'lifetime', ageSeconds: 60 })
+    await Effect.runPromise(Ref.set(harness.state.tickCount, SimulationTick(2)))
+    await harness.run(makeDeltaTimeSecs(0.05))
+    expect((await Effect.runPromise(harness.coordinator.snapshot(PROJECTILE_REPLICATED_OWNER_ID, ProjectileServiceSnapshotSchema))).state.projectiles).toEqual([])
+    expect((await Effect.runPromise(strictRoster(harness.coordinator))).state.shulkerBulletTracking?.[bullet.id]).toBeUndefined()
   })
 
   it('advances an arrow alongside a guided shulker bullet', async () => {
@@ -2597,12 +2626,16 @@ describe('entities stage owner-backed MobSimulation', () => {
     const restoredNext = (await Effect.runPromise(restored.coordinator.snapshot(PROJECTILE_REPLICATED_OWNER_ID, ProjectileServiceSnapshotSchema))).state
     expect(next.projectiles[0]?.projectile.position).not.toEqual(savedProjectiles.projectiles[0]?.projectile.position)
     expect(restoredNext).toEqual(next)
-    expect((await Effect.runPromise(strictRoster(restored.coordinator))).state.shulkerBulletTracking)
-      .toEqual((await Effect.runPromise(strictRoster(original.coordinator))).state.shulkerBulletTracking)
+    const restoredTracking = (await Effect.runPromise(strictRoster(restored.coordinator))).state.shulkerBulletTracking?.[savedId]
+    const originalTracking = (await Effect.runPromise(strictRoster(original.coordinator))).state.shulkerBulletTracking?.[savedId]
+    expect(restoredTracking).toEqual({ ...originalTracking, lastSteeredTick: 1 })
     expect((await Effect.runPromise(strictRoster(restored.coordinator))).state.shulkerBulletTracking?.[savedId]?.steps).toBe(10)
     await restored.run(makeDeltaTimeSecs(0.05))
     expect((await Effect.runPromise(restored.coordinator.snapshot(PROJECTILE_REPLICATED_OWNER_ID, ProjectileServiceSnapshotSchema))).state)
       .toEqual(restoredNext)
+    await original.run(makeDeltaTimeSecs(0.05))
+    expect((await Effect.runPromise(original.coordinator.snapshot(PROJECTILE_REPLICATED_OWNER_ID, ProjectileServiceSnapshotSchema))).state)
+      .toEqual(next)
 
     const id = savedProjectiles.projectiles[0]!.id
     const storedGuidance = savedRoster.shulkerBulletTracking![id]!
@@ -3757,7 +3790,7 @@ describe('entities stage owner-backed MobSimulation', () => {
       entities: [pig],
       projectileService: true,
       mismatchSnapshotAt: {
-        snapshotNumber: 2,
+        snapshotNumber: 3,
         ownerId: GAMEPLAY_DROPPED_ITEMS_OWNER_ID,
         count: 3,
       },
@@ -5454,7 +5487,7 @@ describe('entities stage owner-backed MobSimulation', () => {
       drops: Ref.get(harness.state.mobDrops),
       experience: Ref.get(harness.state.mobExperience),
     }))
-    harness.mismatchNextSnapshot(GAMEPLAY_DROPPED_ITEMS_OWNER_ID)
+    harness.mismatchNextSnapshot(GAMEPLAY_DROPPED_ITEMS_OWNER_ID, 1, 1)
 
     const exit = await Effect.runPromiseExit(
       harness.stage.run(makeDeltaTimeSecs(0.02)).pipe(Effect.provide(FrameServicesLayer)),
