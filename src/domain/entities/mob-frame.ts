@@ -87,38 +87,11 @@
  * repository designing mc-sim's roster entry.
  *
  * ---------------------------------------------------------------------------
- * THE SECOND BEHAVIOUR IS THE ENDERMAN, AND THE SHULKER IS STILL NOT
+ * ENDERMAN AND SHULKER BEHAVIOURS
  * ---------------------------------------------------------------------------
  *
- * `MobBehaviour` used to be `CreeperFuse | undefined`, and the paragraph on it
- * refused `ShulkerShell` on the grounds that it 「would be a union member nothing
- * can reach」. That sentence was written about the enderman and the shulker at
- * once and it does not survive being asked of them separately, because the two
- * fail different halves of the same test.
- *
- * A rule is reachable from this file when the ROSTER CAN HOLD its state and the
- * FRAME CAN ACT on its output. The second half is where they part:
- *
- *   ENDERMAN   Its output is a POSITION. `feetPosition` is one of the three
- *              fields of mc-sim's `EntityState` and this sweep already writes it
- *              on every `Changed` transition — the teleport reuses the identical
- *              `changed(...)` call the fuse uses, with a different field moved.
- *              Nothing new has to exist for the answer to land, so it is wired.
- *
- *   SHULKER    Its output is `canFire`, which is a PERMISSION TO FIRE A
- *              PROJECTILE, and there is no projectile. Nothing in `domain/`
- *              produces one, mc-sim's roster entry carries no velocity to give
- *              one, and `../mob/shulker-shell`'s own header puts the bullet's
- *              direction in mc-physics. Two of its four senses are unmeasurable
- *              here as well: `hasTarget` is a targeting search with a range this
- *              repository has not ported (`senses.target !== undefined` means
- *              「a player exists somewhere in the world」, which would open every
- *              shulker on the map at once), and `maxHealthPoints` is a per-kind
- *              stat with no citation on this side of the line — the preview holds
- *              it as `SHULKER_MAX_HEALTH` precisely because the preview is
- *              playing mc-sim. So a wired shell would compute, on every frame, a
- *              permission nothing can act on, out of two facts nobody measured.
- *              It stays out, and `ARENA_MISSING` keeps it with that reason.
+ * Enderman teleports update roster position. Shulker shell state and its attack
+ * cooldown are stored on the roster, and projectile events reach the stage.
  *
  * ---------------------------------------------------------------------------
  * A BLOW IS A FACT ABOUT THE PREVIOUS FRAME, AND THAT IS WHY IT IS STORED
@@ -290,6 +263,7 @@ import {
   type EndermanTeleportPosition,
 } from '../mob/enderman-teleport.js'
 import { explosionDamageAt, type Explosion, type ExplosionInputFailure } from '../mob/explosion.js'
+import { CLOSED_SHELL, SHULKER_OPENING_TICKS, stepShulkerShell, type ShulkerShell } from '../mob/shulker-shell.js'
 import { FRESH_PRIMED_TNT, isPrimedTnt, type PrimedTnt } from '../mob/primed-tnt.js'
 import {
   DESPAWN_DISTANCE_BLOCKS,
@@ -321,6 +295,10 @@ import {
   OVERWORLD_ECOSYSTEM_HOSTILE_KINDS,
   PASSIVE_MOB_KINDS,
   SKELETON_KIND,
+  SHULKER_KIND,
+  SHULKER_ATTACK_RANGE_BLOCKS,
+  SHULKER_ATTACK_INTERVAL_TICKS,
+  SHULKER_ATTACK_DAMAGE,
   movementGoalForEcosystemMob,
   repairEcosystemMobState,
   repairMobMovementState,
@@ -411,16 +389,6 @@ export const STRUCK_ENDERMAN: EndermanFlinch = { _tag: 'Struck' }
  * invented `{ _tag: 'Inert' }` — would be a value that exists only to satisfy a
  * type parameter, and the first reader to see it in a save file would reasonably
  * ask which rule produces it.
- *
- * WHAT IS NOT IN IT, AND WHY. `ShulkerShell` is the same shape as `CreeperFuse` —
- * a small machine with a countdown, designed in `../mob/shulker-shell.ts` with
- * the fuse's discipline deliberately — and its three tags (`Closed` / `Opening` /
- * `Open`) are disjoint from everything above, so adding it would be one `|` and
- * one more arm of `repairMobBehaviour`. It is left out because the frame cannot
- * act on what it would produce: see the module header, which measures that
- * refusal against the enderman's, whose output is a position this sweep already
- * writes. A behaviour that can be stored and never acted on is a save-file field
- * with no rule behind it.
  */
 export type DroppedItemBehaviour = {
   readonly _tag: 'DroppedItem'
@@ -441,10 +409,33 @@ export type HostileMobSnapshot = {
   readonly movement?: MobMovementState
   readonly endermanAnger?: EndermanAnger
   readonly ecosystem?: EcosystemMobState
+  readonly shulker?: ShulkerBehaviourState
   readonly ageTicks: number
   readonly persistent: boolean
   readonly named: boolean
   readonly tamed: boolean
+}
+
+export type ShulkerBehaviourState = Readonly<{
+  shell: ShulkerShell
+  cooldownTicks: ReturnType<typeof NonNegativeTickCount>
+  damaged: boolean
+}>
+
+const initialShulkerState = (): ShulkerBehaviourState => ({
+  shell: CLOSED_SHELL, cooldownTicks: NonNegativeTickCount(0), damaged: false,
+})
+
+const isShulkerState = (value: unknown): value is ShulkerBehaviourState => {
+  if (typeof value !== 'object' || value === null) return false
+  const state = value as Record<string, unknown>
+  if (Object.keys(state).some((key) => !['shell', 'cooldownTicks', 'damaged'].includes(key))) return false
+  if (!Number.isSafeInteger(state['cooldownTicks']) || (state['cooldownTicks'] as number) < 0 || typeof state['damaged'] !== 'boolean') return false
+  if (typeof state['shell'] !== 'object' || state['shell'] === null) return false
+  const shell = state['shell'] as Record<string, unknown>
+  if (shell['_tag'] === 'Closed' || shell['_tag'] === 'Open') return Object.keys(shell).length === 1
+  return shell['_tag'] === 'Opening' && Object.keys(shell).length === 2 &&
+    Number.isSafeInteger(shell['openedTicks']) && (shell['openedTicks'] as number) >= 0 && (shell['openedTicks'] as number) < SHULKER_OPENING_TICKS
 }
 
 const PendingEndermanAngerSchema: Schema.Struct<{
@@ -521,6 +512,7 @@ export const hostileMobSnapshot = (
   ...(options.movement === undefined ? {} : { movement: options.movement }),
   ...(options.endermanAnger === undefined ? {} : { endermanAnger: options.endermanAnger }),
   ...(options.ecosystem === undefined ? {} : { ecosystem: options.ecosystem }),
+  ...(options.shulker === undefined ? {} : { shulker: options.shulker }),
   ageTicks: options.ageTicks ?? 0,
   persistent: options.persistent ?? false,
   named: options.named ?? false,
@@ -635,6 +627,7 @@ export const HOSTILE_KINDS: readonly [EntityKind, ...ReadonlyArray<EntityKind>] 
   ZOMBIE_KIND,
   ...OVERWORLD_ECOSYSTEM_HOSTILE_KINDS,
   ...NETHER_ECOSYSTEM_HOSTILE_KINDS,
+  SHULKER_KIND,
 ]
 
 /**
@@ -677,6 +670,7 @@ export const ENDERMAN_MAX_HEALTH = 40
  * plausible health rather than a `NaN`-healthed one that is instantly dead.
  */
 export const maxHealthOfKind = (kind: EntityKind): EntityHealthPoints => {
+  if (kind === SHULKER_KIND) return EntityHealthPoints(30)
   if (kind === ENDERMAN_KIND) return EntityHealthPoints(ENDERMAN_MAX_HEALTH)
   if (kind === EntityKind('witch')) return EntityHealthPoints(26)
   if (kind === EntityKind('bat')) return EntityHealthPoints(6)
@@ -704,6 +698,7 @@ export const maxHealthOfKind = (kind: EntityKind): EntityHealthPoints => {
  * approach policy; kinds without a rule carry no behaviour state.
  */
 export const initialBehaviourOfKind = (kind: EntityKind): MobBehaviour => {
+  if (kind === SHULKER_KIND) return hostileMobSnapshot(undefined, { shulker: initialShulkerState() })
   if (ECOSYSTEM_MOB_KINDS.includes(kind as (typeof ECOSYSTEM_MOB_KINDS)[number])) return hostileMobSnapshot(initialEcosystemMobState())
   if (kind === ENDERMAN_KIND) return hostileMobSnapshot(STEADY_ENDERMAN)
   if (kind === ZOMBIE_KIND) return hostileMobSnapshot(undefined)
@@ -823,7 +818,8 @@ export const repairMobBehaviour = (kind: EntityKind, behaviour: unknown): MobBeh
     if (Result.isFailure(movement) || (movementPresent && movement.success === undefined)) {
       return { _tag: 'MobBehaviourRepairFault', failure: { _tag: 'MobMovementStateRepairFailure' } }
     }
-    if (kind !== ENDERMAN_KIND && (Object.hasOwn(behaviour, 'endermanAnger') || Object.hasOwn(behaviour, 'ecosystem'))) {
+    if ((kind !== ENDERMAN_KIND && (Object.hasOwn(behaviour, 'endermanAnger') || Object.hasOwn(behaviour, 'ecosystem'))) ||
+      (kind !== SHULKER_KIND && Object.hasOwn(behaviour, 'shulker'))) {
       return { _tag: 'MobBehaviourRepairFault', failure: { _tag: 'MobBehaviourStateRepairFailure', kind } }
     }
     if (!isHostileMobSnapshot(behaviour)) {
@@ -839,6 +835,7 @@ export const repairMobBehaviour = (kind: EntityKind, behaviour: unknown): MobBeh
           ...(movement.success === undefined ? {} : { movement: movement.success }),
           ...(behaviour.endermanAnger === undefined ? {} : { endermanAnger: behaviour.endermanAnger }),
           ...(behaviour.ecosystem === undefined ? {} : { ecosystem: behaviour.ecosystem }),
+          ...(behaviour.shulker === undefined ? {} : { shulker: behaviour.shulker }),
         })
   }
 
@@ -861,6 +858,12 @@ export const repairMobBehaviour = (kind: EntityKind, behaviour: unknown): MobBeh
     return Result.isFailure(inner)
       ? { _tag: 'MobBehaviourRepairFault', failure: inner.failure }
       : hostileMobSnapshot(inner.success)
+  }
+
+  if (kind === SHULKER_KIND) {
+    return behaviour === undefined
+      ? hostileMobSnapshot(undefined, { shulker: initialShulkerState() })
+      : { _tag: 'MobBehaviourRepairFault', failure: { _tag: 'MobBehaviourStateRepairFailure', kind } }
   }
 
   if (ECOSYSTEM_MOB_KINDS.includes(kind as (typeof ECOSYSTEM_MOB_KINDS)[number])) {
@@ -932,6 +935,9 @@ const repairHostileInner = (
   if (kind === CREEPER_KIND) return repairCreeperFuse(behaviour, fieldPresent)
   if (kind === ENDERMAN_KIND) return repairEndermanFlinch(behaviour, fieldPresent)
   if (kind === ZOMBIE_KIND) return repairEcosystemMobState(behaviour, fieldPresent)
+  if (kind === SHULKER_KIND) return fieldPresent
+    ? Result.fail({ _tag: 'MobBehaviourStateRepairFailure', kind })
+    : Result.succeed(undefined)
   // The caller admits only hostile or ecosystem kinds; the three special hostiles returned above.
   return Result.map(repairEcosystemMobState(behaviour, fieldPresent), (ecosystem) =>
     ecosystem ?? migrateLegacyMissingEcosystemMobState(),
@@ -946,6 +952,7 @@ type HostileMobSnapshotEnvelope = Readonly<{
   movement?: unknown
   endermanAnger?: unknown
   ecosystem?: unknown
+  shulker?: unknown
   ageTicks: number
   persistent: boolean
   named: boolean
@@ -974,6 +981,7 @@ export const isHostileMobSnapshot = (value: unknown): value is HostileMobSnapsho
     const ecosystem = repairEcosystemMobState(value.ecosystem, true)
     if (Result.isFailure(ecosystem) || !Equal.equals(ecosystem.success, value.ecosystem)) return false
   }
+  if (Object.hasOwn(value, 'shulker') && !isShulkerState(value.shulker)) return false
   return Result.isSuccess(repairMobMovementState(value.movement))
 }
 
@@ -1641,6 +1649,28 @@ const makeMobFrameSweep = (senses: MobFrameSenses, seed: number): MobFrameSweep 
             if (endermanEcosystem !== undefined) stored.ecosystem = endermanEcosystem
           }
           return stored
+        }
+        if (entity.kind === SHULKER_KIND &&
+          (entity.behaviour === undefined || (snapshot !== undefined && behaviour === undefined))) {
+          const current = snapshot?.shulker ?? initialShulkerState()
+          const shell = stepShulkerShell(current.shell, {
+            hasTarget: distance !== undefined && distance <= SHULKER_ATTACK_RANGE_BLOCKS,
+            damageTakenThisTick: current.damaged ? 1 : 0,
+            healthPoints: entity.healthPoints,
+            maxHealthPoints: maxHealthOfKind(entity.kind),
+          })
+          const fire = shell.canFire && current.cooldownTicks === 0
+          const shulker: ShulkerBehaviourState = {
+            shell: shell.shell,
+            cooldownTicks: NonNegativeTickCount(fire ? SHULKER_ATTACK_INTERVAL_TICKS : Math.max(0, current.cooldownTicks - 1)),
+            damaged: false,
+          }
+          return {
+            transition: changed({ feetPosition: entity.feetPosition, healthPoints: entity.healthPoints,
+              behaviour: { ...(snapshot ?? hostileMobSnapshot(undefined)), shulker, ageTicks: ageTicks ?? 1 } }),
+            emit: fire ? { _tag: 'MobAttack', attackerKind: SHULKER_KIND, mode: 'projectile', damage: SHULKER_ATTACK_DAMAGE,
+              source: entity.id, at: entity.feetPosition } : undefined,
+          }
         }
         if (entity.kind === ZOMBIE_KIND) {
           const zombieState = behaviour?._tag === 'EcosystemMob' ? behaviour : initialEcosystemMobState()
@@ -2342,15 +2372,7 @@ export const resolveBlasts = (
         transition: changed({
           feetPosition: entity.feetPosition,
           healthPoints: EntityHealthPoints(vitals.healthPoints),
-          // THE ONLY BLOW THIS REPOSITORY CAN MEASURE. `endermanTeleportUrge`'s
-          // `damagedThisStep` is 「mc-sim's combat lane」 and there is no combat
-          // lane here: melee belongs in a `domain/combat/` that does not exist
-          // (`../mob/shulker-shell` puts the armour formula there for the same
-          // reason), and a projectile has no producer. A blast is the one hit the
-          // frame both delivers and knows about, so it is the one that arms the
-          // flinch. `../mob/enderman-teleport` names water and daylight as the
-          // other triggers it declines to invent; this is the trigger it can have.
-          behaviour: bruise(entity.behaviour),
+          behaviour: bruise(entity.behaviour, entity.kind),
         }),
         emit: undefined,
       }
@@ -2442,7 +2464,7 @@ export const planMobBlastRoster = (
       transition: changed({
         feetPosition: entity.feetPosition,
         healthPoints: EntityHealthPoints(vitals.healthPoints),
-        behaviour: bruise(entity.behaviour),
+        behaviour: bruise(entity.behaviour, entity.kind),
       }),
       emit: undefined,
     }
@@ -2536,7 +2558,7 @@ export const planMobExplosionRoster = (
       PositionAxis(entity.feetPosition.y + hit.knockback.y),
       PositionAxis(entity.feetPosition.z + hit.knockback.z),
     )
-    const behaviour = takesDamage ? bruise(entity.behaviour) : entity.behaviour
+    const behaviour = takesDamage ? bruise(entity.behaviour, entity.kind) : entity.behaviour
     if (
       feetPosition.x === entity.feetPosition.x &&
       feetPosition.y === entity.feetPosition.y &&
@@ -2663,7 +2685,7 @@ export const planMobDamageRoster = (
       transition: changed({
         feetPosition: entity.feetPosition,
         healthPoints: EntityHealthPoints(vitals.healthPoints),
-        behaviour: provokeBeeAfterPlayerHit(entity.kind, bruise(entity.behaviour), batch.latestHit),
+        behaviour: provokeBeeAfterPlayerHit(entity.kind, bruise(entity.behaviour, entity.kind), batch.latestHit),
       }),
       emit: undefined,
     }
@@ -2775,7 +2797,7 @@ export const resolveBowHits = (
         transition: changed({
           feetPosition: entity.feetPosition,
           healthPoints: EntityHealthPoints(vitals.success.healthPoints),
-          behaviour: bruise(entity.behaviour),
+          behaviour: bruise(entity.behaviour, entity.kind),
         }),
         emit: undefined,
       }
@@ -2797,19 +2819,12 @@ const provokeBeeAfterPlayerHit = (kind: EntityKind, behaviour: MobBehaviour, hit
   return { ...behaviour, provoked: true }
 }
 
-/**
- * Record that a blow landed, for the behaviours that care.
- *
- * NO BRANCH ON A KIND, deliberately, and the difference from `sweepMobs` is worth
- * the sentence. That function needs the kind because it decides which RULE runs
- * and a host can spawn a mismatched pair; this one is answering "does anything
- * remember being hit", and the only behaviour that does is the flinch. Asking the
- * value is therefore both narrower and total: a creeper keeps its fuse, a pig
- * keeps its `undefined`, and a mob whose flinch was already `Struck` is handed the
- * SAME shared value back, so a blast that reaches an enderman twice in one frame
- * allocates nothing on the second pass.
- */
-const bruise = (behaviour: MobBehaviour): MobBehaviour =>
+/** Record a blow for enderman flinches and shulker shells. */
+const bruise = (behaviour: MobBehaviour, kind: EntityKind): MobBehaviour =>
+  kind === SHULKER_KIND
+    ? { ...(isHostileMobSnapshot(behaviour) ? behaviour : hostileMobSnapshot(undefined)),
+        shulker: { ...(isHostileMobSnapshot(behaviour) ? behaviour.shulker ?? initialShulkerState() : initialShulkerState()), damaged: true } }
+    :
   isHostileMobSnapshot(behaviour)
     ? isFlinch(behaviour.behaviour)
       ? { ...behaviour, behaviour: STRUCK_ENDERMAN }

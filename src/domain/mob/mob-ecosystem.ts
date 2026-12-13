@@ -22,10 +22,14 @@ export const BAT_KIND: EntityKind = EntityKind('bat')
 export const BEE_KIND: EntityKind = EntityKind('bee')
 export const GHAST_KIND: EntityKind = EntityKind('ghast')
 export const DROWNED_KIND: EntityKind = EntityKind('drowned')
+export const SHULKER_KIND: EntityKind = EntityKind('shulker')
 
 export const SKELETON_ATTACK_INTERVAL_TICKS = 60
 export const SKELETON_ATTACK_DAMAGE = 3
 export const SPIDER_ATTACK_DAMAGE = 2
+export const SHULKER_ATTACK_RANGE_BLOCKS = 16
+export const SHULKER_ATTACK_INTERVAL_TICKS = 60
+export const SHULKER_ATTACK_DAMAGE = 4
 
 export type MobMovementDistance = number & Brand.Brand<'MobMovementDistance'>
 const mobMovementDistance = Brand.nominal<MobMovementDistance>()
@@ -260,6 +264,7 @@ export const repairEcosystemMobState = (
 }
 
 export const ecosystemDimensionAllows = (kind: EntityKind, dimension: Dimension): boolean => {
+  if (kind === SHULKER_KIND) return dimension === 'end'
   if (kind === ENDERMITE_KIND) return true
   if (kind === ENDERMAN_KIND) return dimension === 'overworld' || dimension === 'nether'
   return NETHER_HOSTILE_KINDS.includes(kind as (typeof NETHER_HOSTILE_KINDS)[number])

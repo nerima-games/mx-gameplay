@@ -17,6 +17,7 @@ export const entityDimensionsOf = (kind: EntityKind): EntityBodyDimensions => {
   if (kind === 'bat') return { width: BlockLength(0.5), height: BlockLength(0.9) }
   if (kind === 'bee') return { width: BlockLength(0.7), height: BlockLength(0.6) }
   if (kind === 'ghast') return { width: BlockLength(4), height: BlockLength(4) }
+  if (kind === 'shulker') return { width: BlockLength(1), height: BlockLength(1) }
   if (kind === 'chicken') return { width: BlockLength(0.4), height: BlockLength(0.7) }
   if (kind === 'cow' || kind === 'sheep') return { width: BlockLength(0.9), height: BlockLength(1.4) }
   if (kind === 'pig') return { width: BlockLength(0.9), height: BlockLength(0.9) }

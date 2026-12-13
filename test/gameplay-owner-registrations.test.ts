@@ -26,6 +26,26 @@ import {
 } from '../src/stages/gameplay-owner-registrations.js'
 
 describe('gameplay replicated owner registrations', () => {
+  it('reads a legacy shulker and persists its shell and cooldown', () => {
+    const entity = { id: 'shulker-0', kind: 'shulker', dimension: 'end',
+      feetPosition: { x: 0, y: 64, z: 0 }, healthPoints: 30,
+      behaviour: { _tag: 'HostileMob', ageTicks: 0, persistent: false, named: false, tamed: false } }
+    const decode = Schema.decodeUnknownSync(GameplayEntityRosterSchema)
+    const legacy = decode({ entities: [entity], nextSerial: 1 })
+    expect(legacy.entities[0]?.behaviour).toEqual(entity.behaviour)
+    const shulker = { shell: { _tag: 'Opening', openedTicks: 7 }, cooldownTicks: 12, damaged: false }
+    const saved = decode({ entities: [{ ...entity, behaviour: { ...entity.behaviour, shulker } }], nextSerial: 1 })
+    expect(saved.entities[0]?.behaviour).toMatchObject({ shulker })
+    for (const invalid of [
+      null,
+      { ...shulker, cooldownTicks: -1 },
+      { ...shulker, shell: null },
+      { ...shulker, shell: { _tag: 'Opening', openedTicks: 20 } },
+      { ...shulker, damaged: undefined },
+      { ...shulker, extra: true },
+    ]) expect(() => decode({ entities: [{ ...entity, behaviour: { ...entity.behaviour, shulker: invalid } }], nextSerial: 1 })).toThrow()
+  })
+
   it('reads legacy bee and projectile saves and preserves a saved sting countdown', () => {
     const behaviour = { _tag: 'EcosystemMob', attackCooldownTicks: 0, motionPhase: 0, provoked: false }
     const entity = { id: 'bee-0', kind: 'bee', dimension: 'overworld', feetPosition: { x: 0, y: 64, z: 0 }, healthPoints: 10, behaviour }
