@@ -257,7 +257,7 @@ describe('enchantment registry', () => {
       meleeDamageWithEnchantments(5, source), meleeDamageWithEnchantments(5, source, 'undead'),
       meleeDamageWithEnchantments(5, source, 'arthropod'), bowDamageWithEnchantments(5, source),
       miningSpeedWithEnchantments(1, source, true, true), fortuneDropCountWithEnchantments(1, source, 0.8),
-      durabilityWearWithEnchantments(1, source, [0]), respirationBonusAirTicks(source), depthStriderLevel(source),
+      durabilityWearWithEnchantments(1, source, [0]), respirationBonusAirTicks(source), respirationAirConsumptionChance(source), depthStriderLevel(source),
       fireAspectDurationTicks(source), flameDurationTicks(source), lootingLevel(source), luckOfTheSeaLevel(source),
       silkTouchEnabled(source), infinityPreventsArrowConsumption(source), knockbackLevel(source),
       punchKnockbackBonus(source), thornsRetaliationChance(source), vanishingCurseRemovesOnDeath(source),
@@ -266,6 +266,12 @@ describe('enchantment registry', () => {
         enchantments: source }], experienceAmount(1), interpolationFraction(0)).repairedCandidate,
     ]
     expect(effects(component([[id, 1]]))).toEqual(effects(component([])))
+    const source = component([[id, 1]])
+    expect(sweepingEdgeDamageMultiplier(source)).toBe(id === 'sweeping_edge' ? 0.5 : 0)
+    expect(soulSpeedLevel(source)).toBe(id === 'soul_speed' ? 1 : 0)
+    expect(swiftSneakLevel(source)).toBe(id === 'swift_sneak' ? 1 : 0)
+    expect(bindingCurseBlocksRemoval(source)).toBe(id === 'binding_curse')
+    expect(frostWalkerFreezeRadius(source)).toBe(id === 'frost_walker' ? 3 : 0)
   })
 
   it('represents every shared 26.3 enchantment rule and preserves exact applicability', () => {

@@ -49,7 +49,7 @@ const NonNegativeFiniteSchema = Schema.Finite.check(Schema.isGreaterThanOrEqualT
 describe('player swimming', () => {
   it.effect('increases horizontal swimming speed at each Depth Strider level up to walking speed', () =>
     Effect.sync(() => {
-      const speeds = [0, 1, 2, 3].map((level) => {
+      const speeds = [0, 1, 2, 3, 5].map((level) => {
         const depthStrider: EnchantmentSource = level === 0 ? [] : [{ id: 'depth_strider', level: EnchantmentLevel(level) }]
         let velocity = { x: 0, y: 0, z: 0 }
         for (let tick = 0; tick < 300; tick += 1) {
@@ -62,6 +62,7 @@ describe('player swimming', () => {
       expect(speeds[1]).toBeCloseTo(2.8666666666666667, 9)
       expect(speeds[2]).toBeCloseTo(3.5833333333333335, 9)
       expect(speeds[3]).toBeCloseTo(4.3, 9)
+      expect(speeds[4]).toBeCloseTo(4.3, 9)
       expect(speeds[0]!).toBeLessThan(speeds[1]!)
       expect(speeds[1]!).toBeLessThan(speeds[2]!)
       expect(speeds[2]!).toBeLessThan(speeds[3]!)
