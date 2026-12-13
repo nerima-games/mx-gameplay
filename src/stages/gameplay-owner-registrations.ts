@@ -76,7 +76,7 @@ import {
   type MobKillCredit,
   type MobProjectilePendingImpact,
   type MobRoster,
-  type ShulkerBulletTracking,
+  type ShulkerBulletTrackingMap,
 } from '../domain/entities/mob-frame.js'
 import { BLAZE_KIND, GHAST_KIND, SHULKER_KIND, SKELETON_KIND, WITCH_KIND, repairEcosystemMobState } from '../domain/mob/mob-ecosystem.js'
 import { isPrimedTnt } from '../domain/mob/primed-tnt.js'
@@ -184,7 +184,7 @@ export type GameplayEntityRoster = Omit<EntityRoster<MobBehaviour>, 'entities'> 
   entities: ReadonlyArray<GameplayEntity>
   resolvedMobProjectileIds?: ReadonlyArray<ProjectileId>
   pendingMobProjectileImpacts?: ReadonlyArray<MobProjectilePendingImpact>
-  shulkerBulletTracking?: Readonly<Record<string, ShulkerBulletTracking>>
+  shulkerBulletTracking?: ShulkerBulletTrackingMap
 }>
 
 export type GameplayEntityMetadataFailure = Readonly<{
@@ -224,9 +224,9 @@ export const GameplayEntityRosterSchema: Schema.Codec<GameplayEntityRoster, unkn
     resolvedMobProjectileIds: Schema.optionalKey(Schema.Array(ProjectileIdSchema)),
     shulkerBulletTracking: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({
       target: EntityIdSchema.check(Schema.makeFilter((target) => target === 'mx-gameplay:player-avatar')),
-      steps: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER })),
+      steps: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER })).pipe(Schema.brand('NonNegativeTickCount')),
       direction: Schema.Literals(['east', 'west', 'up', 'down', 'north', 'south']),
-      lastSteeredTick: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER })),
+      lastSteeredTick: SimulationTickSchema,
     }))),
     pendingMobProjectileImpacts: Schema.optionalKey(Schema.Array(Schema.Struct({
       id: ProjectileIdSchema,
@@ -251,12 +251,12 @@ export const restoreGameplayEntityMetadata = (
   roster: MobRoster & Readonly<{
     resolvedMobProjectileIds?: ReadonlyArray<ProjectileId>
     pendingMobProjectileImpacts?: ReadonlyArray<MobProjectilePendingImpact>
-    shulkerBulletTracking?: Readonly<Record<string, ShulkerBulletTracking>>
+    shulkerBulletTracking?: ShulkerBulletTrackingMap
   }>,
   previous: MobRoster & Readonly<{
     resolvedMobProjectileIds?: ReadonlyArray<ProjectileId>
     pendingMobProjectileImpacts?: ReadonlyArray<MobProjectilePendingImpact>
-    shulkerBulletTracking?: Readonly<Record<string, ShulkerBulletTracking>>
+    shulkerBulletTracking?: ShulkerBulletTrackingMap
   }>,
   fallbackDimension: Dimension,
 ): Result.Result<GameplayEntityRoster, GameplayEntityMetadataFailure> => {

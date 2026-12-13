@@ -822,7 +822,7 @@ const launchAndStepMobProjectiles = (
   if (commit.statusEffectsOwnerId === undefined && (
     ranged.some(({ attackerKind }) => attackerKind === WITCH_KIND || attackerKind === SHULKER_KIND) ||
     unresolvedMobProjectiles.some(({ id }) => String(id).split(':')[2] === 'potion' ||
-      (String(id).split(':')[2] === 'shulker-bullet-guided' || roster.shulkerBulletTracking?.[String(id)] !== undefined)) ||
+      (String(id).split(':')[2] === 'shulker-bullet-guided' || roster.shulkerBulletTracking?.[id] !== undefined)) ||
     pendingForDimension.some(({ kind, id }) => kind === WITCH_KIND ||
       (kind === SHULKER_KIND && String(id).split(':')[2] === 'shulker-bullet-guided'))
   )) {
@@ -958,7 +958,7 @@ const launchAndStepMobProjectiles = (
       retiredIds.push(record.id)
       continue
     }
-    const id = String(record.id)
+    const id = record.id
     const launchTick = projectileLaunchTick(id)
     if (launchTick === undefined) continue
     const guided = id.split(':')[2] === 'shulker-bullet-guided'
@@ -992,12 +992,12 @@ const launchAndStepMobProjectiles = (
     let guidedRecord = record
     let updatedGuidance = tracking[id]
     if (guided && updatedGuidance === undefined) {
-      updatedGuidance = { target: PLAYER_BLAST_ENTITY_ID, steps: 10,
-        direction: shulkerDirection(record.projectile.position, playerPosition), lastSteeredTick: 0 }
+      updatedGuidance = { target: PLAYER_BLAST_ENTITY_ID, steps: NonNegativeTickCount(10),
+        direction: shulkerDirection(record.projectile.position, playerPosition), lastSteeredTick: Schema.decodeUnknownSync(SimulationTickSchema)(0) }
     }
     if (updatedGuidance !== undefined && updatedGuidance.steps > 0 && updatedGuidance.lastSteeredTick < bulletTick && !playerAlive) {
       guidedRecord = { ...record, profile: { ...record.profile, gravity: Schema.decodeUnknownSync(BlocksPerSecondSquaredSchema)(16) } }
-      updatedGuidance = { ...updatedGuidance, steps: 0, lastSteeredTick: bulletTick }
+      updatedGuidance = { ...updatedGuidance, steps: NonNegativeTickCount(0), lastSteeredTick: Schema.decodeUnknownSync(SimulationTickSchema)(bulletTick) }
     } else if (updatedGuidance !== undefined && updatedGuidance.steps > 0 && updatedGuidance.lastSteeredTick < bulletTick) {
       const bulletPosition = record.projectile.position
       const aim = { ...playerPosition, y: PositionAxis(playerPosition.y + PLAYER_DIMENSIONS.eyeHeight / 2) }
@@ -1018,7 +1018,7 @@ const launchAndStepMobProjectiles = (
         y: BlocksPerSecond(velocity.y + (components.y - velocity.y) * 0.2),
         z: BlocksPerSecond(velocity.z + (components.z - velocity.z) * 0.2),
       } } }
-      updatedGuidance = { ...updatedGuidance, direction, steps: updatedGuidance.steps === 1 || passedTarget ? 10 : updatedGuidance.steps - 1, lastSteeredTick: bulletTick }
+      updatedGuidance = { ...updatedGuidance, direction, steps: NonNegativeTickCount(updatedGuidance.steps === 1 || passedTarget ? 10 : updatedGuidance.steps - 1), lastSteeredTick: Schema.decodeUnknownSync(SimulationTickSchema)(bulletTick) }
     }
     projectileAdapter.resetUnloadedCells()
     const preview = stepProjectile(

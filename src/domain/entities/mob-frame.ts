@@ -1139,14 +1139,16 @@ export type MobRoster = Omit<EntityRoster<MobBehaviour>, 'entities'> & Readonly<
   entities: ReadonlyArray<MobEntity>
   resolvedMobProjectileIds?: ReadonlyArray<ProjectileId>
   pendingMobProjectileImpacts?: ReadonlyArray<MobProjectilePendingImpact>
-  shulkerBulletTracking?: Readonly<Record<string, ShulkerBulletTracking>>
+  shulkerBulletTracking?: ShulkerBulletTrackingMap
 }>
+
+export type ShulkerBulletTrackingMap = Readonly<Record<ProjectileId, ShulkerBulletTracking>>
 
 export type ShulkerBulletTracking = Readonly<{
   target: EntityId
-  steps: number
+  steps: ReturnType<typeof NonNegativeTickCount>
   direction: 'east' | 'west' | 'up' | 'down' | 'north' | 'south'
-  lastSteeredTick: number
+  lastSteeredTick: SimulationTickValue
 }>
 
 export type MobProjectilePendingImpact = Readonly<{

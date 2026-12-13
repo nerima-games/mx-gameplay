@@ -2526,8 +2526,8 @@ describe('entities stage owner-backed MobSimulation', () => {
       const entities = Schema.decodeUnknownSync(GameplayEntityRosterSchema)(entityChange.state)
       const bullets = Schema.decodeUnknownSync(ProjectileServiceSnapshotSchema)(projectileChange.state)
       const present = bullets.projectiles.some(({ id }) => id === firstId)
-      const removedTogether = sawFirstBullet && !present && entities.shulkerBulletTracking?.[String(firstId)] === undefined
-      if (present && entities.shulkerBulletTracking?.[String(firstId)] !== undefined) sawFirstBullet = true
+      const removedTogether = sawFirstBullet && !present && entities.shulkerBulletTracking?.[firstId] === undefined
+      if (present && entities.shulkerBulletTracking?.[firstId] !== undefined) sawFirstBullet = true
       return removedTogether
     })).toBe(true)
   })
@@ -2571,8 +2571,16 @@ describe('entities stage owner-backed MobSimulation', () => {
       yield* Ref.set(original.state.tickCount, SimulationTick(tick))
       yield* Effect.promise(() => original.run(makeDeltaTimeSecs(0.05)))
     }), { concurrency: 1 }))
-    const savedRoster = (await Effect.runPromise(strictRoster(original.coordinator))).state
     const savedProjectiles = (await Effect.runPromise(original.coordinator.snapshot(PROJECTILE_REPLICATED_OWNER_ID, ProjectileServiceSnapshotSchema))).state
+    const beforeSave = await Effect.runPromise(strictRoster(original.coordinator))
+    const savedId = savedProjectiles.projectiles[0]!.id
+    expect(beforeSave.state.shulkerBulletTracking?.[savedId]).toBeDefined()
+    await Effect.runPromise(original.coordinator.commit({ expectedRevision: beforeSave.revision, expectedDimensions: [], changes: [{
+      ownerId: GAMEPLAY_ENTITIES_OWNER_ID,
+      state: { ...beforeSave.state, shulkerBulletTracking: { ...beforeSave.state.shulkerBulletTracking,
+        [savedId]: { ...beforeSave.state.shulkerBulletTracking![savedId]!, steps: NonNegativeTickCount(1) } } },
+    }] }))
+    const savedRoster = (await Effect.runPromise(strictRoster(original.coordinator))).state
     expect(Object.keys(savedRoster.shulkerBulletTracking ?? {})).toHaveLength(1)
     expect(savedProjectiles.projectiles).toHaveLength(1)
     expect(Result.isSuccess(gameplayOwnerRegistrations({ entities: savedRoster, projectiles: savedProjectiles, dimension: 'end' }))).toBe(true)
@@ -2591,11 +2599,12 @@ describe('entities stage owner-backed MobSimulation', () => {
     expect(restoredNext).toEqual(next)
     expect((await Effect.runPromise(strictRoster(restored.coordinator))).state.shulkerBulletTracking)
       .toEqual((await Effect.runPromise(strictRoster(original.coordinator))).state.shulkerBulletTracking)
+    expect((await Effect.runPromise(strictRoster(restored.coordinator))).state.shulkerBulletTracking?.[savedId]?.steps).toBe(10)
     await restored.run(makeDeltaTimeSecs(0.05))
     expect((await Effect.runPromise(restored.coordinator.snapshot(PROJECTILE_REPLICATED_OWNER_ID, ProjectileServiceSnapshotSchema))).state)
       .toEqual(restoredNext)
 
-    const id = String(savedProjectiles.projectiles[0]!.id)
+    const id = savedProjectiles.projectiles[0]!.id
     const storedGuidance = savedRoster.shulkerBulletTracking![id]!
     const { shulkerBulletTracking: _tracking, ...legacyRoster } = savedRoster
     const legacyId = Schema.decodeUnknownSync(ProjectileIdSchema)(id.replace('shulker-bullet-guided', 'shulker-bullet'))
@@ -2642,7 +2651,7 @@ describe('entities stage owner-backed MobSimulation', () => {
     await harness.run(makeDeltaTimeSecs(0.05))
     const roster = await Effect.runPromise(strictRoster(harness.coordinator))
     const before = (await Effect.runPromise(harness.coordinator.snapshot(PROJECTILE_REPLICATED_OWNER_ID, ProjectileServiceSnapshotSchema))).state
-    const id = Object.keys(roster.state.shulkerBulletTracking ?? {})[0]!
+    const id = Schema.decodeUnknownSync(ProjectileIdSchema)(Object.keys(roster.state.shulkerBulletTracking ?? {})[0]!)
     expect(id).toContain('shulker-bullet-guided')
     const player = await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema))
     await Effect.runPromise(harness.coordinator.commit({ expectedRevision: player.revision, expectedDimensions: [], changes: [
@@ -2669,7 +2678,7 @@ describe('entities stage owner-backed MobSimulation', () => {
       projectileService: true, statusEffects: true, loadedChunks: ['-1,-1', '-1,0', '0,-1', '0,0', '1,-1', '1,0'] }))
     await harness.run(makeDeltaTimeSecs(0.05))
     const before = (await Effect.runPromise(harness.coordinator.snapshot(PROJECTILE_REPLICATED_OWNER_ID, ProjectileServiceSnapshotSchema))).state
-    const id = String(before.projectiles[0]!.id)
+    const id = before.projectiles[0]!.id
     const vitals = await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_VITALS_OWNER_ID, ExperienceOrbVitalsOwnerSnapshotSchema))
     await Effect.runPromise(harness.coordinator.commit({ expectedRevision: vitals.revision, expectedDimensions: [], changes: [
       { ownerId: GAMEPLAY_VITALS_OWNER_ID, state: { vitals: { ...vitals.state.vitals, healthPoints: EntityHealthPoints(0) } } },
@@ -2699,7 +2708,7 @@ describe('entities stage owner-backed MobSimulation', () => {
       projectileService: true, statusEffects: true, loadedChunks: ['-1,-1', '-1,0', '0,-1', '0,0', '1,-1', '1,0'] }))
     await harness.run(makeDeltaTimeSecs(0.05))
     const roster = await Effect.runPromise(strictRoster(harness.coordinator))
-    const id = Object.keys(roster.state.shulkerBulletTracking ?? {})[0]!
+    const id = Schema.decodeUnknownSync(ProjectileIdSchema)(Object.keys(roster.state.shulkerBulletTracking ?? {})[0]!)
     const before = (await Effect.runPromise(harness.coordinator.snapshot(PROJECTILE_REPLICATED_OWNER_ID, ProjectileServiceSnapshotSchema))).state
     await Effect.runPromise(harness.coordinator.commit({ expectedRevision: roster.revision, expectedDimensions: [], changes: [
       { ownerId: GAMEPLAY_ENTITIES_OWNER_ID, state: { ...roster.state, shulkerBulletTracking: {
