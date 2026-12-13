@@ -681,6 +681,7 @@ export const maxHealthOfKind = (kind: EntityKind): EntityHealthPoints => {
   if (kind === EntityKind('witch')) return EntityHealthPoints(26)
   if (kind === EntityKind('bat')) return EntityHealthPoints(6)
   if (kind === EntityKind('squid') || kind === EntityKind('bee')) return EntityHealthPoints(10)
+  if (kind === EntityKind('drowned')) return EntityHealthPoints(20)
   if (kind === ZOMBIE_KIND) return EntityHealthPoints(ZOMBIE_MAX_HEALTH)
   if (kind === EntityKind('spider')) return EntityHealthPoints(16)
   if (kind === EntityKind('cow') || kind === EntityKind('pig')) return EntityHealthPoints(10)

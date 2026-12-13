@@ -21,6 +21,7 @@ import {
 } from '../src/domain/entities/mob-movement-world'
 import { ENDERMAN_KIND, PIG_KIND, SPIDER_KIND, initialEcosystemMobState } from '../src/domain/mob/mob-ecosystem'
 import { ZOMBIE_KIND } from '../src/domain/mob/hostile-combat'
+import { entityDimensionsOf, entityMovementDimensionsOf } from '../src/domain/entities/entity-dimensions'
 import { hostileMobSnapshot, repairMobBehaviour, STEADY_ENDERMAN, hasMobMovementCandidates, planMobMovementRoster, type MobRoster } from '../src/domain/entities/mob-frame'
 import { makeChunkStoreDouble, world, STONE } from './support/chunk-store-double'
 
@@ -44,6 +45,38 @@ const makeWorldPort = (entries: ReadonlyArray<readonly [ReturnType<typeof block>
   })
 
 describe('SM3 mob movement world', () => {
+  it.each([
+    ['squid', 0.8, 0.8, 0.8],
+    ['bat', 0.5, 0.9, 0.9],
+    ['bee', 0.7, 0.6, 0.6],
+    ['drowned', 0.6, 1.8, 1.95],
+  ])('uses %s body and movement dimensions', (name, width, height, movementHeight) => {
+    expect(entityDimensionsOf(EntityKind(name))).toMatchObject({ width, height })
+    expect(entityMovementDimensionsOf(EntityKind(name))).toMatchObject({ width, height: movementHeight })
+  })
+
+  it.effect('steers along all axes and caps speed at the goal', () =>
+    Effect.gen(function* () {
+      const port = yield* makeWorldPort([])
+      for (const name of ['bat', 'bee', 'squid'] as const) {
+        const movement = initialMobMovementState(EntityId(`test:${name}`), EntityKind(name), at(2.5, 64, 2.5), at(4.5, 66, 4.5))
+        if (movement === undefined) throw new Error('movement fixture is invalid')
+        expect(movement.movementSpeed).toBe(1.25)
+        const next = Result.getOrThrow(stepVolumetricMobMovement(movement, port, true))
+        expect(next.body.vx).toBeGreaterThan(0)
+        expect(next.body.vy).toBeGreaterThan(0)
+        expect(next.body.vz).toBeGreaterThan(0)
+        expect(Math.hypot(next.body.vx, next.body.vy, next.body.vz)).toBeCloseTo(1.25)
+        const near = Schema.decodeUnknownSync(MobMovementStateSchema)({ ...movement, body: { ...movement.body, x: 4.49, y: 66 + movement.profile.height / 2, z: 4.5 } })
+        const capped = Result.getOrThrow(stepVolumetricMobMovement(near, port, true))
+        expect(Math.hypot(capped.body.vx, capped.body.vy, capped.body.vz)).toBeCloseTo(0.2)
+        const { movementSpeed: _speed, ...withoutSpeed } = movement
+        const fallback = Result.getOrThrow(stepVolumetricMobMovement(withoutSpeed, port, true))
+        expect(Math.hypot(fallback.body.vx, fallback.body.vy, fallback.body.vz)).toBeCloseTo(2)
+      }
+    }),
+  )
+
   it.effect('moves a zero-gravity dynamic body vertically and stops at a solid ceiling', () =>
     Effect.gen(function* () {
       const port = yield* makeWorldPort([[block(2, 68, 2), STONE]])

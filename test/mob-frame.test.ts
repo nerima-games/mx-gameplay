@@ -79,7 +79,7 @@ import {
   dropRollsNeededForTable,
   ZOMBIE_XP_REWARD,
 } from '../src/domain/mob/mob-drop'
-import { BLAZE_KIND, COW_KIND, SKELETON_KIND, initialEcosystemMobState } from '../src/domain/mob/mob-ecosystem'
+import { BLAZE_KIND, COW_KIND, PASSIVE_MOB_KINDS, SKELETON_KIND, initialEcosystemMobState } from '../src/domain/mob/mob-ecosystem'
 import {
   CREEPER_EXPLOSION_POWER,
   explosionDamageAmount as explosionDamageAmountResult,
@@ -2355,7 +2355,7 @@ describe('mob spawn application and owner roster planning', () => {
       ])
 
       expect(outcomes).toStrictEqual([{ _tag: 'AtCapacity', population: 16 }])
-      expect(yield* manager.calls).toMatchObject({ censuses: 7 })
+      expect(yield* manager.calls).toMatchObject({ censuses: PASSIVE_MOB_KINDS.length })
       expect(yield* manager.api.count).toBe(16)
     }),
   )

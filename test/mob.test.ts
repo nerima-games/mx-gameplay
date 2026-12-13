@@ -504,6 +504,7 @@ describe('creeper: spawning is a rule about light and surface, never a block lis
         expect(canMobSpawnAt(EntityKind(kind), { ...aquatic, distanceToPlayerBlocksXZ: 41 })).toStrictEqual({ _tag: 'Refused', reason: 'too-far' })
       }
       expect(canMobSpawnAt(EntityKind('squid'), { ...aquatic, footBlock: AIR_BLOCK_ID })).toStrictEqual({ _tag: 'Refused', reason: 'obstructed' })
+      expect(canMobSpawnAt(EntityKind('squid'), { ...aquatic, timeOfDay: 0.5, skyLight: SkyLightLevel(15), blockLight: 15 })).toStrictEqual({ _tag: 'Spawn' })
       expect(canMobSpawnAt(EntityKind('drowned'), { ...aquatic, timeOfDay: 0.5, skyLight: SkyLightLevel(15) })).toStrictEqual({ _tag: 'Refused', reason: 'daylight' })
       expect(canMobSpawnAt(EntityKind('drowned'), { ...aquatic, blockLight: 1 })).toStrictEqual({ _tag: 'Refused', reason: 'too-bright' })
       expect(canMobSpawnAt(EntityKind('drowned'), { ...aquatic, timeOfDay: Number.NaN })).toMatchObject({ _tag: 'InvalidDayNightInput' })
@@ -832,6 +833,17 @@ describe('canMobSpawnAt: the ecosystem roster on top of the hostile rule', () =>
 describe('mob drop tables', () => {
   const SLAIN = { _tag: 'Slain', lootingLevel: enchantmentLevel(0) } as const
   const SELF_DESTRUCT = { _tag: 'SelfDestruct' } as const
+
+  it.effect('uses the squid ink sac range and looting increment', () =>
+    Effect.sync(() => {
+      const rules = MOB_DROP_TABLES['squid']?.rules
+      expect(rules).toStrictEqual([{ item: 'ink_sac', count: 1, maxCount: 3, lootingCountIncrease: true }])
+      if (rules === undefined) throw new Error('squid drop table is missing')
+      expect(rollMobDrops(rules, SLAIN, () => ({ chance: 0, count: 0.99 }))).toStrictEqual([{ item: 'ink_sac', count: 3 }])
+      expect(rollMobDrops(rules, { _tag: 'Slain', lootingLevel: enchantmentLevel(2) }, () => ({ chance: 0, count: 0.99 })))
+        .toStrictEqual([{ item: 'ink_sac', count: 5 }])
+    }),
+  )
 
   it.effect('rolls creeper gunpowder from the vanilla 0–2 range', () =>
     Effect.sync(() => {
