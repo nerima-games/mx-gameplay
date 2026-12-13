@@ -107,7 +107,7 @@ import {
   rollCasualtyDrops as rollCasualtyDropsResult,
 } from '../src/domain/entities/mob-frame.js'
 import { FRESH_PRIMED_TNT } from '../src/domain/mob/primed-tnt.js'
-import { BLAZE_KIND, GHAST_KIND, initialEcosystemMobState, SKELETON_KIND, SPIDER_KIND, WITCH_KIND } from '../src/domain/mob/mob-ecosystem.js'
+import { BLAZE_KIND, GHAST_KIND, initialEcosystemMobState, SHULKER_KIND, SKELETON_KIND, SPIDER_KIND, WITCH_KIND } from '../src/domain/mob/mob-ecosystem.js'
 import { ZOMBIE_KIND } from '../src/domain/mob/hostile-combat.js'
 import { COW_KIND } from '../src/domain/mob/mob-ecosystem.js'
 import {
@@ -316,6 +316,7 @@ const makeHarness = (options: Readonly<{
   readonly loadedChunks?: ReadonlyArray<string>
   readonly dimension?: Schema.Schema.Type<typeof DimensionIdSchema>
   readonly rejectCommit?: boolean
+  readonly onCommit?: (request: WorldCommitRequest) => void
   readonly rejectTntSnapshotCommit?: boolean
   readonly provideTntService?: boolean
   readonly playerPose?: PlayerPose
@@ -327,6 +328,7 @@ const makeHarness = (options: Readonly<{
   readonly experienceOrbs?: ExperienceOrbOwnerSnapshot
   readonly tnt?: TntServiceSnapshot
   readonly projectileService?: boolean
+  readonly statusEffects?: boolean
   readonly shortChunkBuffer?: boolean
   readonly armSnapshotMismatchAfterProjectileSnapshot?: Readonly<{
     readonly snapshotNumber: number
@@ -452,6 +454,7 @@ const makeHarness = (options: Readonly<{
       }))
     },
     commit: (request) => {
+      options.onCommit?.(request)
       commits += 1
       lastRequest = request
       return rejectCommits
@@ -528,6 +531,7 @@ const makeHarness = (options: Readonly<{
       vitalsOwnerId: GAMEPLAY_VITALS_OWNER_ID,
       experienceOrbsOwnerId: GAMEPLAY_EXPERIENCE_ORBS_OWNER_ID,
       entitiesOwnerId: GAMEPLAY_ENTITIES_OWNER_ID,
+      ...(options.statusEffects === true ? { statusEffectsOwnerId: GAMEPLAY_STATUS_EFFECTS_OWNER_ID } : {}),
       tntSourcesOwnerId: GAMEPLAY_TNT_SOURCES_OWNER_ID,
       tntOwnerId: TNT_REPLICATED_OWNER_ID,
       ...(projectileService === undefined ? {} : {
@@ -622,14 +626,15 @@ const expectEntityStagePlanBuildFailure = async (
 const seedPendingMobProjectileImpact = async (
   coordinator: WorldCommitCoordinatorApi,
   impact: Readonly<{
-    readonly kind?: typeof BLAZE_KIND | typeof GHAST_KIND | typeof SKELETON_KIND | typeof WITCH_KIND
+    readonly kind?: typeof BLAZE_KIND | typeof GHAST_KIND | typeof SKELETON_KIND | typeof WITCH_KIND | typeof SHULKER_KIND
+    readonly projectileId?: string
     readonly entityId?: ReturnType<typeof EntityId>
     readonly point?: ReturnType<typeof position>
   }> = {},
 ) => {
   const snapshot = await Effect.runPromise(strictRoster(coordinator))
   const projectileId = Schema.decodeUnknownSync(ProjectileIdSchema)(
-    'mx-gameplay:mob:arrow:test:skeleton:1',
+    impact.projectileId ?? 'mx-gameplay:mob:arrow:test:skeleton:1',
   )
   const point = Schema.decodeUnknownSync(WorldPositionSchema)({
     dimension: 'overworld',
@@ -2474,6 +2479,7 @@ describe('entities stage owner-backed MobSimulation', () => {
   })
 
   it('launches a shulker bullet and applies its impact damage', async () => {
+    const commits: WorldCommitRequest[] = []
     const shulker: MobEntity = {
       id: EntityId('test:shulker'), kind: EntityKind('shulker'),
       feetPosition: position(PositionAxis(12), PositionAxis(64), PositionAxis(0)),
@@ -2484,22 +2490,268 @@ describe('entities stage owner-backed MobSimulation', () => {
     }
     const harness = await Effect.runPromise(makeHarness({
       entity: shulker, dimension: Schema.decodeUnknownSync(DimensionIdSchema)('end'),
-      projectileService: true, loadedChunks: ['-1,-1', '-1,0', '0,-1', '0,0', '1,-1', '1,0'],
+      projectileService: true, statusEffects: true, onCommit: (request) => commits.push(request),
+      loadedChunks: ['-1,-1', '-1,0', '0,-1', '0,0', '1,-1', '1,0'],
     }))
     await harness.run(makeDeltaTimeSecs(0.05))
     const projectiles = await Effect.runPromise(harness.coordinator.snapshot(PROJECTILE_REPLICATED_OWNER_ID, ProjectileServiceSnapshotSchema))
     expect(projectiles.state.projectiles).toContainEqual(expect.objectContaining({
-      id: expect.stringContaining('mx-gameplay:mob:shulker-bullet:'), shooter: shulker.id,
+      id: expect.stringContaining('mx-gameplay:mob:shulker-bullet-guided:'), shooter: shulker.id,
     }))
+    const firstId = projectiles.state.projectiles[0]!.id
+    expect(projectiles.state.projectiles[0]!.projectile.position.y).toBeCloseTo(65.62, 1)
+    expect(projectiles.state.projectiles[0]!.profile).toMatchObject({ gravity: 0, airDrag: 1, waterDrag: 1 })
     const healthByTick: number[] = []
-    await Effect.runPromise(Effect.forEach(Array.from({ length: 20 }, (_, index) => index + 1), (tick) =>
+    await Effect.runPromise(Effect.forEach(Array.from({ length: 150 }, (_, index) => index + 1), (tick) =>
       Effect.gen(function* () {
         yield* Ref.set(harness.state.tickCount, SimulationTick(tick))
         yield* Effect.promise(() => harness.run(makeDeltaTimeSecs(0.05)))
+        if (tick === 80) {
+          const flying = yield* harness.coordinator.snapshot(PROJECTILE_REPLICATED_OWNER_ID, ProjectileServiceSnapshotSchema)
+          expect(flying.state.projectiles.filter(({ projectile }) => projectile.ageSeconds > 0).length).toBeGreaterThanOrEqual(2)
+        }
         const vitals = yield* harness.coordinator.snapshot(GAMEPLAY_VITALS_OWNER_ID, ExperienceOrbVitalsOwnerSnapshotSchema)
         healthByTick.push(vitals.state.vitals.healthPoints)
       }), { concurrency: 1 }))
+    expect(await Effect.runPromise(Ref.get(harness.state.operationFailures))).toEqual([])
     expect(healthByTick.find((health) => health < 20)).toBe(16)
+    const status = await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_STATUS_EFFECTS_OWNER_ID, StatusEffectStateSchema))
+    expect(status.state.effects).toContainEqual(expect.objectContaining({ type: 'levitation', remainingSecs: 10, amplifier: 0 }))
+    expect((await Effect.runPromise(strictRoster(harness.coordinator))).state.shulkerBulletTracking ?? {}).not.toHaveProperty(firstId)
+    let sawFirstBullet = false
+    expect(commits.some((request) => {
+      const entityChange = request.changes.find(({ ownerId }) => ownerId === GAMEPLAY_ENTITIES_OWNER_ID)
+      const projectileChange = request.changes.find(({ ownerId }) => ownerId === PROJECTILE_REPLICATED_OWNER_ID)
+      if (entityChange === undefined || projectileChange === undefined) return false
+      const entities = Schema.decodeUnknownSync(GameplayEntityRosterSchema)(entityChange.state)
+      const bullets = Schema.decodeUnknownSync(ProjectileServiceSnapshotSchema)(projectileChange.state)
+      const present = bullets.projectiles.some(({ id }) => id === firstId)
+      const removedTogether = sawFirstBullet && !present && entities.shulkerBulletTracking?.[firstId] === undefined
+      if (present && entities.shulkerBulletTracking?.[firstId] !== undefined) sawFirstBullet = true
+      return removedTogether
+    })).toBe(true)
+  })
+
+  it('advances an arrow alongside a guided shulker bullet', async () => {
+    const shulker: MobEntity = { id: EntityId('test:shulker-mixed'), kind: EntityKind('shulker'),
+      feetPosition: position(PositionAxis(12), PositionAxis(64), PositionAxis(0)), healthPoints: EntityHealthPoints(30),
+      behaviour: hostileMobSnapshot(undefined, { shulker: {
+        shell: { _tag: 'Open' }, cooldownTicks: NonNegativeTickCount(0), damaged: false,
+      } }) }
+    const harness = await Effect.runPromise(makeHarness({ entity: shulker, dimension: Schema.decodeUnknownSync(DimensionIdSchema)('end'),
+      projectileService: true, statusEffects: true, loadedChunks: ['-1,-1', '-1,0', '0,-1', '0,0', '1,-1', '1,0'] }))
+    await harness.run(makeDeltaTimeSecs(0.05))
+    const before = await Effect.runPromise(harness.coordinator.snapshot(PROJECTILE_REPLICATED_OWNER_ID, ProjectileServiceSnapshotSchema))
+    const bullet = before.state.projectiles[0]!
+    const arrowId = Schema.decodeUnknownSync(ProjectileIdSchema)('mx-gameplay:mob:arrow:test:skeleton:1')
+    const arrow = { ...bullet, id: arrowId, profile: ARROW_PROFILE }
+    await Effect.runPromise(harness.coordinator.commit({ expectedRevision: before.revision, expectedDimensions: [], changes: [
+      { ownerId: PROJECTILE_REPLICATED_OWNER_ID, state: { projectiles: [bullet, arrow] } },
+    ] }))
+    await Effect.runPromise(Ref.set(harness.state.tickCount, SimulationTick(1)))
+    await harness.run(makeDeltaTimeSecs(0.05))
+    const after = (await Effect.runPromise(harness.coordinator.snapshot(PROJECTILE_REPLICATED_OWNER_ID, ProjectileServiceSnapshotSchema))).state
+    expect(after.projectiles).toHaveLength(2)
+    expect(after.projectiles.find(({ id }) => id === arrowId)?.projectile.ageSeconds).toBeGreaterThan(arrow.projectile.ageSeconds)
+    expect(after.projectiles.find(({ id }) => id === bullet.id)?.projectile.ageSeconds).toBeGreaterThan(bullet.projectile.ageSeconds)
+    expect(await Effect.runPromise(Ref.get(harness.state.operationFailures))).toEqual([])
+  })
+
+  it('restores a tracked shulker bullet and advances it identically to the saved flight', async () => {
+    const shulker: MobEntity = { id: EntityId('test:shulker-restore'), kind: EntityKind('shulker'),
+      feetPosition: position(PositionAxis(12), PositionAxis(64), PositionAxis(0)), healthPoints: EntityHealthPoints(30),
+      behaviour: hostileMobSnapshot(undefined, { shulker: {
+        shell: { _tag: 'Open' }, cooldownTicks: NonNegativeTickCount(0), damaged: false,
+      } }) }
+    const options = { entity: shulker, dimension: Schema.decodeUnknownSync(DimensionIdSchema)('end'),
+      projectileService: true, statusEffects: true, loadedChunks: ['-1,-1', '-1,0', '0,-1', '0,0', '1,-1', '1,0'] }
+    const original = await Effect.runPromise(makeHarness(options))
+    await original.run(makeDeltaTimeSecs(0.05))
+    await Effect.runPromise(Effect.forEach([1, 2, 3, 4, 5], (tick) => Effect.gen(function* () {
+      yield* Ref.set(original.state.tickCount, SimulationTick(tick))
+      yield* Effect.promise(() => original.run(makeDeltaTimeSecs(0.05)))
+    }), { concurrency: 1 }))
+    const savedProjectiles = (await Effect.runPromise(original.coordinator.snapshot(PROJECTILE_REPLICATED_OWNER_ID, ProjectileServiceSnapshotSchema))).state
+    const beforeSave = await Effect.runPromise(strictRoster(original.coordinator))
+    const savedId = savedProjectiles.projectiles[0]!.id
+    expect(beforeSave.state.shulkerBulletTracking?.[savedId]).toBeDefined()
+    await Effect.runPromise(original.coordinator.commit({ expectedRevision: beforeSave.revision, expectedDimensions: [], changes: [{
+      ownerId: GAMEPLAY_ENTITIES_OWNER_ID,
+      state: { ...beforeSave.state, shulkerBulletTracking: { ...beforeSave.state.shulkerBulletTracking,
+        [savedId]: { ...beforeSave.state.shulkerBulletTracking![savedId]!, steps: NonNegativeTickCount(1) } } },
+    }] }))
+    const savedRoster = (await Effect.runPromise(strictRoster(original.coordinator))).state
+    expect(Object.keys(savedRoster.shulkerBulletTracking ?? {})).toHaveLength(1)
+    expect(savedProjectiles.projectiles).toHaveLength(1)
+    expect(Result.isSuccess(gameplayOwnerRegistrations({ entities: savedRoster, projectiles: savedProjectiles, dimension: 'end' }))).toBe(true)
+    const restored = await Effect.runPromise(makeHarness(options))
+    const restoredRevision = await Effect.runPromise(restored.coordinator.revision)
+    await Effect.runPromise(restored.coordinator.commit({ expectedRevision: restoredRevision, expectedDimensions: [], changes: [
+      { ownerId: GAMEPLAY_ENTITIES_OWNER_ID, state: Schema.decodeUnknownSync(GameplayEntityRosterSchema)(JSON.parse(JSON.stringify(savedRoster))) },
+      { ownerId: PROJECTILE_REPLICATED_OWNER_ID, state: Schema.decodeUnknownSync(ProjectileServiceSnapshotSchema)(JSON.parse(JSON.stringify(savedProjectiles))) },
+    ] }))
+    await Effect.runPromise(Ref.set(original.state.tickCount, SimulationTick(6)))
+    await original.run(makeDeltaTimeSecs(0.05))
+    await restored.run(makeDeltaTimeSecs(0.05))
+    const next = (await Effect.runPromise(original.coordinator.snapshot(PROJECTILE_REPLICATED_OWNER_ID, ProjectileServiceSnapshotSchema))).state
+    const restoredNext = (await Effect.runPromise(restored.coordinator.snapshot(PROJECTILE_REPLICATED_OWNER_ID, ProjectileServiceSnapshotSchema))).state
+    expect(next.projectiles[0]?.projectile.position).not.toEqual(savedProjectiles.projectiles[0]?.projectile.position)
+    expect(restoredNext).toEqual(next)
+    expect((await Effect.runPromise(strictRoster(restored.coordinator))).state.shulkerBulletTracking)
+      .toEqual((await Effect.runPromise(strictRoster(original.coordinator))).state.shulkerBulletTracking)
+    expect((await Effect.runPromise(strictRoster(restored.coordinator))).state.shulkerBulletTracking?.[savedId]?.steps).toBe(10)
+    await restored.run(makeDeltaTimeSecs(0.05))
+    expect((await Effect.runPromise(restored.coordinator.snapshot(PROJECTILE_REPLICATED_OWNER_ID, ProjectileServiceSnapshotSchema))).state)
+      .toEqual(restoredNext)
+
+    const id = savedProjectiles.projectiles[0]!.id
+    const storedGuidance = savedRoster.shulkerBulletTracking![id]!
+    const { shulkerBulletTracking: _tracking, ...legacyRoster } = savedRoster
+    const legacyId = Schema.decodeUnknownSync(ProjectileIdSchema)(id.replace('shulker-bullet-guided', 'shulker-bullet'))
+    const legacyProjectiles = { projectiles: savedProjectiles.projectiles.map((record) => ({ ...record, id: legacyId, profile: ARROW_PROFILE })) }
+    const zeroStepProjectiles = { projectiles: savedProjectiles.projectiles.map((record) => ({ ...record, profile: ARROW_PROFILE })) }
+    const withoutGuidance = await Effect.runPromise(makeHarness(options))
+    const zeroSteps = await Effect.runPromise(makeHarness(options))
+    await Promise.all(([
+      [withoutGuidance, legacyRoster, legacyProjectiles],
+      [zeroSteps, { ...legacyRoster, shulkerBulletTracking: { [id]: { ...storedGuidance, steps: 0 } } }, zeroStepProjectiles],
+    ] as const).map(async ([harness, roster, projectileState]) => {
+      const revision = await Effect.runPromise(harness.coordinator.revision)
+      await Effect.runPromise(harness.coordinator.commit({ expectedRevision: revision, expectedDimensions: [], changes: [
+        { ownerId: GAMEPLAY_ENTITIES_OWNER_ID, state: roster },
+        { ownerId: PROJECTILE_REPLICATED_OWNER_ID, state: projectileState },
+      ] }))
+      await Effect.runPromise(Ref.set(harness.state.tickCount, SimulationTick(6)))
+      await harness.run(makeDeltaTimeSecs(0.05))
+    }))
+    const legacyNext = (await Effect.runPromise(withoutGuidance.coordinator.snapshot(PROJECTILE_REPLICATED_OWNER_ID, ProjectileServiceSnapshotSchema))).state
+    const zeroNext = (await Effect.runPromise(zeroSteps.coordinator.snapshot(PROJECTILE_REPLICATED_OWNER_ID, ProjectileServiceSnapshotSchema))).state
+    expect(legacyNext.projectiles[0]?.projectile).toEqual(zeroNext.projectiles[0]?.projectile)
+    expect(legacyNext.projectiles[0]!.projectile.velocity.x).toBeCloseTo(savedProjectiles.projectiles[0]!.projectile.velocity.x * ARROW_PROFILE.airDrag)
+    expect(legacyNext.projectiles[0]!.projectile.velocity.y).toBeCloseTo((savedProjectiles.projectiles[0]!.projectile.velocity.y - ARROW_PROFILE.gravity * 0.05) * ARROW_PROFILE.airDrag)
+    expect(legacyNext).not.toEqual(next)
+  })
+
+  it.each([
+    { x: 30, y: 64, z: 0, axis: 'x', sign: 1, direction: 'east', previous: 'north' },
+    { x: -20, y: 64, z: 0, axis: 'x', sign: -1, direction: 'west', previous: 'south' },
+    { x: 0, y: 95, z: 0, axis: 'y', sign: 1, direction: 'up', previous: 'east' },
+    { x: 0, y: 33, z: 0, axis: 'y', sign: -1, direction: 'down', previous: 'west' },
+    { x: 0, y: 64, z: -30, axis: 'z', sign: -1, direction: 'north', previous: 'up' },
+    { x: 0, y: 64, z: 30, axis: 'z', sign: 1, direction: 'south', previous: 'down' },
+    { x: 30, y: 64, z: 10, axis: 'z', sign: 1, direction: 'south', previous: 'east' },
+  ] as const)('turns a tracked bullet toward the moved target at a step boundary: $direction', async ({ x, y, z, axis, sign, direction, previous }) => {
+    const shulker: MobEntity = { id: EntityId('test:shulker-turn'), kind: EntityKind('shulker'),
+      feetPosition: position(PositionAxis(12), PositionAxis(64), PositionAxis(0)), healthPoints: EntityHealthPoints(30),
+      behaviour: hostileMobSnapshot(undefined, { shulker: {
+        shell: { _tag: 'Open' }, cooldownTicks: NonNegativeTickCount(0), damaged: false,
+      } }) }
+    const harness = await Effect.runPromise(makeHarness({ entity: shulker, dimension: Schema.decodeUnknownSync(DimensionIdSchema)('end'),
+      projectileService: true, statusEffects: true, loadedChunks: ['-2,0', '-1,-1', '-1,0', '0,-2', '0,-1', '0,0', '1,-1', '1,0', '0,1', '0,2', '1,1'] }))
+    await harness.run(makeDeltaTimeSecs(0.05))
+    const roster = await Effect.runPromise(strictRoster(harness.coordinator))
+    const before = (await Effect.runPromise(harness.coordinator.snapshot(PROJECTILE_REPLICATED_OWNER_ID, ProjectileServiceSnapshotSchema))).state
+    const id = Schema.decodeUnknownSync(ProjectileIdSchema)(Object.keys(roster.state.shulkerBulletTracking ?? {})[0]!)
+    expect(id).toContain('shulker-bullet-guided')
+    const player = await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema))
+    await Effect.runPromise(harness.coordinator.commit({ expectedRevision: player.revision, expectedDimensions: [], changes: [
+      { ownerId: GAMEPLAY_ENTITIES_OWNER_ID, state: { ...roster.state, shulkerBulletTracking: {
+        [id]: { ...roster.state.shulkerBulletTracking![id]!, steps: 1, direction: previous },
+      } } },
+      { ownerId: GAMEPLAY_PLAYER_OWNER_ID, state: { ...player.state, pose: { ...player.state.pose,
+        feetPosition: { ...player.state.pose.feetPosition, x: PositionAxis(x), y: PositionAxis(y), z: PositionAxis(z) } } } },
+    ] }))
+    await Effect.runPromise(Ref.set(harness.state.tickCount, SimulationTick(1)))
+    await harness.run(makeDeltaTimeSecs(0.05))
+    const moved = (await Effect.runPromise(harness.coordinator.snapshot(PROJECTILE_REPLICATED_OWNER_ID, ProjectileServiceSnapshotSchema))).state
+    expect(moved.projectiles[0]!.projectile.velocity[axis]).toBeCloseTo(before.projectiles[0]!.projectile.velocity[axis] * 0.8 + sign * 0.6)
+    expect((await Effect.runPromise(strictRoster(harness.coordinator))).state.shulkerBulletTracking?.[id]?.direction).toBe(direction)
+  })
+
+  it('lets a tracked bullet fall after its target dies without reacquiring on revival', async () => {
+    const shulker: MobEntity = { id: EntityId('test:shulker-target-dies'), kind: EntityKind('shulker'),
+      feetPosition: position(PositionAxis(12), PositionAxis(64), PositionAxis(0)), healthPoints: EntityHealthPoints(30),
+      behaviour: hostileMobSnapshot(undefined, { shulker: {
+        shell: { _tag: 'Open' }, cooldownTicks: NonNegativeTickCount(0), damaged: false,
+      } }) }
+    const harness = await Effect.runPromise(makeHarness({ entity: shulker, dimension: Schema.decodeUnknownSync(DimensionIdSchema)('end'),
+      projectileService: true, statusEffects: true, loadedChunks: ['-1,-1', '-1,0', '0,-1', '0,0', '1,-1', '1,0'] }))
+    await harness.run(makeDeltaTimeSecs(0.05))
+    const before = (await Effect.runPromise(harness.coordinator.snapshot(PROJECTILE_REPLICATED_OWNER_ID, ProjectileServiceSnapshotSchema))).state
+    const id = before.projectiles[0]!.id
+    const vitals = await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_VITALS_OWNER_ID, ExperienceOrbVitalsOwnerSnapshotSchema))
+    await Effect.runPromise(harness.coordinator.commit({ expectedRevision: vitals.revision, expectedDimensions: [], changes: [
+      { ownerId: GAMEPLAY_VITALS_OWNER_ID, state: { vitals: { ...vitals.state.vitals, healthPoints: EntityHealthPoints(0) } } },
+    ] }))
+    await Effect.runPromise(Ref.set(harness.state.tickCount, SimulationTick(1)))
+    await harness.run(makeDeltaTimeSecs(0.05))
+    const falling = (await Effect.runPromise(harness.coordinator.snapshot(PROJECTILE_REPLICATED_OWNER_ID, ProjectileServiceSnapshotSchema))).state
+    expect(falling.projectiles[0]!.profile.gravity).toBe(16)
+    expect(falling.projectiles[0]!.projectile.velocity.y).toBeLessThan(before.projectiles[0]!.projectile.velocity.y)
+    expect((await Effect.runPromise(strictRoster(harness.coordinator))).state.shulkerBulletTracking?.[id]?.steps).toBe(0)
+    const deadVitals = await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_VITALS_OWNER_ID, ExperienceOrbVitalsOwnerSnapshotSchema))
+    await Effect.runPromise(harness.coordinator.commit({ expectedRevision: deadVitals.revision, expectedDimensions: [], changes: [
+      { ownerId: GAMEPLAY_VITALS_OWNER_ID, state: { vitals: { ...deadVitals.state.vitals, healthPoints: EntityHealthPoints(20) } } },
+    ] }))
+    await Effect.runPromise(Ref.set(harness.state.tickCount, SimulationTick(2)))
+    await harness.run(makeDeltaTimeSecs(0.05))
+    expect((await Effect.runPromise(strictRoster(harness.coordinator))).state.shulkerBulletTracking?.[id]?.steps).toBe(0)
+  })
+
+  it('removes retired shulker bullet tracking in the same commit', async () => {
+    const commits: WorldCommitRequest[] = []
+    const shulker: MobEntity = { id: EntityId('test:shulker-retired'), kind: EntityKind('shulker'),
+      feetPosition: position(PositionAxis(12), PositionAxis(64), PositionAxis(0)), healthPoints: EntityHealthPoints(30),
+      behaviour: hostileMobSnapshot(undefined, { shulker: {
+        shell: { _tag: 'Open' }, cooldownTicks: NonNegativeTickCount(0), damaged: false,
+      } }) }
+    const harness = await Effect.runPromise(makeHarness({ entity: shulker, dimension: Schema.decodeUnknownSync(DimensionIdSchema)('end'),
+      projectileService: true, statusEffects: true, onCommit: (request) => commits.push(request),
+      loadedChunks: ['-1,-1', '-1,0', '0,-1', '0,0', '1,-1', '1,0'] }))
+    await harness.run(makeDeltaTimeSecs(0.05))
+    const roster = await Effect.runPromise(strictRoster(harness.coordinator))
+    const snapshot = await Effect.runPromise(harness.coordinator.snapshot(PROJECTILE_REPLICATED_OWNER_ID, ProjectileServiceSnapshotSchema))
+    const bullet = snapshot.state.projectiles[0]!
+    expect(roster.state.shulkerBulletTracking?.[bullet.id]).toBeDefined()
+    await Effect.runPromise(harness.coordinator.commit({ expectedRevision: snapshot.revision, expectedDimensions: [], changes: [{
+      ownerId: PROJECTILE_REPLICATED_OWNER_ID,
+      state: { projectiles: [{ ...bullet, projectile: { ...bullet.projectile, state: 'despawned', reason: 'lifetime' } }] },
+    }] }))
+    commits.length = 0
+    await Effect.runPromise(Ref.set(harness.state.tickCount, SimulationTick(1)))
+    await harness.run(makeDeltaTimeSecs(0.05))
+    expect(commits.some((request) => {
+      const entityChange = request.changes.find(({ ownerId }) => ownerId === GAMEPLAY_ENTITIES_OWNER_ID)
+      const projectileChange = request.changes.find(({ ownerId }) => ownerId === PROJECTILE_REPLICATED_OWNER_ID)
+      if (entityChange === undefined || projectileChange === undefined) return false
+      const entities = Schema.decodeUnknownSync(GameplayEntityRosterSchema)(entityChange.state)
+      const projectiles = Schema.decodeUnknownSync(ProjectileServiceSnapshotSchema)(projectileChange.state)
+      return entities.shulkerBulletTracking?.[bullet.id] === undefined && !projectiles.projectiles.some(({ id }) => id === bullet.id)
+    })).toBe(true)
+    expect(await Effect.runPromise(Ref.get(harness.state.operationFailures))).toEqual([])
+  })
+
+  it('rejects an orphan tracking ID before advancing another bullet', async () => {
+    const shulker: MobEntity = { id: EntityId('test:shulker-orphan'), kind: EntityKind('shulker'),
+      feetPosition: position(PositionAxis(12), PositionAxis(64), PositionAxis(0)), healthPoints: EntityHealthPoints(30),
+      behaviour: hostileMobSnapshot(undefined, { shulker: {
+        shell: { _tag: 'Open' }, cooldownTicks: NonNegativeTickCount(0), damaged: false,
+      } }) }
+    const harness = await Effect.runPromise(makeHarness({ entity: shulker, dimension: Schema.decodeUnknownSync(DimensionIdSchema)('end'),
+      projectileService: true, statusEffects: true, loadedChunks: ['-1,-1', '-1,0', '0,-1', '0,0', '1,-1', '1,0'] }))
+    await harness.run(makeDeltaTimeSecs(0.05))
+    const roster = await Effect.runPromise(strictRoster(harness.coordinator))
+    const id = Schema.decodeUnknownSync(ProjectileIdSchema)(Object.keys(roster.state.shulkerBulletTracking ?? {})[0]!)
+    const before = (await Effect.runPromise(harness.coordinator.snapshot(PROJECTILE_REPLICATED_OWNER_ID, ProjectileServiceSnapshotSchema))).state
+    await Effect.runPromise(harness.coordinator.commit({ expectedRevision: roster.revision, expectedDimensions: [], changes: [
+      { ownerId: GAMEPLAY_ENTITIES_OWNER_ID, state: { ...roster.state, shulkerBulletTracking: {
+        ...roster.state.shulkerBulletTracking, 'missing:projectile': roster.state.shulkerBulletTracking![id]!,
+      } } },
+    ] }))
+    await Effect.runPromise(Ref.set(harness.state.tickCount, SimulationTick(1)))
+    await harness.run(makeDeltaTimeSecs(0.05))
+    await expectEntityStageExecutionFailure(harness.state, 'InvalidShulkerBulletTracking')
+    expect((await Effect.runPromise(harness.coordinator.snapshot(PROJECTILE_REPLICATED_OWNER_ID, ProjectileServiceSnapshotSchema))).state).toEqual(before)
   })
 
   it('launches a ghast fireball through the projectile owner', async () => {
@@ -2556,10 +2808,25 @@ describe('entities stage owner-backed MobSimulation', () => {
     const victim: MobEntity = { id: EntityId('test:victim'), kind: EntityKind('zombie'),
       feetPosition: position(PositionAxis(8), PositionAxis(64), PositionAxis(0)),
       healthPoints: EntityHealthPoints(20), behaviour: initialBehaviourOfKind(EntityKind('zombie')) }
-    const harness = await Effect.runPromise(makeHarness({ entity: victim, projectileService: true }))
+    const harness = await Effect.runPromise(makeHarness({ entity: victim, projectileService: true, statusEffects: true }))
     await seedPendingMobProjectileImpact(harness.coordinator, { kind: EntityKind('shulker'), entityId: victim.id })
     await harness.run(makeDeltaTimeSecs(0.05))
     expect((await Effect.runPromise(strictRoster(harness.coordinator))).state.entities[0]?.healthPoints).toBe(16)
+  })
+
+  it('retains a guided shulker impact when the status owner is unavailable', async () => {
+    const harness = await Effect.runPromise(makeHarness({ entity: null, projectileService: true }))
+    const id = await seedPendingMobProjectileImpact(harness.coordinator, {
+      kind: EntityKind('shulker'), projectileId: 'mx-gameplay:mob:shulker-bullet-guided:test:1',
+    })
+    const before = await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_VITALS_OWNER_ID, ExperienceOrbVitalsOwnerSnapshotSchema))
+    await harness.run(makeDeltaTimeSecs(0.05))
+    expect((await Effect.runPromise(strictRoster(harness.coordinator))).state.pendingMobProjectileImpacts)
+      .toContainEqual(expect.objectContaining({ id }))
+    expect((await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_VITALS_OWNER_ID, ExperienceOrbVitalsOwnerSnapshotSchema))).state)
+      .toEqual(before.state)
+    expect(await Effect.runPromise(drainGameplayUnsupportedOperations(harness.state)))
+      .toContainEqual(expect.objectContaining({ action: 'MobSimulation', reason: 'OwnerRegistrationUnavailable' }))
   })
 
   it('resolves a saved ghast impact exactly once as an explosion', async () => {
@@ -3359,6 +3626,35 @@ describe('entities stage owner-backed MobSimulation', () => {
       damage: { cause: 'projectile' },
     }])
     expect(storageChange?.equipment.slots.head?.durability?.current).toBeLessThan(165)
+  })
+
+  it.each([
+    { name: 'unblocked living player', shield: false, health: 20, levitation: true },
+    { name: 'shielded player', shield: true, health: 20, levitation: false },
+    { name: 'dead player', shield: false, health: 0, levitation: false },
+  ])('applies shulker levitation only to an unblocked living player: $name', async ({ shield, health, levitation }) => {
+    const playerPose = { ...INITIAL_PLAYER_POSE,
+      feetPosition: position(PositionAxis(0), PositionAxis(64), PositionAxis(0)),
+      yawRadians: -Math.PI / 2 as typeof INITIAL_PLAYER_POSE.yawRadians }
+    const harness = await Effect.runPromise(makeHarness({ entity: null, playerPose, projectileService: true,
+      statusEffects: true, synthesizeShieldStorageSnapshot: shield, shieldDurability: 1 }))
+    if (shield) await Effect.runPromise(Ref.set(harness.state.shieldBlocking, {
+      actor: EntityId('mx-gameplay:player-avatar'), raisedAt: SimulationTick(1),
+    }))
+    await Effect.runPromise(Ref.set(harness.state.tickCount, SimulationTick(15)))
+    const vitals = await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_VITALS_OWNER_ID, ExperienceOrbVitalsOwnerSnapshotSchema))
+    await Effect.runPromise(harness.coordinator.commit({ expectedRevision: vitals.revision, expectedDimensions: [], changes: [{
+      ownerId: GAMEPLAY_VITALS_OWNER_ID, state: { vitals: { ...vitals.state.vitals, healthPoints: EntityHealthPoints(health) } },
+    }] }))
+    await seedPendingMobProjectileImpact(harness.coordinator, { kind: SHULKER_KIND,
+      projectileId: 'mx-gameplay:mob:shulker-bullet-guided:test:1',
+      point: position(PositionAxis(1), PositionAxis(64), PositionAxis(0)) })
+    await harness.run(makeDeltaTimeSecs(0.05))
+    const status = await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_STATUS_EFFECTS_OWNER_ID, StatusEffectStateSchema))
+    expect(status.state.effects.some(({ type }) => type === 'levitation')).toBe(levitation)
+    const after = await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_VITALS_OWNER_ID, ExperienceOrbVitalsOwnerSnapshotSchema))
+    expect(after.state.vitals.healthPoints).toBe(shield ? 18.64 : levitation ? 16 : health)
+    expect(await Effect.runPromise(Ref.get(harness.state.operationFailures))).toEqual([])
   })
 
   it('blocks a saved Blaze fireball with a ready shield and records shield wear', async () => {

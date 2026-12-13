@@ -76,6 +76,7 @@ import {
   type MobKillCredit,
   type MobProjectilePendingImpact,
   type MobRoster,
+  type ShulkerBulletTrackingMap,
 } from '../domain/entities/mob-frame.js'
 import { BLAZE_KIND, GHAST_KIND, SHULKER_KIND, SKELETON_KIND, WITCH_KIND, repairEcosystemMobState } from '../domain/mob/mob-ecosystem.js'
 import { isPrimedTnt } from '../domain/mob/primed-tnt.js'
@@ -183,6 +184,7 @@ export type GameplayEntityRoster = Omit<EntityRoster<MobBehaviour>, 'entities'> 
   entities: ReadonlyArray<GameplayEntity>
   resolvedMobProjectileIds?: ReadonlyArray<ProjectileId>
   pendingMobProjectileImpacts?: ReadonlyArray<MobProjectilePendingImpact>
+  shulkerBulletTracking?: ShulkerBulletTrackingMap
 }>
 
 export type GameplayEntityMetadataFailure = Readonly<{
@@ -191,6 +193,7 @@ export type GameplayEntityMetadataFailure = Readonly<{
     | 'entities'
     | 'resolvedMobProjectileIds'
     | 'pendingMobProjectileImpacts'
+    | 'shulkerBulletTracking'
     | 'behaviour'
     | 'dimension'
     | 'killCredit'
@@ -219,6 +222,12 @@ export const GameplayEntityRosterSchema: Schema.Codec<GameplayEntityRoster, unkn
     })),
     nextSerial: GameplayMobRosterBaseSchema.fields.nextSerial,
     resolvedMobProjectileIds: Schema.optionalKey(Schema.Array(ProjectileIdSchema)),
+    shulkerBulletTracking: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({
+      target: EntityIdSchema.check(Schema.makeFilter((target) => target === 'mx-gameplay:player-avatar')),
+      steps: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER })).pipe(Schema.brand('NonNegativeTickCount')),
+      direction: Schema.Literals(['east', 'west', 'up', 'down', 'north', 'south']),
+      lastSteeredTick: SimulationTickSchema,
+    }))),
     pendingMobProjectileImpacts: Schema.optionalKey(Schema.Array(Schema.Struct({
       id: ProjectileIdSchema,
       source: EntityIdSchema,
@@ -242,16 +251,19 @@ export const restoreGameplayEntityMetadata = (
   roster: MobRoster & Readonly<{
     resolvedMobProjectileIds?: ReadonlyArray<ProjectileId>
     pendingMobProjectileImpacts?: ReadonlyArray<MobProjectilePendingImpact>
+    shulkerBulletTracking?: ShulkerBulletTrackingMap
   }>,
   previous: MobRoster & Readonly<{
     resolvedMobProjectileIds?: ReadonlyArray<ProjectileId>
     pendingMobProjectileImpacts?: ReadonlyArray<MobProjectilePendingImpact>
+    shulkerBulletTracking?: ShulkerBulletTrackingMap
   }>,
   fallbackDimension: Dimension,
 ): Result.Result<GameplayEntityRoster, GameplayEntityMetadataFailure> => {
   const optionalFields = [
     'resolvedMobProjectileIds',
     'pendingMobProjectileImpacts',
+    'shulkerBulletTracking',
   ] as const
   for (const value of [roster, previous]) {
     if (!isRecord(value) || !Array.isArray(value.entities)) {
@@ -284,10 +296,14 @@ export const restoreGameplayEntityMetadata = (
     : Object.hasOwn(previous, 'pendingMobProjectileImpacts')
     ? previous.pendingMobProjectileImpacts
     : undefined
+  const shulkerBulletTracking = Object.hasOwn(roster, 'shulkerBulletTracking')
+    ? roster.shulkerBulletTracking
+    : previous.shulkerBulletTracking
   const decoded = Schema.decodeUnknownResult(GameplayEntityRosterSchema)({
     ...roster,
     ...(resolvedMobProjectileIds === undefined ? {} : { resolvedMobProjectileIds }),
     ...(pendingMobProjectileImpacts === undefined ? {} : { pendingMobProjectileImpacts }),
+    ...(shulkerBulletTracking === undefined ? {} : { shulkerBulletTracking }),
     entities: roster.entities.map((entity) => {
       const prior = previousById.get(entity.id)
       let dimension = fallbackDimension
@@ -582,6 +598,11 @@ export function gameplayOwnerRegistrations(
         error: decoded.failure,
       })
     }
+  }
+  const projectiles = ownerInitialValue(initial, 'projectiles', INITIAL_PROJECTILE_SERVICE_SNAPSHOT)
+  const projectileIds = new Set(projectiles.projectiles.map(({ id }) => String(id)))
+  if (Object.keys(entityState.success.shulkerBulletTracking ?? {}).some((id) => !projectileIds.has(id))) {
+    return Result.fail({ _tag: 'InvalidGameplayOwnerInitialState', field: 'entities' })
   }
   return Result.succeed(registrations.map((registration) =>
     registration.ownerId === GAMEPLAY_DROPPED_ITEMS_OWNER_ID

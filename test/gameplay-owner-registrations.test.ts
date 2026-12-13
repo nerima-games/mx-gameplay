@@ -26,6 +26,24 @@ import {
 } from '../src/stages/gameplay-owner-registrations.js'
 
 describe('gameplay replicated owner registrations', () => {
+  it('restores shulker bullet tracking and rejects invalid tracking entries', () => {
+    const decode = Schema.decodeUnknownSync(GameplayEntityRosterSchema)
+    const id = 'mx-gameplay:mob:shulker-bullet:shulker:1'
+    const state = { target: 'mx-gameplay:player-avatar', steps: 10, direction: 'west', lastSteeredTick: 1 }
+    const legacy = decode({ entities: [], nextSerial: 0 })
+    expect(legacy.shulkerBulletTracking).toBeUndefined()
+    const saved = decode({ entities: [], nextSerial: 0, shulkerBulletTracking: { [id]: state } })
+    const restored = decode(JSON.parse(JSON.stringify(saved)))
+    expect(restored.shulkerBulletTracking).toEqual({ [id]: state })
+    expect(Result.getOrThrow(restoreGameplayEntityMetadata(legacy, restored, 'end')).shulkerBulletTracking)
+      .toEqual({ [id]: state })
+    for (const invalid of [{ ...state, steps: -1 }, { ...state, direction: 'diagonal' }, { ...state, lastSteeredTick: -1 }, { ...state, target: 'missing' }]) {
+      expect(() => decode({ entities: [], nextSerial: 0, shulkerBulletTracking: { [id]: invalid } })).toThrow()
+    }
+    expect(gameplayOwnerRegistrations({ entities: saved })).toMatchObject({
+      _tag: 'Failure', failure: { _tag: 'InvalidGameplayOwnerInitialState', field: 'entities' },
+    })
+  })
   it('reads a legacy shulker and persists its shell and cooldown', () => {
     const entity = { id: 'shulker-0', kind: 'shulker', dimension: 'end',
       feetPosition: { x: 0, y: 64, z: 0 }, healthPoints: 30,
