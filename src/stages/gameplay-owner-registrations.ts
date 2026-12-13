@@ -77,7 +77,7 @@ import {
   type MobProjectilePendingImpact,
   type MobRoster,
 } from '../domain/entities/mob-frame.js'
-import { BLAZE_KIND, SKELETON_KIND, repairEcosystemMobState } from '../domain/mob/mob-ecosystem.js'
+import { BLAZE_KIND, SKELETON_KIND, WITCH_KIND, repairEcosystemMobState } from '../domain/mob/mob-ecosystem.js'
 import { isPrimedTnt } from '../domain/mob/primed-tnt.js'
 
 export const GAMEPLAY_PLAYER_STORAGE_OWNER_ID: ReplicatedOwnerId = makeReplicatedOwnerId('mx-gameplay-player-storage')
@@ -222,7 +222,7 @@ export const GameplayEntityRosterSchema: Schema.Codec<GameplayEntityRoster, unkn
     pendingMobProjectileImpacts: Schema.optionalKey(Schema.Array(Schema.Struct({
       id: ProjectileIdSchema,
       source: EntityIdSchema,
-      kind: Schema.Literals([SKELETON_KIND, BLAZE_KIND]),
+      kind: Schema.Literals([SKELETON_KIND, BLAZE_KIND, WITCH_KIND]),
       hit: Schema.Union([
         Schema.Struct({
           kind: Schema.Literals(['entity']),

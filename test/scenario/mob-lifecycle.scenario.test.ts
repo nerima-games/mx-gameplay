@@ -1,5 +1,6 @@
 import { describe, expect, it } from '@effect/vitest'
 import { SkyLightLevel } from '../../src/domain/mob/hostile-spawn'
+import { entityMovementDimensionsOf } from '../../src/domain/entities/entity-dimensions'
 import {
   AIR_BLOCK_ID,
   ChunkAxis,
@@ -1109,6 +1110,165 @@ describe('mob lifecycle gameplay scenarios', () => {
       expect(finalVitals.state.vitals.healthPoints).toBe(20)
     }),
   )
+
+  it('uses the witch movement body dimensions', () => {
+    expect(entityMovementDimensionsOf(EntityKind('witch'))).toMatchObject({ width: 0.6, height: 1.95 })
+  })
+
+  for (const hitX of [0.5, 4.5]) {
+    it.effect(`applies witch splash only within four blocks of the player (x=${hitX})`, () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness(position(0.5, 64, 0.5), floorWorld(0, 12), ['0,0'])
+        const entities = yield* harness.commit.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)
+        const id = Schema.decodeUnknownSync(ProjectileIdSchema)('mx-gameplay:mob:potion:missing-witch:0')
+        const candidate = Schema.decodeUnknownSync(GameplayEntityRosterSchema)({
+          ...entities.state,
+          pendingMobProjectileImpacts: [{
+            id, source: EntityId('missing-witch'), kind: EntityKind('witch'),
+            hit: { kind: 'block', point: { dimension: 'overworld', x: hitX, y: 64, z: 0.5 } },
+          }],
+        })
+        yield* harness.commit.coordinator.commit({
+          expectedRevision: entities.revision, expectedDimensions: [],
+          changes: [{ ownerId: GAMEPLAY_ENTITIES_OWNER_ID, state: candidate }],
+        })
+        yield* runFrame(harness.stages, DeltaTimeSecs(0))
+        const status = yield* harness.commit.coordinator.snapshot(GAMEPLAY_STATUS_EFFECTS_OWNER_ID, StatusEffectStateSchema)
+        const after = yield* harness.commit.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)
+        expect(status.state.effects.some(({ type }) => type === 'poison')).toBe(hitX === 0.5)
+        expect(after.state.resolvedMobProjectileIds).toContain(id)
+      }),
+    )
+  }
+
+  for (const scenario of [
+    { x: 1.5, health: 20, duration: 33.75, damage: 0 },
+    { x: 2.5, health: 20, duration: 22.5, damage: 0 },
+    { x: 4.5 - Number.EPSILON * 4, health: 20, duration: 45 * Number.EPSILON, damage: 0 },
+    { x: 1.5, health: 7, duration: 0, damage: 4.5 },
+    { x: 2.5, health: 7, duration: 0, damage: 3 },
+    { x: 1.5, health: 0, duration: 0, damage: 0 },
+  ]) {
+    it.effect(`resolves witch splash at x=${scenario.x}, health=${scenario.health}`, () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness(position(0.5, 64, 0.5), floorWorld(0, 12), ['0,0'])
+        const entities = yield* harness.commit.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)
+        const vitals = yield* harness.commit.coordinator.snapshot(GAMEPLAY_VITALS_OWNER_ID, ExperienceOrbVitalsOwnerSnapshotSchema)
+        const id = Schema.decodeUnknownSync(ProjectileIdSchema)('mx-gameplay:mob:potion:missing-witch:0')
+        const candidate = Schema.decodeUnknownSync(GameplayEntityRosterSchema)({
+          ...entities.state,
+          pendingMobProjectileImpacts: [{
+            id, source: EntityId('missing-witch'), kind: EntityKind('witch'),
+            hit: { kind: 'block', point: { dimension: 'overworld', x: scenario.x, y: 64, z: 0.5 } },
+          }],
+        })
+        const absorption = Result.getOrThrow(applyStatusEffect(emptyStatusEffectState(), { type: 'absorption', durationSecs: 10 })).state
+        yield* harness.commit.coordinator.commit({
+          expectedRevision: entities.revision, expectedDimensions: [],
+          changes: [
+            { ownerId: GAMEPLAY_ENTITIES_OWNER_ID, state: candidate },
+            { ownerId: GAMEPLAY_VITALS_OWNER_ID, state: { vitals: { ...vitals.state.vitals, healthPoints: EntityHealthPoints(scenario.health) } } },
+            ...(scenario.health === 0 ? [{ ownerId: GAMEPLAY_STATUS_EFFECTS_OWNER_ID, state: absorption }] : []),
+          ],
+        })
+        yield* runFrame(harness.stages, DeltaTimeSecs(0))
+        const status = yield* harness.commit.coordinator.snapshot(GAMEPLAY_STATUS_EFFECTS_OWNER_ID, StatusEffectStateSchema)
+        const after = yield* harness.commit.coordinator.snapshot(GAMEPLAY_VITALS_OWNER_ID, ExperienceOrbVitalsOwnerSnapshotSchema)
+        const poison = status.state.effects.find(({ type }) => type === 'poison')
+        if (scenario.duration > 0) expect(poison?.remainingSecs).toBe(scenario.duration)
+        else expect(poison).toBeUndefined()
+        expect(after.state.vitals.healthPoints).toBe(scenario.health - scenario.damage)
+        if (scenario.health === 0) expect(status.state.absorptionHealthPoints).toBe(4)
+      }),
+    )
+  }
+
+  for (const [distance, expected] of [[3, 'slowness'], [2.999, 'weakness']] as const) {
+    it.effect(`chooses ${expected} at witch target distance ${distance}`, () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness(position(0.5, 64, 0.5), floorWorld(0, 12), ['0,0'])
+        yield* runFrame(harness.stages, DeltaTimeSecs(0))
+        const roster = yield* harness.commit.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)
+        const status = Result.getOrThrow(applyStatusEffect(emptyStatusEffectState(), { type: 'poison', durationSecs: 100 })).state
+        const id = Schema.decodeUnknownSync(ProjectileIdSchema)('mx-gameplay:mob:potion:boundary:0')
+        const candidate = Schema.decodeUnknownSync(GameplayEntityRosterSchema)({
+          ...roster.state,
+          pendingMobProjectileImpacts: [{
+            id, source: EntityId('missing-witch'), kind: EntityKind('witch'),
+            hit: { kind: 'entity', entityId: EntityId('mx-gameplay:player-avatar'),
+              point: { dimension: 'overworld', x: 0.5 + distance, y: 64, z: 0.5 } },
+          }],
+        })
+        yield* harness.commit.coordinator.commit({
+          expectedRevision: roster.revision, expectedDimensions: [],
+          changes: [{ ownerId: GAMEPLAY_ENTITIES_OWNER_ID, state: candidate },
+            { ownerId: GAMEPLAY_STATUS_EFFECTS_OWNER_ID, state: status }],
+        })
+        yield* Ref.set(harness.state.rollSeed, 1)
+        yield* runFrame(harness.stages, DeltaTimeSecs(0))
+        const after = yield* harness.commit.coordinator.snapshot(GAMEPLAY_STATUS_EFFECTS_OWNER_ID, StatusEffectStateSchema)
+        expect(after.state.effects).toContainEqual(expect.objectContaining({ type: expected }))
+      }),
+    )
+  }
+
+  it.effect('applies poison when a witch projectile reaches the player', () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness(position(0.5, 64, 0.5), floorWorld(0, 12), ['0,0'])
+      yield* harness.time.setTimeOfDay(InterpolationFraction(0.9))
+      yield* requestMobSpawn(harness.state, spawnAttempt(EntityKind('witch'), position(10.5, 64, 0.5)))
+      yield* runFrame(harness.stages, DeltaTimeSecs(0))
+      for (let tick = 0; tick < 5; tick += 1) yield* runFrame(harness.stages, DeltaTimeSecs(1 / 20))
+      const status = yield* harness.commit.coordinator.snapshot(GAMEPLAY_STATUS_EFFECTS_OWNER_ID, StatusEffectStateSchema)
+      expect(status.state.effects).toContainEqual(expect.objectContaining({ type: 'poison' }))
+    }),
+  )
+
+  for (const scenario of [
+    { name: 'slowness', health: 20, distance: 10, initial: ['poison'], seed: 1 },
+    { name: 'instant_damage', health: 20, distance: 10, initial: ['poison', 'slowness', 'weakness'], seed: 1 },
+    { name: 'weakness', health: 20, distance: 2.5, initial: ['poison'], seed: 31943 },
+    { name: 'weakness', health: 8, distance: 2.5, initial: [], seed: 1 },
+    { name: 'instant_damage', health: 7, distance: 2.5, initial: [], seed: 1 },
+    { name: 'instant_damage', health: 20, distance: 2.5, initial: ['poison', 'weakness'], seed: 1 },
+    { name: 'absorbed', health: 20, distance: 2.5, initial: ['poison', 'weakness', 'absorption'], seed: 1 },
+    { name: 'instant_damage', health: 20, distance: 2.5, initial: ['poison'], seed: 31944 },
+  ] as const) {
+    it.effect(`applies witch ${scenario.name} at health ${scenario.health} with seed ${scenario.seed}`, () =>
+      Effect.gen(function* () {
+        const results: Array<{ effects: unknown; health: number; seed: number }> = []
+        for (let replay = 0; replay < 2; replay += 1) {
+          const harness = yield* makeHarness(position(0.5, 64, 0.5), floorWorld(0, 12), ['0,0'])
+          const status = yield* harness.commit.coordinator.snapshot(GAMEPLAY_STATUS_EFFECTS_OWNER_ID, StatusEffectStateSchema)
+          const vitals = yield* harness.commit.coordinator.snapshot(GAMEPLAY_VITALS_OWNER_ID, ExperienceOrbVitalsOwnerSnapshotSchema)
+          let initial = emptyStatusEffectState()
+          for (const type of scenario.initial) initial = Result.getOrThrow(applyStatusEffect(initial, { type, durationSecs: 100, amplifier: type === 'absorption' ? 1 : 0 })).state
+          yield* harness.commit.coordinator.commit({ expectedRevision: status.revision, expectedDimensions: [], changes: [
+            { ownerId: GAMEPLAY_STATUS_EFFECTS_OWNER_ID, state: initial },
+            { ownerId: GAMEPLAY_VITALS_OWNER_ID, state: { vitals: { ...vitals.state.vitals, healthPoints: EntityHealthPoints(scenario.health) } } },
+          ] })
+          yield* harness.time.setTimeOfDay(InterpolationFraction(0.9))
+          yield* requestMobSpawn(harness.state, spawnAttempt(EntityKind('witch'), position(0.5 + scenario.distance, 64, 0.5)))
+          yield* Ref.set(harness.state.rollSeed, scenario.seed)
+          yield* runFrame(harness.stages, DeltaTimeSecs(0))
+          for (let tick = 0; tick < 5; tick += 1) yield* runFrame(harness.stages, DeltaTimeSecs(1 / 20))
+          const afterStatus = yield* harness.commit.coordinator.snapshot(GAMEPLAY_STATUS_EFFECTS_OWNER_ID, StatusEffectStateSchema)
+          const afterVitals = yield* harness.commit.coordinator.snapshot(GAMEPLAY_VITALS_OWNER_ID, ExperienceOrbVitalsOwnerSnapshotSchema)
+          if (scenario.name === 'absorbed') {
+            expect(afterVitals.state.vitals.healthPoints).toBe(scenario.health)
+            expect(afterStatus.state.absorptionHealthPoints).toBe(2)
+          } else if (scenario.name === 'instant_damage') expect(afterVitals.state.vitals.healthPoints).toBeLessThan(scenario.health)
+          else expect(afterStatus.state.effects).toContainEqual(expect.objectContaining({ type: scenario.name }))
+          results.push({ effects: afterStatus.state.effects, health: afterVitals.state.vitals.healthPoints, seed: yield* Ref.get(harness.state.rollSeed) })
+        }
+        expect(results).toHaveLength(2)
+        expect(results[1]).toStrictEqual(results[0])
+        if (scenario.seed === 31943 || scenario.seed === 31944) {
+          expect(results[0]?.seed).toBe(scenario.seed * 16807)
+        }
+      }),
+    )
+  }
 
   it.effect('launches a physical skeleton arrow and applies damage when it reaches the player', () =>
     Effect.gen(function* () {
@@ -2313,87 +2473,99 @@ describe('mob lifecycle gameplay scenarios', () => {
     }),
   )
 
-  it.effect('burns exposed undead in daylight but not in water, shade, or head protection', () =>
-    Effect.gen(function* () {
-      // Vanilla oracle: Java Edition 26.3 burns exposed undead for 8 seconds; water, shade, and head armor protect them.
-      // https://minecraft.wiki/w/Sun#Sunlight
-      const protectedAt = position(16.5, 64, 0.5)
-      const shade = Array.from({ length: 7 }, (_x, xIndex) =>
-        Array.from({ length: 7 }, (_z, zIndex) => [
-          blockPosition(5 + xIndex, 66, -3 + zIndex),
-          STONE,
-        ] as const),
-      ).flat()
-      const initialWorld = floorWorld(0, 20, 0, 0, [
-        [blockPosition(5, 64, 0), WATER],
-        ...shade,
-      ])
-      const harness = yield* makeHarness(
-        position(100.5, 64, 0.5),
-        initialWorld,
-        ['0,0', '1,0'],
-      )
-      yield* harness.time.setTimeOfDay(InterpolationFraction(0.5))
-      yield* requestMobSpawn(harness.state, spawnAttempt(ZOMBIE_KIND, position(2.5, 64, 0.5)))
-      yield* requestMobSpawn(harness.state, spawnAttempt(ZOMBIE_KIND, position(5.5, 64, 0.5)))
-      yield* requestMobSpawn(harness.state, spawnAttempt(ZOMBIE_KIND, position(8.5, 64, 0.5)))
-      yield* requestMobSpawn(harness.state, spawnAttempt(ZOMBIE_KIND, protectedAt))
-      yield* requestMobSpawn(harness.state, spawnAttempt(SKELETON_KIND, position(14.5, 64, 0.5)))
-      yield* runFrame(harness.stages, DeltaTimeSecs(0))
+  for (const zombieKind of [ZOMBIE_KIND, EntityKind('zombie_villager')]) {
+    it.effect(`burns exposed ${zombieKind} in daylight but not in water, shade, or head protection`, () =>
+      Effect.gen(function* () {
+        // Vanilla oracle: Java Edition 26.3 burns exposed undead for 8 seconds; water, shade, and head armor protect them.
+        // https://minecraft.wiki/w/Sun#Sunlight
+        const protectedAt = position(16.5, 64, 0.5)
+        const shade = Array.from({ length: 7 }, (_x, xIndex) =>
+          Array.from({ length: 7 }, (_z, zIndex) => [
+            blockPosition(5 + xIndex, 66, -3 + zIndex),
+            STONE,
+          ] as const),
+        ).flat()
+        const initialWorld = floorWorld(0, 20, 0, 0, [
+          [blockPosition(5, 64, 0), WATER],
+          ...shade,
+        ])
+        const harness = yield* makeHarness(
+          position(100.5, 64, 0.5),
+          initialWorld,
+          ['0,0', '1,0'],
+        )
+        yield* harness.time.setTimeOfDay(InterpolationFraction(0.5))
+        yield* requestMobSpawn(harness.state, spawnAttempt(zombieKind, position(2.5, 64, 0.5)))
+        yield* requestMobSpawn(harness.state, spawnAttempt(zombieKind, position(5.5, 64, 0.5)))
+        yield* requestMobSpawn(harness.state, spawnAttempt(zombieKind, position(8.5, 64, 0.5)))
+        yield* requestMobSpawn(harness.state, spawnAttempt(zombieKind, protectedAt))
+        if (zombieKind === ZOMBIE_KIND) yield* requestMobSpawn(harness.state, spawnAttempt(SKELETON_KIND, position(14.5, 64, 0.5)))
+        yield* runFrame(harness.stages, DeltaTimeSecs(0))
 
-      const snapshot = yield* harness.commit.coordinator.snapshot(
-        GAMEPLAY_ENTITIES_OWNER_ID,
-        GameplayEntityRosterSchema,
-      )
-      const entities = snapshot.state.entities.map((entity) => {
-        if (entity.feetPosition.x !== protectedAt.x) return entity
-        const repaired = repairMobBehaviour(entity.kind, entity.behaviour)
-        const previous = isHostileMobSnapshot(repaired) && repaired.behaviour?._tag === 'EcosystemMob'
-          ? repaired.behaviour
-          : initialEcosystemMobState()
-        return {
-          ...entity,
-          behaviour: {
-            _tag: 'HostileMob' as const,
-            behaviour: { ...previous, hasHeadProtection: true },
-            ageTicks: 0,
-            persistent: false,
-            named: false,
-            tamed: false,
-          },
+        const snapshot = yield* harness.commit.coordinator.snapshot(
+          GAMEPLAY_ENTITIES_OWNER_ID,
+          GameplayEntityRosterSchema,
+        )
+        const entities = snapshot.state.entities.map((entity) => {
+          if (entity.feetPosition.x !== protectedAt.x) return entity
+          const repaired = repairMobBehaviour(entity.kind, entity.behaviour)
+          const previous = isHostileMobSnapshot(repaired) && repaired.behaviour?._tag === 'EcosystemMob'
+            ? repaired.behaviour
+            : initialEcosystemMobState()
+          return {
+            ...entity,
+            behaviour: {
+              _tag: 'HostileMob' as const,
+              behaviour: { ...previous, hasHeadProtection: true },
+              ageTicks: 0,
+              persistent: false,
+              named: false,
+              tamed: false,
+            },
+          }
+        })
+        yield* harness.commit.coordinator.commit({
+          expectedRevision: snapshot.revision,
+          expectedDimensions: [],
+          changes: [{
+            ownerId: GAMEPLAY_ENTITIES_OWNER_ID,
+            state: Schema.decodeUnknownSync(GameplayEntityRosterSchema)({ ...snapshot.state, entities }),
+          }],
+        })
+        for (let tick = 0; tick < 20; tick += 1) yield* runFrame(harness.stages, DeltaTimeSecs(1 / 20))
+
+        const after = yield* mobEntities(harness.commit.coordinator)
+        const entityAt = (x: number, kind: typeof ZOMBIE_KIND | typeof SKELETON_KIND = zombieKind) =>
+          after.find((candidate) => candidate.kind === kind && Math.abs(candidate.feetPosition.x - x) < 0.2)
+        const stateAt = (x: number, kind: typeof ZOMBIE_KIND | typeof SKELETON_KIND = zombieKind) => {
+          const entity = entityAt(x, kind)
+          const behaviour = entity?.behaviour
+          const inner = isHostileMobSnapshot(behaviour) ? behaviour.behaviour : behaviour
+          return inner?._tag === 'EcosystemMob' ? inner : undefined
         }
-      })
-      yield* harness.commit.coordinator.commit({
-        expectedRevision: snapshot.revision,
-        expectedDimensions: [],
-        changes: [{
-          ownerId: GAMEPLAY_ENTITIES_OWNER_ID,
-          state: Schema.decodeUnknownSync(GameplayEntityRosterSchema)({ ...snapshot.state, entities }),
-        }],
-      })
-      for (let tick = 0; tick < 20; tick += 1) yield* runFrame(harness.stages, DeltaTimeSecs(1 / 20))
+        expect(entityAt(2.5)?.healthPoints).toBe(19)
+        expect(entityAt(5.5)?.healthPoints).toBe(20)
+        expect(entityAt(8.5)?.healthPoints).toBe(20)
+        expect(entityAt(protectedAt.x)?.healthPoints).toBe(20)
+        if (zombieKind === ZOMBIE_KIND) expect(entityAt(14.5, SKELETON_KIND)?.healthPoints).toBe(19)
+        expect(stateAt(2.5)?.burningTicks).toBeGreaterThan(0)
+        expect(stateAt(5.5)?.burningTicks).toBe(0)
+        expect(stateAt(8.5)?.burningTicks).toBe(0)
+        expect(stateAt(protectedAt.x)?.burningTicks).toBe(0)
+        if (zombieKind === ZOMBIE_KIND) expect(stateAt(14.5, SKELETON_KIND)?.burningTicks).toBeGreaterThan(0)
+        expect(stateAt(2.5)?.burningTicks).toBeLessThan(160)
+        for (let tick = 0; tick < 19; tick += 1) yield* runFrame(harness.stages, DeltaTimeSecs(1 / 20))
+        const beforeNextBurn = (yield* mobEntities(harness.commit.coordinator)).find(({ kind, feetPosition }) =>
+          kind === zombieKind && Math.abs(feetPosition.x - 2.5) < 0.2)
+        expect(beforeNextBurn?.healthPoints).toBe(19)
+        yield* runFrame(harness.stages, DeltaTimeSecs(1 / 20))
+        const afterNextBurn = (yield* mobEntities(harness.commit.coordinator)).find(({ kind, feetPosition }) =>
+          kind === zombieKind && Math.abs(feetPosition.x - 2.5) < 0.2)
+        expect(afterNextBurn?.healthPoints).toBe(18)
+      }),
+    )
 
-      const after = yield* mobEntities(harness.commit.coordinator)
-      const entityAt = (x: number, kind: typeof ZOMBIE_KIND | typeof SKELETON_KIND = ZOMBIE_KIND) =>
-        after.find((candidate) => candidate.kind === kind && Math.abs(candidate.feetPosition.x - x) < 0.2)
-      const stateAt = (x: number, kind: typeof ZOMBIE_KIND | typeof SKELETON_KIND = ZOMBIE_KIND) => {
-        const entity = entityAt(x, kind)
-        const behaviour = entity?.behaviour
-        const inner = isHostileMobSnapshot(behaviour) ? behaviour.behaviour : behaviour
-        return inner?._tag === 'EcosystemMob' ? inner : undefined
-      }
-      expect(entityAt(2.5)?.healthPoints).toBe(19)
-      expect(entityAt(5.5)?.healthPoints).toBe(20)
-      expect(entityAt(8.5)?.healthPoints).toBe(20)
-      expect(entityAt(protectedAt.x)?.healthPoints).toBe(20)
-      expect(entityAt(14.5, SKELETON_KIND)?.healthPoints).toBe(19)
-      expect(stateAt(2.5)?.burningTicks).toBeGreaterThan(0)
-      expect(stateAt(5.5)?.burningTicks).toBe(0)
-      expect(stateAt(8.5)?.burningTicks).toBe(0)
-      expect(stateAt(protectedAt.x)?.burningTicks).toBe(0)
-      expect(stateAt(14.5, SKELETON_KIND)?.burningTicks).toBeGreaterThan(0)
-    }),
-  )
+  }
 
   it.effect('continues daylight burning for a stationary skeleton in its ranged band', () =>
     Effect.gen(function* () {

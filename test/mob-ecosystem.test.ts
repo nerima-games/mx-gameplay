@@ -34,6 +34,25 @@ const movementGoal = (
 ): Position | undefined => stepEcosystemMob(kind, state, self, target, 0.05).state.movementGoal
 
 describe('mob ecosystem', () => {
+  it('gives witch and zombie villager distinct attack behaviours', () => {
+    const witch = EntityKind('witch')
+    const zombieVillager = EntityKind('zombie_villager')
+    const witchStep = stepEcosystemMob(witch, initialEcosystemMobState(), position(0), position(10), 0.05)
+    const zombieStep = stepEcosystemMob(zombieVillager, initialEcosystemMobState(), position(0), position(1), 0.05)
+    expect(witchStep.attack).toMatchObject({ attackerKind: witch, mode: 'projectile' })
+    expect(zombieStep.attack).toMatchObject({ attackerKind: zombieVillager, mode: 'melee', damage: 3 })
+    for (const [kind, first, target, cooldown] of [
+      [witch, witchStep, position(10), 60],
+      [zombieVillager, zombieStep, position(1), 20],
+    ] as const) {
+      let step = first
+      for (let tick = 1; tick < cooldown; tick += 1) {
+        step = stepEcosystemMob(kind, step.state, position(0), target, 0.05)
+        expect(step.attack, String(kind)).toBeUndefined()
+      }
+      expect(stepEcosystemMob(kind, step.state, position(0), target, 0.05).attack, String(kind)).toBeDefined()
+    }
+  })
   it('restricts overworld and nether mobs to their dimensions', () => {
     expect(ecosystemDimensionAllows(COW_KIND, 'overworld')).toBe(true)
     expect(ecosystemDimensionAllows(COW_KIND, 'nether')).toBe(false)

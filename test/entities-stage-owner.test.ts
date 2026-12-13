@@ -106,7 +106,7 @@ import {
   rollCasualtyDrops as rollCasualtyDropsResult,
 } from '../src/domain/entities/mob-frame.js'
 import { FRESH_PRIMED_TNT } from '../src/domain/mob/primed-tnt.js'
-import { BLAZE_KIND, initialEcosystemMobState, SKELETON_KIND, SPIDER_KIND } from '../src/domain/mob/mob-ecosystem.js'
+import { BLAZE_KIND, initialEcosystemMobState, SKELETON_KIND, SPIDER_KIND, WITCH_KIND } from '../src/domain/mob/mob-ecosystem.js'
 import { ZOMBIE_KIND } from '../src/domain/mob/hostile-combat.js'
 import { COW_KIND } from '../src/domain/mob/mob-ecosystem.js'
 import {
@@ -179,7 +179,7 @@ const beeAt = (x: number, y: number, health: number): MobEntity => ({
   behaviour: initialBehaviourOfKind(EntityKind('bee')),
 })
 
-const ecosystemMobAt = (id: string, kind: typeof BLAZE_KIND | typeof SKELETON_KIND, x: number, y: number): MobEntity => ({
+const ecosystemMobAt = (id: string, kind: typeof BLAZE_KIND | typeof SKELETON_KIND | typeof WITCH_KIND, x: number, y: number): MobEntity => ({
   id: EntityId(id),
   kind,
   feetPosition: position(PositionAxis(x), PositionAxis(y), PositionAxis(0)),
@@ -620,7 +620,7 @@ const expectEntityStagePlanBuildFailure = async (
 const seedPendingMobProjectileImpact = async (
   coordinator: WorldCommitCoordinatorApi,
   impact: Readonly<{
-    readonly kind?: typeof BLAZE_KIND | typeof SKELETON_KIND
+    readonly kind?: typeof BLAZE_KIND | typeof SKELETON_KIND | typeof WITCH_KIND
     readonly entityId?: ReturnType<typeof EntityId>
     readonly point?: ReturnType<typeof position>
   }> = {},
@@ -2527,6 +2527,45 @@ describe('entities stage owner-backed MobSimulation', () => {
     expect(await Effect.runPromise(drainGameplayUnsupportedOperations(harness.state))).toStrictEqual([])
   })
 
+  it('blocks a witch launch when the status effect owner is unavailable', async () => {
+    const witch = ecosystemMobAt('test:witch', WITCH_KIND, 6, 64)
+    const harness = await Effect.runPromise(makeHarness({ entity: witch, projectileService: true }))
+    await Effect.runPromise(harness.stage.run(makeDeltaTimeSecs(0.05)).pipe(Effect.provide(FrameServicesLayer)))
+    expect(await Effect.runPromise(drainGameplayUnsupportedOperations(harness.state))).toContainEqual(
+      expect.objectContaining({ action: 'MobSimulation', reason: 'OwnerRegistrationUnavailable' }),
+    )
+    const projectiles = await Effect.runPromise(harness.coordinator.snapshot(PROJECTILE_REPLICATED_OWNER_ID, ProjectileServiceSnapshotSchema))
+    expect(projectiles.state.projectiles).toStrictEqual([])
+  })
+
+  it('does not step an unresolved witch potion without the status effect owner', async () => {
+    const harness = await Effect.runPromise(makeHarness({ entity: null, projectileService: true }))
+    await seedFlyingMobProjectile(harness.coordinator, 'mx-gameplay:mob:potion:test:0',
+      position(PositionAxis(2), PositionAxis(65), PositionAxis(0)), { x: 1, y: 0, z: 0 })
+    const before = await Effect.runPromise(harness.coordinator.snapshot(PROJECTILE_REPLICATED_OWNER_ID, ProjectileServiceSnapshotSchema))
+    await Effect.runPromise(harness.stage.run(makeDeltaTimeSecs(0.05)).pipe(Effect.provide(FrameServicesLayer)))
+    expect(await Effect.runPromise(drainGameplayUnsupportedOperations(harness.state))).toContainEqual(
+      expect.objectContaining({ action: 'MobSimulation', reason: 'OwnerRegistrationUnavailable' }),
+    )
+    const after = await Effect.runPromise(harness.coordinator.snapshot(PROJECTILE_REPLICATED_OWNER_ID, ProjectileServiceSnapshotSchema))
+    expect(after.state.projectiles).toStrictEqual(before.state.projectiles)
+  })
+
+  it('retains a witch impact when the status effect owner is unavailable', async () => {
+    const harness = await Effect.runPromise(makeHarness({ entity: null, projectileService: true }))
+    const projectileId = await seedPendingMobProjectileImpact(harness.coordinator, { kind: WITCH_KIND })
+
+    await Effect.runPromise(harness.stage.run(makeDeltaTimeSecs(0.05)).pipe(
+      Effect.provide(FrameServicesLayer),
+    ))
+
+    expect(await Effect.runPromise(drainGameplayUnsupportedOperations(harness.state))).toContainEqual(
+      expect.objectContaining({ action: 'MobSimulation', reason: 'OwnerRegistrationUnavailable' }),
+    )
+    const roster = await Effect.runPromise(strictRoster(harness.coordinator))
+    expect(roster.state.pendingMobProjectileImpacts).toContainEqual(expect.objectContaining({ id: projectileId }))
+  })
+
   it('fails closed when projectile support has no dropped item owner', async () => {
     const harness = await Effect.runPromise(makeHarness({ entity: null, projectileService: true }))
     await seedPendingMobProjectileImpact(harness.coordinator, { entityId: EntityId('test:despawned-target') })
@@ -3511,6 +3550,28 @@ describe('entities stage owner-backed MobSimulation', () => {
       .toStrictEqual([[3, 1], [1, 2]])
     expect(outputs.lastPassiveSpawnTick).toBe(1)
     expect(outputs.passiveInitialSpawnPending).toBe(false)
+  })
+
+  it.each([
+    { kind: WITCH_KIND, item: 'redstone_dust' },
+    { kind: EntityKind('zombie_villager'), item: 'rotten_flesh' },
+  ])('commits drops and experience for a defeated $kind', async ({ kind, item }) => {
+    const creeper: MobEntity = { ...creeperAt(0, 64), behaviour: { _tag: 'Lit', burnedSecs: 1.49 } }
+    const victim: MobEntity = {
+      ...ecosystemMobAt('test:reward-victim', kind, 1, 64),
+      healthPoints: EntityHealthPoints(1),
+      killCredit: 'player',
+      lastHitTick: SimulationTick(0),
+    }
+    const harness = await Effect.runPromise(makeHarness({ entity: null, entities: [creeper, victim] }))
+    await Effect.runPromise(Ref.set(harness.state.rollSeed, 3))
+    await harness.run(makeDeltaTimeSecs(0.02))
+    const roster = await Effect.runPromise(strictRoster(harness.coordinator))
+    const drops = await Effect.runPromise(Ref.get(harness.state.mobDrops))
+    const xp = await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_EXPERIENCE_ORBS_OWNER_ID, ExperienceOrbOwnerSnapshotSchema))
+    expect(roster.state.entities.some(({ id }) => id === victim.id)).toBe(false)
+    expect(drops).toContainEqual(expect.objectContaining({ item, count: expect.any(Number) }))
+    expect(xp.state.orbs.reduce((total, orb) => total + Number(orb.value) * (orb.count ?? 1), 0)).toBe(5)
   })
 
   it('feeds a variable casualty XP roll into the same-tick hostile spawn seed', async () => {
