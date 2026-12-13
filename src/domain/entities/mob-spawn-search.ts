@@ -302,6 +302,29 @@ export const searchSpawnCandidates = (
           if (!aquatic && !groundData.success.capabilities.validSpawnSurface) continue
           if (!aquatic && (footBlock !== AIR_BLOCK_ID || headBlock !== AIR_BLOCK_ID)) continue
 
+          if (kind === 'ghast') {
+            let clear = groundY + 4 < CHUNK_HEIGHT
+            for (let dx = -2; dx <= 1 && clear; dx += 1) {
+              for (let dz = -2; dz <= 1 && clear; dz += 1) {
+                const bodyAt = at(x + dx, 0, z + dz)
+                if (bodyAt === undefined) { clear = false; break }
+                const bodyCoord = chunkCoordOfBlock(bodyAt)
+                const bodyKey = `${String(bodyCoord.cx)},${String(bodyCoord.cz)}`
+                if (!chunks.has(bodyKey)) chunks.set(bodyKey, yield* store.peek(bodyCoord))
+                const bodyChunk = chunks.get(bodyKey)
+                if (bodyChunk === undefined) { clear = false; break }
+                const bodyLocal = localCoordOfBlock(bodyAt)
+                for (let dy = 1; dy <= 4; dy += 1) {
+                  if (bodyChunk.blocks[blockIndex(bodyLocal.lx, groundY + dy, bodyLocal.lz)] !== AIR_BLOCK_ID) {
+                    clear = false
+                    break
+                  }
+                }
+              }
+            }
+            if (!clear) continue
+          }
+
           const footAt = blockPosition(probeAt.x, BlockAxis(groundY + 1), probeAt.z)
           const lightResult = yield* Effect.result(store.getLight(footAt))
           if (lightResult._tag === 'Failure') {
@@ -318,6 +341,7 @@ export const searchSpawnCandidates = (
             groundBlock,
             footBlock,
             headBlock,
+            ...(kind === 'ghast' ? { ghastBodySpace: 'clear' as const } : {}),
             blockLight: light.block,
             skyLight: SkyLightLevel(light.sky),
             biome,

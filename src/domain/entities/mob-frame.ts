@@ -749,11 +749,12 @@ export const hostilePopulation = <S>(roster: EntityManagerApi<S>): Effect.Effect
 
 export const MAX_PASSIVE_COUNT = 16
 
-const passiveCensusKinds = (kind: EntityKind): ReadonlyArray<EntityKind> =>
+export const passiveCensusKinds = (kind: EntityKind): ReadonlyArray<EntityKind> =>
   kind === EntityKind('bat') || kind === EntityKind('squid')
     ? [kind]
     : PASSIVE_MOB_KINDS.filter((entry) => entry !== EntityKind('bat') && entry !== EntityKind('squid'))
 
+/** Total across all seven passive kinds; spawn caps use separate censuses. */
 export const passivePopulation = <S>(roster: EntityManagerApi<S>): Effect.Effect<number> =>
   Effect.reduce(PASSIVE_MOB_KINDS, () => 0, (total, kind) =>
     Effect.map(roster.countOfKind(kind), (count) => total + count),

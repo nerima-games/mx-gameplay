@@ -88,6 +88,12 @@ import {
   SHEEP_KIND,
   ZOMBIFIED_PIGLIN_KIND,
 } from '../src/domain/mob/mob-ecosystem'
+
+it.each([
+  ['nether_wastes', true], ['basalt_deltas', true], ['soul_sand_valley', true], ['plains', false],
+] as const)('permits ghast in %s according to biome', (biome, allowed) => {
+  expect(biomeAllowsMob(EntityKind('ghast'), biome)).toBe(allowed)
+})
 import { ZOMBIE_KIND } from '../src/domain/mob/hostile-combat'
 import {
   BLAZE_DROPS,
@@ -513,7 +519,8 @@ describe('creeper: spawning is a rule about light and surface, never a block lis
       expect(canMobSpawnAt(EntityKind('bat'), candidate({ blockLight: 4 }))).toStrictEqual({ _tag: 'Refused', reason: 'too-bright' })
       expect(canMobSpawnAt(EntityKind('bat'), candidate({ skyLight: SkyLightLevel(4) }))).toStrictEqual({ _tag: 'Refused', reason: 'too-bright' })
       expect(canMobSpawnAt(EntityKind('bee'), candidate({ timeOfDay: 0.5 }))).toStrictEqual({ _tag: 'Spawn' })
-      expect(canMobSpawnAt(EntityKind('ghast'), candidate({ biome: 'NETHER', dimension: 'nether' }))).toStrictEqual({ _tag: 'Spawn' })
+      expect(canMobSpawnAt(EntityKind('ghast'), candidate({ biome: 'NETHER', dimension: 'nether', ghastBodySpace: 'clear' }))).toStrictEqual({ _tag: 'Spawn' })
+      expect(canMobSpawnAt(EntityKind('ghast'), candidate({ biome: 'NETHER', dimension: 'nether' }))).toStrictEqual({ _tag: 'Refused', reason: 'obstructed' })
     }),
   )
 

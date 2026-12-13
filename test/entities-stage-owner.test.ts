@@ -2488,13 +2488,27 @@ describe('entities stage owner-backed MobSimulation', () => {
     expect(projectiles.state.projectiles).toContainEqual(expect.objectContaining({
       id: expect.stringContaining('mx-gameplay:mob:ghast-fireball:'), shooter: ghast.id,
     }))
+    const healthByTick: number[] = []
     await Effect.runPromise(Effect.forEach(Array.from({ length: 20 }, (_, index) => index + 1), (tick) =>
       Effect.gen(function* () {
         yield* Ref.set(harness.state.tickCount, SimulationTick(tick))
         yield* Effect.promise(() => harness.run(makeDeltaTimeSecs(0.05)))
+        const vitals = yield* harness.coordinator.snapshot(GAMEPLAY_VITALS_OWNER_ID, ExperienceOrbVitalsOwnerSnapshotSchema)
+        healthByTick.push(vitals.state.vitals.healthPoints)
       }), { concurrency: 1 }))
-    const vitals = await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_VITALS_OWNER_ID, ExperienceOrbVitalsOwnerSnapshotSchema))
-    expect(vitals.state.vitals.healthPoints).toBeLessThan(20)
+    expect(healthByTick.find((health) => health < 20)).toBe(18)
+  })
+
+  it('requires body space for externally offered ghast spawn attempts', async () => {
+    const harness = await Effect.runPromise(makeHarness({ entity: null, dimension: Schema.decodeUnknownSync(DimensionIdSchema)('nether') }))
+    const candidate = { groundBlock: STONE, footBlock: AIR_BLOCK_ID, headBlock: AIR_BLOCK_ID,
+      blockLight: 0, skyLight: SkyLightLevel(0), biome: 'NETHER' as const, dimension: 'nether' as const,
+      timeOfDay: 0.9, distanceToPlayerBlocksXZ: 30 }
+    const attempt = { candidate, kind: GHAST_KIND, feetPosition: position(PositionAxis(30), PositionAxis(64), PositionAxis(0)) }
+    await Effect.runPromise(requestMobSpawn(harness.state, attempt))
+    await Effect.runPromise(requestMobSpawn(harness.state, { ...attempt, candidate: { ...candidate, ghastBodySpace: 'clear' } }))
+    await harness.run(makeDeltaTimeSecs(0))
+    expect((await Effect.runPromise(strictRoster(harness.coordinator))).state.entities.map((entity) => entity.kind)).toEqual([GHAST_KIND])
   })
 
   it('resolves a saved ghast impact exactly once as an explosion', async () => {
@@ -2510,6 +2524,24 @@ describe('entities stage owner-backed MobSimulation', () => {
     await harness.run(makeDeltaTimeSecs(0.05))
     const repeated = await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_VITALS_OWNER_ID, ExperienceOrbVitalsOwnerSnapshotSchema))
     expect(repeated.state.vitals.healthPoints).toBe(after.state.vitals.healthPoints)
+  })
+
+  it('applies ghast blast damage by distance and removes seven sand blocks', async () => {
+    const cells = Array.from({ length: 27 }, (_, index) => {
+      const x = 7 + index % 3
+      const y = 63 + Math.floor(index / 3) % 3
+      const z = 7 + Math.floor(index / 9)
+      return [blockPosition(BlockAxis(x), BlockAxis(y), BlockAxis(z)), SAND] as const
+    })
+    await Promise.all(([[0, 15], [1.5, 3], [3, 0]] as const).map(async ([distance, damage]) => {
+      const playerPose = { ...INITIAL_PLAYER_POSE, feetPosition: position(PositionAxis(8 + distance), PositionAxis(64), PositionAxis(8)) }
+      const harness = await Effect.runPromise(makeHarness({ entity: null, projectileService: true, playerPose, blocks: cells }))
+      await seedPendingMobProjectileImpact(harness.coordinator, { kind: GHAST_KIND, point: position(PositionAxis(8), PositionAxis(64), PositionAxis(8)) })
+      await harness.run(makeDeltaTimeSecs(0.05))
+      const vitals = await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_VITALS_OWNER_ID, ExperienceOrbVitalsOwnerSnapshotSchema))
+      expect(vitals.state.vitals.healthPoints, `distance ${String(distance)}`).toBe(20 - damage)
+      expect(harness.lastRequest()?.blockWrite?.edits).toHaveLength(7)
+    }))
   })
 
   it('retains a saved ghast impact when the projectile owner is unavailable', async () => {

@@ -49,6 +49,7 @@ describe('SM3 mob movement world', () => {
     ['bat', 0.5, 0.9, 0.9],
     ['bee', 0.7, 0.6, 0.6],
     ['drowned', 0.6, 1.8, 1.95],
+    ['ghast', 4, 4, 4],
   ])('uses %s body and movement dimensions', (name, width, height, movementHeight) => {
     expect(entityDimensionsOf(EntityKind(name))).toMatchObject({ width, height })
     expect(entityMovementDimensionsOf(EntityKind(name))).toMatchObject({ width, height: movementHeight })

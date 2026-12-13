@@ -61,7 +61,7 @@
  * and cadence. Exact biome ids use the nearest existing coarse policy; this
  * still does not encode structure-only spawn locations.
  */
-import { Brand, Result } from 'effect'
+import { Brand, Result, Schema } from 'effect'
 import { AIR_BLOCK_ID, blockTypeOfId, capabilityOfBlockId, type BlockId, type SimulationTick } from '@nerima-games/mc-kernel'
 import { hostileSpawnsAllowed } from '../day-night.js'
 import type { DayNightInputFailure } from '../day-night.js'
@@ -233,6 +233,9 @@ export const biomeAllowsMob = (kind: EntityKind, biome: ChunkBiomeType): boolean
  * six lines long is the point — it is the bill the spawn rule presents to its
  * host, once per candidate cell.
  */
+export type GhastBodySpace = 'clear'
+export const GhastBodySpaceSchema: Schema.Codec<GhastBodySpace, unknown> = Schema.Literal('clear')
+
 export type SpawnCandidate = {
   readonly dimension?: Dimension
   /** The block the mob would stand ON. */
@@ -241,6 +244,7 @@ export type SpawnCandidate = {
   readonly footBlock: BlockId
   /** The cell above that. Mobs are two blocks tall (`terrain-spawn.ts:69`). */
   readonly headBlock: BlockId
+  readonly ghastBodySpace?: GhastBodySpace
   /** Block light at the body cell, 0-15. An unavailable light read refuses the candidate. */
   readonly blockLight: number
   /** Raw sky light at the body cell, before time-of-day reduction. */
@@ -401,6 +405,7 @@ export const canMobSpawnAt = (
   if (candidate.distanceToPlayerBlocksXZ > MAX_SPAWN_DISTANCE_BLOCKS) return REFUSED('too-far')
   if (!isSpawnSurface(candidate.groundBlock)) return REFUSED('not-a-surface')
   if (candidate.footBlock !== AIR_BLOCK_ID || candidate.headBlock !== AIR_BLOCK_ID) return REFUSED('obstructed')
+  if (kind === 'ghast' && candidate.ghastBodySpace !== 'clear') return REFUSED('obstructed')
   if (nether && candidate.blockLight !== HOSTILE_SPAWN_MAX_BLOCK_LIGHT) return REFUSED('too-bright')
   return { _tag: 'Spawn' }
 }

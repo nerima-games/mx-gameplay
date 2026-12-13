@@ -283,7 +283,9 @@ export type EcosystemMobStep = {
 
 const distanceXZ = (a: Position, b: Position): number => Math.hypot(a.x - b.x, a.z - b.z)
 const distanceForMob = (kind: EntityKind, a: Position, b: Position): number =>
-  kind === DROWNED_KIND ? Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) : distanceXZ(a, b)
+  kind === DROWNED_KIND || kind === BEE_KIND || kind === GHAST_KIND
+    ? Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)
+    : distanceXZ(a, b)
 
 const positionAt = (self: Position, x: number, z: number): Position => {
   return position(PositionAxis(x), self.y, PositionAxis(z))

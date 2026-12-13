@@ -56,6 +56,45 @@ describe('mob ecosystem', () => {
     expect(repairEcosystemMobState({ ...legacy, beeStingTicks: -1 })).toMatchObject({
       _tag: 'Failure', failure: { field: 'beeStingTicks' },
     })
+    expect(repairEcosystemMobState({ ...legacy, beeStingTicks: 1201 })).toMatchObject({
+      _tag: 'Failure', failure: { field: 'beeStingTicks' },
+    })
+  })
+
+  it.each([[1.6, false], [1.5, true]])('checks bee vertical melee distance %s', (height, attacks) => {
+    const bee = EntityKind('bee')
+    const state = { ...initialEcosystemMobState(), provoked: true }
+    expect(stepEcosystemMob(bee, state, atPosition(0, 0, 0), atPosition(0, height, 0), 0.05).attack !== undefined).toBe(attacks)
+  })
+
+  it('uses three-dimensional ghast firing distance', () => {
+    const step = stepEcosystemMob(EntityKind('ghast'), initialEcosystemMobState(), atPosition(0, 0, 0), atPosition(0, 20, 0), 0.05)
+    expect(step.attack).toMatchObject({ mode: 'projectile' })
+    expect(step.state.movementGoal).toEqual(atPosition(0, 0, 0))
+  })
+
+  it('limits angry bee pursuit to 16 blocks and calm wandering to radius 4', () => {
+    const bee = EntityKind('bee')
+    const self = atPosition(0, 64, 0)
+    const state = initialEcosystemMobState()
+    expect(stepEcosystemMob(bee, { ...state, provoked: true }, self, atPosition(16, 64, 0), 0.05).state.movementGoal).toEqual(atPosition(16, 64, 0))
+    expect(stepEcosystemMob(bee, { ...state, provoked: true }, self, atPosition(17, 64, 0), 0.05).state.movementGoal).toEqual(self)
+    expect(stepEcosystemMob(bee, state, self, undefined, 0.05).state.movementGoal?.x).toBe(4)
+  })
+
+  it('fires ghast shots on ticks 0 and 60', () => {
+    let state = initialEcosystemMobState()
+    const shots: number[] = []
+    for (let tick = 0; tick <= 60; tick += 1) {
+      const step = stepEcosystemMob(EntityKind('ghast'), state, position(0), position(20), 0.05)
+      if (step.attack !== undefined) shots.push(tick)
+      state = step.state
+    }
+    expect(shots).toEqual([0, 60])
+  })
+
+  it.each([[7, false], [8, true], [32, true], [33, false]])('checks ghast projectile range %s', (distance, fires) => {
+    expect(stepEcosystemMob(EntityKind('ghast'), initialEcosystemMobState(), position(0), position(distance), 0.05).attack !== undefined).toBe(fires)
   })
 
   it.each(['squid', 'bat', 'bee'])('%s wanders vertically', (name) => {

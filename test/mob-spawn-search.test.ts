@@ -22,7 +22,7 @@ import {
 } from '@nerima-games/mc-sim'
 import { Effect, Ref, Result, Schema } from 'effect'
 import { AIR_BLOCK_ID, BlockAxis, BlockId, DeltaTimeSecs, EntitySerial, InterpolationFraction, RandomSeed, SimulationTick, blockPosition as makeBlockPosition, type BlockPosition, type Position } from '@nerima-games/mc-kernel'
-import { CHUNK_HEIGHT, LightQueueUnderflowError, type ChunkStoreApi, type Dimension, type ReadonlyChunkWithBlockStates } from '@nerima-games/mc-worldgen'
+import { CHUNK_HEIGHT, blockIndex, LightQueueUnderflowError, type ChunkStoreApi, type Dimension, type ReadonlyChunkWithBlockStates } from '@nerima-games/mc-worldgen'
 import {
   CREEPER_KIND,
   ENDERMAN_KIND,
@@ -234,6 +234,20 @@ const seededRoster = (
 })
 
 describe('the spawn ring', () => {
+  it.effect('requires four clear levels across the ghast body', () => Effect.gen(function* () {
+    for (const [ceiling, allowed] of [[66, false], [68, true]] as const) {
+      const cells = Array.from({ length: 96 * 96 }, (_, index) => {
+        const x = index % 96 - 48
+        const z = Math.floor(index / 96) - 48
+        return [[blockPosition(x, 63, z), STONE], [blockPosition(x, ceiling, z), STONE]] as const
+      }).flat()
+      const lights = lightWorld(Array.from({ length: 96 * 96 }, (_, index) =>
+        [blockPosition(index % 96 - 48, ceiling + 1, Math.floor(index / 96) - 48), { sky: 0, block: 15 }] as const))
+      const store = yield* makeChunkStoreDouble(world(cells), RESIDENT_CHUNKS, lights, NETHER_BIOME_WORLD)
+      const found = yield* searchSpawnCandidates(store.api, PLAYER, MIDNIGHT, RandomSeed(7), 'nether')
+      expect(found.attempts.some((attempt) => attempt.kind === 'ghast' && attempt.feetPosition.y === 64)).toBe(allowed)
+    }
+  }))
   it.effect('finds squid and drowned in a two-block ocean column', () =>
     Effect.gen(function* () {
       const water = BlockId(6)
@@ -674,6 +688,39 @@ describe('fixed-seed one-night spawn distribution', () => {
 })
 
 describe('what the search reads', () => {
+  it.effect('refuses ghast bodies crossing an unloaded chunk', () => Effect.gen(function* () {
+    const full = yield* makeChunkStoreDouble(FLOORED_WORLD, RESIDENT_CHUNKS, new Map(), NETHER_BIOME_WORLD)
+    const baseline = yield* searchSpawnCandidates(full.api, PLAYER, MIDNIGHT, RandomSeed(7), 'nether')
+    const edge = baseline.attempts.find(({ kind, feetPosition }) => kind === 'ghast' &&
+      [0, 1, 15].includes(((feetPosition.x % 16) + 16) % 16))
+    expect(edge).toBeDefined()
+    if (edge === undefined) throw new Error('expected ghast adjacent to chunk boundary')
+    for (const [dx, dz] of [[1, 0], [0, 1]] as const) {
+      const wall = blockPosition(edge.feetPosition.x + dx, 64, edge.feetPosition.z + dz)
+      const obstructed = new Map(FLOORED_WORLD)
+      obstructed.set(blockKey(wall), STONE)
+      const store = yield* makeChunkStoreDouble(obstructed, RESIDENT_CHUNKS, new Map(), NETHER_BIOME_WORLD)
+      const blocked = yield* searchSpawnCandidates(store.api, PLAYER, MIDNIGHT, RandomSeed(7), 'nether')
+      expect(blocked.attempts.some(({ feetPosition }) => feetPosition.x === edge.feetPosition.x && feetPosition.z === edge.feetPosition.z)).toBe(false)
+    }
+    const key = `${String(Math.floor(edge.feetPosition.x / 16))},${String(Math.floor(edge.feetPosition.z / 16))}`
+    const partial = yield* makeChunkStoreDouble(FLOORED_WORLD, [key], new Map(), NETHER_BIOME_WORLD)
+    const found = yield* searchSpawnCandidates(partial.api, PLAYER, MIDNIGHT, RandomSeed(7), 'nether')
+    expect(found.attempts.some(({ feetPosition }) => feetPosition.x === edge.feetPosition.x && feetPosition.z === edge.feetPosition.z)).toBe(false)
+  }))
+
+  it.effect('refuses ghast bodies outside the safe block grid', () => Effect.gen(function* () {
+    const store = yield* makeChunkStoreDouble(FLOORED_WORLD, RESIDENT_CHUNKS)
+    const blocks = new Uint16Array(CHUNK_HEIGHT * 256)
+    for (let x = 0; x < 16; x += 1) for (let z = 0; z < 16; z += 1) blocks[blockIndex(x, 63, z)] = STONE
+    const api: ChunkStoreApi = { ...store.api, peek: (coord) => Effect.succeed({
+      coord, blocks, blockStates: new Uint32Array(CHUNK_HEIGHT * 256),
+      biomes: Array.from({ length: 256 }, () => 'NETHER' as const),
+    } satisfies ReadonlyChunkWithBlockStates) }
+    const target = atPosition(Number.MAX_SAFE_INTEGER - 27, 64, 0)
+    const found = yield* searchSpawnCandidates(api, target, MIDNIGHT, RandomSeed(7), 'nether')
+    expect(found.unreadable).toBeGreaterThan(0)
+  }))
   it.effect('counts ring cells beyond the safe block grid as unreadable', () =>
     Effect.gen(function* () {
       const store = yield* makeChunkStoreDouble(FLOORED_WORLD, RESIDENT_CHUNKS)
