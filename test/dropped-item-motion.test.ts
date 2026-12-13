@@ -821,6 +821,24 @@ describe('held-item throwing through entity frame processing', () => {
     }),
   )
 
+  it.effect('drops a newly spawned stationary item onto a floor', () =>
+    Effect.gen(function* () {
+      const drops = Result.getOrThrow(appendDroppedItemSpawns({ items: [] }, [{
+        item: 'stone', count: 1, at: position(8.5, 66, 8.5), dimension: 'overworld',
+      }], Schema.decodeUnknownSync(WorldRevisionSchema)(0)))
+      const slice = yield* makeSlice({ drops,
+        blocks: world([[blockPosition(8, 63, 8), Option.getOrThrow(blockIdOf('stone'))]]) })
+      yield* slice.step()
+      expect((yield* slice.snapshot()).state.items[0]?.feetPosition.y).toBeLessThan(66)
+      for (let frame = 0; frame < 25; frame += 1) yield* slice.step()
+      const landed = (yield* slice.snapshot()).state.items[0]
+      expect(landed?.feetPosition.y).toBeCloseTo(64.001)
+      expect(landed?.velocity?.y).toBe(0)
+      expect(landed?.behaviour).toMatchObject({ item: 'stone', count: 1 })
+      expect(yield* Ref.get(slice.state.operationFailures)).toEqual([])
+    }),
+  )
+
   it.effect('settles an item already on a floor with zero vertical velocity after gravity contact', () =>
     Effect.gen(function* () {
       const drops: DroppedItemOwnerSnapshot = {
@@ -1290,7 +1308,7 @@ describe('dropped item merging across dimensions', () => {
     const { items } = seeded([spawn('nether'), spawn()])
     expect(items.map((item) => item.dimension)).toEqual(['nether', undefined])
     expect(items.map((item) => Object.hasOwn(item, 'dimension'))).toEqual([true, false])
-    expect(items.every((item) => item.velocity === undefined)).toBe(true)
+    expect(items.map((item) => item.velocity)).toEqual([{ x: 0, y: 0, z: 0 }, undefined])
   })
 
   it.effect('REGRESSION: identical drops at the same coordinates in different dimensions stay separate', () =>

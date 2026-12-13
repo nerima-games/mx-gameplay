@@ -3687,11 +3687,11 @@ export const makeEntitiesStage = (context: GameplayStageContext): StageRegistrat
           ])
         }
 
+        yield* advanceThrownItems(context, dt)
         yield* runTntSimulation(context, dt)
         yield* runMobSimulation(context, dt)
         yield* runPlayerDeathDrops(context)
         yield* spawnQueuedExperienceOrbs(context)
-        yield* advanceThrownItems(context, dt)
         // Last among the drop passes: this tick's pickups were committed above, so the
         // snapshot already excludes taken stacks, and items that just landed or spawned
         // merge before the next tick's pickup requests can see them.

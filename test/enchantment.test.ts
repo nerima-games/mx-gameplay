@@ -183,6 +183,8 @@ describe('enchantment registry', () => {
       ['feather_falling', armorDamageWithEnchantments(
         { amount: 10, cause: 'fall' }, armorPoints(0), [source('feather_falling')],
       ).amount < 10],
+      ['respiration', respirationBonusAirTicks(source('respiration')) > 0],
+      ['aqua_affinity', miningSpeedWithEnchantments(1, source('aqua_affinity'), true, true) > miningSpeedWithEnchantments(1, [], true, true)],
       ['sharpness', meleeDamageWithEnchantments(0, source('sharpness')) > 0],
       ['smite', meleeDamageWithEnchantments(0, source('smite'), 'undead') > 0],
       ['bane_of_arthropods', meleeDamageWithEnchantments(0, source('bane_of_arthropods'), 'arthropod') > 0],
@@ -204,6 +206,7 @@ describe('enchantment registry', () => {
       ['vanishing_curse', vanishingCurseRemovesOnDeath(source('vanishing_curse'))],
     ]
     const expectedProductionEffects: ReadonlyArray<EnchantmentId> = [
+      'aqua_affinity',
       'bane_of_arthropods',
       'blast_protection',
       'efficiency',
@@ -221,6 +224,7 @@ describe('enchantment registry', () => {
       'power',
       'projectile_protection',
       'protection',
+      'respiration',
       'punch',
       'sharpness',
       'silk_touch',

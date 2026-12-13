@@ -396,6 +396,7 @@ const makeHarness = (options: Readonly<{
   let tntSnapshotCommits = 0
   let lastRequest: WorldCommitRequest | undefined
   let mismatchNextSnapshotOwnerId: ReturnType<typeof makeReplicatedOwnerId> | undefined
+  let mismatchSkipSnapshots = 0
   let mismatchSnapshotsRemaining = 0
   let mismatchedSnapshots = 0
   const snapshotsByOwner = new Map<ReturnType<typeof makeReplicatedOwnerId>, number>()
@@ -428,7 +429,9 @@ const makeHarness = (options: Readonly<{
             } as typeof snapshot.state,
           })
         }
-        const armedMismatch = ownerId === mismatchNextSnapshotOwnerId && mismatchSnapshotsRemaining > 0
+        const armedOwner = ownerId === mismatchNextSnapshotOwnerId && mismatchSnapshotsRemaining > 0
+        const armedMismatch = armedOwner && mismatchSkipSnapshots === 0
+        if (armedOwner && mismatchSkipSnapshots > 0) mismatchSkipSnapshots -= 1
         const scheduledMismatch = options.mismatchSnapshotAt?.ownerId === ownerId &&
           snapshotNumber >= options.mismatchSnapshotAt.snapshotNumber &&
           snapshotNumber < options.mismatchSnapshotAt.snapshotNumber + (options.mismatchSnapshotAt.count ?? 1)
@@ -552,8 +555,9 @@ const makeHarness = (options: Readonly<{
     stage: makeEntitiesStage(context),
     commits: () => commits,
     rejectCommits: (reject: boolean) => { rejectCommits = reject },
-    mismatchNextSnapshot: (ownerId: ReturnType<typeof makeReplicatedOwnerId>, count = 1) => {
+    mismatchNextSnapshot: (ownerId: ReturnType<typeof makeReplicatedOwnerId>, count = 1, skip = 0) => {
       mismatchNextSnapshotOwnerId = ownerId
+      mismatchSkipSnapshots = skip
       mismatchSnapshotsRemaining = count
     },
     mismatchedSnapshots: () => mismatchedSnapshots,
@@ -2122,7 +2126,7 @@ describe('entities stage owner-backed MobSimulation', () => {
       damages: Ref.get(harness.state.playerDamages),
       fallingBlocks: Ref.get(harness.state.fallingBlocks),
     }))
-    harness.mismatchNextSnapshot(GAMEPLAY_DROPPED_ITEMS_OWNER_ID)
+    harness.mismatchNextSnapshot(GAMEPLAY_DROPPED_ITEMS_OWNER_ID, 1, 1)
 
     const exit = await Effect.runPromiseExit(
       harness.stage.run(makeDeltaTimeSecs(0.02)).pipe(Effect.provide(FrameServicesLayer)),
@@ -3786,7 +3790,7 @@ describe('entities stage owner-backed MobSimulation', () => {
       entities: [pig],
       projectileService: true,
       mismatchSnapshotAt: {
-        snapshotNumber: 2,
+        snapshotNumber: 3,
         ownerId: GAMEPLAY_DROPPED_ITEMS_OWNER_ID,
         count: 3,
       },
@@ -5483,7 +5487,7 @@ describe('entities stage owner-backed MobSimulation', () => {
       drops: Ref.get(harness.state.mobDrops),
       experience: Ref.get(harness.state.mobExperience),
     }))
-    harness.mismatchNextSnapshot(GAMEPLAY_DROPPED_ITEMS_OWNER_ID)
+    harness.mismatchNextSnapshot(GAMEPLAY_DROPPED_ITEMS_OWNER_ID, 1, 1)
 
     const exit = await Effect.runPromiseExit(
       harness.stage.run(makeDeltaTimeSecs(0.02)).pipe(Effect.provide(FrameServicesLayer)),

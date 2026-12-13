@@ -666,6 +666,7 @@ const appendDroppedItemRecords = (
         feetPosition: drop.at,
         // Only records that know their dimension can merge; see `dropped-item-merge.ts`.
         ...(details.dimension === undefined ? {} : { dimension: details.dimension }),
+        ...(details.dimension === undefined ? {} : { velocity: { x: 0, y: 0, z: 0 } }),
         behaviour: {
           _tag: 'DroppedItem',
           item: drop.item,
