@@ -56,6 +56,14 @@ describe('mob ecosystem', () => {
       })
     }
   })
+  it.each(['growthTicks', 'loveTicks', 'breedingCooldownTicks'] as const)('rejects non-finite or fractional saved %s', (field) => {
+    for (const value of [Number.NaN, 1.5, Number.POSITIVE_INFINITY]) {
+      const repair = () => repairEcosystemMobState({ ...initialEcosystemMobState(), animal: { ...initialAnimalState(), [field]: value } })
+      expect(repair).not.toThrow()
+      expect(repair())
+        .toMatchObject({ _tag: 'Failure', failure: { field: 'animal' } })
+    }
+  })
   it('approaches and stings only when provoked and unstung', () => {
     const bee = EntityKind('bee')
     const self = atPosition(0, 64, 0)

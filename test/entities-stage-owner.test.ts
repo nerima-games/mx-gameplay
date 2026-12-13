@@ -757,6 +757,20 @@ const spiderAtUnsafeMovementX = (movement?: Schema.Schema.Type<typeof MobMovemen
 })
 
 describe('entities stage owner-backed MobSimulation', () => {
+  it('sets each courting animal goal to its distant partner', async () => {
+    const parent = (id: string, x: number): MobEntity => ({
+      id: EntityId(id), kind: COW_KIND, feetPosition: position(PositionAxis(x), PositionAxis(64), PositionAxis(4)),
+      healthPoints: EntityHealthPoints(10), behaviour: hostileMobSnapshot({
+        ...initialEcosystemMobState(), animal: { growthTicks: NonNegativeTickCount(0), loveTicks: NonNegativeTickCount(600),
+          breedingCooldownTicks: NonNegativeTickCount(0), sheared: false },
+      }),
+    })
+    const harness = await Effect.runPromise(makeHarness({ entities: [parent('a', 4), parent('b', 10)] }))
+    await harness.run(makeDeltaTimeSecs(0.05))
+    const after = await Effect.runPromise(strictRoster(harness.coordinator))
+    expect(after.state.entities[0]?.behaviour).toMatchObject({ behaviour: { movementGoal: position(PositionAxis(10), PositionAxis(64), PositionAxis(4)) } })
+    expect(after.state.entities[1]?.behaviour).toMatchObject({ behaviour: { movementGoal: position(PositionAxis(4), PositionAxis(64), PositionAxis(4)) } })
+  })
   it('persists breeding and does not advance courtship twice in one tick', async () => {
     const parent = (id: string): MobEntity => ({
       id: EntityId(id), kind: COW_KIND, feetPosition: position(PositionAxis(4), PositionAxis(64), PositionAxis(4)),

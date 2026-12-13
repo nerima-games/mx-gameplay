@@ -16,6 +16,27 @@ const cow = (id: string, x: number) => ({
 })
 
 describe('animal breeding', () => {
+  it.each(['cow', 'pig', 'sheep', 'chicken', 'bee'])('pairs adult %s only after cooldown and growth end', (kind) => {
+    const parent = (id: string, growthTicks: number, breedingCooldownTicks: number) => ({
+      ...cow(id, id === 'a' ? 0 : 1), kind: EntityKind(kind), behaviour: hostileMobSnapshot({
+        ...initialEcosystemMobState(), animal: { ...initialAnimalState(), loveTicks: NonNegativeTickCount(10),
+          growthTicks: NonNegativeTickCount(growthTicks), breedingCooldownTicks: NonNegativeTickCount(breedingCooldownTicks) },
+      }),
+    })
+    const roster = (growth: number, cooldown: number): MobRoster => ({
+      entities: [parent('a', growth, cooldown), parent('b', 0, 0)], nextSerial: EntitySerial(0),
+    })
+    expect(planAnimalCourtship(roster(0, 1), []).ongoing).toEqual([])
+    expect(planAnimalCourtship(roster(1, 0), []).ongoing).toEqual([])
+    expect(planAnimalCourtship({ ...roster(0, 0), entities: [
+      { ...parent('a', 0, 0), healthPoints: EntityHealthPoints(0) }, parent('b', 0, 0),
+    ] }, []).ongoing).toEqual([])
+    expect(planAnimalCourtship(roster(0, 0), []).ongoing).toEqual([{ first: EntityId('a'), second: EntityId('b'), ticks: 1 }])
+    const completed = planAnimalCourtship(roster(0, 0), [{ first: EntityId('a'), second: EntityId('b'), ticks: NonNegativeTickCount(59) }]).completed
+    const result = Result.getOrThrow(completeAnimalBreeding(roster(0, 0), completed))
+    expect(result.entities).toHaveLength(3)
+    expect(result.entities[2]).toMatchObject({ kind, behaviour: { behaviour: { animal: { growthTicks: 24000 } } } })
+  })
   it('directs both parents, then creates one juvenile and cools both parents after sixty ticks', () => {
     const roster: MobRoster = { entities: [cow('a', 0), cow('b', 1)], nextSerial: EntitySerial(0) }
     let pairs: ReadonlyArray<Courtship> = []

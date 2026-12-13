@@ -58,4 +58,9 @@ describe('animal courtship', () => {
       })
     }
   })
+  it('retains a pair at eight blocks and releases it beyond eight', () => {
+    const pair = { first: EntityId('a'), second: EntityId('b'), ticks: NonNegativeTickCount(20) }
+    expect(stepAnimalCourtship([animal('a', 0), animal('b', 8)], [pair]).ongoing).toEqual([{ ...pair, ticks: 21 }])
+    expect(stepAnimalCourtship([animal('a', 0), animal('b', 8.01)], [pair])).toEqual({ ongoing: [], completed: [] })
+  })
 })
