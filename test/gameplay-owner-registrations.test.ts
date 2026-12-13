@@ -26,6 +26,17 @@ import {
 } from '../src/stages/gameplay-owner-registrations.js'
 
 describe('gameplay replicated owner registrations', () => {
+  it('reads old animal behaviour and round trips the animal state through its owner', () => {
+    const behaviour = { _tag: 'EcosystemMob', attackCooldownTicks: 0, motionPhase: 0, provoked: false }
+    const entity = { id: 'cow-0', kind: 'cow', dimension: 'overworld', feetPosition: { x: 0, y: 64, z: 0 }, healthPoints: 10, behaviour }
+    const decode = Schema.decodeUnknownSync(GameplayEntityRosterSchema)
+    const legacy = decode({ entities: [entity], nextSerial: 1 })
+    expect(legacy.entities[0]?.behaviour).not.toHaveProperty('animal')
+    const animal = { growthTicks: 12000, loveTicks: 30, breedingCooldownTicks: 400, sheared: false }
+    const saved = decode({ entities: [{ ...entity, behaviour: { ...behaviour, animal } }], nextSerial: 1 })
+    expect(decode(JSON.parse(JSON.stringify(saved))).entities[0]?.behaviour).toMatchObject({ animal })
+    expect(() => decode({ entities: [{ ...entity, behaviour: { ...behaviour, animal: { ...animal, growthTicks: -1 } } }], nextSerial: 1 })).toThrow()
+  })
   it('restores shulker bullet tracking and rejects invalid tracking entries', () => {
     const decode = Schema.decodeUnknownSync(GameplayEntityRosterSchema)
     const id = 'mx-gameplay:mob:shulker-bullet:shulker:1'

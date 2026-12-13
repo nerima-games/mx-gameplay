@@ -21,6 +21,7 @@ import {
   takeBatch,
   drawRolls,
 } from './registration-core.js'
+import { applyCourtshipGoals, completeAnimalBreeding, planAnimalCourtship } from '../domain/mob/animal-breeding.js'
 import type { FrameRollFailure } from '../domain/frame-rolls.js'
 import { absorbStatusEffectDamage, applyStatusEffectToValidatedState, emptyStatusEffectState, persistentStatusEffectApplicationFromValidatedFields, statusEffectModifiers, validateStatusEffectApplication, ValidatedStatusEffectStateSchema, type ValidatedStatusEffectState } from '../domain/status-effect.js'
 import { Brand, Equal, Option, Result, Schema } from 'effect'
@@ -568,7 +569,12 @@ const projectileWorldFor = (
     if (entity.dimension !== undefined && entity.dimension !== dimension) continue
     if (isMobBehaviourRepairFault(entity.behaviour)) continue
     if (isDroppedItemBehaviour(entity.behaviour)) continue
-    const { width, height } = entityDimensionsOf(entity.kind)
+    const dimensions = entityDimensionsOf(entity.kind)
+    const snapshot = isHostileMobSnapshot(entity.behaviour) ? entity.behaviour : undefined
+    const behaviour = snapshot?.behaviour ?? entity.behaviour
+    const scale = behaviour?._tag === 'EcosystemMob' && (behaviour.animal?.growthTicks ?? 0) > 0 ? 0.5 : 1
+    const width = BlockLength(dimensions.width * scale)
+    const height = BlockLength(dimensions.height * scale)
     const entityBounds = projectileAabb(entity.feetPosition, width, width, height)
     entities.push({ id: entity.id, bounds: entityBounds })
   }
@@ -2064,9 +2070,12 @@ const runMobSimulation = (
     ...teleport.roster,
     entities: teleport.roster.entities.filter(({ id }) => !teleportFaultEntityIds.has(id)),
   }
+  const previousCourtship = yield* Ref.get(state.animalCourtship)
+  const courtship = planAnimalCourtship(teleportRoster, previousCourtship.pairs, previousCourtship.tick !== currentTick)
+  const courtshipRoster = applyCourtshipGoals(teleportRoster, courtship.ongoing)
   const movement = movementWorld === undefined
-    ? { roster: teleportRoster, faults: [] as ReadonlyArray<MobMovementRosterFault> }
-    : Result.getOrThrow(planMobMovementRoster(teleportRoster, playerPosition, movementWorld, stageTick, dimension,
+    ? { roster: courtshipRoster, faults: [] as ReadonlyArray<MobMovementRosterFault> }
+    : Result.getOrThrow(planMobMovementRoster(courtshipRoster, playerPosition, movementWorld, stageTick, dimension,
       { target: endermanTarget, looking: endermanLooking, visible: endermanVisible }))
   const movementFaultEntityIds = new Set(movement.faults.map(({ entityId }) => entityId))
   for (const fault of movement.faults) {
@@ -2603,14 +2612,15 @@ const runMobSimulation = (
   const expectedDimensions = edits.length === 0
     ? []
     : [{ dimension, expectedRevision: dimensionRevision }]
+  const breedingRoster = yield* Effect.fromResult(completeAnimalBreeding(thornsRetaliations.roster, courtship.completed))
   const entityCandidate = Result.getOrThrow(restoreGameplayEntityMetadata(
     {
-      ...thornsRetaliations.roster,
+      ...breedingRoster,
       ...(ghastImpacts.length === 0 ? {} : {
         pendingMobProjectileImpacts: pendingMobImpacts.filter(({ id }) => !ghastImpactIds.has(id)),
       }),
       entities: [
-        ...thornsRetaliations.roster.entities.filter(({ id }) => !faultedEntities.has(id)).map((entity) => {
+        ...breedingRoster.entities.filter(({ id }) => !faultedEntities.has(id)).map((entity) => {
           const snapshot = isHostileMobSnapshot(entity.behaviour) ? entity.behaviour : undefined
           const behaviour = snapshot?.behaviour ?? entity.behaviour
           if (!stungBeeIds.has(entity.id) || behaviour?._tag !== 'EcosystemMob') return entity
@@ -2681,6 +2691,7 @@ const runMobSimulation = (
     }
     yield* commit.coordinator.commit(request)
   }
+  yield* Ref.set(state.animalCourtship, { tick: currentTick, pairs: courtship.ongoing })
   if (statusCandidate !== undefined) {
     yield* Ref.set(state.playerStatusEffectModifiers, statusEffectModifiers(statusCandidate))
   }

@@ -91,6 +91,7 @@ import {
   drainVillagerTradeResults,
   gameplayStages,
   makeGameplayFrameStateForOwner,
+  requestAnimalItemUse,
   requestBlockBreak,
   requestBoneMeal,
   requestBlockPlacementCommand,
@@ -143,7 +144,7 @@ import {
 import { GAMEPLAY_STAGE_IDS } from '../src/stages/stage-ids.js'
 import { potionItem } from '../src/domain/brewing.js'
 import { INITIAL_DIMENSION, INITIAL_PLAYER_POSE } from '../src/domain/in-memory-player.js'
-import { ENDERMITE_KIND, type MobBehaviour } from '../src/domain/entities/mob-frame.js'
+import { ENDERMITE_KIND, initialBehaviourOfKind, type MobBehaviour } from '../src/domain/entities/mob-frame.js'
 import { MOB_MOVEMENT_POLICIES } from '../src/domain/mob/mob-ecosystem.js'
 import { DroppedItemOwnerSnapshotSchema } from '../src/domain/entities/dropped-item.js'
 import { ExperienceOrbVitalsOwnerSnapshotSchema } from '../src/domain/entities/xp-orb.js'
@@ -722,6 +723,143 @@ const coordinatorWithSnapshotFailure = (
     },
   }
 }
+
+describe('animal item uses', () => {
+  it.each(['FeedAnimal', 'ShearAnimal'] as const)('refuses %s when a required owner is missing', async (action) => {
+    const harness = await Effect.runPromise(makeHarness(action === 'FeedAnimal' ? { omitEntitiesOwnerId: true } : { omitDroppedItemsOwnerId: true }))
+    await Effect.runPromise(requestAnimalItemUse(harness.state, action, 'missing-owner', EntityId('test:animal'), { mode: 'survival', slotIndex: 27 }))
+    await harness.run()
+    expect(await Effect.runPromise(drainItemUseResults(harness.state))).toMatchObject([{ outcome: 'Unavailable', success: false }])
+    expect(harness.commitCalls()).toBe(0)
+  })
+
+  it('feeds in creative mode without consuming the held item', async () => {
+    const empty = emptyPlayerStorage()
+    const stack = Result.getOrThrow(makeItemStack('wheat', StackCount(2)))
+    const playerStorage = { ...empty, inventory: { ...empty.inventory, slots: empty.inventory.slots.map((slot, i) => i === 27 ? stack : slot) } }
+    const id = EntityId('test:animal')
+    const entities = { nextSerial: EntitySerial(1), entities: [{ id, kind: EntityKind('cow'),
+      feetPosition: position(PositionAxis(0), PositionAxis(64), PositionAxis(0)),
+      healthPoints: EntityHealthPoints(10), behaviour: initialBehaviourOfKind(EntityKind('cow')) }] }
+    const harness = await Effect.runPromise(makeHarness({ playerStorage, entities }))
+    await Effect.runPromise(requestAnimalItemUse(harness.state, 'FeedAnimal', 'creative', id, { mode: 'creative', slotIndex: 27 }))
+    await harness.run()
+    expect(await Effect.runPromise(drainItemUseResults(harness.state))).toMatchObject([{ outcome: 'Fed', success: true }])
+    expect((await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema))).state).toEqual(playerStorage)
+  })
+
+  it.each(['storage', 'drops'] as const)('retries when the %s owner revision changes during an animal interaction', async (which) => {
+    const item = which === 'storage' ? 'wheat' : 'shears'
+    const action = which === 'storage' ? 'FeedAnimal' : 'ShearAnimal'
+    const empty = emptyPlayerStorage()
+    const stack = Result.getOrThrow(makeItemStack(item, StackCount(1)))
+    const playerStorage = { ...empty, inventory: { ...empty.inventory, slots: empty.inventory.slots.map((slot, i) => i === 27 ? stack : slot) },
+      inventoryDurability: empty.inventoryDurability.map((value, i) => i === 27 ? durabilityForItem(item) : value) }
+    const id = EntityId('test:animal')
+    const kind = EntityKind(which === 'storage' ? 'cow' : 'sheep')
+    const entities = { nextSerial: EntitySerial(1), entities: [{ id, kind,
+      feetPosition: position(PositionAxis(0), PositionAxis(64), PositionAxis(0)),
+      healthPoints: EntityHealthPoints(10), behaviour: initialBehaviourOfKind(kind) }] }
+    const harness = await Effect.runPromise(makeHarness({ playerStorage, entities }))
+    const owner = which === 'storage' ? GAMEPLAY_PLAYER_STORAGE_OWNER_ID : GAMEPLAY_DROPPED_ITEMS_OWNER_ID
+    const coordinator = coordinatorWithRevisionBump(harness.coordinator, owner)
+    await Effect.runPromise(requestAnimalItemUse(harness.state, action, 'conflict', id, { mode: 'survival', slotIndex: 27 }))
+    await Effect.runPromise(harness.interactionsWithCoordinator(coordinator).run(DeltaTimeSecs(0)).pipe(Effect.provide(FrameServicesLayer)))
+    expect(await Effect.runPromise(Ref.get(harness.state.pendingItemUses))).toHaveLength(1)
+    expect((await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema))).state).toEqual(playerStorage)
+  })
+
+  it.each([
+    { kind: 'cow', item: 'wheat', action: 'FeedAnimal', outcome: 'Fed' },
+    { kind: 'sheep', item: 'shears', action: 'ShearAnimal', outcome: 'Sheared' },
+  ] as const)('settles $action and its inventory effects in one commit', async ({ kind, item, action, outcome }) => {
+    const empty = emptyPlayerStorage()
+    const stack = Result.getOrThrow(makeItemStack(item, StackCount(2 - Number(item === 'shears'))))
+    const playerStorage: PlayerStorage = {
+      ...empty,
+      inventory: { ...empty.inventory, slots: empty.inventory.slots.map((slot, index) => index === 27 ? stack : slot) },
+      inventoryDurability: empty.inventoryDurability.map((value, index) => index === 27 ? durabilityForItem(item) : value),
+    }
+    const id = EntityId('test:animal')
+    const entities = { nextSerial: EntitySerial(2), entities: [{
+      id, kind: EntityKind(kind), feetPosition: position(PositionAxis(0), PositionAxis(64), PositionAxis(0)),
+      healthPoints: EntityHealthPoints(10), behaviour: initialBehaviourOfKind(EntityKind(kind)),
+    }, { id: EntityId('test:other'), kind: EntityKind('pig'), feetPosition: position(PositionAxis(1), PositionAxis(64), PositionAxis(0)),
+      healthPoints: EntityHealthPoints(10), behaviour: initialBehaviourOfKind(EntityKind('pig')) }] }
+    const harness = await Effect.runPromise(makeHarness({ playerStorage, entities }))
+    await Effect.runPromise(requestAnimalItemUse(harness.state, action, 'animal', id, { mode: 'survival', slotIndex: 27 }))
+    await harness.run()
+    expect(await Effect.runPromise(drainItemUseResults(harness.state))).toMatchObject([{ action, success: true, outcome }])
+    const saved = await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema))
+    const restored = Schema.decodeUnknownSync(GameplayEntityRosterSchema)(JSON.parse(JSON.stringify(saved.state)))
+    expect(restored).toEqual(saved.state)
+    expect(saved.state.entities[0]?.behaviour).toMatchObject({ behaviour: { animal: action === 'FeedAnimal'
+      ? { loveTicks: 600 } : { sheared: true } } })
+    expect(saved.state.entities[1]).toMatchObject(entities.entities[1]!)
+    const storage = await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema))
+    if (action === 'FeedAnimal') expect(storage.state.inventory.slots[27]?.count).toBe(1)
+    else {
+      expect(storage.state.inventoryDurability[27]?.current).toBe(237)
+      const drops = await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_DROPPED_ITEMS_OWNER_ID, DroppedItemOwnerSnapshotSchema))
+      expect(drops.state.items).toHaveLength(1)
+      expect(drops.state.items[0]).toMatchObject({ behaviour: { item: 'wool', count: 2 } })
+    }
+    expect(harness.commitCalls()).toBe(1)
+  })
+
+  it('retains the roster and inventory when the atomic commit fails', async () => {
+    const empty = emptyPlayerStorage()
+    const stack = Result.getOrThrow(makeItemStack('wheat', StackCount(2)))
+    const playerStorage = { ...empty, inventory: { ...empty.inventory,
+      slots: empty.inventory.slots.map((slot, index) => index === 27 ? stack : slot) } }
+    const id = EntityId('test:animal')
+    const entities = { nextSerial: EntitySerial(1), entities: [{ id, kind: EntityKind('cow'),
+      feetPosition: position(PositionAxis(0), PositionAxis(64), PositionAxis(0)),
+      healthPoints: EntityHealthPoints(10), behaviour: initialBehaviourOfKind(EntityKind('cow')) }] }
+    const harness = await Effect.runPromise(makeHarness({ playerStorage, entities }))
+    const before = await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema))
+    harness.rejectCommits(true)
+    await Effect.runPromise(requestAnimalItemUse(harness.state, 'FeedAnimal', 'reject', id, { mode: 'survival', slotIndex: 27 }))
+    await harness.run()
+    expect(await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema))).toEqual(before)
+    expect((await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema))).state).toEqual(playerStorage)
+    expect(await Effect.runPromise(Ref.get(harness.state.pendingItemUses))).toHaveLength(1)
+  })
+
+  it.each([
+    { kind: 'cow', action: 'FeedAnimal', outcome: 'InvalidItem' },
+    { kind: 'sheep', action: 'ShearAnimal', outcome: 'InvalidItem' },
+    { kind: 'cow', action: 'ShearAnimal', outcome: 'InvalidTarget' },
+    { kind: 'squid', action: 'FeedAnimal', outcome: 'InvalidTarget' },
+  ] as const)('rejects $action on $kind with an empty hand', async ({ kind, action, outcome }) => {
+    const id = EntityId('test:animal')
+    const entities = { nextSerial: EntitySerial(1), entities: [{ id, kind: EntityKind(kind),
+      feetPosition: position(PositionAxis(0), PositionAxis(64), PositionAxis(0)),
+      healthPoints: EntityHealthPoints(10), behaviour: initialBehaviourOfKind(EntityKind(kind)) }] }
+    const harness = await Effect.runPromise(makeHarness({ entities }))
+    const before = await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema))
+    await Effect.runPromise(requestAnimalItemUse(harness.state, action, 'reject', id, { mode: 'survival', slotIndex: 27 }))
+    await harness.run()
+    expect(await Effect.runPromise(drainItemUseResults(harness.state))).toMatchObject([{ success: false, outcome }])
+    expect(await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema))).toEqual(before)
+    expect(harness.commitCalls()).toBe(0)
+  })
+
+  it('rejects an unknown target without consuming the held item', async () => {
+    const empty = emptyPlayerStorage()
+    const stack = Result.getOrThrow(makeItemStack('wheat', StackCount(2)))
+    const playerStorage = { ...empty, inventory: { ...empty.inventory,
+      slots: empty.inventory.slots.map((slot, index) => index === 27 ? stack : slot) } }
+    const harness = await Effect.runPromise(makeHarness({ playerStorage }))
+    await Effect.runPromise(requestAnimalItemUse(harness.state, 'FeedAnimal', 'missing', EntityId('missing'),
+      { mode: 'survival', slotIndex: 27 }))
+    await harness.run()
+    expect(await Effect.runPromise(drainItemUseResults(harness.state))).toMatchObject([{ success: false, outcome: 'InvalidTarget' }])
+    expect(harness.commitCalls()).toBe(0)
+    const storage = await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema))
+    expect(storage.state).toEqual(playerStorage)
+  })
+})
 
 describe('registered Fishing plans in the interactions stage', () => {
   it('uses the registered projectile owner default for Cast and commits both plans once', async () => {
