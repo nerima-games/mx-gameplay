@@ -1,8 +1,10 @@
-import { Result, Schema } from 'effect'
+import { Brand, Result, Schema } from 'effect'
+import type { DamageAmount, EntityHealthPoints } from '@nerima-games/mc-kernel'
 
 export const ENDER_DRAGON_MAX_HEALTH = 200
 export const ENDER_DRAGON_DEATH_XP = 12_000
 export const ENDER_DRAGON_CONTACT_DAMAGE = 10
+export const ENDER_DRAGON_BREATH_DAMAGE = 3
 
 export const ENDER_DRAGON_PHASE_DURATION_SECS = {
   circling: 10,
@@ -10,8 +12,8 @@ export const ENDER_DRAGON_PHASE_DURATION_SECS = {
   charging: 2,
 } as const
 
-export const EnderDragonPhaseSchema: Schema.ConstraintDecoder<
-  'circling' | 'perching' | 'charging' | 'dead'
+export const EnderDragonPhaseSchema: Schema.Codec<
+  'circling' | 'perching' | 'charging' | 'dead', unknown
 > = Schema.Literals(['circling', 'perching', 'charging', 'dead'])
 export type EnderDragonPhase = typeof EnderDragonPhaseSchema.Type
 
@@ -20,12 +22,12 @@ const HealthSchema = Schema.Finite.check(
 )
 const PhaseTimerSchema = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
 
-export const EnderDragonEncounterSnapshotSchema: Schema.ConstraintDecoder<{
+export const EnderDragonEncounterSnapshotSchema: Schema.Codec<{
   readonly phase: EnderDragonPhase
   readonly phaseTimerSecs: number
   readonly health: number
   readonly rewardEmitted: boolean
-}> = Schema.Struct({
+}, unknown> = Schema.Struct({
   phase: EnderDragonPhaseSchema,
   phaseTimerSecs: PhaseTimerSchema,
   health: HealthSchema,
@@ -35,6 +37,7 @@ export type EnderDragonEncounterSnapshot = typeof EnderDragonEncounterSnapshotSc
 
 export type EnderDragonEncounterEvent =
   | { readonly _tag: 'DragonDamagedByPlayer'; readonly amount: number; readonly remainingHealth: number }
+  | { readonly _tag: 'DragonDamagedByCrystal'; readonly amount: DamageAmount; readonly remainingHealth: EntityHealthPoints }
   | { readonly _tag: 'PlayerDamaged'; readonly amount: typeof ENDER_DRAGON_CONTACT_DAMAGE }
   | { readonly _tag: 'ExperienceRewarded'; readonly amount: typeof ENDER_DRAGON_DEATH_XP }
   | { readonly _tag: 'ExitPortalMaterializationRequested'; readonly dimension: 'end' }
@@ -119,6 +122,31 @@ const nextPhase = (phase: Exclude<EnderDragonPhase, 'dead'>): Exclude<EnderDrago
   if (phase === 'circling') return 'perching'
   if (phase === 'perching') return 'charging'
   return 'circling'
+}
+
+export type DragonBreathHitCount = number & Brand.Brand<'DragonBreathHitCount'>
+const dragonBreathHitCount = Brand.nominal<DragonBreathHitCount>()
+
+export const enderDragonBreathHits = (state: EnderDragonEncounterSnapshot, deltaSecs: unknown): DragonBreathHitCount => {
+  const decodedDelta = Schema.decodeUnknownResult(Schema.Finite)(deltaSecs)
+  if (Result.isFailure(decodedDelta) || decodedDelta.success <= 0 || state.phase === 'dead') return dragonBreathHitCount(0)
+  let phase = state.phase
+  let timer = state.phaseTimerSecs
+  let remaining = decodedDelta.success
+  let hits = 0
+  while (remaining > 0) {
+    const elapsed = Math.min(remaining, ENDER_DRAGON_PHASE_DURATION_SECS[phase] - timer)
+    if (phase === 'perching') {
+      hits += Math.max(0, Math.min(3, Math.floor(timer + elapsed - 0.25 + 1e-9)) - Math.max(0, Math.min(3, Math.floor(timer - 0.25 + 1e-9))))
+    }
+    remaining -= elapsed
+    timer += elapsed
+    if (timer >= ENDER_DRAGON_PHASE_DURATION_SECS[phase]) {
+      timer = 0
+      phase = nextPhase(phase)
+    }
+  }
+  return dragonBreathHitCount(hits)
 }
 
 export const advanceEnderDragonEncounter = (

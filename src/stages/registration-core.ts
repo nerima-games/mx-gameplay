@@ -497,6 +497,7 @@ import {
 } from '../domain/weather-gameplay.js'
 import {
   makeEnderDragonEncounterRuntime,
+  makeReplicatedEnderDragonEncounterRuntime,
   type EnderDragonEncounterStageApi,
 } from './ender-dragon-encounter-stage.js'
 import { GAMEPLAY_STAGE_IDS, UPSTREAM_STAGE_IDS } from './stage-ids.js'
@@ -2727,7 +2728,9 @@ export const readGameplayPlayer = (
 const makeGameplayFrameStateWithOptions = (
   options?: GameplayFrameStateOptions,
 ): Effect.Effect<GameplayFrameState> => Effect.gen(function* () {
-  const enderDragonEncounter = yield* makeEnderDragonEncounterRuntime
+  const enderDragonEncounter = yield* (options === undefined
+    ? makeEnderDragonEncounterRuntime
+    : makeReplicatedEnderDragonEncounterRuntime(options.coordinator))
   const playerStatusEffectModifiers = yield* Ref.make(statusEffectModifiers(emptyStatusEffectState()))
   const survivalHunger = options === undefined
     ? yield* makeSurvivalHungerRuntime()

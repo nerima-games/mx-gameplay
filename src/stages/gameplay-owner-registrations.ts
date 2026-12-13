@@ -80,6 +80,7 @@ import {
 } from '../domain/entities/mob-frame.js'
 import { BLAZE_KIND, GHAST_KIND, SHULKER_KIND, SKELETON_KIND, WITCH_KIND, repairEcosystemMobState } from '../domain/mob/mob-ecosystem.js'
 import { isPrimedTnt } from '../domain/mob/primed-tnt.js'
+import { EndDragonOwnerSnapshotSchema, initialEndDragonOwner, type EndDragonOwnerSnapshot } from '../domain/mob/end-crystals.js'
 
 export const GAMEPLAY_PLAYER_STORAGE_OWNER_ID: ReplicatedOwnerId = makeReplicatedOwnerId('mx-gameplay-player-storage')
 export const GAMEPLAY_CROPS_OWNER_ID: ReplicatedOwnerId = makeReplicatedOwnerId('mx-gameplay-crops')
@@ -95,6 +96,7 @@ export const GAMEPLAY_FISHING_ENCHANTMENTS_OWNER_ID: ReplicatedOwnerId =
 export const GAMEPLAY_ENTITIES_OWNER_ID: ReplicatedOwnerId = makeReplicatedOwnerId('mx-gameplay-entities')
 export const GAMEPLAY_TNT_SOURCES_OWNER_ID: ReplicatedOwnerId = makeReplicatedOwnerId('mx-gameplay-tnt-sources')
 export const GAMEPLAY_STATUS_EFFECTS_OWNER_ID: ReplicatedOwnerId = makeReplicatedOwnerId('mx-gameplay-status-effects')
+export const GAMEPLAY_END_DRAGON_OWNER_ID: ReplicatedOwnerId = makeReplicatedOwnerId('mx-gameplay-end-dragon')
 
 const strictCodec = <A, I>(schema: Schema.Codec<A, I>): Schema.Codec<A, I> =>
   Schema.declareConstructor<A, I>()([schema], ([inner]) =>
@@ -404,6 +406,7 @@ export type GameplayOwnerInitialState = Readonly<{
   entities?: MobRoster
   tntSources?: GameplayTntSourcesSnapshot
   statusEffects?: StatusEffectState
+  endDragon?: EndDragonOwnerSnapshot
   projectiles?: ProjectileServiceSnapshot
   tnt?: TntServiceSnapshot
 }>
@@ -513,6 +516,11 @@ const gameplayOwnerRegistrationValues = (
     initialState: ownerInitialValue(initial, 'statusEffects', emptyStatusEffectState()),
   },
   {
+    ownerId: GAMEPLAY_END_DRAGON_OWNER_ID,
+    schema: EndDragonOwnerSnapshotSchema,
+    initialState: ownerInitialValue(initial, 'endDragon', initialEndDragonOwner()),
+  },
+  {
     ownerId: PROJECTILE_REPLICATED_OWNER_ID,
     schema: ProjectileServiceSnapshotSchema,
     initialState: ownerInitialValue(initial, 'projectiles', INITIAL_PROJECTILE_SERVICE_SNAPSHOT),
@@ -550,7 +558,7 @@ export function gameplayOwnerRegistrations(
   const fields: ReadonlyArray<keyof GameplayOwnerInitialState> = [
     'playerPose', 'dimension', 'playerStorage', 'crops', 'droppedItems', 'vitals',
     'experienceOrbs', 'brewing', 'villagerTrades', 'fishing', 'fishingEnchantments', 'entities', 'tntSources',
-    'statusEffects', 'projectiles', 'tnt',
+    'statusEffects', 'endDragon', 'projectiles', 'tnt',
   ]
   if (!hasOnlyKeys(initial, fields)) {
     return Result.fail({ _tag: 'InvalidGameplayOwnerInitialState', field: 'initial' })

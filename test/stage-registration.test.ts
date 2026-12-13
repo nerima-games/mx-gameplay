@@ -34,6 +34,8 @@ import { COW_KIND, SKELETON_KIND, initialEcosystemMobState } from '../src/domain
 import { ZOMBIE_KIND } from '../src/domain/mob/hostile-combat'
 import { makeVillager } from '../src/domain/villager-trade'
 import { GameplayVillagerTradeSnapshotSchema } from '../src/stages/gameplay-owner-registrations.js'
+import { GAMEPLAY_END_DRAGON_OWNER_ID } from '../src/stages/gameplay-owner-registrations.js'
+import { EndDragonOwnerSnapshotSchema } from '../src/domain/mob/end-crystals.js'
 import {
   EntityId,
   EntityKind,
@@ -1150,6 +1152,48 @@ describe('fire lifecycle stage integration', () => {
 })
 
 describe('Ender Dragon normal frame lifecycle', () => {
+  it.effect('uses the registered dragon owner and player vitals in the End', () =>
+    Effect.gen(function* () {
+      const { state, commit, stages } = yield* builtStagesInWorld(world([]), ['0,0'])
+      const player = yield* commit.coordinator.snapshot(commit.playerOwnerId, PlayerServiceSnapshotSchema)
+      const feetPosition = { ...player.state.pose.feetPosition, dimension: 'end' as const }
+      yield* commit.coordinator.commit({ expectedRevision: player.revision, expectedDimensions: [], changes: [
+        { ownerId: commit.playerOwnerId, state: { pose: { ...player.state.pose, feetPosition } } },
+      ] })
+      yield* state.enderDragonEncounter.setDragonPosition(feetPosition)
+      expect(yield* state.enderDragonEncounter.registerEndCrystals([
+        { id: EntityId('end-crystal-stage'), position: feetPosition, caged: false },
+      ])).toEqual({ _tag: 'Applied' })
+      yield* state.enderDragonEncounter.damageByPlayer(10)
+      const dragonStage = stages.find((stage) => stage.id === GAMEPLAY_STAGE_IDS.enderDragon)
+      if (dragonStage === undefined) throw new Error('dragon stage is missing')
+      yield* dragonStage.run(DeltaTimeSecs(11.25))
+      const owner = yield* commit.coordinator.snapshot(GAMEPLAY_END_DRAGON_OWNER_ID, EndDragonOwnerSnapshotSchema)
+      const vitals = yield* state.survivalHunger.snapshot
+      expect(owner.state.encounter.health).toBe(200)
+      expect(owner.state.crystals).toHaveLength(1)
+      expect(vitals.vitals.healthPoints).toBe(17)
+    }).pipe(Effect.provide(FrameServicesLayer)),
+  )
+
+  it.effect('applies breath damage through the End stage', () =>
+    Effect.gen(function* () {
+      const { state, commit, stages } = yield* builtStages
+      const player = yield* commit.coordinator.snapshot(commit.playerOwnerId, PlayerServiceSnapshotSchema)
+      const feetPosition = { ...player.state.pose.feetPosition, dimension: 'end' as const }
+      yield* commit.coordinator.commit({ expectedRevision: player.revision, expectedDimensions: [], changes: [
+        { ownerId: commit.playerOwnerId, state: { pose: { ...player.state.pose, feetPosition } } },
+      ] })
+      expect(yield* state.enderDragonEncounter.setDragonPosition(feetPosition)).toBe(true)
+      const dragonStage = stages.find((stage) => stage.id === GAMEPLAY_STAGE_IDS.enderDragon)
+      if (dragonStage === undefined) throw new Error('dragon stage is missing')
+      const before = yield* state.survivalHunger.snapshot
+      yield* dragonStage.run(DeltaTimeSecs(11.25))
+      const after = yield* state.survivalHunger.snapshot
+      expect(after.vitals.healthPoints).toBe(before.vitals.healthPoints - 3)
+    }).pipe(Effect.provide(FrameServicesLayer)),
+  )
+
   it.effect('does not advance outside the End and is deterministic across frame chunking', () =>
     Effect.gen(function* () {
       const once = yield* builtStages
@@ -1162,8 +1206,12 @@ describe('Ender Dragon normal frame lifecycle', () => {
       expect(yield* once.state.enderDragonEncounter.snapshot).toStrictEqual(initial)
       expect(yield* once.state.enderDragonEncounter.drainEvents).toStrictEqual([])
 
-      yield* once.player.api.setDimension('end')
-      yield* chunked.player.api.setDimension('end')
+      for (const { commit } of [once, chunked]) {
+        const player = yield* commit.coordinator.snapshot(commit.playerOwnerId, PlayerServiceSnapshotSchema)
+        yield* commit.coordinator.commit({ expectedRevision: player.revision, expectedDimensions: [], changes: [
+          { ownerId: commit.playerOwnerId, state: { pose: { ...player.state.pose, feetPosition: { ...player.state.pose.feetPosition, dimension: 'end' } } } },
+        ] })
+      }
       yield* onceStage.run(DeltaTimeSecs(14))
       yield* chunkedStage.run(DeltaTimeSecs(7))
       yield* chunkedStage.run(DeltaTimeSecs(7))
@@ -1171,6 +1219,7 @@ describe('Ender Dragon normal frame lifecycle', () => {
       expect(yield* chunked.state.enderDragonEncounter.snapshot).toStrictEqual(
         yield* once.state.enderDragonEncounter.snapshot,
       )
+      expect(yield* once.state.enderDragonEncounter.snapshot).toMatchObject({ phase: 'charging', phaseTimerSecs: 0 })
       expect(yield* chunked.state.enderDragonEncounter.drainEvents).toStrictEqual(
         yield* once.state.enderDragonEncounter.drainEvents,
       )
