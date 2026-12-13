@@ -867,7 +867,7 @@ const launchAndStepMobProjectiles = (
   for (const attack of ranged) {
     const source = sourceById.get(attack.source)
     if (source === undefined) continue
-    const eyeY = projectileAxis(source.feetPosition.y + (source.kind === SHULKER_KIND ? 1.62 : source.kind === BLAZE_KIND ? 1.5 : PLAYER_DIMENSIONS.eyeHeight))
+    const eyeY = projectileAxis(source.feetPosition.y + (source.kind === BLAZE_KIND ? 1.5 : PLAYER_DIMENSIONS.eyeHeight))
     const targetY = projectileAxis(playerPosition.y + PLAYER_DIMENSIONS.eyeHeight)
     const from = position(PositionAxis(source.feetPosition.x), eyeY, PositionAxis(source.feetPosition.z))
     const to = position(PositionAxis(playerPosition.x), targetY, PositionAxis(playerPosition.z))
