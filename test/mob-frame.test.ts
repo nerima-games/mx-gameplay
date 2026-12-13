@@ -2329,6 +2329,8 @@ describe('mob spawn application and owner roster planning', () => {
     const damaged = planMobDamageRoster(waiting.roster, [{ id: entity.id, damage: { amount: 16, cause: 'projectile' } }], SimulationTick(1))
     const closed = planMobRosterSweep(damaged.roster, senses, RandomSeed(7))
     expect(closed.roster.entities[0]?.behaviour).toMatchObject({ shulker: { shell: { _tag: 'Closed' }, damaged: false } })
+    const edge = planMobRosterSweep(firing.roster, { ...senses, target: away(17) }, RandomSeed(7))
+    expect(edge.roster.entities[0]?.behaviour).toMatchObject({ shulker: { shell: { _tag: 'Open' } } })
     const far = planMobRosterSweep(firing.roster, { ...senses, target: away(18) }, RandomSeed(7))
     expect(far.attacks).toEqual([])
     expect(far.roster.entities[0]?.behaviour).toMatchObject({ shulker: { shell: { _tag: 'Closed' } } })
@@ -2351,6 +2353,18 @@ describe('mob spawn application and owner roster planning', () => {
       const damaged = planMobDamageRoster(mobRoster([{ ...legacy, behaviour }]),
         [{ id: legacy.id, damage: { amount: 1, cause: 'projectile' } }], SimulationTick(1))
       expect(damaged.roster.entities[0]?.behaviour).toMatchObject({ shulker: { damaged: true } })
+    }
+  })
+  it('does not tick a shulker with a repair fault or another kind of behaviour', () => {
+    const kind = EntityKind('shulker')
+    const senses = { target: ORIGIN, simulationTick: SimulationTick(1), dt: DeltaTimeSecs(0.05),
+      endermanGaze: { target: undefined, looking: new Set<EntityId>(), visible: new Set<EntityId>() } }
+    const invalid = repairMobBehaviour(kind, { _tag: 'Open' })
+    for (const behaviour of [invalid, hostileMobSnapshot(DORMANT_FUSE)]) {
+      const entity = mobEntity('invalid:shulker', kind, 30, behaviour, away(1))
+      const ticked = planMobRosterSweep(mobRoster([entity]), senses, RandomSeed(7))
+      expect(ticked.roster.entities[0]?.behaviour).toEqual(behaviour)
+      expect(ticked.attacks).toEqual([])
     }
   })
   it('spawns, ticks and checks the population limit for every registered mob', () => {

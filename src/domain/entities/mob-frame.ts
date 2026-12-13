@@ -1647,7 +1647,8 @@ const makeMobFrameSweep = (senses: MobFrameSenses, seed: number): MobFrameSweep 
           }
           return stored
         }
-        if (entity.kind === SHULKER_KIND) {
+        if (entity.kind === SHULKER_KIND &&
+          (entity.behaviour === undefined || (snapshot !== undefined && behaviour === undefined))) {
           const current = snapshot?.shulker ?? initialShulkerState()
           const shell = stepShulkerShell(current.shell, {
             hasTarget: distance !== undefined && distance <= 16,
