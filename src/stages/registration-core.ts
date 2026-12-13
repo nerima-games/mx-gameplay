@@ -1357,7 +1357,7 @@ export type GameplayFrameState = {
   readonly playerStatusEffectModifiers: Ref.Ref<StatusEffectModifiers>
   readonly fireLifecycle: Ref.Ref<FireLifecycleState>
   readonly hostileContactCooldowns: Ref.Ref<ReadonlyMap<EntityId, SimulationTick>>
-  readonly animalCourtship: Ref.Ref<Readonly<{ tick: number; pairs: ReadonlyArray<import('../domain/mob/animal-courtship.js').Courtship> }>>
+  readonly animalCourtship: Ref.Ref<Readonly<{ tick: SimulationTick | null; pairs: ReadonlyArray<import('../domain/mob/animal-courtship.js').Courtship> }>>
   readonly meleeLastAttackTick: Ref.Ref<SimulationTick | null>
   readonly meleeTargetDamageStates: Ref.Ref<ReadonlyMap<EntityId, DamageImmunityState>>
   readonly mobDrops: Ref.Ref<ReadonlyArray<MobDropEvent>>
@@ -2788,7 +2788,7 @@ const makeGameplayFrameStateWithOptions = (
   const fireTickAccumulator = yield* Ref.make(0)
   fireTickAccumulators.set(fireLifecycle, fireTickAccumulator)
   const hostileContactCooldowns = yield* Ref.make<ReadonlyMap<EntityId, SimulationTick>>(new Map())
-  const animalCourtship = yield* Ref.make<GameplayFrameState['animalCourtship'] extends Ref.Ref<infer A> ? A : never>({ tick: -1, pairs: [] })
+  const animalCourtship = yield* Ref.make<GameplayFrameState['animalCourtship'] extends Ref.Ref<infer A> ? A : never>({ tick: null, pairs: [] })
   const meleeLastAttackTick = yield* Ref.make<SimulationTick | null>(null)
   const meleeTargetDamageStates = yield* Ref.make<ReadonlyMap<EntityId, DamageImmunityState>>(new Map())
   const mobDrops = yield* Ref.make<ReadonlyArray<MobDropEvent>>([])

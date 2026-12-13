@@ -2691,7 +2691,7 @@ const runMobSimulation = (
     }
     yield* commit.coordinator.commit(request)
   }
-  yield* Ref.set(state.animalCourtship, { tick: currentTick, pairs: courtship.ongoing })
+  yield* Ref.set(state.animalCourtship, { tick: stageTick, pairs: courtship.ongoing })
   if (statusCandidate !== undefined) {
     yield* Ref.set(state.playerStatusEffectModifiers, statusEffectModifiers(statusCandidate))
   }

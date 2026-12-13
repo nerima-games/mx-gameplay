@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import fc from 'fast-check'
+import { NonNegativeTickCount } from '@nerima-games/mc-kernel'
 import { EntityId, EntityKind } from '@nerima-games/mc-sim'
 import { position } from './support/coordinate-fixtures'
 import { stepAnimalCourtship, type Courtship } from '../src/domain/mob/animal-courtship'
@@ -48,7 +49,7 @@ describe('animal courtship', () => {
   })
 
   it('releases disappeared or ineligible partners and restarts a new pair', () => {
-    const previous = [{ first: EntityId('a'), second: EntityId('b'), ticks: 59 }]
+    const previous = [{ first: EntityId('a'), second: EntityId('b'), ticks: NonNegativeTickCount(59) }]
     const a = animal('a', 0)
     const c = animal('c', 1)
     for (const candidates of [[a, c], [a, animal('b', 1, 'cow', false), c]]) {

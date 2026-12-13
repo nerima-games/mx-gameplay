@@ -1,4 +1,4 @@
-import type { Position } from '@nerima-games/mc-kernel'
+import { NonNegativeTickCount, type Position } from '@nerima-games/mc-kernel'
 import type { EntityId, EntityKind } from '@nerima-games/mc-sim'
 
 export type CourtshipCandidate = Readonly<{
@@ -11,7 +11,7 @@ export type CourtshipCandidate = Readonly<{
 export type Courtship = Readonly<{
   first: EntityId
   second: EntityId
-  ticks: number
+  ticks: NonNegativeTickCount
 }>
 
 const distance = (a: Position, b: Position): number =>
@@ -42,12 +42,12 @@ export const stepAnimalCourtship = (
     if (second === undefined) continue
     used.add(first.id)
     used.add(second.id)
-    pairs.push({ first: first.id, second: second.id, ticks: 0 })
+    pairs.push({ first: first.id, second: second.id, ticks: NonNegativeTickCount(0) })
   }
   const ongoing: Courtship[] = []
   const completed: Courtship[] = []
   for (const pair of pairs) {
-    const next = { ...pair, ticks: pair.ticks + Number(advance) }
+    const next = { ...pair, ticks: NonNegativeTickCount(pair.ticks + Number(advance)) }
     const first = byId.get(pair.first)!
     const second = byId.get(pair.second)!
     if (advance && next.ticks >= 60 && distance(first.position, second.position) < 3) completed.push(next)

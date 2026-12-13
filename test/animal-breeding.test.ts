@@ -39,10 +39,10 @@ describe('animal breeding', () => {
   it('ignores invalid pairs and directs animals with unwrapped behaviour', () => {
     const plain = { ...cow('a', 0), behaviour: { ...initialEcosystemMobState(), animal: { ...initialAnimalState(), loveTicks: NonNegativeTickCount(600) } } }
     const roster: MobRoster = { entities: [plain, cow('b', 1)], nextSerial: EntitySerial(0) }
-    const pair = { first: plain.id, second: EntityId('b'), ticks: 59 }
+    const pair = { first: plain.id, second: EntityId('b'), ticks: NonNegativeTickCount(59) }
     expect(applyCourtshipGoals(roster, [pair]).entities[0]?.behaviour).toMatchObject({ movementGoal: position(1, 64, 0) })
     expect(applyCourtshipGoals(roster, [{ ...pair, second: EntityId('missing') }])).toEqual(roster)
-    expect(Result.getOrThrow(completeAnimalBreeding(roster, [{ ...pair, ticks: 0 }]))).toEqual(roster)
+    expect(Result.getOrThrow(completeAnimalBreeding(roster, [{ ...pair, ticks: NonNegativeTickCount(0) }]))).toEqual(roster)
     const exhausted = { ...roster, nextSerial: EntitySerial(Number.MAX_SAFE_INTEGER) }
     expect(Result.isFailure(completeAnimalBreeding(exhausted, [pair]))).toBe(true)
   })
