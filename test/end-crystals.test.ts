@@ -52,14 +52,17 @@ describe('End crystals', () => {
     expect(healEnderDragon(dead, [crystal('live')], position(0, 0, 0), 1)).toEqual(dead)
   })
 
-  it('repairs old owner snapshots and rejects malformed or duplicate crystal records', () => {
+  it('initializes an absent owner and rejects incomplete or malformed snapshots', () => {
     const registered = GAMEPLAY_OWNER_REGISTRATIONS.find(({ ownerId }) => ownerId === GAMEPLAY_END_DRAGON_OWNER_ID)
     expect(registered?.initialState).toEqual(initialEndDragonOwner())
-    expect(Schema.decodeUnknownSync(EndDragonOwnerSnapshotSchema)({})).toEqual(initialEndDragonOwner())
-    expect(Schema.decodeUnknownSync(EndDragonOwnerSnapshotSchema)({ encounter: { health: 1 } })).toEqual(initialEndDragonOwner())
     const record = crystal('first')
     for (const invalid of [
+      {},
+      { encounter: { health: 1 } },
+      { encounter: { ...initialEnderDragonEncounter(), health: 50 } },
+      { encounter: { phase: 'dead', phaseTimerSecs: 0, health: 0, rewardEmitted: true } },
       { encounter: initialEnderDragonEncounter(), crystals: [record, record] },
+      { encounter: initialEnderDragonEncounter(), crystals: [{ ...record, position: { ...record.position, dimension: 'overworld' } }] },
       { encounter: initialEnderDragonEncounter(), crystals: [{ ...record, position: { ...record.position, x: NaN } }] },
       { encounter: initialEnderDragonEncounter(), crystals: [record], extra: true },
     ]) expect(Result.isFailure(Schema.decodeUnknownResult(EndDragonOwnerSnapshotSchema)(invalid))).toBe(true)
@@ -185,6 +188,24 @@ describe('End crystals', () => {
     }).pipe(Effect.provide(FrameServicesLayer)),
   )
 
+  it.effect('links the closest live crystal and switches after its destruction', () =>
+    Effect.gen(function* () {
+      const coordinator = yield* makeWorldCommitCoordinator({
+        world: Schema.decodeUnknownSync(WorldIdSchema)('dragon-nearest-crystal'),
+        owners: [{ ownerId: GAMEPLAY_END_DRAGON_OWNER_ID, schema: EndDragonOwnerSnapshotSchema, initialState: {
+          encounter: { ...initialEnderDragonEncounter(), health: 100 },
+          crystals: [crystal('far', 20), crystal('near', 1)],
+        } }],
+      })
+      const runtime = yield* makeReplicatedEnderDragonEncounterRuntime(coordinator)
+      yield* runtime.setDragonPosition(position(0, 0, 0))
+      expect(yield* runtime.destroyEndCrystal(EntityId('near'))).toEqual({ _tag: 'Applied' })
+      expect((yield* runtime.snapshot).health).toBe(90)
+      expect(yield* runtime.destroyEndCrystal(EntityId('far'))).toEqual({ _tag: 'Applied' })
+      expect((yield* runtime.snapshot).health).toBe(80)
+    }),
+  )
+
   it.effect('does not damage a defeated dragon when a linked crystal is destroyed', () =>
     Effect.gen(function* () {
       const coordinator = yield* makeWorldCommitCoordinator({
@@ -261,7 +282,7 @@ describe('End crystals', () => {
       })
       const runtime = yield* makeReplicatedEnderDragonEncounterRuntime(coordinator)
       yield* runtime.setDragonPosition(position(0, 64, 0))
-      yield* runtime.setPlayerPosition(position(2, 64, 0))
+      yield* runtime.setPlayerPosition(position(2, 65, 0))
       yield* runtime.stage.run(DeltaTimeSecs(11.24))
       expect(yield* runtime.drainBreathDamage).toBe(0)
       yield* runtime.stage.run(DeltaTimeSecs(0.01))

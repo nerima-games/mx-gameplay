@@ -137,7 +137,7 @@ export const enderDragonBreathHits = (state: EnderDragonEncounterSnapshot, delta
   while (remaining > 0) {
     const elapsed = Math.min(remaining, ENDER_DRAGON_PHASE_DURATION_SECS[phase] - timer)
     if (phase === 'perching') {
-      hits += Math.max(0, Math.min(3, Math.floor(timer + elapsed - 0.25 + 1e-9)) - Math.max(0, Math.min(3, Math.floor(timer - 0.25 + 1e-9))))
+      hits += Math.max(0, Math.floor(timer + elapsed - 0.25 + 1e-9) - Math.max(0, Math.floor(timer - 0.25 + 1e-9)))
     }
     remaining -= elapsed
     timer += elapsed

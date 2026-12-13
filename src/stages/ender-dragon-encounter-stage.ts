@@ -25,6 +25,7 @@ import { GAMEPLAY_END_DRAGON_OWNER_ID } from './gameplay-owner-registrations.js'
 import { GAMEPLAY_STAGE_IDS } from './stage-ids.js'
 
 const enderDragonStageId = GAMEPLAY_STAGE_IDS.enderDragon
+/** Stage id for the optional End-only dragon encounter. */
 export const ENDER_DRAGON_STAGE_ID: string = enderDragonStageId
 
 const CrystalRegistrationSchema = Schema.Array(Schema.Struct({
@@ -74,9 +75,7 @@ const makeOwnerRuntime = (coordinator: WorldCommitCoordinatorApi): Effect.Effect
         const current = yield* Ref.get(runtime)
         const [advanced, events] = advanceEnderDragonEncounter(owner.state.encounter, dt)
         const previousTimer = owner.state.encounter.phaseTimerSecs
-        const steps = dt > 0
-          ? Math.floor((previousTimer + dt + 1e-9) / END_CRYSTAL_HEAL_INTERVAL_SECS) - Math.floor((previousTimer + 1e-9) / END_CRYSTAL_HEAL_INTERVAL_SECS)
-          : 0
+        const steps = Math.floor((previousTimer + dt + 1e-9) / END_CRYSTAL_HEAL_INTERVAL_SECS) - Math.floor((previousTimer + 1e-9) / END_CRYSTAL_HEAL_INTERVAL_SECS)
         const encounter = current.dragonPosition === undefined ? advanced
           : healEnderDragon(advanced, owner.state.crystals, current.dragonPosition, steps)
         const withinBreath = current.dragonPosition !== undefined && current.playerPosition !== undefined &&
@@ -158,6 +157,7 @@ const makeOwnerRuntime = (coordinator: WorldCommitCoordinatorApi): Effect.Effect
 
 export const makeReplicatedEnderDragonEncounterRuntime: (coordinator: WorldCommitCoordinatorApi) => Effect.Effect<EnderDragonEncounterStageApi> = makeOwnerRuntime
 
+/** Allocate encounter state for a host that gates the stage by the active dimension. */
 export const makeEnderDragonEncounterRuntime: Effect.Effect<EnderDragonEncounterStageApi> = Effect.gen(function* () {
   const coordinator = yield* Effect.orDie(makeWorldCommitCoordinator({
     world: Schema.decodeUnknownSync(WorldIdSchema)('ender-dragon-encounter'),
@@ -166,6 +166,7 @@ export const makeEnderDragonEncounterRuntime: Effect.Effect<EnderDragonEncounter
   return yield* makeOwnerRuntime(coordinator)
 })
 
+/** The standalone encounter exists only in the End; other dimensions are rejected. */
 export const makeEnderDragonEncounterStage = (
   dimension: unknown,
 ): Effect.Effect<EnderDragonEncounterStageApi | undefined> =>

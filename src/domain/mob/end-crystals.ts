@@ -47,9 +47,7 @@ export const initialEndDragonOwner = (): EndDragonOwnerSnapshot => ({
 export const EndDragonOwnerSnapshotSchema: Schema.Codec<EndDragonOwnerSnapshot, unknown> =
   Schema.declareConstructor<EndDragonOwnerSnapshot, unknown>()([EndDragonOwnerFieldsSchema], ([inner]) =>
     (input, _ast, options) => {
-      const legacy = typeof input === 'object' && input !== null && !Array.isArray(input) &&
-        !Object.hasOwn(input, 'crystals') && Object.keys(input).every((key) => key === 'encounter')
-      return SchemaParser.decodeUnknownEffect(inner)(legacy ? initialEndDragonOwner() : input, {
+      return SchemaParser.decodeUnknownEffect(inner)(input, {
         ...options, onExcessProperty: 'error',
       })
     },
