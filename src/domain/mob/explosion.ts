@@ -76,7 +76,7 @@ import { Result } from 'effect'
  * explosions wants to know which sound to play and which entity to blame — the
  * blast itself is identical.
  */
-export type ExplosionSource = 'creeper' | 'tnt'
+export type ExplosionSource = 'creeper' | 'tnt' | 'ghast'
 
 /**
  * An explosion that is happening.

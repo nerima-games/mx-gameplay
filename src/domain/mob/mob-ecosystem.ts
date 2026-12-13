@@ -20,6 +20,7 @@ export const ZOMBIE_VILLAGER_KIND: EntityKind = EntityKind('zombie_villager')
 export const SQUID_KIND: EntityKind = EntityKind('squid')
 export const BAT_KIND: EntityKind = EntityKind('bat')
 export const BEE_KIND: EntityKind = EntityKind('bee')
+export const GHAST_KIND: EntityKind = EntityKind('ghast')
 export const DROWNED_KIND: EntityKind = EntityKind('drowned')
 
 export const SKELETON_ATTACK_INTERVAL_TICKS = 60
@@ -39,7 +40,7 @@ export type MobStateRepairFailure =
   | Readonly<{ _tag: 'MobBehaviourStateRepairFailure'; kind: EntityKind | 'creeper' | 'enderman' | 'zombie' | 'primed-tnt' | 'dropped-item' }>
   | Readonly<{
       _tag: 'EcosystemMobStateRepairFailure'
-      field: '_tag' | 'attackCooldownTicks' | 'attackCooldownSecs' | 'motionPhase' | 'provoked' | 'movementGoal' | 'movement' | 'hasHeadProtection' | 'burningTicks'
+      field: '_tag' | 'attackCooldownTicks' | 'attackCooldownSecs' | 'motionPhase' | 'provoked' | 'movementGoal' | 'movement' | 'hasHeadProtection' | 'burningTicks' | 'beeStingTicks'
     }>
 
 const migrateLegacyEcosystemMobFields = (state: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> => ({
@@ -95,11 +96,12 @@ export const PASSIVE_MOB_KINDS: readonly [EntityKind, EntityKind, EntityKind, En
   BEE_KIND,
 ]
 export const OVERWORLD_ECOSYSTEM_HOSTILE_KINDS: readonly [EntityKind, EntityKind, EntityKind, EntityKind, EntityKind] = [SKELETON_KIND, SPIDER_KIND, WITCH_KIND, ZOMBIE_VILLAGER_KIND, DROWNED_KIND]
-export const NETHER_ECOSYSTEM_HOSTILE_KINDS: readonly [EntityKind, EntityKind] = [
+export const NETHER_ECOSYSTEM_HOSTILE_KINDS: readonly [EntityKind, EntityKind, EntityKind] = [
   ZOMBIFIED_PIGLIN_KIND,
   BLAZE_KIND,
+  GHAST_KIND,
 ]
-export const NETHER_HOSTILE_KINDS: readonly [EntityKind, EntityKind, EntityKind] = [
+export const NETHER_HOSTILE_KINDS: readonly [EntityKind, EntityKind, EntityKind, EntityKind] = [
   ENDERMAN_KIND,
   ...NETHER_ECOSYSTEM_HOSTILE_KINDS,
 ]
@@ -131,7 +133,8 @@ export const MOB_MOVEMENT_POLICIES: ReadonlyMap<EntityKind, MobMovementPolicy> =
   [CHICKEN_KIND, PASSIVE_MOVEMENT_POLICY],
   [SQUID_KIND, PASSIVE_MOVEMENT_POLICY],
   [BAT_KIND, PASSIVE_MOVEMENT_POLICY],
-  [BEE_KIND, PASSIVE_MOVEMENT_POLICY],
+  [BEE_KIND, { _tag: 'ProvokedApproach', attackDistance: mobMovementDistance(1.5), followRange: mobMovementDistance(16) }],
+  [GHAST_KIND, { _tag: 'RangedSpacing', minDistance: mobMovementDistance(8), maxDistance: mobMovementDistance(32), followRange: mobMovementDistance(48) }],
   [DROWNED_KIND, { _tag: 'Approach', attackDistance: mobMovementDistance(1.5), followRange: mobMovementDistance(35) }],
   [ZOMBIE_KIND, { _tag: 'Approach', attackDistance: mobMovementDistance(1.5), followRange: mobMovementDistance(35) }],
   [ZOMBIE_VILLAGER_KIND, { _tag: 'Approach', attackDistance: mobMovementDistance(1.5), followRange: mobMovementDistance(35) }],
@@ -175,6 +178,7 @@ export type EcosystemMobState = {
   readonly movement?: MobMovementState
   readonly hasHeadProtection: boolean
   readonly burningTicks: NonNegativeTickCount
+  readonly beeStingTicks?: number
 }
 
 export const initialEcosystemMobState = (): EcosystemMobState => ({
@@ -218,6 +222,11 @@ export const repairEcosystemMobState = (
   if (typeof burningTicks !== 'number' || !Number.isSafeInteger(burningTicks) || burningTicks < 0 || burningTicks > 160) {
     return Result.fail({ _tag: 'EcosystemMobStateRepairFailure', field: 'burningTicks' })
   }
+  const beeStingTicks = state['beeStingTicks']
+  if (Object.hasOwn(state, 'beeStingTicks') &&
+    (typeof beeStingTicks !== 'number' || !Number.isSafeInteger(beeStingTicks) || beeStingTicks < 0 || beeStingTicks > 1200)) {
+    return Result.fail({ _tag: 'EcosystemMobStateRepairFailure', field: 'beeStingTicks' })
+  }
   let goal: Position | undefined
   if (Object.hasOwn(state, 'movementGoal')) {
     if (!validPosition(state['movementGoal'])) {
@@ -246,6 +255,7 @@ export const repairEcosystemMobState = (
     ...(movementResult.success === undefined ? {} : { movement: movementResult.success }),
     hasHeadProtection,
     burningTicks: NonNegativeTickCount(burningTicks),
+    ...(typeof beeStingTicks === 'number' ? { beeStingTicks } : {}),
   })
 }
 
@@ -322,6 +332,7 @@ export const movementGoalForEcosystemMob = (
       if (distance < policy.minDistance) return atDistanceAwayFrom(self, target, policy.minDistance, phase)
       return distance > policy.maxDistance ? target : self
     case 'ProvokedApproach':
+      if (kind === BEE_KIND && !state.provoked) return wanderGoal(kind, self, phase, 4)
       return state.provoked && target !== undefined && distance <= policy.followRange && distance > policy.attackDistance
         ? target
         : self
@@ -339,6 +350,7 @@ const MOB_MELEE_DAMAGE: ReadonlyMap<EntityKind, number> = new Map([
   [ZOMBIE_KIND, 3],
   [ZOMBIE_VILLAGER_KIND, 3],
   [DROWNED_KIND, 3],
+  [BEE_KIND, 2],
   [ZOMBIFIED_PIGLIN_KIND, 5],
   [ENDERMAN_KIND, 7],
 ])
@@ -388,15 +400,19 @@ export const stepEcosystemMob = (
     attackCooldownTicks,
     motionPhase: phase,
     movementGoal,
+    ...(kind === BEE_KIND && state.beeStingTicks !== undefined
+      ? { beeStingTicks: Math.max(0, state.beeStingTicks - 1) }
+      : {}),
   })
   const attack = (mode: 'melee' | 'projectile', damage: number, resetTicks: number): EcosystemMobStep => ({
     state: nextState(resetTicks), feetPosition: self, jumping: kind === SPIDER_KIND,
     attack: { _tag: 'MobAttack', attackerKind: kind, mode, damage },
   })
 
-  if (PASSIVE_MOB_KINDS.includes(kind as (typeof PASSIVE_MOB_KINDS)[number])) {
+  if (PASSIVE_MOB_KINDS.includes(kind as (typeof PASSIVE_MOB_KINDS)[number]) && kind !== BEE_KIND) {
     return { state: nextState(), feetPosition: self, jumping: false }
   }
+  if (kind === BEE_KIND && state.beeStingTicks !== undefined) return { state: nextState(), feetPosition: self, jumping: false }
   if (target === undefined) return { state: nextState(), feetPosition: self, jumping: false }
   if (policy === undefined) return { state: nextState(), feetPosition: self, jumping: false }
   if (policy._tag === 'ProvokedApproach' && !state.provoked) return { state: nextState(), feetPosition: self, jumping: false }

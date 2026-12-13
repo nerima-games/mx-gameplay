@@ -96,7 +96,7 @@ const profileForKind = (kind: EntityKind, mode?: 'ground' | 'swimmer'): MobPathP
   const raw = kind === SPIDER_KIND
     ? { kind: 'spider', width, height }
     : kind === 'squid' || (kind === 'drowned' && mode === 'swimmer') ? { kind: 'swimmer', width, height }
-      : kind === 'bat' || kind === 'bee' ? { kind: 'flyer', width, height }
+      : kind === 'bat' || kind === 'bee' || kind === 'ghast' ? { kind: 'flyer', width, height }
         : { kind: 'ground', width, height, canJump: true }
   return Schema.decodeUnknownSync(MobPathProfileSchema)(raw)
 }

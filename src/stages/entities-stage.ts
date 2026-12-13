@@ -154,7 +154,7 @@ import {
 import { mobMovementCell, mobMovementWorldFromChunkWindow } from '../domain/entities/mob-movement-world.js'
 import { burnsInDaylight } from '../domain/mob/undead-daylight.js'
 import { isLookingAtEnderman } from '../domain/mob/enderman-gaze.js'
-import { BLAZE_KIND, SKELETON_KIND, WITCH_KIND, MOB_MOVEMENT_POLICIES, isWithinMobMeleeRange } from '../domain/mob/mob-ecosystem.js'
+import { BEE_KIND, BLAZE_KIND, GHAST_KIND, SKELETON_KIND, WITCH_KIND, MOB_MOVEMENT_POLICIES, isWithinMobMeleeRange } from '../domain/mob/mob-ecosystem.js'
 import { PLAYER_DIMENSIONS, ENDERMAN_DIMENSIONS, entityDimensionsOf } from '../domain/entities/entity-dimensions.js'
 import type { BurningActor } from '../domain/fire-lifecycle.js'
 import {
@@ -715,7 +715,7 @@ const projectileWorldFor = (
   }
 }
 
-const mobProjectileId = (source: string, tick: number, kind: 'fireball' | 'arrow' | 'potion'): string =>
+const mobProjectileId = (source: string, tick: number, kind: 'fireball' | 'ghast-fireball' | 'arrow' | 'potion'): string =>
   `mx-gameplay:mob:${kind}:${source}:${tick}`
 
 type MobProjectileStep = Readonly<{
@@ -740,7 +740,7 @@ const pendingMobProjectileImpact = (
   return {
     id,
     source,
-    kind: String(id).split(':')[2] === 'fireball' ? BLAZE_KIND : String(id).split(':')[2] === 'potion' ? WITCH_KIND : SKELETON_KIND,
+    kind: String(id).split(':')[2] === 'ghast-fireball' ? GHAST_KIND : String(id).split(':')[2] === 'fireball' ? BLAZE_KIND : String(id).split(':')[2] === 'potion' ? WITCH_KIND : SKELETON_KIND,
     hit: hit.kind === 'entity'
       ? { kind: 'entity', entityId: hit.entityId, point }
       : { kind: 'block', point },
@@ -856,8 +856,8 @@ const launchAndStepMobProjectiles = (
     const dy = to.y - from.y
     const dz = to.z - from.z
     const horizontal = Math.hypot(dx, dz)
-    const fireball = source.kind === BLAZE_KIND
-    const rawId = mobProjectileId(String(source.id), Number(tick), fireball ? 'fireball' : source.kind === WITCH_KIND ? 'potion' : 'arrow')
+    const fireball = source.kind === BLAZE_KIND || source.kind === GHAST_KIND
+    const rawId = mobProjectileId(String(source.id), Number(tick), source.kind === GHAST_KIND ? 'ghast-fireball' : fireball ? 'fireball' : source.kind === WITCH_KIND ? 'potion' : 'arrow')
     const projectileId = Schema.decodeUnknownSync(ProjectileIdSchema)(rawId)
     if (existingIds.has(rawId) || resolvedProjectileIds.has(projectileId)) continue
     const request: ProjectileLaunchRequest = {
@@ -1993,8 +1993,28 @@ const runMobSimulation = (
     entities: movement.roster.entities.filter(({ id }) => !movementFaultEntityIds.has(id)),
   }
   const stageFaultEntityIds = new Set([...sweepFaultEntityIds, ...teleportFaultEntityIds, ...movementFaultEntityIds])
-  const activeBlastEvents = sweep.blasts.filter(({ source }) => !stageFaultEntityIds.has(source))
+  const pendingMobImpacts = entitySnapshot.state.pendingMobProjectileImpacts ?? []
+  const ghastImpacts = pendingMobImpacts.filter((impact) =>
+    impact.kind === GHAST_KIND && impact.hit.point.dimension === dimension,
+  )
+  if (ghastImpacts.length > 0 && commit.projectileOwnerId === undefined) {
+    yield* unsupportedMobSimulation(state, 'OwnerRegistrationUnavailable')
+    return
+  }
+  const ghastImpactIds = new Set(ghastImpacts.map(({ id }) => id))
+  const activeBlastEvents = [
+    ...sweep.blasts.filter(({ source }) => !stageFaultEntityIds.has(source)),
+    ...ghastImpacts.map((impact) => ({
+      source: impact.source, kind: GHAST_KIND,
+      at: position(PositionAxis(impact.hit.point.x), PositionAxis(impact.hit.point.y), PositionAxis(impact.hit.point.z)),
+      explosion: { source: 'ghast' as const, power: 1 },
+    })),
+  ]
   const activeAttacks = sweep.attacks.filter(({ source }) => !stageFaultEntityIds.has(source))
+  if (activeAttacks.some(({ attackerKind }) => attackerKind === BEE_KIND) && commit.statusEffectsOwnerId === undefined) {
+    yield* unsupportedMobSimulation(state, 'OwnerRegistrationUnavailable')
+    return
+  }
   const blast = planMobBlastRoster(movementRoster, activeBlastEvents, stageTick)
   const blastFaultEntityIds = new Set(blast.faults.map(({ entityId }) => entityId))
   for (const fault of blast.faults) yield* recordGameplayEntityStageFault(state, fault)
@@ -2005,9 +2025,12 @@ const runMobSimulation = (
     ...blast.roster,
     entities: blast.roster.entities.filter(({ id }) => !blastFaultEntityIds.has(id)),
   }
-  const undeadBurnHits: ReadonlyArray<MobDamageHit> = blastRoster.entities.flatMap((entity) => {
-    if (entity.kind !== 'zombie' && entity.kind !== 'skeleton' && entity.kind !== 'zombie_villager' && entity.kind !== 'drowned') return []
+  const undeadBurnHits: ReadonlyArray<MobDamageHit> = blastRoster.entities.flatMap<MobDamageHit>((entity) => {
     const behaviour = isHostileMobSnapshot(entity.behaviour) ? entity.behaviour.behaviour : entity.behaviour
+    if (entity.kind === 'bee' && behaviour?._tag === 'EcosystemMob' && behaviour.beeStingTicks === 0) {
+      return [{ id: entity.id, damage: { amount: Number(entity.healthPoints), cause: 'generic' } }]
+    }
+    if (entity.kind !== 'zombie' && entity.kind !== 'skeleton' && entity.kind !== 'zombie_villager' && entity.kind !== 'drowned') return []
     if (behaviour?._tag !== 'EcosystemMob' || behaviour.burningTicks === 0 || behaviour.burningTicks % 20 !== 0) return []
     return [{ id: entity.id, damage: { amount: 1, cause: 'on_fire' }, burning: true }]
   })
@@ -2153,6 +2176,7 @@ const runMobSimulation = (
   let resolvedDamages: ReadonlyArray<PlayerDamageEvent> = []
   let statusCandidate: ValidatedStatusEffectState | undefined
   const thornsDamageHits: MobDamageHit[] = []
+  const stungBeeIds = new Set<ReturnType<typeof EntityId>>()
   if (damages.length > 0 || pendingShieldBlocking.length > 0) {
     if (
       commit.playerStorageOwnerId === undefined ||
@@ -2377,7 +2401,17 @@ const runMobSimulation = (
         damageImmunityState = attempted.success.damageImmunityState
         vitals = attempted.success.vitals
         status = attempted.success.status
-        if (attempted.success.appliedEvent !== undefined) applied.push(attempted.success.appliedEvent)
+        if (attempted.success.appliedEvent !== undefined) {
+          applied.push(attempted.success.appliedEvent)
+          if (event.kind === BEE_KIND) {
+            stungBeeIds.add(event.source)
+            if (difficulty === 'normal' || difficulty === 'hard') {
+              status = applyStatusEffectToValidatedState(status, persistentStatusEffectApplicationFromValidatedFields({
+                type: 'poison', durationSecs: FixedDurationSecs(difficulty === 'normal' ? 10 : 18),
+              })).state
+            }
+          }
+        }
         thornsDamageHits.push(...attempted.success.thornsDamageHits)
       }
     }
@@ -2485,8 +2519,17 @@ const runMobSimulation = (
   const entityCandidate = Result.getOrThrow(restoreGameplayEntityMetadata(
     {
       ...thornsRetaliations.roster,
+      ...(ghastImpacts.length === 0 ? {} : {
+        pendingMobProjectileImpacts: pendingMobImpacts.filter(({ id }) => !ghastImpactIds.has(id)),
+      }),
       entities: [
-        ...thornsRetaliations.roster.entities.filter(({ id }) => !faultedEntities.has(id)),
+        ...thornsRetaliations.roster.entities.filter(({ id }) => !faultedEntities.has(id)).map((entity) => {
+          const snapshot = isHostileMobSnapshot(entity.behaviour) ? entity.behaviour : undefined
+          const behaviour = snapshot?.behaviour ?? entity.behaviour
+          if (!stungBeeIds.has(entity.id) || behaviour?._tag !== 'EcosystemMob') return entity
+          const stung = { ...behaviour, provoked: false, beeStingTicks: 1100 }
+          return { ...entity, behaviour: snapshot === undefined ? stung : { ...snapshot, behaviour: stung } }
+        }),
         ...faultedEntities.values(),
         ...otherDimensionEntities,
       ],
@@ -2495,6 +2538,17 @@ const runMobSimulation = (
     playerSnapshot.state.pose.feetPosition.dimension,
   ))
   const changes: ReplicatedOwnerCandidate[] = []
+  if (ghastImpacts.length > 0) {
+    const projectileOwnerId = commit.projectileOwnerId!
+    const projectiles = yield* commit.coordinator.snapshot(projectileOwnerId, ProjectileServiceSnapshotSchema)
+    if (projectiles.revision !== expectedRevision) {
+      return yield* Effect.fail(new WorldRevisionConflict({ expected: expectedRevision, actual: projectiles.revision }))
+    }
+    changes.push({ ownerId: projectileOwnerId, state: {
+      ...projectiles.state,
+      projectiles: projectiles.state.projectiles.filter(({ id }) => !ghastImpactIds.has(id)),
+    } })
+  }
   if (!Equal.equals(entitySnapshot.state, entityCandidate)) {
     changes.push({
       ownerId: Option.getOrThrow(Option.fromNullishOr(commit.entitiesOwnerId)),
@@ -2559,7 +2613,7 @@ const runMobSimulation = (
   )
   const projectileResolution = yield* resolveMobProjectileImpacts(
     context,
-    projectileStep.impacts,
+    projectileStep.impacts.filter(({ kind }) => kind !== GHAST_KIND),
     projectileStep.retiredIds,
     dimension,
     stageTick,

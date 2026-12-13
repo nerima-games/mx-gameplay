@@ -2495,16 +2495,10 @@ describe('mob lifecycle gameplay scenarios', () => {
           ['0,0', '1,0'],
         )
         yield* harness.time.setTimeOfDay(InterpolationFraction(0.5))
-        const undeadAttempt = (at: ReturnType<typeof position>): MobSpawnAttempt => {
-          const attempt = spawnAttempt(zombieKind, at)
-          return zombieKind === EntityKind('drowned')
-            ? { ...attempt, candidate: { ...attempt.candidate, biome: 'OCEAN' } }
-            : attempt
+        const positions = [position(2.5, 64, 0.5), position(5.5, 64, 0.5), position(8.5, 64, 0.5), protectedAt]
+        if (zombieKind !== EntityKind('drowned')) {
+          for (const at of positions) yield* requestMobSpawn(harness.state, spawnAttempt(zombieKind, at))
         }
-        yield* requestMobSpawn(harness.state, undeadAttempt(position(2.5, 64, 0.5)))
-        yield* requestMobSpawn(harness.state, undeadAttempt(position(5.5, 64, 0.5)))
-        yield* requestMobSpawn(harness.state, undeadAttempt(position(8.5, 64, 0.5)))
-        yield* requestMobSpawn(harness.state, undeadAttempt(protectedAt))
         if (zombieKind === ZOMBIE_KIND) yield* requestMobSpawn(harness.state, spawnAttempt(SKELETON_KIND, position(14.5, 64, 0.5)))
         yield* runFrame(harness.stages, DeltaTimeSecs(0))
 
@@ -2512,7 +2506,11 @@ describe('mob lifecycle gameplay scenarios', () => {
           GAMEPLAY_ENTITIES_OWNER_ID,
           GameplayEntityRosterSchema,
         )
-        const entities = snapshot.state.entities.map((entity) => {
+        const drowned = zombieKind === EntityKind('drowned') ? positions.map((feetPosition, index) => ({
+          id: EntityId(`test:daylight-drowned-${String(index)}`), kind: zombieKind, dimension: 'overworld' as const,
+          feetPosition, healthPoints: EntityHealthPoints(20), behaviour: hostileMobSnapshot(initialEcosystemMobState()),
+        })) : []
+        const entities = [...snapshot.state.entities, ...drowned].map((entity) => {
           if (entity.feetPosition.x !== protectedAt.x) return entity
           const repaired = repairMobBehaviour(entity.kind, entity.behaviour)
           const previous = isHostileMobSnapshot(repaired) && repaired.behaviour?._tag === 'EcosystemMob'
