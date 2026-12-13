@@ -68,7 +68,11 @@ describe('bed sleep', () => {
       timeOfDay: 0.5,
     }
 
-    expect(Result.getOrThrow(resolveBedSleep({ ...common, weather: 'thunder' }))._tag).toBe('SleepAccepted')
+    expect(resolveBedSleep({ ...common, weather: 'thunder' })).toStrictEqual(Result.succeed({
+      _tag: 'SleepAccepted',
+      morningTimeOfDay: 0.95,
+      respawnLocation: { dimension: 'overworld', position: { x: 5, y: 65, z: -3 } },
+    }))
     expect(resolveBedSleep({ ...common, weather: 'rain' })).toStrictEqual(Result.succeed({
       _tag: 'SleepRejected',
       reason: 'not-night-or-thunder',
