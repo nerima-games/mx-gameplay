@@ -16,7 +16,12 @@ export const makeEnderDragonStage = (context: GameplayStageContext): StageRegist
     run: (dt) => Effect.gen(function* () {
       const playerState = yield* gameplayPlayerStateForStage(state, commit)
       if (playerState?.pose.feetPosition.dimension === 'end') {
+        yield* state.enderDragonEncounter.setPlayerPosition(playerState.pose.feetPosition)
         yield* state.enderDragonEncounter.stage.run(dt)
+        const breathDamage = yield* state.enderDragonEncounter.drainBreathDamage
+        if (breathDamage > 0) {
+          yield* Effect.orDie(state.survivalHunger.damage({ amount: breathDamage, cause: 'mob' }))
+        }
       }
     }),
   }

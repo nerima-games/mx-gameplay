@@ -1,5 +1,6 @@
 import { describe, expect, it } from '@effect/vitest'
 import { Effect, Result, Schema } from 'effect'
+import { initialEndDragonOwner } from '../src/domain/mob/end-crystals.js'
 import { ProjectileIdSchema, SimulationTickSchema, WorldIdSchema } from '@nerima-games/mc-kernel'
 import {
   EntityId,
@@ -16,6 +17,7 @@ import {
 } from '@nerima-games/mc-sim'
 import {
   GAMEPLAY_ENTITIES_OWNER_ID,
+  GAMEPLAY_END_DRAGON_OWNER_ID,
   GAMEPLAY_FISHING_OWNER_ID,
   GAMEPLAY_OWNER_REGISTRATIONS,
   GameplayEntityRosterSchema,
@@ -26,6 +28,12 @@ import {
 } from '../src/stages/gameplay-owner-registrations.js'
 
 describe('gameplay replicated owner registrations', () => {
+  it('restores the dragon owner from the endDragon initial state', () => {
+    const initial = initialEndDragonOwner()
+    const saved = { ...initial, encounter: { ...initial.encounter, health: 50 } }
+    const owners = Result.getOrThrow(gameplayOwnerRegistrations({ endDragon: saved }))
+    expect(owners.find(({ ownerId }) => ownerId === GAMEPLAY_END_DRAGON_OWNER_ID)?.initialState).toEqual(saved)
+  })
   it('reads old animal behaviour and round trips the animal state through its owner', () => {
     const behaviour = { _tag: 'EcosystemMob', attackCooldownTicks: 0, motionPhase: 0, provoked: false }
     const entity = { id: 'cow-0', kind: 'cow', dimension: 'overworld', feetPosition: { x: 0, y: 64, z: 0 }, healthPoints: 10, behaviour }
