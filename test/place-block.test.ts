@@ -457,9 +457,10 @@ describe('placeBlock — the player’s body', () => {
       const store = yield* storeWith([[below, STONE]])
       const feet: Position = fixturePosition(target.x + 8, target.y, target.z)
 
-      expect(
-        (yield* placeBlock(store.api, { position: target, heldItem: 'stone', playerFeet: feet }))._tag,
-      ).toBe('Placed')
+      expect(yield* placeBlock(store.api, { position: target, heldItem: 'stone', playerFeet: feet })).toStrictEqual({
+        _tag: 'Placed', block: STONE, consumed: 'stone', chunk: chunkCoord(0, 0), alsoPlaced: [],
+      })
+      expect(yield* store.blockAt(target)).toBe(STONE)
     }),
   )
 
@@ -471,9 +472,11 @@ describe('placeBlock — the player’s body', () => {
     Effect.gen(function* () {
       const store = yield* storeWith([[blockPosition(0, 63, 0), STONE]])
 
-      expect(
-        (yield* placeBlock(store.api, { position: blockPosition(0, 64, 0), heldItem: 'stone' }))._tag,
-      ).toBe('Placed')
+      const originTarget = blockPosition(0, 64, 0)
+      expect(yield* placeBlock(store.api, { position: originTarget, heldItem: 'stone' })).toStrictEqual({
+        _tag: 'Placed', block: STONE, consumed: 'stone', chunk: chunkCoord(0, 0), alsoPlaced: [],
+      })
+      expect(yield* store.blockAt(originTarget)).toBe(STONE)
     }),
   )
 })

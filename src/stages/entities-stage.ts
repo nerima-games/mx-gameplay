@@ -981,12 +981,12 @@ const launchAndStepMobProjectiles = (
     let updatedGuidance = tracking[id]
     if (guided && updatedGuidance === undefined) {
       updatedGuidance = { target: PLAYER_BLAST_ENTITY_ID, steps: NonNegativeTickCount(10),
-        direction: shulkerDirection(record.projectile.position, playerPosition), lastSteeredTick: Schema.decodeUnknownSync(SimulationTickSchema)(0) }
+        direction: shulkerDirection(record.projectile.position, playerPosition), lastSteeredTick: Schema.decodeUnknownSync(SimulationTickSchema)(currentTick) }
     }
-    if (updatedGuidance !== undefined && updatedGuidance.steps > 0 && (previousGuidance !== undefined || currentTick > 0) && !playerAlive) {
+    if (updatedGuidance !== undefined && updatedGuidance.steps > 0 && !playerAlive) {
       guidedRecord = { ...record, profile: { ...record.profile, gravity: Schema.decodeUnknownSync(BlocksPerSecondSquaredSchema)(16) } }
       updatedGuidance = { ...updatedGuidance, steps: NonNegativeTickCount(0), lastSteeredTick: Schema.decodeUnknownSync(SimulationTickSchema)(currentTick) }
-    } else if (updatedGuidance !== undefined && updatedGuidance.steps > 0 && (previousGuidance !== undefined || currentTick > 0)) {
+    } else if (updatedGuidance !== undefined && updatedGuidance.steps > 0) {
       const bulletPosition = record.projectile.position
       const aim = { ...playerPosition, y: PositionAxis(playerPosition.y + PLAYER_DIMENSIONS.eyeHeight / 2) }
       const passedTarget = updatedGuidance.direction === 'east' ? bulletPosition.x >= aim.x

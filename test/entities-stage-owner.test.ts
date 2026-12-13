@@ -2659,6 +2659,9 @@ describe('entities stage owner-backed MobSimulation', () => {
     }))
     const legacyNext = (await Effect.runPromise(withoutGuidance.coordinator.snapshot(PROJECTILE_REPLICATED_OWNER_ID, ProjectileServiceSnapshotSchema))).state
     const zeroNext = (await Effect.runPromise(zeroSteps.coordinator.snapshot(PROJECTILE_REPLICATED_OWNER_ID, ProjectileServiceSnapshotSchema))).state
+    expect((await Effect.runPromise(strictRoster(zeroSteps.coordinator))).state.shulkerBulletTracking?.[id]?.lastSteeredTick).toBe(7)
+    await zeroSteps.run(makeDeltaTimeSecs(0.05))
+    expect((await Effect.runPromise(zeroSteps.coordinator.snapshot(PROJECTILE_REPLICATED_OWNER_ID, ProjectileServiceSnapshotSchema))).state).toEqual(zeroNext)
     expect(legacyNext.projectiles[0]?.projectile).toEqual(zeroNext.projectiles[0]?.projectile)
     expect(legacyNext.projectiles[0]!.projectile.velocity.x).toBeCloseTo(savedProjectiles.projectiles[0]!.projectile.velocity.x * ARROW_PROFILE.airDrag)
     expect(legacyNext.projectiles[0]!.projectile.velocity.y).toBeCloseTo((savedProjectiles.projectiles[0]!.projectile.velocity.y - ARROW_PROFILE.gravity * 0.05) * ARROW_PROFILE.airDrag)
