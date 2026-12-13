@@ -1880,8 +1880,8 @@ describe('owner-snapshot roster plans', () => {
     const hit = { id: bee.id, damage: { amount: 1, cause: 'mob' as const }, killCredit: 'player' as const, lastHitTick: SimulationTick(1) }
     const damage = (behaviour: MobBehaviour) => planMobDamageRoster(mobRoster([{ ...bee, behaviour }]), [hit], SimulationTick(1)).roster.entities[0]?.behaviour
     expect(damage(initialEcosystemMobState())).toMatchObject({ provoked: true })
-    expect(damage({ ...initialEcosystemMobState(), beeStingTicks: 20 })).toMatchObject({ provoked: false, beeStingTicks: 20 })
-    expect(damage(hostileMobSnapshot({ ...initialEcosystemMobState(), beeStingTicks: 20 })))
+    expect(damage({ ...initialEcosystemMobState(), beeStingTicks: NonNegativeTickCount(20) })).toMatchObject({ provoked: false, beeStingTicks: 20 })
+    expect(damage(hostileMobSnapshot({ ...initialEcosystemMobState(), beeStingTicks: NonNegativeTickCount(20) })))
       .toMatchObject({ behaviour: { provoked: false, beeStingTicks: 20 } })
     expect(damage(undefined)).toBeUndefined()
     expect(damage(hostileMobSnapshot(undefined))).toStrictEqual(hostileMobSnapshot(undefined))

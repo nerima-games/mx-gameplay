@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import fc from 'fast-check'
 import { Result } from 'effect'
 import { position as atPosition } from './support/coordinate-fixtures'
-import { EntityHealthPoints, type Position } from '@nerima-games/mc-kernel'
+import { EntityHealthPoints, NonNegativeTickCount, type Position } from '@nerima-games/mc-kernel'
 import { EntityId, EntityKind, type Entity } from '@nerima-games/mc-sim'
 import {
   BLAZE_KIND,
@@ -43,7 +43,7 @@ describe('mob ecosystem', () => {
     const angry = { ...calm, provoked: true }
     expect(stepEcosystemMob(bee, angry, self, target, 0.05).attack)
       .toMatchObject({ attackerKind: bee, mode: 'melee', damage: 2 })
-    const stung = stepEcosystemMob(bee, { ...angry, beeStingTicks: 2 }, self, target, 0.05)
+    const stung = stepEcosystemMob(bee, { ...angry, beeStingTicks: NonNegativeTickCount(2) }, self, target, 0.05)
     expect(stung.attack).toBeUndefined()
     expect(stung.state.beeStingTicks).toBe(1)
   })

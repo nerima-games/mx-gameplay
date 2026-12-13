@@ -36,6 +36,7 @@ import {
   DimensionIdSchema,
   CHUNK_SIZE_XZ,
   FixedDurationSecs,
+  NonNegativeTickCount,
   PositionAxis,
   ProjectileIdSchema,
   RandomSeed,
@@ -2527,7 +2528,7 @@ const runMobSimulation = (
           const snapshot = isHostileMobSnapshot(entity.behaviour) ? entity.behaviour : undefined
           const behaviour = snapshot?.behaviour ?? entity.behaviour
           if (!stungBeeIds.has(entity.id) || behaviour?._tag !== 'EcosystemMob') return entity
-          const stung = { ...behaviour, provoked: false, beeStingTicks: 1100 }
+          const stung = { ...behaviour, provoked: false, beeStingTicks: NonNegativeTickCount(1100) }
           return { ...entity, behaviour: snapshot === undefined ? stung : { ...snapshot, behaviour: stung } }
         }),
         ...faultedEntities.values(),

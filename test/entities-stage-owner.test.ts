@@ -2577,7 +2577,7 @@ describe('entities stage owner-backed MobSimulation', () => {
   })
 
   it('removes a bee when its saved sting countdown expires', async () => {
-    const bee = { ...beeAt(8, 64, 10), behaviour: hostileMobSnapshot({ ...initialEcosystemMobState(), beeStingTicks: 1 }) }
+    const bee = { ...beeAt(8, 64, 10), behaviour: hostileMobSnapshot({ ...initialEcosystemMobState(), beeStingTicks: NonNegativeTickCount(1) }) }
     const harness = await Effect.runPromise(makeHarness({ entity: bee }))
     await harness.run(makeDeltaTimeSecs(0.05))
     const roster = await Effect.runPromise(strictRoster(harness.coordinator))

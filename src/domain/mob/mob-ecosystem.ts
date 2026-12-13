@@ -178,7 +178,7 @@ export type EcosystemMobState = {
   readonly movement?: MobMovementState
   readonly hasHeadProtection: boolean
   readonly burningTicks: NonNegativeTickCount
-  readonly beeStingTicks?: number
+  readonly beeStingTicks?: NonNegativeTickCount
 }
 
 export const initialEcosystemMobState = (): EcosystemMobState => ({
@@ -255,7 +255,7 @@ export const repairEcosystemMobState = (
     ...(movementResult.success === undefined ? {} : { movement: movementResult.success }),
     hasHeadProtection,
     burningTicks: NonNegativeTickCount(burningTicks),
-    ...(typeof beeStingTicks === 'number' ? { beeStingTicks } : {}),
+    ...(typeof beeStingTicks === 'number' ? { beeStingTicks: NonNegativeTickCount(beeStingTicks) } : {}),
   })
 }
 
@@ -401,7 +401,7 @@ export const stepEcosystemMob = (
     motionPhase: phase,
     movementGoal,
     ...(kind === BEE_KIND && state.beeStingTicks !== undefined
-      ? { beeStingTicks: Math.max(0, state.beeStingTicks - 1) }
+      ? { beeStingTicks: NonNegativeTickCount(Math.max(0, state.beeStingTicks - 1)) }
       : {}),
   })
   const attack = (mode: 'melee' | 'projectile', damage: number, resetTicks: number): EcosystemMobStep => ({
