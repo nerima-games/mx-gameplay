@@ -77,7 +77,7 @@ import {
   type MobProjectilePendingImpact,
   type MobRoster,
 } from '../domain/entities/mob-frame.js'
-import { BLAZE_KIND, SKELETON_KIND, WITCH_KIND, repairEcosystemMobState } from '../domain/mob/mob-ecosystem.js'
+import { BLAZE_KIND, GHAST_KIND, SKELETON_KIND, WITCH_KIND, repairEcosystemMobState } from '../domain/mob/mob-ecosystem.js'
 import { isPrimedTnt } from '../domain/mob/primed-tnt.js'
 
 export const GAMEPLAY_PLAYER_STORAGE_OWNER_ID: ReplicatedOwnerId = makeReplicatedOwnerId('mx-gameplay-player-storage')
@@ -131,7 +131,7 @@ const isEcosystemState = (value: unknown): boolean => {
   if (!isRecord(value) || value['_tag'] !== 'EcosystemMob') return false
   const ecosystemKeys = [
     '_tag', 'attackCooldownTicks', 'attackCooldownSecs', 'motionPhase', 'provoked',
-    'movementGoal', 'movement', 'hasHeadProtection', 'burningTicks',
+    'movementGoal', 'movement', 'hasHeadProtection', 'burningTicks', 'beeStingTicks',
   ]
   const repaired = repairEcosystemMobState(value)
   return hasOnlyKeys(value, ecosystemKeys) && Result.isSuccess(repaired) && repaired.success !== undefined
@@ -222,7 +222,7 @@ export const GameplayEntityRosterSchema: Schema.Codec<GameplayEntityRoster, unkn
     pendingMobProjectileImpacts: Schema.optionalKey(Schema.Array(Schema.Struct({
       id: ProjectileIdSchema,
       source: EntityIdSchema,
-      kind: Schema.Literals([SKELETON_KIND, BLAZE_KIND, WITCH_KIND]),
+      kind: Schema.Literals([SKELETON_KIND, BLAZE_KIND, WITCH_KIND, GHAST_KIND]),
       hit: Schema.Union([
         Schema.Struct({
           kind: Schema.Literals(['entity']),

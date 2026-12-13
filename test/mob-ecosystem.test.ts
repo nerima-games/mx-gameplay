@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import fc from 'fast-check'
 import { Result } from 'effect'
 import { position as atPosition } from './support/coordinate-fixtures'
-import { EntityHealthPoints, type Position } from '@nerima-games/mc-kernel'
+import { EntityHealthPoints, NonNegativeTickCount, type Position } from '@nerima-games/mc-kernel'
 import { EntityId, EntityKind, type Entity } from '@nerima-games/mc-sim'
 import {
   BLAZE_KIND,
@@ -34,6 +34,69 @@ const movementGoal = (
 ): Position | undefined => stepEcosystemMob(kind, state, self, target, 0.05).state.movementGoal
 
 describe('mob ecosystem', () => {
+  it('approaches and stings only when provoked and unstung', () => {
+    const bee = EntityKind('bee')
+    const self = atPosition(0, 64, 0)
+    const target = atPosition(1, 64, 0)
+    const calm = initialEcosystemMobState()
+    expect(stepEcosystemMob(bee, calm, self, target, 0.05).attack).toBeUndefined()
+    const angry = { ...calm, provoked: true }
+    expect(stepEcosystemMob(bee, angry, self, target, 0.05).attack)
+      .toMatchObject({ attackerKind: bee, mode: 'melee', damage: 2 })
+    const stung = stepEcosystemMob(bee, { ...angry, beeStingTicks: NonNegativeTickCount(2) }, self, target, 0.05)
+    expect(stung.attack).toBeUndefined()
+    expect(stung.state.beeStingTicks).toBe(1)
+  })
+
+  it('round trips sting countdown and reads old states as unstung', () => {
+    const legacy = initialEcosystemMobState()
+    expect(Result.getOrThrow(repairEcosystemMobState(legacy))).toStrictEqual(legacy)
+    const stung = { ...legacy, beeStingTicks: 900 }
+    expect(Result.getOrThrow(repairEcosystemMobState(stung))).toStrictEqual(stung)
+    expect(repairEcosystemMobState({ ...legacy, beeStingTicks: -1 })).toMatchObject({
+      _tag: 'Failure', failure: { field: 'beeStingTicks' },
+    })
+    expect(repairEcosystemMobState({ ...legacy, beeStingTicks: 1201 })).toMatchObject({
+      _tag: 'Failure', failure: { field: 'beeStingTicks' },
+    })
+  })
+
+  it.each([[1.6, false], [1.5, true]])('checks bee vertical melee distance %s', (height, attacks) => {
+    const bee = EntityKind('bee')
+    const state = { ...initialEcosystemMobState(), provoked: true }
+    expect(stepEcosystemMob(bee, state, atPosition(0, 0, 0), atPosition(0, height, 0), 0.05).attack !== undefined).toBe(attacks)
+  })
+
+  it('uses three-dimensional ghast firing distance', () => {
+    const step = stepEcosystemMob(EntityKind('ghast'), initialEcosystemMobState(), atPosition(0, 0, 0), atPosition(0, 20, 0), 0.05)
+    expect(step.attack).toMatchObject({ mode: 'projectile' })
+    expect(step.state.movementGoal).toEqual(atPosition(0, 0, 0))
+  })
+
+  it('limits angry bee pursuit to 16 blocks and calm wandering to radius 4', () => {
+    const bee = EntityKind('bee')
+    const self = atPosition(0, 64, 0)
+    const state = initialEcosystemMobState()
+    expect(stepEcosystemMob(bee, { ...state, provoked: true }, self, atPosition(16, 64, 0), 0.05).state.movementGoal).toEqual(atPosition(16, 64, 0))
+    expect(stepEcosystemMob(bee, { ...state, provoked: true }, self, atPosition(17, 64, 0), 0.05).state.movementGoal).toEqual(self)
+    expect(stepEcosystemMob(bee, state, self, undefined, 0.05).state.movementGoal?.x).toBe(4)
+  })
+
+  it('fires ghast shots on ticks 0 and 60', () => {
+    let state = initialEcosystemMobState()
+    const shots: number[] = []
+    for (let tick = 0; tick <= 60; tick += 1) {
+      const step = stepEcosystemMob(EntityKind('ghast'), state, position(0), position(20), 0.05)
+      if (step.attack !== undefined) shots.push(tick)
+      state = step.state
+    }
+    expect(shots).toEqual([0, 60])
+  })
+
+  it.each([[7, false], [8, true], [32, true], [33, false]])('checks ghast projectile range %s', (distance, fires) => {
+    expect(stepEcosystemMob(EntityKind('ghast'), initialEcosystemMobState(), position(0), position(distance), 0.05).attack !== undefined).toBe(fires)
+  })
+
   it.each(['squid', 'bat', 'bee'])('%s wanders vertically', (name) => {
     const self = atPosition(0, 64, 0)
     const goals = [0, 60, 120].map((motionPhase) =>
@@ -49,6 +112,15 @@ describe('mob ecosystem', () => {
   ])('checks drowned melee range at offset (%s, %s, %s)', (x, y, z, inRange) => {
     const step = stepEcosystemMob(EntityKind('drowned'), initialEcosystemMobState(), atPosition(0, 0, 0), atPosition(x, y, z), 0.05)
     expect(step.attack !== undefined).toBe(inRange)
+  })
+
+  it('ghast pursues at range and fires a projectile', () => {
+    const ghast = EntityKind('ghast')
+    const step = stepEcosystemMob(ghast, initialEcosystemMobState(), position(0), position(20), 0.05)
+    expect(step.attack).toMatchObject({ attackerKind: ghast, mode: 'projectile' })
+    expect(step.state.movementGoal).toEqual(position(0))
+    expect(stepEcosystemMob(ghast, initialEcosystemMobState(), position(0), position(40), 0.05).state.movementGoal)
+      .toEqual(position(40))
   })
 
   it('uses vertical distance for drowned pursuit and melee', () => {

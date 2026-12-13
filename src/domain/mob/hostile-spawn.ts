@@ -61,7 +61,7 @@
  * and cadence. Exact biome ids use the nearest existing coarse policy; this
  * still does not encode structure-only spawn locations.
  */
-import { Brand, Result } from 'effect'
+import { Brand, Result, Schema } from 'effect'
 import { AIR_BLOCK_ID, blockTypeOfId, capabilityOfBlockId, type BlockId, type SimulationTick } from '@nerima-games/mc-kernel'
 import { hostileSpawnsAllowed } from '../day-night.js'
 import type { DayNightInputFailure } from '../day-night.js'
@@ -149,13 +149,13 @@ export const MOB_BIOME_SPAWN_TABLE: Readonly<Record<ChunkBiomeType, ReadonlyArra
   RIVER: [...OVERWORLD_COMMON_KINDS, 'squid', 'drowned'],
   TAIGA: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
   SAVANNA: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
-  NETHER: ['enderman', 'zombified_piglin', 'blaze'],
+  NETHER: ['enderman', 'zombified_piglin', 'blaze', 'ghast'],
   END: [],
 
   // Exact kernel biome ids grouped by the nearest existing coarse policy.
   badlands: [...OVERWORLD_COMMON_KINDS],
   bamboo_jungle: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
-  basalt_deltas: ['enderman', 'zombified_piglin', 'blaze'],
+  basalt_deltas: ['enderman', 'zombified_piglin', 'blaze', 'ghast'],
   beach: [...OVERWORLD_COMMON_KINDS],
   birch_forest: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
   cherry_grove: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
@@ -188,7 +188,7 @@ export const MOB_BIOME_SPAWN_TABLE: Readonly<Record<ChunkBiomeType, ReadonlyArra
   mangrove_swamp: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
   meadow: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
   mushroom_fields: [],
-  nether_wastes: ['enderman', 'zombified_piglin', 'blaze'],
+  nether_wastes: ['enderman', 'zombified_piglin', 'blaze', 'ghast'],
   ocean: [...OVERWORLD_COMMON_KINDS, 'squid', 'drowned'],
   old_growth_birch_forest: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
   old_growth_pine_taiga: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
@@ -203,7 +203,7 @@ export const MOB_BIOME_SPAWN_TABLE: Readonly<Record<ChunkBiomeType, ReadonlyArra
   snowy_plains: [...OVERWORLD_COMMON_KINDS],
   snowy_slopes: [...OVERWORLD_COMMON_KINDS],
   snowy_taiga: [...OVERWORLD_COMMON_KINDS],
-  soul_sand_valley: ['enderman', 'zombified_piglin', 'blaze'],
+  soul_sand_valley: ['enderman', 'zombified_piglin', 'blaze', 'ghast'],
   sparse_jungle: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
   stony_peaks: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
   stony_shore: [...OVERWORLD_COMMON_KINDS],
@@ -233,6 +233,9 @@ export const biomeAllowsMob = (kind: EntityKind, biome: ChunkBiomeType): boolean
  * six lines long is the point — it is the bill the spawn rule presents to its
  * host, once per candidate cell.
  */
+export type GhastBodySpace = 'clear'
+export const GhastBodySpaceSchema: Schema.Codec<GhastBodySpace, unknown> = Schema.Literal('clear')
+
 export type SpawnCandidate = {
   readonly dimension?: Dimension
   /** The block the mob would stand ON. */
@@ -241,6 +244,7 @@ export type SpawnCandidate = {
   readonly footBlock: BlockId
   /** The cell above that. Mobs are two blocks tall (`terrain-spawn.ts:69`). */
   readonly headBlock: BlockId
+  readonly ghastBodySpace?: GhastBodySpace
   /** Block light at the body cell, 0-15. An unavailable light read refuses the candidate. */
   readonly blockLight: number
   /** Raw sky light at the body cell, before time-of-day reduction. */
@@ -376,7 +380,7 @@ export const canMobSpawnAt = (
   const passive = PASSIVE_MOB_KINDS.includes(kind as (typeof PASSIVE_MOB_KINDS)[number])
   const nether = dimension === 'nether'
   const footIsWater = Result.getOrUndefined(blockTypeOfId(candidate.footBlock)) === 'water'
-  if (kind === 'squid' || (kind === 'drowned' && footIsWater)) {
+  if (kind === 'squid' || kind === 'drowned') {
     const measurement = invalidMeasurement(candidate)
     if (measurement !== undefined) return measurement
     if (candidate.distanceToPlayerBlocksXZ < MIN_SPAWN_DISTANCE_BLOCKS) return REFUSED('too-close')
@@ -401,6 +405,7 @@ export const canMobSpawnAt = (
   if (candidate.distanceToPlayerBlocksXZ > MAX_SPAWN_DISTANCE_BLOCKS) return REFUSED('too-far')
   if (!isSpawnSurface(candidate.groundBlock)) return REFUSED('not-a-surface')
   if (candidate.footBlock !== AIR_BLOCK_ID || candidate.headBlock !== AIR_BLOCK_ID) return REFUSED('obstructed')
+  if (kind === 'ghast' && candidate.ghastBodySpace !== 'clear') return REFUSED('obstructed')
   if (nether && candidate.blockLight !== HOSTILE_SPAWN_MAX_BLOCK_LIGHT) return REFUSED('too-bright')
   return { _tag: 'Spawn' }
 }

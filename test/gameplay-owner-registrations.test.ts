@@ -26,6 +26,20 @@ import {
 } from '../src/stages/gameplay-owner-registrations.js'
 
 describe('gameplay replicated owner registrations', () => {
+  it('reads legacy bee and projectile saves and preserves a saved sting countdown', () => {
+    const behaviour = { _tag: 'EcosystemMob', attackCooldownTicks: 0, motionPhase: 0, provoked: false }
+    const entity = { id: 'bee-0', kind: 'bee', dimension: 'overworld', feetPosition: { x: 0, y: 64, z: 0 }, healthPoints: 10, behaviour }
+    const pending = { id: 'mx-gameplay:mob:arrow:skeleton:0', source: 'skeleton', kind: 'skeleton',
+      hit: { kind: 'block', point: { dimension: 'overworld', x: 0, y: 64, z: 0 } } }
+    const decode = Schema.decodeUnknownSync(GameplayEntityRosterSchema)
+    const legacy = decode({ entities: [entity], nextSerial: 1, pendingMobProjectileImpacts: [pending] })
+    expect(legacy.entities[0]?.behaviour).toMatchObject({ _tag: 'EcosystemMob', provoked: false })
+    expect(legacy.entities[0]?.behaviour).not.toHaveProperty('beeStingTicks')
+    expect(legacy.pendingMobProjectileImpacts).toMatchObject([pending])
+    const saved = decode({ entities: [{ ...entity, behaviour: { ...behaviour, beeStingTicks: 17 } }], nextSerial: 1 })
+    expect(saved.entities[0]?.behaviour).toMatchObject({ beeStingTicks: 17 })
+  })
+
   it('rejects malformed registration roots and owner snapshots with typed failures', () => {
     const invalidRoots: ReadonlyArray<unknown> = [undefined, null, [], { extra: true }]
     for (const initial of invalidRoots) {

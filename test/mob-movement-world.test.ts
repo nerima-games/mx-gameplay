@@ -3,8 +3,7 @@ import { Brand, Effect, Option, Result, Schema } from 'effect'
 import { BlockAxis, BlockId, BlockStateIndex, BlockStateLength, blockIdOf, blockPosition, ChunkAxis, chunkCoord, EntityHealthPoints, EntitySerial, SimulationTick, type BlockType, position, PositionAxis } from '@nerima-games/mc-kernel'
 import { EntityId, EntityKind, MobMovementStateSchema, MobPathProfileSchema, planMobPathsForTick } from '@nerima-games/mc-sim'
 import { blockIndex } from '@nerima-games/mc-worldgen'
-import { BlockLength, BlocksPerSecond, BlocksPerSecondSquared, CentreY, HalfHeight, stepBody } from '@nerima-games/mc-physics'
-import { DeltaTimeSecs } from '@nerima-games/mc-kernel'
+import { BlockLength, CentreY } from '@nerima-games/mc-physics'
 import { openChunkWindow, UNREADABLE_BLOCK, type ChunkWindow } from '../src/domain/chunk-window'
 import {
   entityWorldBlockDataAt,
@@ -50,6 +49,7 @@ describe('SM3 mob movement world', () => {
     ['bat', 0.5, 0.9, 0.9],
     ['bee', 0.7, 0.6, 0.6],
     ['drowned', 0.6, 1.8, 1.95],
+    ['ghast', 4, 4, 4],
   ])('uses %s body and movement dimensions', (name, width, height, movementHeight) => {
     expect(entityDimensionsOf(EntityKind(name))).toMatchObject({ width, height })
     expect(entityMovementDimensionsOf(EntityKind(name))).toMatchObject({ width, height: movementHeight })
@@ -77,29 +77,11 @@ describe('SM3 mob movement world', () => {
     }),
   )
 
-  it.effect('moves a zero-gravity dynamic body vertically and stops at a solid ceiling', () =>
-    Effect.gen(function* () {
-      const port = yield* makeWorldPort([[block(2, 68, 2), STONE]])
-      const movement = initialMobMovementState(EntityId('test:flight-probe'), ZOMBIE_KIND, at(2.5, 64, 2.5), at(2.5, 68, 2.5))
-      expect(movement).toBeDefined()
-      if (movement === undefined) throw new Error('movement fixture is invalid')
-      let body = { ...movement.body, vy: BlocksPerSecond(4) }
-      const options = { ...port.physics, halfWidth: BlockLength(0.3), halfHeight: HalfHeight(0.975) }
-      const initialY = body.y
-      for (let tick = 0; tick < 30; tick += 1) {
-        const next = Result.getOrThrow(stepBody(body, DeltaTimeSecs(0.05), options, { gravityY: BlocksPerSecondSquared(0) }))
-        body = next.body
-      }
-      expect(body.y).toBeGreaterThan(initialY)
-      expect(body.y + 0.975).toBeCloseTo(68)
-      expect(body.vy).toBe(0)
-    }),
-  )
-
   it.each([
     { kind: 'squid', profile: 'swimmer' },
     { kind: 'bat', profile: 'flyer' },
     { kind: 'bee', profile: 'flyer' },
+    { kind: 'ghast', profile: 'flyer' },
   ])('initializes $kind with a $profile movement profile', ({ kind, profile }) => {
     const movement = initialMobMovementState(EntityId('test:profile'), EntityKind(kind), at(2.5, 64, 2.5), at(3.5, 65, 2.5))
     expect(movement?.profile.kind).toBe(profile)

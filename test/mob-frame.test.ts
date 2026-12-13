@@ -48,6 +48,9 @@ import {
   planMobExplosionRoster,
   planMobRosterSweep,
   planSpawnAttemptsOnRoster,
+  maxHealthOfKind,
+  passivePopulation,
+  passiveCensusKinds,
   PRIMED_TNT_KIND,
   repairMobBehaviour,
   resolveBlasts,
@@ -79,7 +82,7 @@ import {
   dropRollsNeededForTable,
   ZOMBIE_XP_REWARD,
 } from '../src/domain/mob/mob-drop'
-import { BLAZE_KIND, COW_KIND, PASSIVE_MOB_KINDS, SKELETON_KIND, initialEcosystemMobState } from '../src/domain/mob/mob-ecosystem'
+import { BLAZE_KIND, COW_KIND, SKELETON_KIND, initialEcosystemMobState } from '../src/domain/mob/mob-ecosystem'
 import {
   CREEPER_EXPLOSION_POWER,
   explosionDamageAmount as explosionDamageAmountResult,
@@ -730,6 +733,10 @@ describe('repairMobBehaviour: the load path for every stored shape', () => {
       expect(isMobBehaviourRepairFault({
         _tag: 'MobBehaviourRepairFault',
         failure: { _tag: 'EcosystemMobStateRepairFailure', field: 'burningTicks' },
+      })).toBe(true)
+      expect(isMobBehaviourRepairFault({
+        _tag: 'MobBehaviourRepairFault',
+        failure: { _tag: 'EcosystemMobStateRepairFailure', field: 'beeStingTicks' },
       })).toBe(true)
       expect(isMobBehaviourRepairFault({
         _tag: 'MobBehaviourRepairFault',
@@ -1867,6 +1874,27 @@ describe('owner-snapshot roster plans', () => {
     }),
   )
 
+  it('provokes an unstung bee after a player hit', () => {
+    const bee = mobEntity('e:bee', EntityKind('bee'), 10, initialBehaviourOfKind(EntityKind('bee')))
+    const hit = { id: bee.id, damage: { amount: 1, cause: 'mob' as const }, killCredit: 'player' as const, lastHitTick: SimulationTick(1) }
+    const result = planMobDamageRoster(mobRoster([bee], 1), [hit], SimulationTick(1))
+    expect(result.roster.entities[0]?.behaviour).toMatchObject({ behaviour: { _tag: 'EcosystemMob', provoked: true } })
+    expect(planMobDamageRoster(mobRoster([bee], 1), [{ ...hit, killCredit: 'tamed-wolf' }], SimulationTick(1)).roster.entities[0]?.behaviour)
+      .toMatchObject({ behaviour: { provoked: false } })
+  })
+
+  it('provokes a bare bee state but does not provoke an already stung bee', () => {
+    const bee = mobEntity('e:bee', EntityKind('bee'), 10, initialEcosystemMobState())
+    const hit = { id: bee.id, damage: { amount: 1, cause: 'mob' as const }, killCredit: 'player' as const, lastHitTick: SimulationTick(1) }
+    const damage = (behaviour: MobBehaviour) => planMobDamageRoster(mobRoster([{ ...bee, behaviour }]), [hit], SimulationTick(1)).roster.entities[0]?.behaviour
+    expect(damage(initialEcosystemMobState())).toMatchObject({ provoked: true })
+    expect(damage({ ...initialEcosystemMobState(), beeStingTicks: NonNegativeTickCount(20) })).toMatchObject({ provoked: false, beeStingTicks: 20 })
+    expect(damage(hostileMobSnapshot({ ...initialEcosystemMobState(), beeStingTicks: NonNegativeTickCount(20) })))
+      .toMatchObject({ behaviour: { provoked: false, beeStingTicks: 20 } })
+    expect(damage(undefined)).toBeUndefined()
+    expect(damage(hostileMobSnapshot(undefined))).toStrictEqual(hostileMobSnapshot(undefined))
+  })
+
   it.effect('damage hits are filtered, combined per entity, and ignore dropped items', () =>
     Effect.sync(() => {
       const fatal = mobEntity('e:0', CREEPER_KIND, 5, hostileMobSnapshot(DORMANT_FUSE))
@@ -2272,10 +2300,30 @@ describe('planEndermanTeleportRoster', () => {
 })
 
 describe('mob spawn application and owner roster planning', () => {
+  it.effect('requires a clear body space in both public ghast spawn paths', () => Effect.gen(function* () {
+    const candidate = { ...SPAWN_CANDIDATE, biome: 'NETHER' as const, dimension: 'nether' as const }
+    const attempt = { candidate, kind: EntityKind('ghast'), feetPosition: ORIGIN }
+    const clear = { ...attempt, candidate: { ...candidate, ghastBodySpace: 'clear' as const } }
+    const initial = mobRoster([], 0)
+    expect(Result.getOrThrow(planSpawnAttemptsOnRoster(initial, [attempt, clear])).outcomes.map((outcome) => outcome._tag))
+      .toEqual(['Refused', 'Spawned'])
+    const manager = yield* makeEntityManagerDouble<MobBehaviour>(initial)
+    expect((yield* applySpawnAttempts(manager.api, [attempt, clear])).map((outcome) => outcome._tag))
+      .toEqual(['Refused', 'Spawned'])
+  }))
+  it('assigns ghasts ten health points', () => {
+    expect(maxHealthOfKind(EntityKind('ghast'))).toBe(10)
+  })
+  it.effect('counts all passive kinds in the public population census', () => Effect.gen(function* () {
+    const animals = [COW_KIND, EntityKind('bat'), EntityKind('squid')].map((kind, index) =>
+      mobEntity(`census:${String(index)}`, kind, 10, initialEcosystemMobState()))
+    const manager = yield* makeEntityManagerDouble<MobBehaviour>(mobRoster(animals))
+    expect(yield* passivePopulation(manager.api)).toBe(3)
+  }))
   it('spawns the A2 species with their health and ticks their distinct behavior', () => {
     for (const [name, health] of [['squid', 10], ['bat', 6], ['bee', 10], ['drowned', 20]] as const) {
       const kind = EntityKind(name)
-      const aquatic = name === 'squid'
+      const aquatic = name === 'squid' || name === 'drowned'
       const candidate = name === 'drowned' || aquatic
         ? { ...SPAWN_CANDIDATE, biome: 'OCEAN' as const, ...(aquatic ? { footBlock: BlockId(6), headBlock: BlockId(6) } : {}) }
         : SPAWN_CANDIDATE
@@ -2342,6 +2390,51 @@ describe('mob spawn application and owner roster planning', () => {
     }),
   )
 
+  it.each(['bat', 'squid'])('does not let %s consume the animal spawn cap', (name) =>
+    Effect.runPromise(Effect.gen(function* () {
+      const entities = Array.from({ length: 16 }, (_, index) =>
+        mobEntity(`e:${String(index)}`, EntityKind(name), 10, initialEcosystemMobState()),
+      )
+      const initial = mobRoster(entities, entities.length)
+      const attempt = { candidate: SPAWN_CANDIDATE, kind: COW_KIND, feetPosition: ORIGIN }
+      const planned = Result.getOrThrow(planSpawnAttemptsOnRoster(initial, [attempt]))
+      expect(planned.outcomes[0]?._tag).toBe('Spawned')
+      const manager = yield* makeEntityManagerDouble<MobBehaviour>(initial)
+      const outcomes = yield* applySpawnAttempts(manager.api, [attempt])
+      expect(outcomes[0]?._tag).toBe('Spawned')
+    })),
+  )
+
+  it.each(['bat', 'squid'])('caps %s independently of animal counts', (name) =>
+    Effect.runPromise(Effect.gen(function* () {
+      const kind = EntityKind(name)
+      const candidate = name === 'squid'
+        ? { ...SPAWN_CANDIDATE, biome: 'OCEAN' as const, footBlock: BlockId(6), headBlock: BlockId(6) }
+        : SPAWN_CANDIDATE
+      const attempt = { candidate, kind, feetPosition: ORIGIN }
+      const full = Array.from({ length: 16 }, (_, index) => mobEntity(`e:${String(index)}`, kind, 10, initialEcosystemMobState()))
+      const animals = Array.from({ length: 16 }, (_, index) => mobEntity(`cow:${String(index)}`, COW_KIND, 10, initialEcosystemMobState()))
+      const plannedFull = Result.getOrThrow(planSpawnAttemptsOnRoster(mobRoster(full, 16), [attempt]))
+      expect(plannedFull.outcomes[0]?._tag).toBe('AtCapacity')
+      const plannedAnimals = Result.getOrThrow(planSpawnAttemptsOnRoster(mobRoster(animals, 16), [attempt]))
+      expect(plannedAnimals.outcomes[0]?._tag).toBe('Spawned')
+      const manager = yield* makeEntityManagerDouble<MobBehaviour>(mobRoster(full, 16))
+      expect((yield* applySpawnAttempts(manager.api, [attempt]))[0]?._tag).toBe('AtCapacity')
+    })),
+  )
+
+  it.each([['bat', 'squid'], ['squid', 'bat']] as const)('%s at capacity does not prevent %s spawning', (present, spawning) => {
+    const entities = Array.from({ length: 16 }, (_, index) =>
+      mobEntity(`e:${String(index)}`, EntityKind(present), 10, initialEcosystemMobState()))
+    const candidate = spawning === 'squid'
+      ? { ...SPAWN_CANDIDATE, biome: 'OCEAN' as const, footBlock: BlockId(6), headBlock: BlockId(6) }
+      : SPAWN_CANDIDATE
+    const result = Result.getOrThrow(planSpawnAttemptsOnRoster(mobRoster(entities, 16), [
+      { candidate, kind: EntityKind(spawning), feetPosition: ORIGIN },
+    ]))
+    expect(result.outcomes[0]?._tag).toBe('Spawned')
+  })
+
   it.effect('applies the passive census cap to a registered passive kind', () =>
     Effect.gen(function* () {
       // The passive kind comes from the domain catalog; its vanilla entity is documented at https://minecraft.wiki/w/Cow.
@@ -2355,7 +2448,7 @@ describe('mob spawn application and owner roster planning', () => {
       ])
 
       expect(outcomes).toStrictEqual([{ _tag: 'AtCapacity', population: 16 }])
-      expect(yield* manager.calls).toMatchObject({ censuses: PASSIVE_MOB_KINDS.length })
+      expect(yield* manager.calls).toMatchObject({ censuses: passiveCensusKinds(COW_KIND).length })
       expect(yield* manager.api.count).toBe(16)
     }),
   )

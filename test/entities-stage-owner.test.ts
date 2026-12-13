@@ -92,6 +92,7 @@ import {
   type ExperienceOrbOwnerSnapshot,
 } from '../src/domain/entities/xp-orb.js'
 import { entityStageFaultForMobMovement, makeEntitiesStage } from '../src/stages/entities-stage.js'
+import { StatusEffectStateSchema } from '../src/domain/status-effect.js'
 import { nextRoll as nextRollResult } from '../src/domain/frame-rolls.js'
 import {
   CREEPER_KIND,
@@ -106,7 +107,7 @@ import {
   rollCasualtyDrops as rollCasualtyDropsResult,
 } from '../src/domain/entities/mob-frame.js'
 import { FRESH_PRIMED_TNT } from '../src/domain/mob/primed-tnt.js'
-import { BLAZE_KIND, initialEcosystemMobState, SKELETON_KIND, SPIDER_KIND, WITCH_KIND } from '../src/domain/mob/mob-ecosystem.js'
+import { BLAZE_KIND, GHAST_KIND, initialEcosystemMobState, SKELETON_KIND, SPIDER_KIND, WITCH_KIND } from '../src/domain/mob/mob-ecosystem.js'
 import { ZOMBIE_KIND } from '../src/domain/mob/hostile-combat.js'
 import { COW_KIND } from '../src/domain/mob/mob-ecosystem.js'
 import {
@@ -116,6 +117,7 @@ import {
   GAMEPLAY_DROPPED_ITEMS_OWNER_ID,
   GAMEPLAY_VITALS_OWNER_ID,
   GAMEPLAY_EXPERIENCE_ORBS_OWNER_ID,
+  GAMEPLAY_STATUS_EFFECTS_OWNER_ID,
   GAMEPLAY_TNT_SOURCES_OWNER_ID,
   GameplayEntityRosterSchema,
   GameplayTntSourcesSnapshotSchema,
@@ -620,7 +622,7 @@ const expectEntityStagePlanBuildFailure = async (
 const seedPendingMobProjectileImpact = async (
   coordinator: WorldCommitCoordinatorApi,
   impact: Readonly<{
-    readonly kind?: typeof BLAZE_KIND | typeof SKELETON_KIND | typeof WITCH_KIND
+    readonly kind?: typeof BLAZE_KIND | typeof GHAST_KIND | typeof SKELETON_KIND | typeof WITCH_KIND
     readonly entityId?: ReturnType<typeof EntityId>
     readonly point?: ReturnType<typeof position>
   }> = {},
@@ -2471,6 +2473,149 @@ describe('entities stage owner-backed MobSimulation', () => {
     })
   })
 
+  it('launches a ghast fireball through the projectile owner', async () => {
+    const ghast: MobEntity = {
+      id: EntityId('test:ghast'), kind: GHAST_KIND,
+      feetPosition: position(PositionAxis(12), PositionAxis(64), PositionAxis(0)),
+      healthPoints: EntityHealthPoints(10), behaviour: hostileMobSnapshot(initialEcosystemMobState()),
+    }
+    const harness = await Effect.runPromise(makeHarness({
+      entity: ghast, dimension: Schema.decodeUnknownSync(DimensionIdSchema)('nether'),
+      projectileService: true, loadedChunks: ['-1,-1', '-1,0', '0,-1', '0,0', '1,-1', '1,0'],
+    }))
+    await harness.run(makeDeltaTimeSecs(0.05))
+    const projectiles = await Effect.runPromise(harness.coordinator.snapshot(PROJECTILE_REPLICATED_OWNER_ID, ProjectileServiceSnapshotSchema))
+    expect(projectiles.state.projectiles).toContainEqual(expect.objectContaining({
+      id: expect.stringContaining('mx-gameplay:mob:ghast-fireball:'), shooter: ghast.id,
+    }))
+    const healthByTick: number[] = []
+    await Effect.runPromise(Effect.forEach(Array.from({ length: 20 }, (_, index) => index + 1), (tick) =>
+      Effect.gen(function* () {
+        yield* Ref.set(harness.state.tickCount, SimulationTick(tick))
+        yield* Effect.promise(() => harness.run(makeDeltaTimeSecs(0.05)))
+        const vitals = yield* harness.coordinator.snapshot(GAMEPLAY_VITALS_OWNER_ID, ExperienceOrbVitalsOwnerSnapshotSchema)
+        healthByTick.push(vitals.state.vitals.healthPoints)
+      }), { concurrency: 1 }))
+    expect(healthByTick.find((health) => health < 20)).toBe(18)
+  })
+
+  it('requires body space for externally offered ghast spawn attempts', async () => {
+    const harness = await Effect.runPromise(makeHarness({ entity: null, dimension: Schema.decodeUnknownSync(DimensionIdSchema)('nether') }))
+    const candidate = { groundBlock: STONE, footBlock: AIR_BLOCK_ID, headBlock: AIR_BLOCK_ID,
+      blockLight: 0, skyLight: SkyLightLevel(0), biome: 'NETHER' as const, dimension: 'nether' as const,
+      timeOfDay: 0.9, distanceToPlayerBlocksXZ: 30 }
+    const attempt = { candidate, kind: GHAST_KIND, feetPosition: position(PositionAxis(30), PositionAxis(64), PositionAxis(0)) }
+    await Effect.runPromise(requestMobSpawn(harness.state, attempt))
+    await Effect.runPromise(requestMobSpawn(harness.state, { ...attempt, candidate: { ...candidate, ghastBodySpace: 'clear' } }))
+    await harness.run(makeDeltaTimeSecs(0))
+    expect((await Effect.runPromise(strictRoster(harness.coordinator))).state.entities.map((entity) => entity.kind)).toEqual([GHAST_KIND])
+  })
+
+  it('resolves a saved ghast impact exactly once as an explosion', async () => {
+    const playerPose = { ...INITIAL_PLAYER_POSE, feetPosition: position(PositionAxis(0), PositionAxis(64), PositionAxis(0)) }
+    const harness = await Effect.runPromise(makeHarness({ entity: null, projectileService: true, playerPose }))
+    const id = await seedPendingMobProjectileImpact(harness.coordinator, { kind: GHAST_KIND })
+    const before = await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_VITALS_OWNER_ID, ExperienceOrbVitalsOwnerSnapshotSchema))
+    await harness.run(makeDeltaTimeSecs(0.05))
+    const after = await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_VITALS_OWNER_ID, ExperienceOrbVitalsOwnerSnapshotSchema))
+    const roster = await Effect.runPromise(strictRoster(harness.coordinator))
+    expect(after.state.vitals.healthPoints).toBeLessThan(before.state.vitals.healthPoints)
+    expect(roster.state.pendingMobProjectileImpacts ?? []).not.toContainEqual(expect.objectContaining({ id }))
+    await harness.run(makeDeltaTimeSecs(0.05))
+    const repeated = await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_VITALS_OWNER_ID, ExperienceOrbVitalsOwnerSnapshotSchema))
+    expect(repeated.state.vitals.healthPoints).toBe(after.state.vitals.healthPoints)
+  })
+
+  it('applies ghast blast damage by distance and removes seven sand blocks', async () => {
+    const cells = Array.from({ length: 27 }, (_, index) => {
+      const x = 7 + index % 3
+      const y = 63 + Math.floor(index / 3) % 3
+      const z = 7 + Math.floor(index / 9)
+      return [blockPosition(BlockAxis(x), BlockAxis(y), BlockAxis(z)), SAND] as const
+    })
+    await Promise.all(([[0, 15], [1.5, 3], [3, 0]] as const).map(async ([distance, damage]) => {
+      const playerPose = { ...INITIAL_PLAYER_POSE, feetPosition: position(PositionAxis(8 + distance), PositionAxis(64), PositionAxis(8)) }
+      const harness = await Effect.runPromise(makeHarness({ entity: null, projectileService: true, playerPose, blocks: cells }))
+      await seedPendingMobProjectileImpact(harness.coordinator, { kind: GHAST_KIND, point: position(PositionAxis(8), PositionAxis(64), PositionAxis(8)) })
+      await harness.run(makeDeltaTimeSecs(0.05))
+      const vitals = await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_VITALS_OWNER_ID, ExperienceOrbVitalsOwnerSnapshotSchema))
+      expect(vitals.state.vitals.healthPoints, `distance ${String(distance)}`).toBe(20 - damage)
+      expect(harness.lastRequest()?.blockWrite?.edits).toHaveLength(7)
+    }))
+  })
+
+  it('retains a saved ghast impact when the projectile owner is unavailable', async () => {
+    const harness = await Effect.runPromise(makeHarness({ entity: null }))
+    const id = await seedPendingMobProjectileImpact(harness.coordinator, { kind: GHAST_KIND })
+    await harness.run(makeDeltaTimeSecs(0.05))
+    expect(await Effect.runPromise(drainGameplayUnsupportedOperations(harness.state))).toContainEqual(
+      expect.objectContaining({ action: 'MobSimulation', reason: 'OwnerRegistrationUnavailable' }),
+    )
+    expect((await Effect.runPromise(strictRoster(harness.coordinator))).state.pendingMobProjectileImpacts)
+      .toContainEqual(expect.objectContaining({ id }))
+  })
+
+  it('retains a saved ghast impact when its projectile snapshot revision changes', async () => {
+    const harness = await Effect.runPromise(makeHarness({ entity: null, projectileService: true }))
+    const id = await seedPendingMobProjectileImpact(harness.coordinator, { kind: GHAST_KIND })
+    harness.mismatchNextSnapshot(PROJECTILE_REPLICATED_OWNER_ID)
+    await harness.run(makeDeltaTimeSecs(0.05))
+    await expectEntityStageExecutionFailure(harness.state, 'WorldRevisionConflict')
+    expect((await Effect.runPromise(strictRoster(harness.coordinator))).state.pendingMobProjectileImpacts)
+      .toContainEqual(expect.objectContaining({ id }))
+  })
+
+  it.each([['easy', 0, true], ['normal', 10, true], ['hard', 18, true], ['normal', 10, false]] as const)('persists one bee sting on %s for %s seconds (wrapped=%s)', async (difficulty, duration, wrapped) => {
+    const behaviour = { ...initialEcosystemMobState(), provoked: true }
+    const bee = { ...beeAt(1, 64, 10), behaviour: wrapped ? hostileMobSnapshot(behaviour) : behaviour }
+    const harness = await Effect.runPromise(makeHarness({ entity: bee }))
+    await Effect.runPromise(harness.state.survivalHunger.setDifficulty(difficulty))
+    const context = { ...harness.context, commit: { ...harness.context.commit!, statusEffectsOwnerId: GAMEPLAY_STATUS_EFFECTS_OWNER_ID } }
+    const run = () => Effect.runPromise(makeEntitiesStage(context).run(makeDeltaTimeSecs(0.05)).pipe(Effect.provide(FrameServicesLayer)))
+    await run()
+    const vitals = await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_VITALS_OWNER_ID, ExperienceOrbVitalsOwnerSnapshotSchema))
+    const status = await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_STATUS_EFFECTS_OWNER_ID, StatusEffectStateSchema))
+    const roster = await Effect.runPromise(strictRoster(harness.coordinator))
+    expect(vitals.state.vitals.healthPoints).toBeLessThan(20)
+    if (duration === 0) expect(status.state.effects).toStrictEqual([])
+    else expect(status.state.effects).toContainEqual(expect.objectContaining({ type: 'poison', remainingSecs: duration }))
+    expect(roster.state.entities[0]?.behaviour).toMatchObject(wrapped
+      ? { behaviour: { beeStingTicks: 1100, provoked: false } }
+      : { beeStingTicks: 1100, provoked: false })
+    await run()
+    const again = await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_VITALS_OWNER_ID, ExperienceOrbVitalsOwnerSnapshotSchema))
+    expect(again.state.vitals.healthPoints).toBe(vitals.state.vitals.healthPoints)
+  })
+
+  it('does not commit a bee sting when the status owner is unavailable', async () => {
+    const bee = { ...beeAt(1, 64, 10), behaviour: hostileMobSnapshot({ ...initialEcosystemMobState(), provoked: true }) }
+    const harness = await Effect.runPromise(makeHarness({ entity: bee }))
+    await harness.run(makeDeltaTimeSecs(0.05))
+    expect(await Effect.runPromise(drainGameplayUnsupportedOperations(harness.state))).toContainEqual(
+      expect.objectContaining({ action: 'MobSimulation', reason: 'OwnerRegistrationUnavailable' }),
+    )
+    const roster = await Effect.runPromise(strictRoster(harness.coordinator))
+    expect(roster.state.entities[0]?.behaviour).toMatchObject({ behaviour: { provoked: true } })
+    const vitals = await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_VITALS_OWNER_ID, ExperienceOrbVitalsOwnerSnapshotSchema))
+    expect(vitals.state.vitals.healthPoints).toBe(20)
+  })
+
+  it('does not mark a calm bee as stung', async () => {
+    const harness = await Effect.runPromise(makeHarness({ entity: beeAt(1, 64, 10) }))
+    await harness.run(makeDeltaTimeSecs(0.05))
+    const saved = (await Effect.runPromise(strictRoster(harness.coordinator))).state.entities[0]?.behaviour
+    expect(saved).toMatchObject({ behaviour: { provoked: false } })
+    expect(saved).not.toMatchObject({ behaviour: { beeStingTicks: expect.any(Number) } })
+  })
+
+  it('removes a bee when its saved sting countdown expires', async () => {
+    const bee = { ...beeAt(8, 64, 10), behaviour: hostileMobSnapshot({ ...initialEcosystemMobState(), beeStingTicks: NonNegativeTickCount(1) }) }
+    const harness = await Effect.runPromise(makeHarness({ entity: bee }))
+    await harness.run(makeDeltaTimeSecs(0.05))
+    const roster = await Effect.runPromise(strictRoster(harness.coordinator))
+    expect(roster.state.entities.some(({ id }) => id === bee.id)).toBe(false)
+  })
+
   it('records an unavailable projectile owner when its registration is unknown', async () => {
     const harness = await Effect.runPromise(makeHarness({ entity: null }))
     const context: GameplayStageContext = {
@@ -3556,6 +3701,7 @@ describe('entities stage owner-backed MobSimulation', () => {
     { kind: WITCH_KIND, item: 'redstone_dust' },
     { kind: EntityKind('zombie_villager'), item: 'rotten_flesh' },
     { kind: EntityKind('drowned'), item: 'rotten_flesh' },
+    { kind: GHAST_KIND, item: 'gunpowder' },
   ])('commits drops and experience for a defeated $kind', async ({ kind, item }) => {
     const creeper: MobEntity = { ...creeperAt(0, 64), behaviour: { _tag: 'Lit', burnedSecs: 1.49 } }
     const victim: MobEntity = {
@@ -3575,22 +3721,6 @@ describe('entities stage owner-backed MobSimulation', () => {
     expect(xp.state.orbs.reduce((total, orb) => total + Number(orb.value) * (orb.count ?? 1), 0)).toBe(5)
   })
 
-  it.each(['squid', 'bat', 'bee', 'drowned'] as const)(
-    'does not advance %s without the entity roster owner',
-    async (name) => {
-      const mob = ecosystemMobAt(`test:missing-owner-${name}`, EntityKind(name), 4, 64)
-      const harness = await Effect.runPromise(makeHarness({ entity: mob }))
-      const before = await Effect.runPromise(strictRoster(harness.coordinator))
-      const { entitiesOwnerId: _omittedEntitiesOwner, ...commit } = harness.context.commit!
-      await Effect.runPromise(makeEntitiesStage({ ...harness.context, commit }).run(makeDeltaTimeSecs(0.05)).pipe(
-        Effect.provide(FrameServicesLayer),
-      ))
-      expect(await Effect.runPromise(strictRoster(harness.coordinator))).toStrictEqual(before)
-      expect(await Effect.runPromise(drainGameplayUnsupportedOperations(harness.state))).toContainEqual(
-        expect.objectContaining({ action: 'MobSimulation', reason: 'EntityRosterOwnerUnavailable' }),
-      )
-    },
-  )
 
   it('feeds a variable casualty XP roll into the same-tick hostile spawn seed', async () => {
     const playerPose = {

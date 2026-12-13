@@ -508,7 +508,7 @@ export const isMobBehaviourRepairFault = (value: unknown): value is MobBehaviour
   if (tag !== 'EcosystemMobStateRepairFailure') return false
   const field = (failure as { readonly field?: unknown }).field
   return field === '_tag' || field === 'attackCooldownTicks' || field === 'attackCooldownSecs' ||
-    field === 'motionPhase' || field === 'provoked' || field === 'movementGoal' ||
+    field === 'motionPhase' || field === 'provoked' || field === 'beeStingTicks' || field === 'movementGoal' ||
     field === 'movement' || field === 'hasHeadProtection' || field === 'burningTicks'
 }
 
@@ -680,7 +680,7 @@ export const maxHealthOfKind = (kind: EntityKind): EntityHealthPoints => {
   if (kind === ENDERMAN_KIND) return EntityHealthPoints(ENDERMAN_MAX_HEALTH)
   if (kind === EntityKind('witch')) return EntityHealthPoints(26)
   if (kind === EntityKind('bat')) return EntityHealthPoints(6)
-  if (kind === EntityKind('squid') || kind === EntityKind('bee')) return EntityHealthPoints(10)
+  if (kind === EntityKind('squid') || kind === EntityKind('bee') || kind === EntityKind('ghast')) return EntityHealthPoints(10)
   if (kind === EntityKind('drowned')) return EntityHealthPoints(20)
   if (kind === ZOMBIE_KIND) return EntityHealthPoints(ZOMBIE_MAX_HEALTH)
   if (kind === EntityKind('spider')) return EntityHealthPoints(16)
@@ -749,6 +749,12 @@ export const hostilePopulation = <S>(roster: EntityManagerApi<S>): Effect.Effect
 
 export const MAX_PASSIVE_COUNT = 16
 
+export const passiveCensusKinds = (kind: EntityKind): ReadonlyArray<EntityKind> =>
+  kind === EntityKind('bat') || kind === EntityKind('squid')
+    ? [kind]
+    : PASSIVE_MOB_KINDS.filter((entry) => entry !== EntityKind('bat') && entry !== EntityKind('squid'))
+
+/** Total across all seven passive kinds; spawn caps use separate censuses. */
 export const passivePopulation = <S>(roster: EntityManagerApi<S>): Effect.Effect<number> =>
   Effect.reduce(PASSIVE_MOB_KINDS, () => 0, (total, kind) =>
     Effect.map(roster.countOfKind(kind), (count) => total + count),
@@ -2657,7 +2663,7 @@ export const planMobDamageRoster = (
       transition: changed({
         feetPosition: entity.feetPosition,
         healthPoints: EntityHealthPoints(vitals.healthPoints),
-        behaviour: bruise(entity.behaviour),
+        behaviour: provokeBeeAfterPlayerHit(entity.kind, bruise(entity.behaviour), batch.latestHit),
       }),
       emit: undefined,
     }
@@ -2779,6 +2785,17 @@ export const resolveBowHits = (
 
 /** Melee uses the same batched entity transition as an instantaneous bow hit. */
 export const resolveMeleeHits: typeof resolveBowHits = resolveBowHits
+
+const provokeBeeAfterPlayerHit = (kind: EntityKind, behaviour: MobBehaviour, hit: RecentMobHit | undefined): MobBehaviour => {
+  if (kind !== EntityKind('bee') || hit?.killCredit !== 'player') return behaviour
+  if (isHostileMobSnapshot(behaviour)) {
+    const state = behaviour.behaviour
+    if (state?._tag !== 'EcosystemMob' || state.beeStingTicks !== undefined) return behaviour
+    return { ...behaviour, behaviour: { ...state, provoked: true } }
+  }
+  if (behaviour?._tag !== 'EcosystemMob' || behaviour.beeStingTicks !== undefined) return behaviour
+  return { ...behaviour, provoked: true }
+}
 
 /**
  * Record that a blow landed, for the behaviours that care.
@@ -3120,7 +3137,9 @@ export const applySpawnAttempts = (
       // THE SUM, not `countOfKind(CREEPER_KIND)`. With multiple hostile kinds a
       // per-kind cap would let a mixed hostile roster exceed its difficulty cap.
       const passive = PASSIVE_MOB_KINDS.includes(attempt.kind)
-      const population = yield* (passive ? passivePopulation(roster) : hostilePopulation(roster))
+      const population = yield* (passive
+        ? Effect.reduce(passiveCensusKinds(attempt.kind), () => 0, (total, kind) => Effect.map(roster.countOfKind(kind), (count) => total + count))
+        : hostilePopulation(roster))
       const populationCap = passive ? MAX_PASSIVE_COUNT : HOSTILE_SPAWN_SETTINGS[difficulty].maxPopulation
       if (population >= populationCap) {
         outcomes.push({ _tag: 'AtCapacity', population })
@@ -3169,7 +3188,7 @@ export const planSpawnAttemptsOnRoster = (
     }
 
     const passive = PASSIVE_MOB_KINDS.includes(attempt.kind)
-    const kinds = passive ? PASSIVE_MOB_KINDS : HOSTILE_KINDS
+    const kinds = passive ? passiveCensusKinds(attempt.kind) : HOSTILE_KINDS
     let population = 0
     for (const kind of kinds) {
       population += countOfKind(roster, kind)
