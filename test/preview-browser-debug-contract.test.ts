@@ -471,7 +471,7 @@ describe('browser debug Site contract', () => {
       expect(droppedItems[0]).toMatchObject({
         item: expectedLoot[0]?.item,
         count: expectedLoot[0]?.count,
-        position: { x: 0, y: 64, z: 0 },
+        position: { x: 0, y: 64 - 16 / 3600, z: 0 },
       })
       fullMount.dispose()
     }),

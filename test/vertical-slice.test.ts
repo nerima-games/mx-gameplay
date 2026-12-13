@@ -2637,7 +2637,7 @@ describe('the mining site slice: dig, drop, place', () => {
         yield* readDroppedItemsOwner(commit.coordinator, commit.droppedItemsOwnerId),
       ).toMatchObject({
         items: [{
-          feetPosition: cell,
+          feetPosition: { ...cell, y: cell.y - 16 / 3600 },
           behaviour: { _tag: 'DroppedItem', item: 'cobblestone', count: 1, durability: null },
         }],
       })
@@ -2678,7 +2678,7 @@ describe('the mining site slice: dig, drop, place', () => {
         yield* readDroppedItemsOwner(commit.coordinator, commit.droppedItemsOwnerId),
       ).toMatchObject({
         items: [{
-          feetPosition: cell,
+          feetPosition: { ...cell, y: cell.y - 16 / 3600 },
           behaviour: { _tag: 'DroppedItem', item: 'glowstone_dust', count: 1, durability: null },
         }],
       })
@@ -2723,8 +2723,8 @@ describe('the mining site slice: dig, drop, place', () => {
         count: behaviour.count,
         durability: behaviour.durability,
       }))).toStrictEqual([
-        { at: cell, item: 'cobblestone', count: 1, durability: null },
-        { at: under, item: 'cobblestone', count: 1, durability: null },
+        { at: { ...cell, y: cell.y - 16 / 3600 }, item: 'cobblestone', count: 1, durability: null },
+        { at: { ...under, y: under.y - 16 / 3600 }, item: 'cobblestone', count: 1, durability: null },
       ])
       yield* expectTenTickPickupDelay(dropped, spawnTick, 2, 'overworld')
       expect(

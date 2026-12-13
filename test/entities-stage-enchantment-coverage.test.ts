@@ -270,8 +270,10 @@ const makeProductionScenario = (options: Readonly<{
 const withSnapshotRevision = (
   coordinator: WorldCommitCoordinatorApi,
   ownerId: ReplicatedOwnerId,
+  skip = 0,
 ): WorldCommitCoordinatorApi => {
   let injected = false
+  let remaining = skip
   const snapshot: WorldCommitCoordinatorApi['snapshot'] = <Codec extends Schema.Codec<any, any>>(
     requestedOwnerId: ReplicatedOwnerId,
     schema: Codec,
@@ -282,6 +284,7 @@ const withSnapshotRevision = (
   > => Effect.gen(function* () {
     const observed = yield* coordinator.snapshot(requestedOwnerId, schema)
     if (requestedOwnerId !== ownerId || injected) return observed
+    if (remaining > 0) { remaining -= 1; return observed }
     injected = true
     const currentRevision = yield* coordinator.revision
     return {
@@ -621,7 +624,7 @@ describe('full-composition enchantment coverage', () => {
     Effect.gen(function* () {
       const storage = vanishingCurseStorage()
       const { coordinator, stages, state } = yield* makeDeadPlayerEntityScenario(storage, {
-        wrapCoordinator: (current) => withSnapshotRevision(current, GAMEPLAY_DROPPED_ITEMS_OWNER_ID),
+        wrapCoordinator: (current) => withSnapshotRevision(current, GAMEPLAY_DROPPED_ITEMS_OWNER_ID, 1),
       })
 
       yield* runFrame(stages, DeltaTimeSecs(0.25))

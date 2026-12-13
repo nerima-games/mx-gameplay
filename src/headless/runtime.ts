@@ -1,6 +1,6 @@
 import { BlockAxis, DeltaTimeSecs, EpochMillis, FixedClockLayer, MonotonicTimeSecs, PositionAxis, RandomSeed, SimulationTick, WorldIdSchema, blockPosition, blockTypeOfId, position } from '@nerima-games/mc-kernel'
 import {
-  makeCropService, makeSimFrameState, makeSimInputPort, makeWorldCommitCoordinator, simStages,
+  makeCropService, makeSimFrameState, makeSimInputPort, makeWorldCommitCoordinator, PlayerStorageSnapshotSchema, simStages,
   type MovementIntent, type PlayerPose, type PlayerServiceApi, type TimeState, type SimFrameState, type SimPhysicsConfig,
   type WorldCommitCoordinatorApi,
 } from '@nerima-games/mc-sim'
@@ -9,6 +9,7 @@ import { BlockLength, BlocksPerSecond } from '@nerima-games/mc-physics'
 import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { chunkCoordsAround, openChunkWindow } from '../domain/chunk-window.js'
 import { advancePlayerSwimming, initialPlayerSwimmingState } from '../domain/player-swimming.js'
+import { PLAYER_WALK_SPEED } from '../domain/player-movement-constants.js'
 import { EYE_LEVEL_OFFSET } from '../domain/in-memory-player.js'
 import type { InMemoryWorld } from '../domain/in-memory-world.js'
 import type { SurvivalHungerError } from '../domain/survival-hunger.js'
@@ -52,7 +53,7 @@ export const makeHeadlessRuntime = (world: InMemoryWorld<MobBehaviour>, seed: Ra
   const sim = yield* makeSimFrameState
   const simInput = makeSimInputPort(sim)
   const swimming = yield* Ref.make(initialPlayerSwimmingState())
-  const physicsOptions = { stepHeight: BlockLength(0.6), walkSpeed: BlocksPerSecond(4.3), jumpSpeed: BlocksPerSecond(5) }
+  const physicsOptions = { stepHeight: BlockLength(0.6), walkSpeed: BlocksPerSecond(PLAYER_WALK_SPEED), jumpSpeed: BlocksPerSecond(5) }
   const initialWindow = yield* openChunkWindow(stores.forDimension(dimension), chunkCoordsAround(playerPose.feetPosition, 3))
   let physics = runtimePhysics(initialWindow, physicsOptions)
   yield* Ref.set(sim.physicsConfig, Option.some(physics))
@@ -109,9 +110,14 @@ export const makeHeadlessRuntime = (world: InMemoryWorld<MobBehaviour>, seed: Ra
     )), (reading) => reading._tag === 'Block' && Result.getOrThrow(blockTypeOfId(reading.block)) === 'water')
     const dead = vitals.healthPoints <= 0
     const previousSwimming = yield* Ref.get(swimming)
+    const feetInWater = !dead && (yield* waterAt(pose.feetPosition.y + 0.1))
+    const eyesInWater = !dead && (yield* waterAt(pose.feetPosition.y + EYE_LEVEL_OFFSET))
+    const boots = feetInWater || eyesInWater
+      ? (yield* Effect.orDie(coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema))).state.equipment.slots.feet
+      : null
     const swimmingTick = advancePlayerSwimming(previousSwimming, {
-      feetInWater: !dead && (yield* waterAt(pose.feetPosition.y + 0.1)),
-      eyesInWater: !dead && (yield* waterAt(pose.feetPosition.y + EYE_LEVEL_OFFSET)),
+      feetInWater,
+      eyesInWater,
       dead,
       horizontalInput: {
         x: -Math.sin(pose.yawRadians) * movement.forward + Math.cos(pose.yawRadians) * movement.strafe,
@@ -119,11 +125,12 @@ export const makeHeadlessRuntime = (world: InMemoryWorld<MobBehaviour>, seed: Ra
       },
       verticalInput: Number(input.jump) - Number(input.sneak),
       deltaSecs: TICK,
+      depthStrider: boots?.components?.enchantments ?? [],
     })
     yield* Ref.set(swimming, swimmingTick.state)
     yield* Ref.set(sim.movementIntent, swimmingTick.state.active ? { forward: 0, strafe: 0 } : movement)
     yield* Ref.set(sim.jumpIntent, input.jump)
-    const speed = input.sprint && movement.forward > 0 ? 5.612 : 4.3
+    const speed = input.sprint && movement.forward > 0 ? 5.612 : PLAYER_WALK_SPEED
     yield* Ref.set(sim.physicsConfig, dead || swimmingTick.state.active ? Option.none() : Option.some({ ...physics, walkSpeed: speed * multiplier }))
     yield* Ref.set(state.timeOfDay, yield* world.time.timeOfDay)
     yield* Ref.set(state.weatherAdvanced, undefined)
