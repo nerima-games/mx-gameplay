@@ -2473,7 +2473,7 @@ describe('mob lifecycle gameplay scenarios', () => {
     }),
   )
 
-  for (const zombieKind of [ZOMBIE_KIND, EntityKind('zombie_villager')]) {
+  for (const zombieKind of [ZOMBIE_KIND, EntityKind('zombie_villager'), EntityKind('drowned')]) {
     it.effect(`burns exposed ${zombieKind} in daylight but not in water, shade, or head protection`, () =>
       Effect.gen(function* () {
         // Vanilla oracle: Java Edition 26.3 burns exposed undead for 8 seconds; water, shade, and head armor protect them.
@@ -2495,10 +2495,16 @@ describe('mob lifecycle gameplay scenarios', () => {
           ['0,0', '1,0'],
         )
         yield* harness.time.setTimeOfDay(InterpolationFraction(0.5))
-        yield* requestMobSpawn(harness.state, spawnAttempt(zombieKind, position(2.5, 64, 0.5)))
-        yield* requestMobSpawn(harness.state, spawnAttempt(zombieKind, position(5.5, 64, 0.5)))
-        yield* requestMobSpawn(harness.state, spawnAttempt(zombieKind, position(8.5, 64, 0.5)))
-        yield* requestMobSpawn(harness.state, spawnAttempt(zombieKind, protectedAt))
+        const undeadAttempt = (at: ReturnType<typeof position>): MobSpawnAttempt => {
+          const attempt = spawnAttempt(zombieKind, at)
+          return zombieKind === EntityKind('drowned')
+            ? { ...attempt, candidate: { ...attempt.candidate, biome: 'OCEAN' } }
+            : attempt
+        }
+        yield* requestMobSpawn(harness.state, undeadAttempt(position(2.5, 64, 0.5)))
+        yield* requestMobSpawn(harness.state, undeadAttempt(position(5.5, 64, 0.5)))
+        yield* requestMobSpawn(harness.state, undeadAttempt(position(8.5, 64, 0.5)))
+        yield* requestMobSpawn(harness.state, undeadAttempt(protectedAt))
         if (zombieKind === ZOMBIE_KIND) yield* requestMobSpawn(harness.state, spawnAttempt(SKELETON_KIND, position(14.5, 64, 0.5)))
         yield* runFrame(harness.stages, DeltaTimeSecs(0))
 

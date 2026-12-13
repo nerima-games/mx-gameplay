@@ -13,6 +13,9 @@ export const ENDERMAN_DIMENSIONS: EntityEyeDimensions = {
 // These are the gameplay's existing body sizes, shared by projectile and movement queries.
 export const entityDimensionsOf = (kind: EntityKind): EntityBodyDimensions => {
   if (kind === 'spider') return { width: BlockLength(1.4), height: BlockLength(0.9) }
+  if (kind === 'squid') return { width: BlockLength(0.8), height: BlockLength(0.8) }
+  if (kind === 'bat') return { width: BlockLength(0.5), height: BlockLength(0.9) }
+  if (kind === 'bee') return { width: BlockLength(0.7), height: BlockLength(0.6) }
   if (kind === 'chicken') return { width: BlockLength(0.4), height: BlockLength(0.7) }
   if (kind === 'cow' || kind === 'sheep') return { width: BlockLength(0.9), height: BlockLength(1.4) }
   if (kind === 'pig') return { width: BlockLength(0.9), height: BlockLength(0.9) }
@@ -22,7 +25,7 @@ export const entityDimensionsOf = (kind: EntityKind): EntityBodyDimensions => {
 
 export const entityMovementDimensionsOf = (kind: EntityKind): EntityBodyDimensions => {
   const dimensions = entityDimensionsOf(kind)
-  return kind === 'zombie' || kind === 'zombie_villager' || kind === 'witch' || kind === 'skeleton' || kind === 'zombified_piglin'
+  return kind === 'zombie' || kind === 'zombie_villager' || kind === 'drowned' || kind === 'witch' || kind === 'skeleton' || kind === 'zombified_piglin'
     ? { ...dimensions, height: BlockLength(1.95) }
     : dimensions
 }

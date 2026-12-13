@@ -79,7 +79,7 @@ import {
   dropRollsNeededForTable,
   ZOMBIE_XP_REWARD,
 } from '../src/domain/mob/mob-drop'
-import { BLAZE_KIND, COW_KIND, SKELETON_KIND, initialEcosystemMobState } from '../src/domain/mob/mob-ecosystem'
+import { BLAZE_KIND, COW_KIND, PASSIVE_MOB_KINDS, SKELETON_KIND, initialEcosystemMobState } from '../src/domain/mob/mob-ecosystem'
 import {
   CREEPER_EXPLOSION_POWER,
   explosionDamageAmount as explosionDamageAmountResult,
@@ -2272,6 +2272,30 @@ describe('planEndermanTeleportRoster', () => {
 })
 
 describe('mob spawn application and owner roster planning', () => {
+  it('spawns the A2 species with their health and ticks their distinct behavior', () => {
+    for (const [name, health] of [['squid', 10], ['bat', 6], ['bee', 10], ['drowned', 20]] as const) {
+      const kind = EntityKind(name)
+      const aquatic = name === 'squid'
+      const candidate = name === 'drowned' || aquatic
+        ? { ...SPAWN_CANDIDATE, biome: 'OCEAN' as const, ...(aquatic ? { footBlock: BlockId(6), headBlock: BlockId(6) } : {}) }
+        : SPAWN_CANDIDATE
+      const spawned = Result.getOrThrow(planSpawnAttemptsOnRoster(mobRoster([], 0), [
+        { candidate, kind, feetPosition: away(1) },
+      ]))
+      expect(spawned.outcomes[0]?._tag, name).toBe('Spawned')
+      expect(spawned.roster.entities[0]?.healthPoints, name).toBe(health)
+      const ticked = planMobRosterSweep(spawned.roster, {
+        target: ORIGIN, simulationTick: SimulationTick(1), dt: DeltaTimeSecs(0.05),
+        endermanGaze: { target: undefined, looking: new Set(), visible: new Set() },
+      }, RandomSeed(7))
+      if (name === 'drowned') {
+        expect(ticked.attacks, name).toEqual([expect.objectContaining({ attackerKind: kind, mode: 'melee', damage: 3 })])
+      } else {
+        expect(ticked.attacks, name).toEqual([])
+        expect(ticked.roster.entities[0]?.behaviour, name).toMatchObject({ behaviour: { motionPhase: 1 } })
+      }
+    }
+  })
   it('spawns each new ground hostile with its own health and ticks its attack', () => {
     for (const [name, health, distance, mode] of [
       ['witch', 26, 10, 'projectile'],
@@ -2331,7 +2355,7 @@ describe('mob spawn application and owner roster planning', () => {
       ])
 
       expect(outcomes).toStrictEqual([{ _tag: 'AtCapacity', population: 16 }])
-      expect(yield* manager.calls).toMatchObject({ censuses: 4 })
+      expect(yield* manager.calls).toMatchObject({ censuses: PASSIVE_MOB_KINDS.length })
       expect(yield* manager.api.count).toBe(16)
     }),
   )

@@ -4,7 +4,8 @@ import {
   position,
   type Position,
 } from '@nerima-games/mc-kernel'
-import { COLLISION_SHAPE_AABBS } from '@nerima-games/mc-physics'
+import { BlockLength, BlocksPerSecond, BlocksPerSecondSquared, COLLISION_SHAPE_AABBS, HalfHeight, stepBody } from '@nerima-games/mc-physics'
+import { DeltaTimeSecs, NonNegativeTickCount } from '@nerima-games/mc-kernel'
 import {
   MobMovementStateSchema,
   MobPathCellSchema,
@@ -90,11 +91,13 @@ export const mobMovementPhysicsSampleForCell = (
   }
 }
 
-const profileForKind = (kind: EntityKind): MobPathProfile => {
+const profileForKind = (kind: EntityKind, mode?: 'ground' | 'swimmer'): MobPathProfile => {
   const { width, height } = entityMovementDimensionsOf(kind)
   const raw = kind === SPIDER_KIND
     ? { kind: 'spider', width, height }
-    : { kind: 'ground', width, height, canJump: true }
+    : kind === 'squid' || (kind === 'drowned' && mode === 'swimmer') ? { kind: 'swimmer', width, height }
+      : kind === 'bat' || kind === 'bee' ? { kind: 'flyer', width, height }
+        : { kind: 'ground', width, height, canJump: true }
   return Schema.decodeUnknownSync(MobPathProfileSchema)(raw)
 }
 
@@ -112,8 +115,9 @@ export const initialMobMovementState = (
   kind: EntityKind,
   feet: Position,
   goal: Position,
+  mode?: 'ground' | 'swimmer',
 ): MobMovementState | undefined => {
-  const profile = profileForKind(kind)
+  const profile = profileForKind(kind, mode)
   const goalCell = pathCellAt(goal)
   if (goalCell === undefined) return undefined
   const speed = kind === SPIDER_KIND
@@ -140,6 +144,45 @@ export const initialMobMovementState = (
     isGrounded: false,
     movementSpeed: speed,
   })
+}
+
+export const stepVolumetricMobMovement = (
+  state: MobMovementState,
+  world: MobMovementWorldAdapter,
+  amphibious = false,
+): Result.Result<MobMovementState, MobMovementWorldFailure | Readonly<{ _tag: 'VolumetricPhysicsFailure' }>> => {
+  const target = {
+    x: state.goal.x + 0.5,
+    y: state.goal.y + state.profile.height / 2,
+    z: state.goal.z + 0.5,
+  }
+  const dx = target.x - state.body.x
+  const dy = target.y - state.body.y
+  const dz = target.z - state.body.z
+  const distance = Math.hypot(dx, dy, dz)
+  const speed = Math.min(state.movementSpeed ?? 2, distance / 0.05)
+  const factor = distance === 0 ? 0 : speed / distance
+  const body = {
+    ...state.body,
+    vx: BlocksPerSecond(dx * factor),
+    vy: BlocksPerSecond(dy * factor),
+    vz: BlocksPerSecond(dz * factor),
+  }
+  const stepped = stepBody(body, DeltaTimeSecs(0.05), {
+    ...world.physics,
+    halfWidth: BlockLength(state.profile.width / 2),
+    halfHeight: HalfHeight(state.profile.height / 2),
+  }, { gravityY: BlocksPerSecondSquared(0) })
+  if (Result.isFailure(stepped)) return Result.fail({ _tag: 'VolumetricPhysicsFailure' })
+  const next = { ...state, body: stepped.success.body, isGrounded: stepped.success.isGrounded, stuckTicks: NonNegativeTickCount(0) }
+  if (state.profile.kind === 'swimmer' && !amphibious) {
+    const feet = movementFeetPosition(next)
+    const cell = { x: BlockAxis(Math.floor(feet.x)), y: BlockAxis(Math.floor(feet.y)), z: BlockAxis(Math.floor(feet.z)) }
+    const sample = world.cellAt(cell)
+    if (Result.isFailure(sample)) return Result.fail(sample.failure)
+    if (sample.success._tag !== 'Loaded' || sample.success.properties.fluid !== 'water') return Result.succeed(state)
+  }
+  return Result.succeed(next)
 }
 
 export const movementStateForGoal = (

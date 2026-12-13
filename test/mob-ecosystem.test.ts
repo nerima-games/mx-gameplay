@@ -34,6 +34,34 @@ const movementGoal = (
 ): Position | undefined => stepEcosystemMob(kind, state, self, target, 0.05).state.movementGoal
 
 describe('mob ecosystem', () => {
+  it.each(['squid', 'bat', 'bee'])('%s wanders vertically', (name) => {
+    const self = atPosition(0, 64, 0)
+    const goals = [0, 60, 120].map((motionPhase) =>
+      stepEcosystemMob(EntityKind(name), { ...initialEcosystemMobState(), motionPhase }, self, undefined, 0.05).state.movementGoal,
+    )
+    expect(goals.every((goal) => goal !== undefined)).toBe(true)
+    expect(goals.some((goal) => goal?.y !== self.y)).toBe(true)
+  })
+
+  it.each([
+    [1.2, 1.2, 0, false], [0, 1.2, 1.2, false],
+    [0.9, 1.2, 0, true], [0, 1.2, 0.9, true],
+  ])('checks drowned melee range at offset (%s, %s, %s)', (x, y, z, inRange) => {
+    const step = stepEcosystemMob(EntityKind('drowned'), initialEcosystemMobState(), atPosition(0, 0, 0), atPosition(x, y, z), 0.05)
+    expect(step.attack !== undefined).toBe(inRange)
+  })
+
+  it('uses vertical distance for drowned pursuit and melee', () => {
+    const drowned = EntityKind('drowned')
+    const self = atPosition(0, 64, 0)
+    const farAbove = atPosition(0, 68, 0)
+    const nearAbove = atPosition(0, 65, 0)
+    const pursuing = stepEcosystemMob(drowned, initialEcosystemMobState(), self, farAbove, 0.05)
+    expect(pursuing.state.movementGoal).toEqual(farAbove)
+    expect(pursuing.attack).toBeUndefined()
+    expect(stepEcosystemMob(drowned, initialEcosystemMobState(), self, nearAbove, 0.05).attack)
+      .toMatchObject({ attackerKind: drowned, mode: 'melee', damage: 3 })
+  })
   it('gives witch and zombie villager distinct attack behaviours', () => {
     const witch = EntityKind('witch')
     const zombieVillager = EntityKind('zombie_villager')

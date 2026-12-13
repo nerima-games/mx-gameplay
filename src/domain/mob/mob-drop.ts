@@ -425,7 +425,7 @@ export const MOB_DROP_TABLES: Readonly<Record<string, MobDropTable>> = withDropS
   sheep: { rules: SHEEP_DROPS },
   skeleton_horse: { rules: SKELETON_HORSE_DROPS },
   sniffer: { rules: [] },
-  squid: { rules: [], unsupportedItemIds: unsupportedDropItemIds('ink_sac') },
+  squid: { rules: [{ item: 'ink_sac', count: 1, maxCount: 3, lootingCountIncrease: true }] },
   strider: { rules: STRIDER_DROPS },
   tadpole: { rules: [] },
   tropical_fish: { rules: [{ item: 'tropical_fish', count: 1 }] },

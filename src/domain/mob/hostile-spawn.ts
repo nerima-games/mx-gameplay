@@ -62,7 +62,7 @@
  * still does not encode structure-only spawn locations.
  */
 import { Brand, Result } from 'effect'
-import { AIR_BLOCK_ID, capabilityOfBlockId, type BlockId, type SimulationTick } from '@nerima-games/mc-kernel'
+import { AIR_BLOCK_ID, blockTypeOfId, capabilityOfBlockId, type BlockId, type SimulationTick } from '@nerima-games/mc-kernel'
 import { hostileSpawnsAllowed } from '../day-night.js'
 import type { DayNightInputFailure } from '../day-night.js'
 import type { EntityKind } from '@nerima-games/mc-sim'
@@ -126,8 +126,8 @@ export const hostileSpawnSearchDue = (
   )
 }
 
-const OVERWORLD_HOSTILES = ['creeper', 'enderman', 'zombie', 'skeleton', 'spider', 'witch', 'zombie_villager'] as const
-const FARM_ANIMALS = ['cow', 'pig', 'sheep'] as const
+const OVERWORLD_COMMON_KINDS = ['creeper', 'enderman', 'zombie', 'skeleton', 'spider', 'witch', 'zombie_villager', 'bat'] as const
+const FARM_ANIMALS = ['cow', 'pig', 'sheep', 'bee'] as const
 
 /**
  * Coarse biome labels and exact kernel biome ids share the same approximate
@@ -136,90 +136,90 @@ const FARM_ANIMALS = ['cow', 'pig', 'sheep'] as const
  */
 export const MOB_BIOME_SPAWN_TABLE: Readonly<Record<ChunkBiomeType, ReadonlyArray<string>>> = {
   // Coarse worldgen labels retained for existing callers.
-  PLAINS: [...OVERWORLD_HOSTILES, ...FARM_ANIMALS, 'chicken'],
-  DESERT: [...OVERWORLD_HOSTILES],
-  FOREST: [...OVERWORLD_HOSTILES, ...FARM_ANIMALS, 'chicken'],
-  FLOWER_FOREST: [...OVERWORLD_HOSTILES, ...FARM_ANIMALS, 'chicken'],
-  OCEAN: [...OVERWORLD_HOSTILES],
-  MOUNTAINS: [...OVERWORLD_HOSTILES, ...FARM_ANIMALS, 'chicken'],
-  SNOW: [...OVERWORLD_HOSTILES],
-  SWAMP: [...OVERWORLD_HOSTILES, ...FARM_ANIMALS, 'chicken'],
-  JUNGLE: [...OVERWORLD_HOSTILES, ...FARM_ANIMALS, 'chicken'],
-  BEACH: [...OVERWORLD_HOSTILES],
-  RIVER: [...OVERWORLD_HOSTILES],
-  TAIGA: [...OVERWORLD_HOSTILES, ...FARM_ANIMALS, 'chicken'],
-  SAVANNA: [...OVERWORLD_HOSTILES, ...FARM_ANIMALS, 'chicken'],
+  PLAINS: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
+  DESERT: [...OVERWORLD_COMMON_KINDS],
+  FOREST: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
+  FLOWER_FOREST: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
+  OCEAN: [...OVERWORLD_COMMON_KINDS, 'squid', 'drowned'],
+  MOUNTAINS: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
+  SNOW: [...OVERWORLD_COMMON_KINDS],
+  SWAMP: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
+  JUNGLE: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
+  BEACH: [...OVERWORLD_COMMON_KINDS],
+  RIVER: [...OVERWORLD_COMMON_KINDS, 'squid', 'drowned'],
+  TAIGA: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
+  SAVANNA: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
   NETHER: ['enderman', 'zombified_piglin', 'blaze'],
   END: [],
 
   // Exact kernel biome ids grouped by the nearest existing coarse policy.
-  badlands: [...OVERWORLD_HOSTILES],
-  bamboo_jungle: [...OVERWORLD_HOSTILES, ...FARM_ANIMALS, 'chicken'],
+  badlands: [...OVERWORLD_COMMON_KINDS],
+  bamboo_jungle: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
   basalt_deltas: ['enderman', 'zombified_piglin', 'blaze'],
-  beach: [...OVERWORLD_HOSTILES],
-  birch_forest: [...OVERWORLD_HOSTILES, ...FARM_ANIMALS, 'chicken'],
-  cherry_grove: [...OVERWORLD_HOSTILES, ...FARM_ANIMALS, 'chicken'],
-  cold_ocean: [...OVERWORLD_HOSTILES],
+  beach: [...OVERWORLD_COMMON_KINDS],
+  birch_forest: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
+  cherry_grove: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
+  cold_ocean: [...OVERWORLD_COMMON_KINDS, 'squid', 'drowned'],
   crimson_forest: ['enderman', 'zombified_piglin', 'blaze'],
-  dappled_forest: [...OVERWORLD_HOSTILES, ...FARM_ANIMALS, 'chicken'],
-  dark_forest: [...OVERWORLD_HOSTILES, ...FARM_ANIMALS, 'chicken'],
-  deep_cold_ocean: [...OVERWORLD_HOSTILES],
+  dappled_forest: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
+  dark_forest: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
+  deep_cold_ocean: [...OVERWORLD_COMMON_KINDS, 'squid', 'drowned'],
   deep_dark: [],
-  deep_frozen_ocean: [...OVERWORLD_HOSTILES],
-  deep_lukewarm_ocean: [...OVERWORLD_HOSTILES],
-  deep_ocean: [...OVERWORLD_HOSTILES],
-  desert: [...OVERWORLD_HOSTILES],
-  dripstone_caves: [...OVERWORLD_HOSTILES],
+  deep_frozen_ocean: [...OVERWORLD_COMMON_KINDS, 'squid', 'drowned'],
+  deep_lukewarm_ocean: [...OVERWORLD_COMMON_KINDS, 'squid', 'drowned'],
+  deep_ocean: [...OVERWORLD_COMMON_KINDS, 'squid', 'drowned'],
+  desert: [...OVERWORLD_COMMON_KINDS],
+  dripstone_caves: [...OVERWORLD_COMMON_KINDS],
   end_barrens: [],
   end_highlands: [],
   end_midlands: [],
-  eroded_badlands: [...OVERWORLD_HOSTILES],
-  flower_forest: [...OVERWORLD_HOSTILES, ...FARM_ANIMALS, 'chicken'],
-  forest: [...OVERWORLD_HOSTILES, ...FARM_ANIMALS, 'chicken'],
-  frozen_ocean: [...OVERWORLD_HOSTILES],
-  frozen_peaks: [...OVERWORLD_HOSTILES, ...FARM_ANIMALS, 'chicken'],
-  frozen_river: [...OVERWORLD_HOSTILES],
-  grove: [...OVERWORLD_HOSTILES, ...FARM_ANIMALS, 'chicken'],
-  ice_spikes: [...OVERWORLD_HOSTILES],
-  jagged_peaks: [...OVERWORLD_HOSTILES, ...FARM_ANIMALS, 'chicken'],
-  jungle: [...OVERWORLD_HOSTILES, ...FARM_ANIMALS, 'chicken'],
-  lukewarm_ocean: [...OVERWORLD_HOSTILES],
-  lush_caves: [...OVERWORLD_HOSTILES],
-  mangrove_swamp: [...OVERWORLD_HOSTILES, ...FARM_ANIMALS, 'chicken'],
-  meadow: [...OVERWORLD_HOSTILES, ...FARM_ANIMALS, 'chicken'],
+  eroded_badlands: [...OVERWORLD_COMMON_KINDS],
+  flower_forest: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
+  forest: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
+  frozen_ocean: [...OVERWORLD_COMMON_KINDS, 'squid', 'drowned'],
+  frozen_peaks: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
+  frozen_river: [...OVERWORLD_COMMON_KINDS, 'squid', 'drowned'],
+  grove: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
+  ice_spikes: [...OVERWORLD_COMMON_KINDS],
+  jagged_peaks: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
+  jungle: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
+  lukewarm_ocean: [...OVERWORLD_COMMON_KINDS, 'squid', 'drowned'],
+  lush_caves: [...OVERWORLD_COMMON_KINDS],
+  mangrove_swamp: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
+  meadow: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
   mushroom_fields: [],
   nether_wastes: ['enderman', 'zombified_piglin', 'blaze'],
-  ocean: [...OVERWORLD_HOSTILES],
-  old_growth_birch_forest: [...OVERWORLD_HOSTILES, ...FARM_ANIMALS, 'chicken'],
-  old_growth_pine_taiga: [...OVERWORLD_HOSTILES, ...FARM_ANIMALS, 'chicken'],
-  old_growth_spruce_taiga: [...OVERWORLD_HOSTILES, ...FARM_ANIMALS, 'chicken'],
-  pale_garden: [...OVERWORLD_HOSTILES, ...FARM_ANIMALS, 'chicken'],
-  plains: [...OVERWORLD_HOSTILES, ...FARM_ANIMALS, 'chicken'],
-  river: [...OVERWORLD_HOSTILES],
-  savanna_plateau: [...OVERWORLD_HOSTILES, ...FARM_ANIMALS, 'chicken'],
-  savanna: [...OVERWORLD_HOSTILES, ...FARM_ANIMALS, 'chicken'],
+  ocean: [...OVERWORLD_COMMON_KINDS, 'squid', 'drowned'],
+  old_growth_birch_forest: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
+  old_growth_pine_taiga: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
+  old_growth_spruce_taiga: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
+  pale_garden: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
+  plains: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
+  river: [...OVERWORLD_COMMON_KINDS, 'squid', 'drowned'],
+  savanna_plateau: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
+  savanna: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
   small_end_islands: [],
-  snowy_beach: [...OVERWORLD_HOSTILES],
-  snowy_plains: [...OVERWORLD_HOSTILES],
-  snowy_slopes: [...OVERWORLD_HOSTILES],
-  snowy_taiga: [...OVERWORLD_HOSTILES],
+  snowy_beach: [...OVERWORLD_COMMON_KINDS],
+  snowy_plains: [...OVERWORLD_COMMON_KINDS],
+  snowy_slopes: [...OVERWORLD_COMMON_KINDS],
+  snowy_taiga: [...OVERWORLD_COMMON_KINDS],
   soul_sand_valley: ['enderman', 'zombified_piglin', 'blaze'],
-  sparse_jungle: [...OVERWORLD_HOSTILES, ...FARM_ANIMALS, 'chicken'],
-  stony_peaks: [...OVERWORLD_HOSTILES, ...FARM_ANIMALS, 'chicken'],
-  stony_shore: [...OVERWORLD_HOSTILES],
-  sulfur_caves: [...OVERWORLD_HOSTILES],
-  sunflower_plains: [...OVERWORLD_HOSTILES, ...FARM_ANIMALS, 'chicken'],
-  swamp: [...OVERWORLD_HOSTILES, ...FARM_ANIMALS, 'chicken'],
-  taiga: [...OVERWORLD_HOSTILES, ...FARM_ANIMALS, 'chicken'],
+  sparse_jungle: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
+  stony_peaks: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
+  stony_shore: [...OVERWORLD_COMMON_KINDS],
+  sulfur_caves: [...OVERWORLD_COMMON_KINDS],
+  sunflower_plains: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
+  swamp: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
+  taiga: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
   the_end: [],
   the_void: [],
-  warm_ocean: [...OVERWORLD_HOSTILES],
+  warm_ocean: [...OVERWORLD_COMMON_KINDS, 'squid', 'drowned'],
   warped_forest: ['enderman', 'zombified_piglin', 'blaze'],
-  windswept_forest: [...OVERWORLD_HOSTILES, ...FARM_ANIMALS, 'chicken'],
-  windswept_gravelly_hills: [...OVERWORLD_HOSTILES, ...FARM_ANIMALS, 'chicken'],
-  windswept_hills: [...OVERWORLD_HOSTILES, ...FARM_ANIMALS, 'chicken'],
-  windswept_savanna: [...OVERWORLD_HOSTILES, ...FARM_ANIMALS, 'chicken'],
-  wooded_badlands: [...OVERWORLD_HOSTILES],
+  windswept_forest: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
+  windswept_gravelly_hills: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
+  windswept_hills: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
+  windswept_savanna: [...OVERWORLD_COMMON_KINDS, ...FARM_ANIMALS, 'chicken'],
+  wooded_badlands: [...OVERWORLD_COMMON_KINDS],
 }
 
 export const biomeAllowsMob = (kind: EntityKind, biome: ChunkBiomeType): boolean =>
@@ -375,12 +375,28 @@ export const canMobSpawnAt = (
 
   const passive = PASSIVE_MOB_KINDS.includes(kind as (typeof PASSIVE_MOB_KINDS)[number])
   const nether = dimension === 'nether'
+  const footIsWater = Result.getOrUndefined(blockTypeOfId(candidate.footBlock)) === 'water'
+  if (kind === 'squid' || (kind === 'drowned' && footIsWater)) {
+    const measurement = invalidMeasurement(candidate)
+    if (measurement !== undefined) return measurement
+    if (candidate.distanceToPlayerBlocksXZ < MIN_SPAWN_DISTANCE_BLOCKS) return REFUSED('too-close')
+    if (candidate.distanceToPlayerBlocksXZ > MAX_SPAWN_DISTANCE_BLOCKS) return REFUSED('too-far')
+    if (!footIsWater || Result.getOrUndefined(blockTypeOfId(candidate.headBlock)) !== 'water') return REFUSED('obstructed')
+    if (kind === 'drowned') {
+      const night = hostileSpawnsAllowed(candidate.timeOfDay)
+      if (Result.isFailure(night)) return night.failure
+      if (!night.success && candidate.skyLight > HOSTILE_SPAWN_MAX_DAY_SKY_LIGHT) return REFUSED('daylight')
+      if (candidate.blockLight !== HOSTILE_SPAWN_MAX_BLOCK_LIGHT) return REFUSED('too-bright')
+    }
+    return { _tag: 'Spawn' }
+  }
   if (!passive && !nether) {
     return canHostileSpawnAt(candidate)
   }
 
   const measurement = invalidMeasurement(candidate)
   if (measurement !== undefined) return measurement
+  if (kind === 'bat' && (candidate.blockLight > 3 || candidate.skyLight > 3)) return REFUSED('too-bright')
   if (candidate.distanceToPlayerBlocksXZ < MIN_SPAWN_DISTANCE_BLOCKS) return REFUSED('too-close')
   if (candidate.distanceToPlayerBlocksXZ > MAX_SPAWN_DISTANCE_BLOCKS) return REFUSED('too-far')
   if (!isSpawnSurface(candidate.groundBlock)) return REFUSED('not-a-surface')
