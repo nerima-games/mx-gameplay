@@ -24,7 +24,7 @@ import {
 import type { FrameRollFailure } from '../domain/frame-rolls.js'
 import { absorbStatusEffectDamage, applyStatusEffectToValidatedState, emptyStatusEffectState, persistentStatusEffectApplicationFromValidatedFields, statusEffectModifiers, validateStatusEffectApplication, ValidatedStatusEffectStateSchema, type ValidatedStatusEffectState } from '../domain/status-effect.js'
 import { Brand, Equal, Option, Result, Schema } from 'effect'
-import { BlockLength, COLLISION_SHAPE_AABBS, voxelRaycast } from '@nerima-games/mc-physics'
+import { BlockLength, BlocksPerSecond, COLLISION_SHAPE_AABBS, voxelRaycast } from '@nerima-games/mc-physics'
 import type { LightQueueUnderflowError } from '@nerima-games/mc-worldgen'
 import {
   AIR_BLOCK_ID,
@@ -34,6 +34,7 @@ import {
   InterpolationFraction,
   DeltaTimeSecs,
   DimensionIdSchema,
+  DimensionRevisionSchema,
   CHUNK_SIZE_XZ,
   FixedDurationSecs,
   NonNegativeTickCount,
@@ -136,6 +137,7 @@ import {
   type MobAttackEvent,
   type MobMovementRosterFault,
   type MobProjectilePendingImpact,
+  type ShulkerBulletTracking,
   type MobSpawnAttempt,
   type MobRoster,
   type MobDropEvent,
@@ -449,6 +451,25 @@ const BLAZE_FIREBALL_PROFILE: ProjectileProfile = {
   waterDrag: 1,
   maxLifetimeSeconds: FixedDurationSecs(3),
 }
+const SHULKER_BULLET_PROFILE: ProjectileProfile = {
+  gravity: Schema.decodeUnknownSync(BlocksPerSecondSquaredSchema)(0),
+  airDrag: 1,
+  waterDrag: 1,
+  maxLifetimeSeconds: FixedDurationSecs(Number.MAX_SAFE_INTEGER),
+  shooterGraceSeconds: FixedDurationSecs(0.25),
+}
+
+const shulkerDirection = (from: Position, target: Position, previous?: ShulkerBulletTracking['direction']): ShulkerBulletTracking['direction'] => {
+  const dx = target.x - from.x
+  const dy = target.y - from.y
+  const dz = target.z - from.z
+  const x = previous === 'east' || previous === 'west' ? -1 : Math.abs(dx)
+  const y = previous === 'up' || previous === 'down' ? -1 : Math.abs(dy)
+  const z = previous === 'north' || previous === 'south' ? -1 : Math.abs(dz)
+  if (x >= y && x >= z) return dx >= 0 ? 'east' : 'west'
+  if (y >= z) return dy >= 0 ? 'up' : 'down'
+  return dz >= 0 ? 'south' : 'north'
+}
 
 const projectileAxis = (value: number): number & Brand.Brand<'PositionAxis'> =>
   Result.getOrThrow(PositionAxis.result(value))
@@ -716,7 +737,7 @@ const projectileWorldFor = (
   }
 }
 
-const mobProjectileId = (source: string, tick: number, kind: 'fireball' | 'ghast-fireball' | 'arrow' | 'potion' | 'shulker-bullet'): string =>
+const mobProjectileId = (source: string, tick: number, kind: 'fireball' | 'ghast-fireball' | 'arrow' | 'potion' | 'shulker-bullet-guided'): string =>
   `mx-gameplay:mob:${kind}:${source}:${tick}`
 
 type MobProjectileStep = Readonly<{
@@ -725,6 +746,7 @@ type MobProjectileStep = Readonly<{
 }>
 
 const noMobProjectileStep: MobProjectileStep = { impacts: [], retiredIds: [] }
+const shulkerProjectileTickOffsets = new WeakMap<object, Map<string, number>>()
 
 const projectileLaunchTick = (id: string): number | undefined => {
   const launchTick = Number(id.slice(id.lastIndexOf(':') + 1))
@@ -741,7 +763,7 @@ const pendingMobProjectileImpact = (
   return {
     id,
     source,
-    kind: String(id).split(':')[2] === 'shulker-bullet' ? SHULKER_KIND : String(id).split(':')[2] === 'ghast-fireball' ? GHAST_KIND : String(id).split(':')[2] === 'fireball' ? BLAZE_KIND : String(id).split(':')[2] === 'potion' ? WITCH_KIND : SKELETON_KIND,
+    kind: String(id).startsWith('mx-gameplay:mob:shulker-bullet:') || String(id).startsWith('mx-gameplay:mob:shulker-bullet-guided:') ? SHULKER_KIND : String(id).split(':')[2] === 'ghast-fireball' ? GHAST_KIND : String(id).split(':')[2] === 'fireball' ? BLAZE_KIND : String(id).split(':')[2] === 'potion' ? WITCH_KIND : SKELETON_KIND,
     hit: hit.kind === 'entity'
       ? { kind: 'entity', entityId: hit.entityId, point }
       : { kind: 'block', point },
@@ -796,10 +818,13 @@ const launchAndStepMobProjectiles = (
   const hasUnresolvedMobProjectiles = unresolvedMobProjectiles.length > 0
   const pendingForDimension = (roster.pendingMobProjectileImpacts ?? [])
     .filter(({ hit }) => hit.point.dimension === dimension)
+  let playerAlive = true
   if (commit.statusEffectsOwnerId === undefined && (
-    ranged.some(({ attackerKind }) => attackerKind === WITCH_KIND) ||
-    unresolvedMobProjectiles.some(({ id }) => String(id).split(':')[2] === 'potion') ||
-    pendingForDimension.some(({ kind }) => kind === WITCH_KIND)
+    ranged.some(({ attackerKind }) => attackerKind === WITCH_KIND || attackerKind === SHULKER_KIND) ||
+    unresolvedMobProjectiles.some(({ id }) => String(id).split(':')[2] === 'potion' ||
+      (String(id).split(':')[2] === 'shulker-bullet-guided' || roster.shulkerBulletTracking?.[String(id)] !== undefined)) ||
+    pendingForDimension.some(({ kind, id }) => kind === WITCH_KIND ||
+      (kind === SHULKER_KIND && String(id).split(':')[2] === 'shulker-bullet-guided'))
   )) {
     yield* unsupportedMobSimulation(context.state, 'OwnerRegistrationUnavailable')
     return noMobProjectileStep
@@ -825,6 +850,7 @@ const launchAndStepMobProjectiles = (
       }
       return yield* Effect.fail(preflight.failure)
     }
+    playerAlive = preflight.success[3].state.vitals.healthPoints > 0
   }
   let projectileWindow = window
   let world: ProjectileWorldAdapter | undefined = undefined
@@ -841,7 +867,7 @@ const launchAndStepMobProjectiles = (
   for (const attack of ranged) {
     const source = sourceById.get(attack.source)
     if (source === undefined) continue
-    const eyeY = projectileAxis(source.feetPosition.y + (source.kind === BLAZE_KIND ? 1.5 : PLAYER_DIMENSIONS.eyeHeight))
+    const eyeY = projectileAxis(source.feetPosition.y + (source.kind === SHULKER_KIND ? 1.62 : source.kind === BLAZE_KIND ? 1.5 : PLAYER_DIMENSIONS.eyeHeight))
     const targetY = projectileAxis(playerPosition.y + PLAYER_DIMENSIONS.eyeHeight)
     const from = position(PositionAxis(source.feetPosition.x), eyeY, PositionAxis(source.feetPosition.z))
     const to = position(PositionAxis(playerPosition.x), targetY, PositionAxis(playerPosition.z))
@@ -858,7 +884,7 @@ const launchAndStepMobProjectiles = (
     const dz = to.z - from.z
     const horizontal = Math.hypot(dx, dz)
     const fireball = source.kind === BLAZE_KIND || source.kind === GHAST_KIND
-    const rawId = mobProjectileId(String(source.id), Number(tick), source.kind === SHULKER_KIND ? 'shulker-bullet' : source.kind === GHAST_KIND ? 'ghast-fireball' : fireball ? 'fireball' : source.kind === WITCH_KIND ? 'potion' : 'arrow')
+    const rawId = mobProjectileId(String(source.id), Number(tick), source.kind === SHULKER_KIND ? 'shulker-bullet-guided' : source.kind === GHAST_KIND ? 'ghast-fireball' : fireball ? 'fireball' : source.kind === WITCH_KIND ? 'potion' : 'arrow')
     const projectileId = Schema.decodeUnknownSync(ProjectileIdSchema)(rawId)
     if (existingIds.has(rawId) || resolvedProjectileIds.has(projectileId)) continue
     const request: ProjectileLaunchRequest = {
@@ -872,8 +898,8 @@ const launchAndStepMobProjectiles = (
       position: from,
       yawRadians: AngleRadians(Math.atan2(-dx, -dz)),
       pitchRadians: AngleRadians(-Math.atan2(dy, horizontal)),
-      speed: Schema.decodeUnknownSync(BlocksPerSecondSchema)(fireball ? 20 : 60),
-      profile: fireball ? BLAZE_FIREBALL_PROFILE : ARROW_PROFILE,
+      speed: Schema.decodeUnknownSync(BlocksPerSecondSchema)(source.kind === SHULKER_KIND ? 3 : fireball ? 20 : 60),
+      profile: source.kind === SHULKER_KIND ? SHULKER_BULLET_PROFILE : fireball ? BLAZE_FIREBALL_PROFILE : ARROW_PROFILE,
     }
     yield* service.launch(request)
     existingIds.add(rawId)
@@ -895,7 +921,19 @@ const launchAndStepMobProjectiles = (
       actual: entitySnapshot.revision,
     }))
   }
-  const dimensionRevision = yield* commit.coordinator.dimensionRevision(dimension)
+  let dimensionRevision = yield* commit.coordinator.dimensionRevision(dimension)
+  let expectedRevision = entitySnapshot.revision
+  const tracking = { ...entitySnapshot.state.shulkerBulletTracking }
+  const projectileIds = new Set(projectileSnapshot.state.projectiles.map(({ id }) => String(id)))
+  if (Object.keys(tracking).some((id) => !projectileIds.has(id))) {
+    return yield* Effect.fail({ _tag: 'InvalidShulkerBulletTracking', reason: 'unknown-projectile' })
+  }
+  const updatedProjectiles = new Map<string, typeof mobRecords[number]>()
+  let tickOffsets = shulkerProjectileTickOffsets.get(context.state)
+  if (tickOffsets === undefined) {
+    tickOffsets = new Map()
+    shulkerProjectileTickOffsets.set(context.state, tickOffsets)
+  }
   const currentPending = entitySnapshot.state.pendingMobProjectileImpacts ?? []
   const pendingById = new Map(currentPending.map((impact) => [impact.id, impact]))
   const newPending: MobProjectilePendingImpact[] = []
@@ -923,8 +961,19 @@ const launchAndStepMobProjectiles = (
     const id = String(record.id)
     const launchTick = projectileLaunchTick(id)
     if (launchTick === undefined) continue
-    if (launchTick === currentTick && !newlyLaunchedIds.has(id)) continue
-    const expectedAge = Math.max(0, (currentTick - launchTick) * PROJECTILE_FIXED_STEP_SECONDS)
+    const guided = id.split(':')[2] === 'shulker-bullet-guided'
+    let bulletTick = currentTick
+    if (guided) {
+      let offset = tickOffsets.get(id)
+      if (offset === undefined) {
+        const savedTick = tracking[id]?.lastSteeredTick ?? launchTick
+        offset = newlyLaunchedIds.has(id) ? 0 : Math.max(0, savedTick + 1 - currentTick)
+        tickOffsets.set(id, offset)
+      }
+      bulletTick += offset
+    }
+    if (launchTick === currentTick && !newlyLaunchedIds.has(id) && !guided) continue
+    const expectedAge = Math.max(0, (bulletTick - launchTick) * PROJECTILE_FIXED_STEP_SECONDS)
     if (record.projectile.ageSeconds + PROJECTILE_AGE_TOLERANCE_SECONDS >= expectedAge + PROJECTILE_FIXED_STEP_SECONDS) continue
     if (projectileAdapter === undefined) {
       if (coords.length === 0) {
@@ -940,12 +989,43 @@ const launchAndStepMobProjectiles = (
       }
       return yield* Effect.fail({ _tag: 'ProjectileWorldUnavailable' })
     }
+    let guidedRecord = record
+    let updatedGuidance = tracking[id]
+    if (guided && updatedGuidance === undefined) {
+      updatedGuidance = { target: PLAYER_BLAST_ENTITY_ID, steps: 10,
+        direction: shulkerDirection(record.projectile.position, playerPosition), lastSteeredTick: 0 }
+    }
+    if (updatedGuidance !== undefined && updatedGuidance.steps > 0 && updatedGuidance.lastSteeredTick < bulletTick && !playerAlive) {
+      guidedRecord = { ...record, profile: { ...record.profile, gravity: Schema.decodeUnknownSync(BlocksPerSecondSquaredSchema)(16) } }
+      updatedGuidance = { ...updatedGuidance, steps: 0, lastSteeredTick: bulletTick }
+    } else if (updatedGuidance !== undefined && updatedGuidance.steps > 0 && updatedGuidance.lastSteeredTick < bulletTick) {
+      const bulletPosition = record.projectile.position
+      const aim = { ...playerPosition, y: PositionAxis(playerPosition.y + PLAYER_DIMENSIONS.eyeHeight / 2) }
+      const passedTarget = updatedGuidance.direction === 'east' ? bulletPosition.x >= aim.x
+        : updatedGuidance.direction === 'west' ? bulletPosition.x <= aim.x
+          : updatedGuidance.direction === 'up' ? bulletPosition.y >= aim.y
+            : updatedGuidance.direction === 'down' ? bulletPosition.y <= aim.y
+              : updatedGuidance.direction === 'south' ? bulletPosition.z >= aim.z : bulletPosition.z <= aim.z
+      const direction = updatedGuidance.steps === 1 || passedTarget ? shulkerDirection(bulletPosition, aim, updatedGuidance.direction) : updatedGuidance.direction
+      const components = {
+        x: direction === 'east' ? 3 : direction === 'west' ? -3 : 0,
+        y: direction === 'up' ? 3 : direction === 'down' ? -3 : 0,
+        z: direction === 'south' ? 3 : direction === 'north' ? -3 : 0,
+      }
+      const velocity = record.projectile.velocity
+      guidedRecord = { ...record, projectile: { ...record.projectile, velocity: {
+        x: BlocksPerSecond(velocity.x + (components.x - velocity.x) * 0.2),
+        y: BlocksPerSecond(velocity.y + (components.y - velocity.y) * 0.2),
+        z: BlocksPerSecond(velocity.z + (components.z - velocity.z) * 0.2),
+      } } }
+      updatedGuidance = { ...updatedGuidance, direction, steps: updatedGuidance.steps === 1 || passedTarget ? 10 : updatedGuidance.steps - 1, lastSteeredTick: bulletTick }
+    }
     projectileAdapter.resetUnloadedCells()
     const preview = stepProjectile(
-      record.projectile,
+      guidedRecord.projectile,
       DeltaTimeSecs(PROJECTILE_FIXED_STEP_SECONDS),
       projectileAdapter.world,
-      record.profile,
+      guidedRecord.profile,
     )
     const queryFailure = projectileAdapter.queryFailure()
     if (queryFailure !== undefined) {
@@ -957,7 +1037,11 @@ const launchAndStepMobProjectiles = (
       ? PROJECTILE_FIXED_STEP_SECONDS
       : Number(preview.hit.flightTimeSeconds) - Number(record.projectile.ageSeconds)
     if (unloadedEntry !== undefined && unloadedEntry * PROJECTILE_FIXED_STEP_SECONDS <= hitElapsed) continue
-    toStep.push({ id: record.id, record, previewHit: preview.hit !== undefined, world: projectileAdapter.world })
+    if (updatedGuidance !== undefined && guidedRecord !== record) {
+      tracking[id] = updatedGuidance
+      updatedProjectiles.set(id, guidedRecord)
+    }
+    toStep.push({ id: record.id, record: guidedRecord, previewHit: preview.hit !== undefined, world: projectileAdapter.world })
     if (preview.hit !== undefined) {
       newPending.push(pendingMobProjectileImpact(record.id, record.shooter, preview.hit, record.dimension))
     }
@@ -966,15 +1050,18 @@ const launchAndStepMobProjectiles = (
   const mergedPending = new Map(pendingById)
   for (const impact of newPending) mergedPending.set(impact.id, impact)
   const pendingCandidate = [...mergedPending.values()]
-  let expectedRevision = entitySnapshot.revision
-  if (!Equal.equals(currentPending, pendingCandidate)) {
+  if (!Equal.equals(currentPending, pendingCandidate) || updatedProjectiles.size > 0) {
     const delta = yield* commit.coordinator.commit({
-      expectedRevision: entitySnapshot.revision,
+      expectedRevision,
       expectedDimensions: [],
       changes: [{
         ownerId: entitiesOwnerId,
-        state: { ...entitySnapshot.state, pendingMobProjectileImpacts: pendingCandidate },
-      }],
+        state: { ...entitySnapshot.state, pendingMobProjectileImpacts: pendingCandidate,
+          ...(updatedProjectiles.size === 0 ? {} : { shulkerBulletTracking: tracking }) },
+      }, ...(updatedProjectiles.size === 0 ? [] : [{
+        ownerId: commit.projectileOwnerId,
+        state: { projectiles: projectileSnapshot.state.projectiles.map((record) => updatedProjectiles.get(String(record.id)) ?? record) },
+      }])],
     })
     expectedRevision = delta.revision
   }
@@ -1003,6 +1090,7 @@ const launchAndStepMobProjectiles = (
       return yield* Effect.fail({ _tag: 'MobProjectilePreviewMismatch', projectileId: candidate.id })
     }
     expectedRevision = outcome.revision
+    dimensionRevision = Schema.decodeUnknownSync(DimensionRevisionSchema)(Number(dimensionRevision) + 1)
   }
 
   const impacts = [...mergedPending.values()].filter(({ hit }) => hit.point.dimension === dimension)
@@ -1084,11 +1172,15 @@ const resolveMobProjectileImpactsOnce = (
     [...resolved].filter((id) => projectileLaunchTick(String(id)) === currentTick),
   )
   for (const impact of impacts) resolvedMobProjectileIds.add(impact.id)
+  const removedTrackingIds = new Set([...consumedIds, ...retiredIds].map(String))
+  const remainingTracking = Object.fromEntries(Object.entries(entityCandidate.shulkerBulletTracking ?? {})
+    .filter(([id]) => !removedTrackingIds.has(id)))
   const entityCandidateWithProjectileMarkers = {
     ...entityCandidate,
     resolvedMobProjectileIds: [...resolvedMobProjectileIds],
     pendingMobProjectileImpacts: (entitySnapshot.state.pendingMobProjectileImpacts ?? [])
       .filter(({ id }) => !consumedIds.has(id)),
+    ...(entityCandidate.shulkerBulletTracking === undefined ? {} : { shulkerBulletTracking: remainingTracking }),
   }
   const projectileCandidate = {
     projectiles: projectileSnapshot.state.projectiles.filter(({ id }) =>
@@ -1210,6 +1302,11 @@ const resolveMobProjectileImpactsOnce = (
         ? { actor: prepared.shield.actor, raisedAt: prepared.shield.raisedAt }
         : null
       immunity = prepared.damageState
+      if (impact.kind === SHULKER_KIND && projectileStatus !== undefined && !prepared.shield.blocked && vitals.healthPoints > 0) {
+        projectileStatus = applyStatusEffectToValidatedState(projectileStatus, persistentStatusEffectApplicationFromValidatedFields({
+          type: 'levitation', durationSecs: FixedDurationSecs(10),
+        })).state
+      }
       if (prepared.shield.durabilityDamage > 0) {
         storage = damageAt(storage, { _tag: 'Equipment', slot: 'offhand' }, prepared.shield.durabilityDamage).storage
         if (storage.equipment.slots.offhand?.item !== 'shield') shield = null
@@ -1280,6 +1377,7 @@ const resolveMobProjectileImpactsOnce = (
   // Non-empty impacts consume a pending roster entry, and retired IDs remove
   // a projectile record; this function only runs when one of those sets exists.
   yield* projectileCommit.coordinator.commit({ expectedRevision, expectedDimensions: [], changes })
+  for (const id of removedTrackingIds) shulkerProjectileTickOffsets.get(context.state)?.delete(id)
   if (projectileStatus !== undefined) {
     yield* Ref.set(context.state.playerStatusEffectModifiers, statusEffectModifiers(projectileStatus))
   }

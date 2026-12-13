@@ -1139,6 +1139,14 @@ export type MobRoster = Omit<EntityRoster<MobBehaviour>, 'entities'> & Readonly<
   entities: ReadonlyArray<MobEntity>
   resolvedMobProjectileIds?: ReadonlyArray<ProjectileId>
   pendingMobProjectileImpacts?: ReadonlyArray<MobProjectilePendingImpact>
+  shulkerBulletTracking?: Readonly<Record<string, ShulkerBulletTracking>>
+}>
+
+export type ShulkerBulletTracking = Readonly<{
+  target: EntityId
+  steps: number
+  direction: 'east' | 'west' | 'up' | 'down' | 'north' | 'south'
+  lastSteeredTick: number
 }>
 
 export type MobProjectilePendingImpact = Readonly<{
@@ -1237,10 +1245,12 @@ const retainMobMetadata = (
   const previousById = new Map(previous.entities.map((entity) => [entity.id, entity]))
   const resolvedMobProjectileIds = candidate.resolvedMobProjectileIds ?? previous.resolvedMobProjectileIds
   const pendingMobProjectileImpacts = candidate.pendingMobProjectileImpacts ?? previous.pendingMobProjectileImpacts
+  const shulkerBulletTracking = candidate.shulkerBulletTracking ?? previous.shulkerBulletTracking
   return {
     ...candidate,
     ...(resolvedMobProjectileIds === undefined ? {} : { resolvedMobProjectileIds }),
     ...(pendingMobProjectileImpacts === undefined ? {} : { pendingMobProjectileImpacts }),
+    ...(shulkerBulletTracking === undefined ? {} : { shulkerBulletTracking }),
     entities: candidate.entities.map((entity) => {
       const prior = previousById.get(entity.id)
       const recent = recentHits.get(entity.id)
