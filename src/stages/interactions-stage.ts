@@ -2,6 +2,8 @@ import { Brand } from 'effect'
 import { EYE_LEVEL_OFFSET, forwardVector, hotbarSlotIndex, HOTBAR_START, itemStack as makeHotbarStack } from '@nerima-games/mc-sim'
 import { itemStackEqualsIgnoringCount } from '@nerima-games/mc-kernel'
 import { itemForPickedBlock } from '../domain/interactions/pick-block-item.js'
+import { planAnimalInteraction } from '../domain/mob/animal-interaction.js'
+import { nextRoll } from '../domain/frame-rolls.js'
 import {
   GameplayBrewingBottleItemUseResultSchema,
   GameplayBrewingItemUseResultSchema,
@@ -3722,6 +3724,77 @@ const processHotbarItemUse = (
   yield* Ref.update(state.itemUseResults, (results) => [...results, plan.result])
 })
 
+const processAnimalItemUse = (
+  state: GameplayStageContext['state'],
+  commit: GameplayStageContext['commit'],
+  request: import('./registration-core.js').AnimalItemUseRequest,
+): Effect.Effect<void> => Effect.gen(function* () {
+  const respond = (outcome: import('./registration-core.js').AnimalItemUseResult['outcome']) =>
+    Ref.update(state.itemUseResults, (results) => [...results, {
+      action: request.action, requestId: request.requestId,
+      success: outcome === 'Fed' || outcome === 'Sheared', outcome,
+    }])
+  if (commit?.entitiesOwnerId === undefined || commit.playerStorageOwnerId === undefined ||
+    (request.action === 'ShearAnimal' && commit.droppedItemsOwnerId === undefined)) {
+    yield* respond('Unavailable')
+    return
+  }
+  const attempted = yield* Effect.result(Effect.gen(function* () {
+    const [entities, storage] = yield* Effect.all([
+      commit.coordinator.snapshot(commit.entitiesOwnerId!, GameplayEntityRosterSchema),
+      commit.coordinator.snapshot(commit.playerStorageOwnerId!, PlayerStorageSnapshotSchema),
+    ])
+    if (entities.revision !== storage.revision) {
+      return yield* Effect.fail(new WorldRevisionConflict({ expected: entities.revision, actual: storage.revision }))
+    }
+    const target = entities.state.entities.find(({ id }) => id === request.target)
+    if (target === undefined) return { outcome: 'InvalidTarget' as const }
+    const slot = request.inventory.slotIndex
+    const item = storage.state.inventory.slots[slot]?.item
+    const interaction = planAnimalInteraction(target, request.action, item)
+    if (!('entity' in interaction)) return interaction
+    let nextStorage = storage.state
+    if (request.inventory.mode === 'survival') {
+      if (interaction.outcome === 'Fed') {
+        const removed = yield* Effect.fromResult(removeItemAt(nextStorage.inventory, slot, item!, 1))
+        nextStorage = yield* Effect.fromResult(withInventory(nextStorage, removed.inventory))
+      } else {
+        const damaged = damagePlayerStorageAt(nextStorage, { _tag: 'Inventory', slotIndex: slot }, 1)
+        nextStorage = damaged.storage
+      }
+    }
+    const changes: ReplicatedOwnerCandidate[] = [
+      { ownerId: commit.entitiesOwnerId!, state: { ...entities.state, entities: entities.state.entities.map((entity) =>
+        entity.id === target.id ? interaction.entity : entity) } },
+      { ownerId: commit.playerStorageOwnerId!, state: nextStorage },
+    ]
+    let nextSeed: number | undefined
+    if (interaction.outcome === 'Sheared') {
+      const drops = yield* commit.coordinator.snapshot(commit.droppedItemsOwnerId!, DroppedItemOwnerSnapshotSchema)
+      if (drops.revision !== entities.revision) {
+        return yield* Effect.fail(new WorldRevisionConflict({ expected: entities.revision, actual: drops.revision }))
+      }
+      const draw = yield* Effect.fromResult(nextRoll(yield* Ref.get(state.rollSeed)))
+      nextSeed = draw.seed
+      const items = yield* Effect.fromResult(appendDroppedItemSpawns(drops.state, [{
+        item: 'wool', count: StackCount(1 + Math.floor(draw.roll * 3)), at: target.feetPosition,
+        dimension: target.dimension, eligibleFromFrame: (yield* Ref.get(state.tickCount)) + DROPPED_ITEM_PICKUP_DELAY_TICKS,
+      }], entities.revision))
+      changes.push({ ownerId: commit.droppedItemsOwnerId!, state: items })
+    }
+    yield* commit.coordinator.commit({ expectedRevision: entities.revision, expectedDimensions: [], changes })
+    if (nextSeed !== undefined) yield* Ref.set(state.rollSeed, nextSeed)
+    return { outcome: interaction.outcome }
+  }))
+  if (Result.isFailure(attempted)) {
+    yield* recordGameplayStageFailure(state, { _tag: 'Failed', operation: 'WorldCommit', subject: 'ItemUse',
+      requestId: request.requestId, error: attempted.failure })
+    yield* Ref.update(state.pendingItemUses, (pending) => [request, ...pending])
+    return
+  }
+  yield* respond(attempted.success.outcome)
+})
+
 export const makeInteractionsStage = (context: GameplayStageContext): StageRegistration => {
   const { state, store, commit } = context
   const enchantmentTableMailbox = enchantmentTableMailboxFor(state)
@@ -4319,6 +4392,10 @@ export const makeInteractionsStage = (context: GameplayStageContext): StageRegis
               success: false,
               outcome: 'PlayerDead',
             })
+            continue
+          }
+          if ('action' in request && (request.action === 'FeedAnimal' || request.action === 'ShearAnimal')) {
+            yield* processAnimalItemUse(state, commit, request)
             continue
           }
           if ('action' in request && (request.action === 'DropSelectedItem' || request.action === 'PickBlock')) {

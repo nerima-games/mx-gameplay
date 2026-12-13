@@ -11,6 +11,7 @@ import {
   COW_KIND,
   ecosystemDimensionAllows,
   initialEcosystemMobState,
+  initialAnimalState,
   propagatedPiglinProvocation,
   PIG_KIND,
   repairEcosystemMobState,
@@ -34,6 +35,35 @@ const movementGoal = (
 ): Position | undefined => stepEcosystemMob(kind, state, self, target, 0.05).state.movementGoal
 
 describe('mob ecosystem', () => {
+  it('repairs saved animal states and advances each independent countdown', () => {
+    const legacy = initialEcosystemMobState()
+    expect(Result.getOrThrow(repairEcosystemMobState(legacy))).toEqual(legacy)
+    expect(initialAnimalState()).toEqual({ growthTicks: 0, loveTicks: 0, breedingCooldownTicks: 0, sheared: false })
+    const animal = { growthTicks: 24000, loveTicks: 600, breedingCooldownTicks: 6000, sheared: true }
+    const saved = { ...legacy, animal }
+    expect(Result.getOrThrow(repairEcosystemMobState(JSON.parse(JSON.stringify(saved))))).toEqual(saved)
+    const restored = Result.getOrThrow(repairEcosystemMobState(saved))!
+    expect(stepEcosystemMob(COW_KIND, restored, position(0), undefined, 0.05).state.animal)
+      .toEqual({ growthTicks: 23999, loveTicks: 599, breedingCooldownTicks: 5999, sheared: true })
+    expect(stepEcosystemMob(COW_KIND, { ...restored, animal: initialAnimalState() }, position(0), undefined, 0.05).state.animal)
+      .toEqual(initialAnimalState())
+    for (const invalid of [null, [], {}, { ...animal, extra: 1 }, { ...animal, growthTicks: -1 },
+      { ...animal, growthTicks: 24001 }, { ...animal, loveTicks: -1 }, { ...animal, loveTicks: 601 },
+      { ...animal, breedingCooldownTicks: -1 }, { ...animal, breedingCooldownTicks: 6001 },
+      { ...animal, sheared: undefined }]) {
+      expect(repairEcosystemMobState({ ...legacy, animal: invalid })).toMatchObject({
+        _tag: 'Failure', failure: { field: 'animal' },
+      })
+    }
+  })
+  it.each(['growthTicks', 'loveTicks', 'breedingCooldownTicks'] as const)('rejects non-finite or fractional saved %s', (field) => {
+    for (const value of [Number.NaN, 1.5, Number.POSITIVE_INFINITY]) {
+      const repair = () => repairEcosystemMobState({ ...initialEcosystemMobState(), animal: { ...initialAnimalState(), [field]: value } })
+      expect(repair).not.toThrow()
+      expect(repair())
+        .toMatchObject({ _tag: 'Failure', failure: { field: 'animal' } })
+    }
+  })
   it('approaches and stings only when provoked and unstung', () => {
     const bee = EntityKind('bee')
     const self = atPosition(0, 64, 0)

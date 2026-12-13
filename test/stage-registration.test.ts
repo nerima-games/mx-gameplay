@@ -1594,6 +1594,7 @@ describe('stage behaviour', () => {
       // knockback outcome, and status-effect modifier projection are package-
       // owned transition state; none duplicates host-owned authority.
       expect(Object.keys(state).sort()).toStrictEqual([
+        'animalCourtship',
         'blockStateRuleResults',
         'blockUseResults',
         'bowKnockbacks',

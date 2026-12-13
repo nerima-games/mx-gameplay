@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@effect/vitest'
 import { Brand, Effect, Option, Result, Schema } from 'effect'
-import { BlockAxis, BlockId, BlockStateIndex, BlockStateLength, blockIdOf, blockPosition, ChunkAxis, chunkCoord, EntityHealthPoints, EntitySerial, SimulationTick, type BlockType, position, PositionAxis } from '@nerima-games/mc-kernel'
+import { BlockAxis, BlockId, BlockStateIndex, BlockStateLength, blockIdOf, blockPosition, ChunkAxis, chunkCoord, EntityHealthPoints, EntitySerial, NonNegativeTickCount, SimulationTick, type BlockType, position, PositionAxis } from '@nerima-games/mc-kernel'
 import { EntityId, EntityKind, MobMovementStateSchema, MobPathProfileSchema, planMobPathsForTick } from '@nerima-games/mc-sim'
 import { blockIndex } from '@nerima-games/mc-worldgen'
 import { BlockLength, CentreY } from '@nerima-games/mc-physics'
@@ -44,6 +44,28 @@ const makeWorldPort = (entries: ReadonlyArray<readonly [ReturnType<typeof block>
   })
 
 describe('SM3 mob movement world', () => {
+  it.effect('updates a growing animal movement profile without moving its feet', () =>
+    Effect.gen(function* () {
+      const port = yield* makeWorldPort([[block(2, 63, 2), STONE], [block(3, 63, 2), STONE]])
+      const entity = { id: EntityId('test:baby'), kind: EntityKind('cow'), feetPosition: at(2.5, 64, 2.5),
+        healthPoints: EntityHealthPoints(10), dimension: 'overworld' as const,
+        behaviour: { ...initialEcosystemMobState(), movementGoal: at(3.5, 64, 2.5), animal: {
+          growthTicks: NonNegativeTickCount(1), loveTicks: NonNegativeTickCount(0),
+          breedingCooldownTicks: NonNegativeTickCount(0), sheared: false,
+        } } }
+      const baby = Result.getOrThrow(planMobMovementRoster({ entities: [entity], nextSerial: EntitySerial(1) },
+        undefined, port, SimulationTick(1), 'overworld', PLAYER_OBSERVATION))
+      expect(baby.faults).toEqual([])
+      expect(baby.roster.entities[0]?.behaviour).toMatchObject({ movement: { profile: { width: 0.45, height: 0.7 } } })
+      const moved = baby.roster.entities[0]!
+      if (moved.behaviour?._tag !== 'EcosystemMob') throw new Error('expected ecosystem state')
+      const grown = { ...moved, behaviour: { ...moved.behaviour, animal: { ...entity.behaviour.animal, growthTicks: NonNegativeTickCount(0) } } }
+      const adult = Result.getOrThrow(planMobMovementRoster({ ...baby.roster, entities: [grown] },
+        undefined, port, SimulationTick(2), 'overworld', PLAYER_OBSERVATION))
+      expect(adult.faults).toEqual([])
+      expect(adult.roster.entities[0]?.behaviour).toMatchObject({ movement: { profile: { width: 0.9, height: 1.4 } } })
+    }),
+  )
   it.each([
     ['squid', 0.8, 0.8, 0.8],
     ['bat', 0.5, 0.9, 0.9],

@@ -194,6 +194,8 @@ import {
   type DeltaTimeSecs as DeltaTimeSecsValue,
 } from '@nerima-games/mc-kernel'
 import { EnchantmentLevel } from '@nerima-games/mc-kernel/domain/quantities'
+import { BlockLength, CentreY } from '@nerima-games/mc-physics'
+import { entityMovementDimensionsOf } from './entity-dimensions.js'
 import {
   DEFAULT_MOB_MOVEMENT_SETTINGS,
   durabilityForItem,
@@ -499,7 +501,7 @@ export const isMobBehaviourRepairFault = (value: unknown): value is MobBehaviour
   if (tag !== 'EcosystemMobStateRepairFailure') return false
   const field = (failure as { readonly field?: unknown }).field
   return field === '_tag' || field === 'attackCooldownTicks' || field === 'attackCooldownSecs' ||
-    field === 'motionPhase' || field === 'provoked' || field === 'beeStingTicks' || field === 'movementGoal' ||
+    field === 'motionPhase' || field === 'provoked' || field === 'beeStingTicks' || field === 'animal' || field === 'movementGoal' ||
     field === 'movement' || field === 'hasHeadProtection' || field === 'burningTicks'
 }
 
@@ -1171,6 +1173,7 @@ export type MobCasualty = Readonly<{
   lastHitTick?: SimulationTickValue
   deathTick?: SimulationTickValue
   age?: MobAge
+  sheared?: boolean
   size?: MobSize
   burning?: boolean
   killedByChargedCreeper?: boolean
@@ -1226,17 +1229,23 @@ const mobCasualty = (
   lastHitTick = latestHit?.lastHitTick ?? entity.lastHitTick,
   burning = false,
   lootingLevel?: EnchantmentLevel,
-): MobCasualty => ({
-  id: entity.id,
-  kind: entity.kind,
-  at: entity.feetPosition,
-  ...(entity.dimension === undefined ? {} : { dimension: entity.dimension }),
-  ...(killCredit === undefined ? {} : { killCredit }),
-  ...(lastHitTick === undefined ? {} : { lastHitTick }),
-  ...(lootingLevel === undefined ? {} : { lootingLevel }),
-  ...(deathTick === undefined ? {} : { deathTick }),
-  ...(burning ? { burning: true } : {}),
-})
+): MobCasualty => {
+  const snapshot = isHostileMobSnapshot(entity.behaviour) ? entity.behaviour : undefined
+  const behaviour = snapshot?.behaviour ?? entity.behaviour
+  const animal = behaviour?._tag === 'EcosystemMob' ? behaviour.animal : undefined
+  return {
+    id: entity.id,
+    kind: entity.kind,
+    at: entity.feetPosition,
+    ...(entity.dimension === undefined ? {} : { dimension: entity.dimension }),
+    ...(killCredit === undefined ? {} : { killCredit }),
+    ...(lastHitTick === undefined ? {} : { lastHitTick }),
+    ...(lootingLevel === undefined ? {} : { lootingLevel }),
+    ...(deathTick === undefined ? {} : { deathTick }),
+    ...(burning ? { burning: true } : {}),
+    ...(animal === undefined ? {} : { age: animal.growthTicks > 0 ? 'baby' as const : 'adult' as const, sheared: animal.sheared }),
+  }
+}
 
 const retainMobMetadata = (
   candidate: MobRoster,
@@ -2067,9 +2076,20 @@ export const planMobMovementRoster = (
       if (sample.success._tag === 'Unloaded') continue
       mode = sample.success._tag === 'Loaded' && sample.success.properties.fluid === 'water' ? 'swimmer' : 'ground'
     }
-    const movement = previous === undefined || (mode !== undefined && previous.profile.kind !== mode)
+    let movement = previous === undefined || (mode !== undefined && previous.profile.kind !== mode)
       ? initialMobMovementState(entity.id, entity.kind, entity.feetPosition, goal, mode)
       : movementStateForGoal(previous, goal)
+    if (movement !== undefined && ecosystem.animal !== undefined) {
+      const dimensions = entityMovementDimensionsOf(entity.kind)
+      const scale = ecosystem.animal.growthTicks > 0 ? 0.5 : 1
+      const width = BlockLength(dimensions.width * scale)
+      const height = BlockLength(dimensions.height * scale)
+      if (movement.profile.width !== width || movement.profile.height !== height) {
+        movement = { ...movement, profile: { ...movement.profile, width, height },
+          body: { ...movement.body, y: CentreY(entity.feetPosition.y + height / 2) },
+          path: [], pathIndex: NonNegativeTickCount(0), stuckTicks: NonNegativeTickCount(0) }
+      }
+    }
     if (movement === undefined) {
       faults.push(previous === undefined
         ? { _tag: 'MobMovementRosterFailure', reason: 'invalid-state', entityId: entity.id }
@@ -3032,7 +3052,8 @@ export const rollCasualtyDrops = (
         : { killedByChargedCreeper: casualty.killedByChargedCreeper }),
     }
     drops.push(
-      ...rollMobTable(table, kill, makeMobDropRollSequence(batch.rolls)).map((drop) => ({
+      ...rollMobTable(table, kill, makeMobDropRollSequence(batch.rolls))
+        .filter((drop) => casualty.kind !== 'sheep' || !casualty.sheared || drop.item !== 'wool').map((drop) => ({
         ...drop,
         source: casualty.id,
         kind: casualty.kind,

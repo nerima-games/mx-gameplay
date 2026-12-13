@@ -44,7 +44,7 @@ export type MobStateRepairFailure =
   | Readonly<{ _tag: 'MobBehaviourStateRepairFailure'; kind: EntityKind | 'creeper' | 'enderman' | 'zombie' | 'primed-tnt' | 'dropped-item' }>
   | Readonly<{
       _tag: 'EcosystemMobStateRepairFailure'
-      field: '_tag' | 'attackCooldownTicks' | 'attackCooldownSecs' | 'motionPhase' | 'provoked' | 'movementGoal' | 'movement' | 'hasHeadProtection' | 'burningTicks' | 'beeStingTicks'
+      field: '_tag' | 'attackCooldownTicks' | 'attackCooldownSecs' | 'motionPhase' | 'provoked' | 'movementGoal' | 'movement' | 'hasHeadProtection' | 'burningTicks' | 'beeStingTicks' | 'animal'
     }>
 
 const migrateLegacyEcosystemMobFields = (state: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> => ({
@@ -183,6 +183,37 @@ export type EcosystemMobState = {
   readonly hasHeadProtection: boolean
   readonly burningTicks: NonNegativeTickCount
   readonly beeStingTicks?: NonNegativeTickCount
+  readonly animal?: AnimalState
+}
+
+export type AnimalState = Readonly<{
+  growthTicks: NonNegativeTickCount
+  loveTicks: NonNegativeTickCount
+  breedingCooldownTicks: NonNegativeTickCount
+  sheared: boolean
+}>
+
+export const initialAnimalState = (): AnimalState => ({
+  growthTicks: NonNegativeTickCount(0),
+  loveTicks: NonNegativeTickCount(0),
+  breedingCooldownTicks: NonNegativeTickCount(0),
+  sheared: false,
+})
+
+const isAnimalRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+const repairAnimalState = (value: unknown): AnimalState | undefined => {
+  if (!isAnimalRecord(value)) return undefined
+  const state = value
+  if (Object.keys(state).some((key) => !['growthTicks', 'loveTicks', 'breedingCooldownTicks', 'sheared'].includes(key))) return undefined
+  const { growthTicks, loveTicks, breedingCooldownTicks, sheared } = state
+  if (typeof growthTicks !== 'number' || !Number.isSafeInteger(growthTicks) || growthTicks < 0 || growthTicks > 24000 ||
+    typeof loveTicks !== 'number' || !Number.isSafeInteger(loveTicks) || loveTicks < 0 || loveTicks > 600 ||
+    typeof breedingCooldownTicks !== 'number' || !Number.isSafeInteger(breedingCooldownTicks) || breedingCooldownTicks < 0 || breedingCooldownTicks > 6000 ||
+    typeof sheared !== 'boolean') return undefined
+  return { growthTicks: NonNegativeTickCount(growthTicks), loveTicks: NonNegativeTickCount(loveTicks),
+    breedingCooldownTicks: NonNegativeTickCount(breedingCooldownTicks), sheared }
 }
 
 export const initialEcosystemMobState = (): EcosystemMobState => ({
@@ -231,6 +262,10 @@ export const repairEcosystemMobState = (
     (typeof beeStingTicks !== 'number' || !Number.isSafeInteger(beeStingTicks) || beeStingTicks < 0 || beeStingTicks > 1200)) {
     return Result.fail({ _tag: 'EcosystemMobStateRepairFailure', field: 'beeStingTicks' })
   }
+  const animal = Object.hasOwn(state, 'animal') ? repairAnimalState(state['animal']) : undefined
+  if (Object.hasOwn(state, 'animal') && animal === undefined) {
+    return Result.fail({ _tag: 'EcosystemMobStateRepairFailure', field: 'animal' })
+  }
   let goal: Position | undefined
   if (Object.hasOwn(state, 'movementGoal')) {
     if (!validPosition(state['movementGoal'])) {
@@ -260,6 +295,7 @@ export const repairEcosystemMobState = (
     hasHeadProtection,
     burningTicks: NonNegativeTickCount(burningTicks),
     ...(typeof beeStingTicks === 'number' ? { beeStingTicks: NonNegativeTickCount(beeStingTicks) } : {}),
+    ...(animal === undefined ? {} : { animal }),
   })
 }
 
@@ -410,6 +446,12 @@ export const stepEcosystemMob = (
     ...(kind === BEE_KIND && state.beeStingTicks !== undefined
       ? { beeStingTicks: NonNegativeTickCount(Math.max(0, state.beeStingTicks - 1)) }
       : {}),
+    ...(state.animal === undefined ? {} : { animal: {
+      ...state.animal,
+      growthTicks: NonNegativeTickCount(Math.max(0, state.animal.growthTicks - 1)),
+      loveTicks: NonNegativeTickCount(Math.max(0, state.animal.loveTicks - 1)),
+      breedingCooldownTicks: NonNegativeTickCount(Math.max(0, state.animal.breedingCooldownTicks - 1)),
+    } }),
   })
   const attack = (mode: 'melee' | 'projectile', damage: number, resetTicks: number): EcosystemMobStep => ({
     state: nextState(resetTicks), feetPosition: self, jumping: kind === SPIDER_KIND,

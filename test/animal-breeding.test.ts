@@ -1,0 +1,70 @@
+import { describe, expect, it } from 'vitest'
+import { EntityHealthPoints, EntitySerial, NonNegativeTickCount } from '@nerima-games/mc-kernel'
+import { EntityId, EntityKind } from '@nerima-games/mc-sim'
+import { Result } from 'effect'
+import { position } from './support/coordinate-fixtures'
+import { hostileMobSnapshot, type MobRoster } from '../src/domain/entities/mob-frame'
+import { initialAnimalState, initialEcosystemMobState } from '../src/domain/mob/mob-ecosystem'
+import { applyCourtshipGoals, completeAnimalBreeding, planAnimalCourtship } from '../src/domain/mob/animal-breeding'
+import type { Courtship } from '../src/domain/mob/animal-courtship'
+
+const cow = (id: string, x: number) => ({
+  id: EntityId(id), kind: EntityKind('cow'), feetPosition: position(x, 64, 0), healthPoints: EntityHealthPoints(10),
+  behaviour: hostileMobSnapshot({ ...initialEcosystemMobState(), animal: {
+    ...initialAnimalState(), loveTicks: NonNegativeTickCount(600),
+  } }),
+})
+
+describe('animal breeding', () => {
+  it.each(['cow', 'pig', 'sheep', 'chicken', 'bee'])('pairs adult %s only after cooldown and growth end', (kind) => {
+    const parent = (id: string, growthTicks: number, breedingCooldownTicks: number) => ({
+      ...cow(id, id === 'a' ? 0 : 1), kind: EntityKind(kind), behaviour: hostileMobSnapshot({
+        ...initialEcosystemMobState(), animal: { ...initialAnimalState(), loveTicks: NonNegativeTickCount(10),
+          growthTicks: NonNegativeTickCount(growthTicks), breedingCooldownTicks: NonNegativeTickCount(breedingCooldownTicks) },
+      }),
+    })
+    const roster = (growth: number, cooldown: number): MobRoster => ({
+      entities: [parent('a', growth, cooldown), parent('b', 0, 0)], nextSerial: EntitySerial(0),
+    })
+    expect(planAnimalCourtship(roster(0, 1), []).ongoing).toEqual([])
+    expect(planAnimalCourtship(roster(1, 0), []).ongoing).toEqual([])
+    expect(planAnimalCourtship({ ...roster(0, 0), entities: [
+      { ...parent('a', 0, 0), healthPoints: EntityHealthPoints(0) }, parent('b', 0, 0),
+    ] }, []).ongoing).toEqual([])
+    expect(planAnimalCourtship(roster(0, 0), []).ongoing).toEqual([{ first: EntityId('a'), second: EntityId('b'), ticks: 1 }])
+    const completed = planAnimalCourtship(roster(0, 0), [{ first: EntityId('a'), second: EntityId('b'), ticks: NonNegativeTickCount(59) }]).completed
+    const result = Result.getOrThrow(completeAnimalBreeding(roster(0, 0), completed))
+    expect(result.entities).toHaveLength(3)
+    expect(result.entities[2]).toMatchObject({ kind, behaviour: { behaviour: { animal: { growthTicks: 24000 } } } })
+  })
+  it('directs both parents, then creates one juvenile and cools both parents after sixty ticks', () => {
+    const roster: MobRoster = { entities: [cow('a', 0), cow('b', 1)], nextSerial: EntitySerial(0) }
+    let pairs: ReadonlyArray<Courtship> = []
+    for (let tick = 0; tick < 59; tick++) {
+      const plan = planAnimalCourtship(roster, pairs)
+      expect(plan.completed).toEqual([])
+      pairs = plan.ongoing
+    }
+    const directed = applyCourtshipGoals(roster, pairs)
+    expect(directed.entities[0]?.behaviour).toMatchObject({ behaviour: { movementGoal: position(1, 64, 0) } })
+    expect(directed.entities[1]?.behaviour).toMatchObject({ behaviour: { movementGoal: position(0, 64, 0) } })
+    const plan = planAnimalCourtship(roster, pairs)
+    const bred = Result.getOrThrow(completeAnimalBreeding(roster, plan.completed))
+    expect(bred.entities).toHaveLength(3)
+    for (const parent of bred.entities.slice(0, 2)) {
+      expect(parent.behaviour).toMatchObject({ behaviour: { animal: { loveTicks: 0, breedingCooldownTicks: 6000 } } })
+    }
+    expect(bred.entities[2]).toMatchObject({ kind: 'cow', behaviour: { behaviour: { animal: { growthTicks: 24000 } } } })
+    expect(planAnimalCourtship(bred, []).ongoing).toEqual([])
+  })
+  it('ignores invalid pairs and directs animals with unwrapped behaviour', () => {
+    const plain = { ...cow('a', 0), behaviour: { ...initialEcosystemMobState(), animal: { ...initialAnimalState(), loveTicks: NonNegativeTickCount(600) } } }
+    const roster: MobRoster = { entities: [plain, cow('b', 1)], nextSerial: EntitySerial(0) }
+    const pair = { first: plain.id, second: EntityId('b'), ticks: NonNegativeTickCount(59) }
+    expect(applyCourtshipGoals(roster, [pair]).entities[0]?.behaviour).toMatchObject({ movementGoal: position(1, 64, 0) })
+    expect(applyCourtshipGoals(roster, [{ ...pair, second: EntityId('missing') }])).toEqual(roster)
+    expect(Result.getOrThrow(completeAnimalBreeding(roster, [{ ...pair, ticks: NonNegativeTickCount(0) }]))).toEqual(roster)
+    const exhausted = { ...roster, nextSerial: EntitySerial(Number.MAX_SAFE_INTEGER) }
+    expect(Result.isFailure(completeAnimalBreeding(exhausted, [pair]))).toBe(true)
+  })
+})

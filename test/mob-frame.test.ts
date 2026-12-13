@@ -236,6 +236,20 @@ describe('the loot table is keyed by a kind that something actually spawns', () 
 })
 
 describe('mob drops through frame death paths', () => {
+  it('uses juvenile and sheared state when resolving sheep drops', () => {
+    for (const { growth, sheared, expectWool } of [
+      { growth: 0, sheared: false, expectWool: true },
+      { growth: 0, sheared: true, expectWool: false },
+      { growth: 100, sheared: false, expectWool: false },
+    ]) {
+      const state = { ...initialEcosystemMobState(), animal: { growthTicks: NonNegativeTickCount(growth),
+        loveTicks: NonNegativeTickCount(0), breedingCooldownTicks: NonNegativeTickCount(0), sheared } }
+      const sheep = mobEntity('e:sheep', EntityKind('sheep'), 1, hostileMobSnapshot(state))
+      const result = planMobDamageRoster(mobRoster([sheep]), [{ id: sheep.id, damage: { amount: 2, cause: 'mob' } }], SimulationTick(1))
+      const drops = rollCasualtyDrops(result.casualties, 1).drops
+      expect(drops.some(({ item }) => item === 'wool')).toBe(expectWool)
+    }
+  })
   it.effect('player-only drops require a hit within the 100-tick credit window', () =>
     Effect.sync(() => {
       const casualty = (id: string, lastHitTick: number) => ({

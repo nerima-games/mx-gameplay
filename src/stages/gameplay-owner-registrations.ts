@@ -132,7 +132,7 @@ const isEcosystemState = (value: unknown): boolean => {
   if (!isRecord(value) || value['_tag'] !== 'EcosystemMob') return false
   const ecosystemKeys = [
     '_tag', 'attackCooldownTicks', 'attackCooldownSecs', 'motionPhase', 'provoked',
-    'movementGoal', 'movement', 'hasHeadProtection', 'burningTicks', 'beeStingTicks',
+    'movementGoal', 'movement', 'hasHeadProtection', 'burningTicks', 'beeStingTicks', 'animal',
   ]
   const repaired = repairEcosystemMobState(value)
   return hasOnlyKeys(value, ecosystemKeys) && Result.isSuccess(repaired) && repaired.success !== undefined

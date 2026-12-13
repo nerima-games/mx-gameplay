@@ -1357,6 +1357,7 @@ export type GameplayFrameState = {
   readonly playerStatusEffectModifiers: Ref.Ref<StatusEffectModifiers>
   readonly fireLifecycle: Ref.Ref<FireLifecycleState>
   readonly hostileContactCooldowns: Ref.Ref<ReadonlyMap<EntityId, SimulationTick>>
+  readonly animalCourtship: Ref.Ref<Readonly<{ tick: SimulationTick | null; pairs: ReadonlyArray<import('../domain/mob/animal-courtship.js').Courtship> }>>
   readonly meleeLastAttackTick: Ref.Ref<SimulationTick | null>
   readonly meleeTargetDamageStates: Ref.Ref<ReadonlyMap<EntityId, DamageImmunityState>>
   readonly mobDrops: Ref.Ref<ReadonlyArray<MobDropEvent>>
@@ -1851,7 +1852,21 @@ export const GameplayHotbarItemUseResultSchema: Schema.ConstraintDecoder<HotbarI
   GameplayPickBlockResultSchema,
 ]))
 
+export type AnimalItemUseRequest = Readonly<{
+  requestId: ItemUseRequestId
+  target: EntityId
+  inventory: HotbarInventoryContext
+}> & (Readonly<{ action: 'FeedAnimal' }> | Readonly<{ action: 'ShearAnimal' }>)
+
+export type AnimalItemUseResult = Readonly<{
+  action: AnimalItemUseRequest['action']
+  requestId: ItemUseRequestId
+  success: boolean
+  outcome: 'Fed' | 'Sheared' | 'InvalidTarget' | 'InvalidItem' | 'Unavailable'
+}>
+
 export type ItemUseRequest =
+  | AnimalItemUseRequest
   | DropSelectedItemRequest
   | PickBlockRequest
   | IgnitionItemUseRequest
@@ -2118,6 +2133,7 @@ export type PlayerDeadItemUseResult = {
 }
 
 export type ItemUseResult =
+  | AnimalItemUseResult
   | HotbarItemUseResult
   | IgnitionItemUseResult
   | FarmingItemUseResult
@@ -2772,6 +2788,7 @@ const makeGameplayFrameStateWithOptions = (
   const fireTickAccumulator = yield* Ref.make(0)
   fireTickAccumulators.set(fireLifecycle, fireTickAccumulator)
   const hostileContactCooldowns = yield* Ref.make<ReadonlyMap<EntityId, SimulationTick>>(new Map())
+  const animalCourtship = yield* Ref.make<GameplayFrameState['animalCourtship'] extends Ref.Ref<infer A> ? A : never>({ tick: null, pairs: [] })
   const meleeLastAttackTick = yield* Ref.make<SimulationTick | null>(null)
   const meleeTargetDamageStates = yield* Ref.make<ReadonlyMap<EntityId, DamageImmunityState>>(new Map())
   const mobDrops = yield* Ref.make<ReadonlyArray<MobDropEvent>>([])
@@ -2872,6 +2889,7 @@ const makeGameplayFrameStateWithOptions = (
     playerStatusEffectModifiers,
     fireLifecycle,
     hostileContactCooldowns,
+    animalCourtship,
     meleeLastAttackTick,
     meleeTargetDamageStates,
     mobDrops,
@@ -3390,6 +3408,24 @@ export const drainBlockStateRuleResults = (
   state: GameplayFrameState,
 ): Effect.Effect<ReadonlyArray<BlockStateRuleResult>> =>
   Ref.getAndSet(state.blockStateRuleResults, [])
+
+export const requestAnimalItemUse = (
+  state: GameplayFrameState,
+  action: AnimalItemUseRequest['action'],
+  requestId: ItemUseRequestId,
+  target: EntityId,
+  inventory: InteractionInventoryContext,
+): Effect.Effect<void, Schema.SchemaError> => Effect.flatMap(
+  Schema.decodeUnknownEffect(Schema.Struct({
+    action: Schema.Literals(['FeedAnimal', 'ShearAnimal']), requestId: Schema.String,
+    target: EntityIdSchema, inventory: HotbarInventoryContextSchema,
+  }))({ action, requestId, target, inventory }),
+  (validated) => Ref.update(state.pendingItemUses, (pending) => [...pending,
+    validated.action === 'FeedAnimal'
+      ? { ...validated, action: 'FeedAnimal' as const }
+      : { ...validated, action: 'ShearAnimal' as const },
+  ]),
+)
 
 export const requestDropSelectedItem = (
   state: GameplayFrameState,
