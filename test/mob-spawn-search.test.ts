@@ -234,6 +234,33 @@ const seededRoster = (
 })
 
 describe('the spawn ring', () => {
+  it.effect('finds squid and drowned in a two-block ocean column', () =>
+    Effect.gen(function* () {
+      const water = BlockId(6)
+      const cells = Array.from({ length: 96 * 96 }, (_, index) => {
+        const x = index % 96 - 48
+        const z = Math.floor(index / 96) - 48
+        return [
+          [blockPosition(x, 62, z), STONE] as const,
+          [blockPosition(x, 63, z), water] as const,
+          [blockPosition(x, 64, z), water] as const,
+        ]
+      }).flat()
+      const biomes = biomeWorld(Array.from({ length: 96 * 96 }, (_, index) =>
+        [blockPosition(index % 96 - 48, 0, Math.floor(index / 96) - 48), 'OCEAN'] as const))
+      const store = yield* makeChunkStoreDouble(world(cells), RESIDENT_CHUNKS, new Map(), biomes)
+      for (const [mode, kind] of [['passive', 'squid'], ['hostile', 'drowned']] as const) {
+        const found = yield* searchSpawnCandidates(store.api, PLAYER, MIDNIGHT, RandomSeed(7), 'overworld', mode)
+        const aquatic = found.attempts.filter((attempt) => attempt.kind === kind)
+        expect(aquatic.length, kind).toBeGreaterThan(0)
+        for (const attempt of aquatic) {
+          expect(attempt.candidate.footBlock).toBe(water)
+          expect(attempt.candidate.headBlock).toBe(water)
+          expect(attempt.feetPosition.y).toBe(63)
+        }
+      }
+    }),
+  )
   it.effect('is the reference’s sixteen angles by four radii', () =>
     Effect.sync(() => {
       // `mob-spawner-helpers.ts:9-18`. The product is what the roll budget and

@@ -17,6 +17,10 @@ export const ENDERMITE_KIND: EntityKind = EntityKind('endermite')
 export const VILLAGER_KIND: EntityKind = EntityKind('villager')
 export const WITCH_KIND: EntityKind = EntityKind('witch')
 export const ZOMBIE_VILLAGER_KIND: EntityKind = EntityKind('zombie_villager')
+export const SQUID_KIND: EntityKind = EntityKind('squid')
+export const BAT_KIND: EntityKind = EntityKind('bat')
+export const BEE_KIND: EntityKind = EntityKind('bee')
+export const DROWNED_KIND: EntityKind = EntityKind('drowned')
 
 export const SKELETON_ATTACK_INTERVAL_TICKS = 60
 export const SKELETON_ATTACK_DAMAGE = 3
@@ -81,13 +85,16 @@ const cooldownTicksFromPersisted = (
 // `readonly [EntityKind, ...]` annotation, which a plain array-typed source
 // would no longer satisfy at its direct (non-spread) use in the ternary in
 // `searchSpawnCandidates`.
-export const PASSIVE_MOB_KINDS: readonly [EntityKind, EntityKind, EntityKind, EntityKind] = [
+export const PASSIVE_MOB_KINDS: readonly [EntityKind, EntityKind, EntityKind, EntityKind, EntityKind, EntityKind, EntityKind] = [
   COW_KIND,
   PIG_KIND,
   SHEEP_KIND,
   CHICKEN_KIND,
+  SQUID_KIND,
+  BAT_KIND,
+  BEE_KIND,
 ]
-export const OVERWORLD_ECOSYSTEM_HOSTILE_KINDS: readonly [EntityKind, EntityKind, EntityKind, EntityKind] = [SKELETON_KIND, SPIDER_KIND, WITCH_KIND, ZOMBIE_VILLAGER_KIND]
+export const OVERWORLD_ECOSYSTEM_HOSTILE_KINDS: readonly [EntityKind, EntityKind, EntityKind, EntityKind, EntityKind] = [SKELETON_KIND, SPIDER_KIND, WITCH_KIND, ZOMBIE_VILLAGER_KIND, DROWNED_KIND]
 export const NETHER_ECOSYSTEM_HOSTILE_KINDS: readonly [EntityKind, EntityKind] = [
   ZOMBIFIED_PIGLIN_KIND,
   BLAZE_KIND,
@@ -122,6 +129,10 @@ export const MOB_MOVEMENT_POLICIES: ReadonlyMap<EntityKind, MobMovementPolicy> =
   [PIG_KIND, PASSIVE_MOVEMENT_POLICY],
   [SHEEP_KIND, PASSIVE_MOVEMENT_POLICY],
   [CHICKEN_KIND, PASSIVE_MOVEMENT_POLICY],
+  [SQUID_KIND, PASSIVE_MOVEMENT_POLICY],
+  [BAT_KIND, PASSIVE_MOVEMENT_POLICY],
+  [BEE_KIND, PASSIVE_MOVEMENT_POLICY],
+  [DROWNED_KIND, { _tag: 'Approach', attackDistance: mobMovementDistance(1.5), followRange: mobMovementDistance(35) }],
   [ZOMBIE_KIND, { _tag: 'Approach', attackDistance: mobMovementDistance(1.5), followRange: mobMovementDistance(35) }],
   [ZOMBIE_VILLAGER_KIND, { _tag: 'Approach', attackDistance: mobMovementDistance(1.5), followRange: mobMovementDistance(35) }],
   [WITCH_KIND, { _tag: 'RangedSpacing', minDistance: mobMovementDistance(8), maxDistance: mobMovementDistance(16), followRange: mobMovementDistance(16) }],
@@ -261,6 +272,8 @@ export type EcosystemMobStep = {
 }
 
 const distanceXZ = (a: Position, b: Position): number => Math.hypot(a.x - b.x, a.z - b.z)
+const distanceForMob = (kind: EntityKind, a: Position, b: Position): number =>
+  kind === DROWNED_KIND ? Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) : distanceXZ(a, b)
 
 const positionAt = (self: Position, x: number, z: number): Position => {
   return position(PositionAxis(x), self.y, PositionAxis(z))
@@ -277,9 +290,11 @@ const atDistanceAwayFrom = (self: Position, target: Position, distance: number, 
 }
 
 const WANDER_TURN_INTERVAL_TICKS = 60
-const wanderGoal = (self: Position, phase: number, radius: number): Position => {
+const wanderGoal = (kind: EntityKind, self: Position, phase: number, radius: number): Position => {
   const direction = Math.floor(phase / WANDER_TURN_INTERVAL_TICKS) * 2.399963229728653
-  return positionAt(self, self.x + Math.cos(direction) * radius, self.z + Math.sin(direction) * radius)
+  const volumetric = kind === SQUID_KIND || kind === BAT_KIND || kind === BEE_KIND
+  const y = volumetric ? self.y + 2 * Math.sin(direction + 1) : self.y
+  return position(PositionAxis(self.x + Math.cos(direction) * radius), PositionAxis(y), PositionAxis(self.z + Math.sin(direction) * radius))
 }
 
 export const movementGoalForEcosystemMob = (
@@ -291,12 +306,12 @@ export const movementGoalForEcosystemMob = (
 ): Position => {
   const policy = movementPolicyFor(kind)
   if (policy === undefined) return self
-  const distance = target === undefined ? Number.POSITIVE_INFINITY : distanceXZ(self, target)
+  const distance = target === undefined ? Number.POSITIVE_INFINITY : distanceForMob(kind, self, target)
   switch (policy._tag) {
     case 'FleeOrWander':
       return target !== undefined && distance < policy.fleeWithin
         ? atDistanceAwayFrom(self, target, policy.fleeDistance, phase)
-        : wanderGoal(self, phase, policy.wanderRadius)
+        : wanderGoal(kind, self, phase, policy.wanderRadius)
     case 'Approach':
       return target !== undefined && distance <= policy.followRange &&
         (distance > policy.attackDistance || (kind === SPIDER_KIND && target.y > self.y))
@@ -323,6 +338,7 @@ const MOB_MELEE_DAMAGE: ReadonlyMap<EntityKind, number> = new Map([
   [SPIDER_KIND, SPIDER_ATTACK_DAMAGE],
   [ZOMBIE_KIND, 3],
   [ZOMBIE_VILLAGER_KIND, 3],
+  [DROWNED_KIND, 3],
   [ZOMBIFIED_PIGLIN_KIND, 5],
   [ENDERMAN_KIND, 7],
 ])
@@ -331,7 +347,7 @@ export const isWithinMobMeleeRange = (kind: EntityKind, self: Position, target: 
   const policy = movementPolicyFor(kind)
   return MOB_MELEE_DAMAGE.has(kind) && policy !== undefined &&
     (policy._tag === 'Approach' || policy._tag === 'ProvokedApproach') &&
-    distanceXZ(self, target) <= policy.attackDistance
+    distanceForMob(kind, self, target) <= policy.attackDistance
 }
 
 export const stepMobMeleeAttack = (
@@ -365,7 +381,7 @@ export const stepEcosystemMob = (
   const cooldown = melee.state.attackCooldownTicks
   const currentPhase = motionPhaseTicks(state.motionPhase)
   const phase = NonNegativeTickCount(currentPhase === Number.MAX_SAFE_INTEGER ? currentPhase : currentPhase + 1)
-  const distance = target === undefined ? Number.POSITIVE_INFINITY : distanceXZ(self, target)
+  const distance = target === undefined ? Number.POSITIVE_INFINITY : distanceForMob(kind, self, target)
   const movementGoal = movementGoalForEcosystemMob(kind, state, self, target, phase)
   const nextState = (attackCooldownTicks = cooldown): EcosystemMobState => ({
     ...state,

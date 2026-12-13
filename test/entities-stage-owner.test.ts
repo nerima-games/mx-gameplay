@@ -3555,6 +3555,7 @@ describe('entities stage owner-backed MobSimulation', () => {
   it.each([
     { kind: WITCH_KIND, item: 'redstone_dust' },
     { kind: EntityKind('zombie_villager'), item: 'rotten_flesh' },
+    { kind: EntityKind('drowned'), item: 'rotten_flesh' },
   ])('commits drops and experience for a defeated $kind', async ({ kind, item }) => {
     const creeper: MobEntity = { ...creeperAt(0, 64), behaviour: { _tag: 'Lit', burnedSecs: 1.49 } }
     const victim: MobEntity = {
@@ -3573,6 +3574,23 @@ describe('entities stage owner-backed MobSimulation', () => {
     expect(drops).toContainEqual(expect.objectContaining({ item, count: expect.any(Number) }))
     expect(xp.state.orbs.reduce((total, orb) => total + Number(orb.value) * (orb.count ?? 1), 0)).toBe(5)
   })
+
+  it.each(['squid', 'bat', 'bee', 'drowned'] as const)(
+    'does not advance %s without the entity roster owner',
+    async (name) => {
+      const mob = ecosystemMobAt(`test:missing-owner-${name}`, EntityKind(name), 4, 64)
+      const harness = await Effect.runPromise(makeHarness({ entity: mob }))
+      const before = await Effect.runPromise(strictRoster(harness.coordinator))
+      const { entitiesOwnerId: _omittedEntitiesOwner, ...commit } = harness.context.commit!
+      await Effect.runPromise(makeEntitiesStage({ ...harness.context, commit }).run(makeDeltaTimeSecs(0.05)).pipe(
+        Effect.provide(FrameServicesLayer),
+      ))
+      expect(await Effect.runPromise(strictRoster(harness.coordinator))).toStrictEqual(before)
+      expect(await Effect.runPromise(drainGameplayUnsupportedOperations(harness.state))).toContainEqual(
+        expect.objectContaining({ action: 'MobSimulation', reason: 'EntityRosterOwnerUnavailable' }),
+      )
+    },
+  )
 
   it('feeds a variable casualty XP roll into the same-tick hostile spawn seed', async () => {
     const playerPose = {

@@ -77,6 +77,7 @@ import {
   chunkCoordOfBlock,
   localCoordOfBlock,
   blockPosition,
+  blockTypeOfId,
   position,
   type BlockPosition,
   type InterpolationFraction as InterpolationFractionValue,
@@ -295,8 +296,11 @@ export const searchSpawnCandidates = (
             columnUnreadable = true
             break
           }
-          if (!groundData.success.capabilities.validSpawnSurface) continue
-          if (footBlock !== AIR_BLOCK_ID || headBlock !== AIR_BLOCK_ID) continue
+          const aquatic = (kind === 'squid' || kind === 'drowned') &&
+            Result.getOrUndefined(blockTypeOfId(footBlock)) === 'water' &&
+            Result.getOrUndefined(blockTypeOfId(headBlock)) === 'water'
+          if (!aquatic && !groundData.success.capabilities.validSpawnSurface) continue
+          if (!aquatic && (footBlock !== AIR_BLOCK_ID || headBlock !== AIR_BLOCK_ID)) continue
 
           const footAt = blockPosition(probeAt.x, BlockAxis(groundY + 1), probeAt.z)
           const lightResult = yield* Effect.result(store.getLight(footAt))

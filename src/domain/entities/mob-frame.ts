@@ -333,7 +333,9 @@ import {
 import {
   initialMobMovementState,
   movementFeetPosition,
+  mobMovementCell,
   movementStateForGoal,
+  stepVolumetricMobMovement,
 } from './mob-movement-world.js'
 import {
   mobXpReward,
@@ -677,6 +679,8 @@ export const ENDERMAN_MAX_HEALTH = 40
 export const maxHealthOfKind = (kind: EntityKind): EntityHealthPoints => {
   if (kind === ENDERMAN_KIND) return EntityHealthPoints(ENDERMAN_MAX_HEALTH)
   if (kind === EntityKind('witch')) return EntityHealthPoints(26)
+  if (kind === EntityKind('bat')) return EntityHealthPoints(6)
+  if (kind === EntityKind('squid') || kind === EntityKind('bee')) return EntityHealthPoints(10)
   if (kind === ZOMBIE_KIND) return EntityHealthPoints(ZOMBIE_MAX_HEALTH)
   if (kind === EntityKind('spider')) return EntityHealthPoints(16)
   if (kind === EntityKind('cow') || kind === EntityKind('pig')) return EntityHealthPoints(10)
@@ -1452,7 +1456,7 @@ const advanceUndeadBurn = (
   state: EcosystemMobState,
   senses: MobFrameSenses,
 ): EcosystemMobState => {
-  if (kind !== ZOMBIE_KIND && kind !== SKELETON_KIND && kind !== EntityKind('zombie_villager')) return state
+  if (kind !== ZOMBIE_KIND && kind !== SKELETON_KIND && kind !== EntityKind('zombie_villager') && kind !== EntityKind('drowned')) return state
   const exposure = senses.undeadDaylight?.get(id)
   if (exposure === undefined) return state
   if (exposure.inWater) return { ...state, burningTicks: NonNegativeTickCount(0) }
@@ -1999,8 +2003,23 @@ export const planMobMovementRoster = (
     const previous = snapshot?.movement ?? ecosystem.movement
     const goal = movementGoalFor(entity, ecosystem, target)
     if (!movementGoalDiffers(entity, goal) && !movementHasMomentum(previous)) continue
-    const movement = previous === undefined
-      ? initialMobMovementState(entity.id, entity.kind, entity.feetPosition, goal)
+    let mode: 'ground' | 'swimmer' | undefined
+    if (entity.kind === 'drowned') {
+      const cell = mobMovementCell(entity.feetPosition)
+      if (cell === undefined) {
+        faults.push({ _tag: 'MobMovementRosterFailure', reason: 'invalid-state', entityId: entity.id })
+        continue
+      }
+      const sample = world.cellAt(cell)
+      if (Result.isFailure(sample)) {
+        faults.push({ _tag: 'MobMovementRosterFailure', reason: 'world-query-failed', entityId: entity.id, worldFailure: sample.failure })
+        continue
+      }
+      if (sample.success._tag === 'Unloaded') continue
+      mode = sample.success._tag === 'Loaded' && sample.success.properties.fluid === 'water' ? 'swimmer' : 'ground'
+    }
+    const movement = previous === undefined || (mode !== undefined && previous.profile.kind !== mode)
+      ? initialMobMovementState(entity.id, entity.kind, entity.feetPosition, goal, mode)
       : movementStateForGoal(previous, goal)
     if (movement === undefined) {
       faults.push(previous === undefined
@@ -2027,6 +2046,33 @@ export const planMobMovementRoster = (
       continue
     }
     world.resetQueryFailure()
+    if (entry.movement.profile.kind === 'swimmer' || entry.movement.profile.kind === 'flyer') {
+      const moved = stepVolumetricMobMovement(entry.movement, world, entry.entity.kind === 'drowned')
+      if (Result.isFailure(moved)) {
+        if (moved.failure._tag === 'VolumetricPhysicsFailure') {
+          faults.push({ _tag: 'MobMovementRosterFailure', reason: 'step-failed', entityId: entry.entity.id,
+            failure: { _tag: 'MobMovementPhysicsFailure', index: NonNegativeTickCount(0), reason: 'step-body-failed' } })
+        } else {
+          faults.push({ _tag: 'MobMovementRosterFailure', reason: 'world-query-failed', entityId: entry.entity.id,
+            worldFailure: moved.failure })
+        }
+        continue
+      }
+      const worldFailure = world.queryFailure()
+      if (worldFailure !== undefined) {
+        faults.push({ _tag: 'MobMovementRosterFailure', reason: 'world-query-failed', entityId: entry.entity.id, worldFailure })
+        continue
+      }
+      const overlap = world.bodyOverlapsUnloadedCell(moved.success)
+      if (Result.isFailure(overlap)) {
+        faults.push({ _tag: 'MobMovementRosterFailure', reason: 'world-query-failed', entityId: entry.entity.id, worldFailure: overlap.failure })
+        continue
+      }
+      updated.set(entry.entity, overlap.success
+        ? { entry, movement: entry.movement, feet: entry.entity.feetPosition }
+        : { entry, movement: moved.success, feet: movementFeetPosition(moved.success) })
+      continue
+    }
     const simResult = stepMobMovementsForTick({
       mobs: [entry.movement],
       world,

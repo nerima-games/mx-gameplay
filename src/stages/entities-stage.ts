@@ -341,7 +341,7 @@ const mobHasStoredMovement = (entity: MobRoster['entities'][number]): boolean =>
 
 const hasUndeadDaylightCandidates = (roster: GameplayEntityRoster, dimension: string): boolean =>
   roster.entities.some((entity) =>
-    entity.dimension === dimension && (entity.kind === 'zombie' || entity.kind === 'skeleton' || entity.kind === 'zombie_villager'),
+    entity.dimension === dimension && (entity.kind === 'zombie' || entity.kind === 'skeleton' || entity.kind === 'zombie_villager' || entity.kind === 'drowned'),
   )
 
 const undeadDaylightChunkCoords = (
@@ -350,7 +350,7 @@ const undeadDaylightChunkCoords = (
 ): ReadonlyArray<ReturnType<typeof chunkCoordsAround>[number]> => {
   const coords = new Map<string, ReturnType<typeof chunkCoordsAround>[number]>()
   for (const entity of roster.entities) {
-    if (entity.dimension !== dimension || (entity.kind !== 'zombie' && entity.kind !== 'skeleton' && entity.kind !== 'zombie_villager')) continue
+    if (entity.dimension !== dimension || (entity.kind !== 'zombie' && entity.kind !== 'skeleton' && entity.kind !== 'zombie_villager' && entity.kind !== 'drowned')) continue
     for (const coord of chunkCoordsAround(entity.feetPosition, 0)) {
       coords.set(`${Number(coord.cx)},${Number(coord.cz)}`, coord)
     }
@@ -379,7 +379,7 @@ const undeadDaylightFacts = (
     const facts = new Map<import('@nerima-games/mc-sim').EntityId, Readonly<{ exposed: boolean; inWater: boolean }>>()
     const faults: Array<UndeadDaylightFault> = []
     for (const entity of roster.entities) {
-      if ((entity.kind !== 'zombie' && entity.kind !== 'skeleton' && entity.kind !== 'zombie_villager') || entity.dimension !== dimension) continue
+      if ((entity.kind !== 'zombie' && entity.kind !== 'skeleton' && entity.kind !== 'zombie_villager' && entity.kind !== 'drowned') || entity.dimension !== dimension) continue
       const feetX = BlockAxis.result(Math.floor(entity.feetPosition.x))
       const feetY = BlockAxis.result(Math.floor(entity.feetPosition.y))
       const feetZ = BlockAxis.result(Math.floor(entity.feetPosition.z))
@@ -2006,7 +2006,7 @@ const runMobSimulation = (
     entities: blast.roster.entities.filter(({ id }) => !blastFaultEntityIds.has(id)),
   }
   const undeadBurnHits: ReadonlyArray<MobDamageHit> = blastRoster.entities.flatMap((entity) => {
-    if (entity.kind !== 'zombie' && entity.kind !== 'skeleton' && entity.kind !== 'zombie_villager') return []
+    if (entity.kind !== 'zombie' && entity.kind !== 'skeleton' && entity.kind !== 'zombie_villager' && entity.kind !== 'drowned') return []
     const behaviour = isHostileMobSnapshot(entity.behaviour) ? entity.behaviour.behaviour : entity.behaviour
     if (behaviour?._tag !== 'EcosystemMob' || behaviour.burningTicks === 0 || behaviour.burningTicks % 20 !== 0) return []
     return [{ id: entity.id, damage: { amount: 1, cause: 'on_fire' }, burning: true }]

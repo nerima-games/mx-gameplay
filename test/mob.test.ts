@@ -493,6 +493,28 @@ describe('creeper: spawning is a rule about light and surface, never a block lis
     ...overrides,
   })
 
+  it.effect('uses water, light and biome conditions for aquatic and flying mobs', () =>
+    Effect.sync(() => {
+      const aquatic = candidate({ biome: 'OCEAN', footBlock: WATER, headBlock: WATER })
+      expect(canMobSpawnAt(EntityKind('squid'), { ...aquatic, blockLight: -1 })).toStrictEqual({ _tag: 'InvalidSpawnCandidate', field: 'blockLight' })
+      for (const kind of ['squid', 'drowned'] as const) {
+        expect(canMobSpawnAt(EntityKind(kind), aquatic)).toStrictEqual({ _tag: 'Spawn' })
+        expect(canMobSpawnAt(EntityKind(kind), { ...aquatic, headBlock: AIR_BLOCK_ID })).toStrictEqual({ _tag: 'Refused', reason: 'obstructed' })
+        expect(canMobSpawnAt(EntityKind(kind), { ...aquatic, distanceToPlayerBlocksXZ: 23 })).toStrictEqual({ _tag: 'Refused', reason: 'too-close' })
+        expect(canMobSpawnAt(EntityKind(kind), { ...aquatic, distanceToPlayerBlocksXZ: 41 })).toStrictEqual({ _tag: 'Refused', reason: 'too-far' })
+      }
+      expect(canMobSpawnAt(EntityKind('squid'), { ...aquatic, footBlock: AIR_BLOCK_ID })).toStrictEqual({ _tag: 'Refused', reason: 'obstructed' })
+      expect(canMobSpawnAt(EntityKind('drowned'), { ...aquatic, timeOfDay: 0.5, skyLight: SkyLightLevel(15) })).toStrictEqual({ _tag: 'Refused', reason: 'daylight' })
+      expect(canMobSpawnAt(EntityKind('drowned'), { ...aquatic, blockLight: 1 })).toStrictEqual({ _tag: 'Refused', reason: 'too-bright' })
+      expect(canMobSpawnAt(EntityKind('drowned'), { ...aquatic, timeOfDay: Number.NaN })).toMatchObject({ _tag: 'InvalidDayNightInput' })
+      expect(canMobSpawnAt(EntityKind('drowned'), candidate({ biome: 'OCEAN' }))).toStrictEqual({ _tag: 'Spawn' })
+      expect(canMobSpawnAt(EntityKind('bat'), candidate({ blockLight: 3, skyLight: SkyLightLevel(3) }))).toStrictEqual({ _tag: 'Spawn' })
+      expect(canMobSpawnAt(EntityKind('bat'), candidate({ blockLight: 4 }))).toStrictEqual({ _tag: 'Refused', reason: 'too-bright' })
+      expect(canMobSpawnAt(EntityKind('bat'), candidate({ skyLight: SkyLightLevel(4) }))).toStrictEqual({ _tag: 'Refused', reason: 'too-bright' })
+      expect(canMobSpawnAt(EntityKind('bee'), candidate({ timeOfDay: 0.5 }))).toStrictEqual({ _tag: 'Spawn' })
+    }),
+  )
+
   it.effect('spawns on dark, solid ground at night, at a workable distance', () =>
     Effect.sync(() => {
       expect(canHostileSpawnAt(candidate())).toStrictEqual({ _tag: 'Spawn' })

@@ -420,13 +420,13 @@ describe('balance simulation runner', () => {
     const runtime = await Effect.runPromise(makeGeneratedBalanceGameplayRuntime(
       2,
       { x: 0.5, z: 0.5 },
-      2,
+      22,
       { flatHostileSpawnSurface: true },
     ))
     const result = await runBalanceHarness<{
       spawns: ReadonlyArray<BalanceMobSpawnRecord>
       damage: ReadonlyArray<BalanceRecordedDamage>
-    }>(runtime, 2, Effect.runPromise, (harness) => Effect.gen(function* () {
+    }>(runtime, 22, Effect.runPromise, (harness) => Effect.gen(function* () {
       yield* runtime.world.time.setTimeOfDay(InterpolationFraction(0.8))
       yield* harness.step(Schema.decodeUnknownSync(TickCountSchema)(90))
       const zombieSpawn = (yield* Ref.get(runtime.mobSpawnsByTick)).find((spawn) => spawn.kind === String(ZOMBIE_KIND))

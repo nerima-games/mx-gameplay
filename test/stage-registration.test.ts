@@ -1943,7 +1943,9 @@ describe('stage behaviour', () => {
     { kind: 'iron_golem', seed: 7, dropItem: 'iron_ingot', awardsExperience: false },
     { kind: 'wolf', seed: 7, dropItem: undefined, awardsExperience: true },
     { kind: 'horse', seed: 42, dropItem: 'leather', awardsExperience: true },
-    { kind: 'squid', seed: 7, dropItem: undefined, awardsExperience: true, unsupportedDrop: 'ink_sac' },
+    { kind: 'squid', seed: 7, dropItem: 'ink_sac', awardsExperience: true },
+    { kind: 'bat', seed: 7, dropItem: undefined, awardsExperience: false },
+    { kind: 'bee', seed: 7, dropItem: undefined, awardsExperience: true },
   ] as const
 
   for (const fixture of meleeDeathFixtures) {
@@ -1994,18 +1996,7 @@ describe('stage behaviour', () => {
           expect(experience).toStrictEqual([])
         }
 
-        const unsupported = yield* drainGameplayUnsupportedOperations(state)
-        if ('unsupportedDrop' in fixture) {
-          expect(unsupported).toContainEqual({
-            _tag: 'Unsupported',
-            action: 'MobDrop',
-            reason: 'UnsupportedDropItemIds',
-            mobKind: fixture.kind,
-            itemIds: [fixture.unsupportedDrop],
-          })
-        } else {
-          expect(unsupported).toStrictEqual([])
-        }
+        expect(yield* drainGameplayUnsupportedOperations(state)).toStrictEqual([])
       }),
     )
   }

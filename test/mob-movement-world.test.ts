@@ -3,6 +3,8 @@ import { Brand, Effect, Option, Result, Schema } from 'effect'
 import { BlockAxis, BlockId, BlockStateIndex, BlockStateLength, blockIdOf, blockPosition, ChunkAxis, chunkCoord, EntityHealthPoints, EntitySerial, SimulationTick, type BlockType, position, PositionAxis } from '@nerima-games/mc-kernel'
 import { EntityId, EntityKind, MobMovementStateSchema, MobPathProfileSchema, planMobPathsForTick } from '@nerima-games/mc-sim'
 import { blockIndex } from '@nerima-games/mc-worldgen'
+import { BlockLength, BlocksPerSecond, BlocksPerSecondSquared, CentreY, HalfHeight, stepBody } from '@nerima-games/mc-physics'
+import { DeltaTimeSecs } from '@nerima-games/mc-kernel'
 import { openChunkWindow, UNREADABLE_BLOCK, type ChunkWindow } from '../src/domain/chunk-window'
 import {
   entityWorldBlockDataAt,
@@ -15,6 +17,7 @@ import {
   mobMovementWorldFromChunkWindow,
   movementFeetPosition,
   movementStateForGoal,
+  stepVolumetricMobMovement,
 } from '../src/domain/entities/mob-movement-world'
 import { ENDERMAN_KIND, PIG_KIND, SPIDER_KIND, initialEcosystemMobState } from '../src/domain/mob/mob-ecosystem'
 import { ZOMBIE_KIND } from '../src/domain/mob/hostile-combat'
@@ -41,6 +44,110 @@ const makeWorldPort = (entries: ReadonlyArray<readonly [ReturnType<typeof block>
   })
 
 describe('SM3 mob movement world', () => {
+  it.effect('moves a zero-gravity dynamic body vertically and stops at a solid ceiling', () =>
+    Effect.gen(function* () {
+      const port = yield* makeWorldPort([[block(2, 68, 2), STONE]])
+      const movement = initialMobMovementState(EntityId('test:flight-probe'), ZOMBIE_KIND, at(2.5, 64, 2.5), at(2.5, 68, 2.5))
+      expect(movement).toBeDefined()
+      if (movement === undefined) throw new Error('movement fixture is invalid')
+      let body = { ...movement.body, vy: BlocksPerSecond(4) }
+      const options = { ...port.physics, halfWidth: BlockLength(0.3), halfHeight: HalfHeight(0.975) }
+      const initialY = body.y
+      for (let tick = 0; tick < 30; tick += 1) {
+        const next = Result.getOrThrow(stepBody(body, DeltaTimeSecs(0.05), options, { gravityY: BlocksPerSecondSquared(0) }))
+        body = next.body
+      }
+      expect(body.y).toBeGreaterThan(initialY)
+      expect(body.y + 0.975).toBeCloseTo(68)
+      expect(body.vy).toBe(0)
+    }),
+  )
+
+  it.each([
+    { kind: 'squid', profile: 'swimmer' },
+    { kind: 'bat', profile: 'flyer' },
+    { kind: 'bee', profile: 'flyer' },
+  ])('initializes $kind with a $profile movement profile', ({ kind, profile }) => {
+    const movement = initialMobMovementState(EntityId('test:profile'), EntityKind(kind), at(2.5, 64, 2.5), at(3.5, 65, 2.5))
+    expect(movement?.profile.kind).toBe(profile)
+  })
+
+  it.effect('moves flying and swimming profiles in three dimensions and keeps swimmers in water', () =>
+    Effect.gen(function* () {
+      const water = blockId('water')
+      const port = yield* makeWorldPort([
+        [block(2, 64, 2), water], [block(2, 65, 2), water],
+      ])
+      const fly = initialMobMovementState(EntityId('test:bat'), EntityKind('bat'), at(4.5, 64, 2.5), at(4.5, 67, 2.5))
+      const swim = initialMobMovementState(EntityId('test:squid'), EntityKind('squid'), at(2.5, 64, 2.5), at(2.5, 66, 2.5))
+      expect(fly).toBeDefined()
+      expect(swim).toBeDefined()
+      if (fly === undefined || swim === undefined) throw new Error('movement fixture is invalid')
+      const flown = Result.getOrThrow(stepVolumetricMobMovement(fly, port))
+      const swum = Result.getOrThrow(stepVolumetricMobMovement(swim, port))
+      expect(flown.body.y).toBeGreaterThan(fly.body.y)
+      expect(swum.body.y).toBeGreaterThan(swim.body.y)
+      const atSurface = { ...swim, goal: { ...swim.goal, y: BlockAxis(68) }, body: { ...swim.body, y: CentreY(66.85) } }
+      const stopped = Result.getOrThrow(stepVolumetricMobMovement(atSurface, port))
+      expect(stopped.body).toStrictEqual(atSurface.body)
+      const exited = Result.getOrThrow(stepVolumetricMobMovement(atSurface, port, true))
+      expect(exited.body.y).toBeGreaterThan(atSurface.body.y)
+    }),
+  )
+
+  it.effect('preserves stationary flyers and reports swimmer world failures', () =>
+    Effect.gen(function* () {
+      const port = yield* makeWorldPort([[block(2, 64, 2), blockId('water')]])
+      const fly = initialMobMovementState(EntityId('mob:still-bat'), EntityKind('bat'), at(2.5, 64, 2.5), at(2.5, 64, 2.5))
+      if (fly === undefined) throw new Error('the flyer fixture must decode')
+      const { movementSpeed: _speed, ...withoutSpeed } = fly
+      expect(Result.getOrThrow(stepVolumetricMobMovement(withoutSpeed, port)).body).toMatchObject({ vx: 0, vy: 0, vz: 0 })
+      const squid = initialMobMovementState(EntityId('mob:fault-squid'), EntityKind('squid'), at(2.5, 64, 2.5), at(2.5, 65, 2.5))
+      if (squid === undefined) throw new Error('the swimmer fixture must decode')
+      const invalidPhysics = { ...port, physics: { ...port.physics, stepHeight: BlockLength(-1) } }
+      expect(stepVolumetricMobMovement(squid, invalidPhysics)).toMatchObject({ _tag: 'Failure', failure: { _tag: 'VolumetricPhysicsFailure' } })
+      const outside = Schema.decodeUnknownSync(MobMovementStateSchema)({ ...squid, body: { ...squid.body, x: 2 ** 53 + 2 } })
+      expect(stepVolumetricMobMovement(outside, port)).toMatchObject({ _tag: 'Failure', failure: { _tag: 'VolumetricPhysicsFailure' } })
+      const failure = { _tag: 'EntityWorldCorruptBuffer' as const, cell: block(2, 64, 2), index: BlockStateIndex(1), length: BlockStateLength(0) }
+      expect(stepVolumetricMobMovement(squid, { ...port, cellAt: () => Result.fail(failure) }))
+        .toMatchObject({ _tag: 'Failure', failure })
+      const unloaded = { ...port, cellAt: () => Result.succeed({ _tag: 'Unloaded' as const }) }
+      expect(Result.getOrThrow(stepVolumetricMobMovement(squid, unloaded))).toBe(squid)
+    }),
+  )
+
+  it.effect('reports and isolates volumetric movement world failures', () =>
+    Effect.gen(function* () {
+      const port = yield* makeWorldPort([[block(8, 64, 8), blockId('water')]])
+      const failure = { _tag: 'EntityWorldCorruptBuffer' as const, cell: block(8, 64, 8), index: BlockStateIndex(1), length: BlockStateLength(0) }
+      const makeMob = (kind: 'drowned' | 'bat' | 'squid', feet = at(8.5, 64, 8.5)) => ({
+        id: EntityId(`mob:fault-${kind}`), kind: EntityKind(kind), feetPosition: feet, healthPoints: EntityHealthPoints(10),
+        behaviour: { ...initialEcosystemMobState(), movementGoal: at(8.5, 67, 8.5) }, dimension: 'overworld' as const,
+      })
+      const plan = (mob: ReturnType<typeof makeMob>, adapter: typeof port) => Result.getOrThrow(planMobMovementRoster(
+        { entities: [mob], nextSerial: EntitySerial(1) }, undefined, adapter, SimulationTick(1), 'overworld', PLAYER_OBSERVATION,
+      ))
+      const invalid = makeMob('drowned', at(Number.MAX_SAFE_INTEGER + 1, 64, 8.5))
+      expect(plan(invalid, port).faults).toMatchObject([{ reason: 'invalid-state', entityId: invalid.id }])
+      const drowned = makeMob('drowned')
+      expect(plan(drowned, { ...port, cellAt: () => Result.fail(failure) }).faults)
+        .toMatchObject([{ reason: 'world-query-failed', worldFailure: failure }])
+      expect(plan(drowned, { ...port, cellAt: () => Result.succeed({ _tag: 'Unloaded' as const }) }).roster.entities[0]).toBe(drowned)
+      const squid = makeMob('squid')
+      expect(plan(squid, { ...port, cellAt: () => Result.fail(failure) }).faults)
+        .toMatchObject([{ reason: 'world-query-failed', worldFailure: failure }])
+      const bat = makeMob('bat')
+      const invalidPhysics = { ...port, physics: { ...port.physics, stepHeight: BlockLength(-1) } }
+      expect(plan(bat, invalidPhysics).faults)
+        .toMatchObject([{ reason: 'step-failed', failure: { reason: 'step-body-failed' } }])
+      expect(plan(bat, { ...port, queryFailure: () => failure }).faults)
+        .toMatchObject([{ reason: 'world-query-failed', worldFailure: failure }])
+      expect(plan(bat, { ...port, bodyOverlapsUnloadedCell: () => Result.fail(failure) }).faults)
+        .toMatchObject([{ reason: 'world-query-failed', worldFailure: failure }])
+      expect(plan(bat, { ...port, bodyOverlapsUnloadedCell: () => Result.succeed(true) }).roster.entities[0]?.feetPosition).toEqual(bat.feetPosition)
+    }),
+  )
+
   it('initializes an omitted ecosystem state with its vanilla zero-state values', () => {
     expect(repairMobBehaviour(PIG_KIND, undefined)).toMatchObject({
       _tag: 'HostileMob',
@@ -350,6 +457,51 @@ describe('SM3 mob movement world', () => {
         cell: { x: 0, y: 64, z: 0 },
         blockId: 65_535,
       })
+    }),
+  )
+
+  for (const kind of ['squid', 'bat', 'bee', 'drowned'] as const) {
+    it.effect(`moves ${kind} through the movement roster`, () =>
+      Effect.gen(function* () {
+        const water = blockId('water')
+        const entries = kind === 'squid' || kind === 'drowned'
+          ? [[block(8, 64, 8), water], [block(8, 65, 8), water]] as const
+          : []
+        const port = yield* makeWorldPort(entries)
+        const mob = {
+          id: EntityId(`mob:${kind}`), kind: EntityKind(kind), feetPosition: at(8.5, 64, 8.5),
+          healthPoints: EntityHealthPoints(10),
+          behaviour: { ...initialEcosystemMobState(), movementGoal: at(8.5, 67, 8.5) },
+          dimension: 'overworld' as const,
+        }
+        const roster: MobRoster = { entities: [mob], nextSerial: EntitySerial(1) }
+        const planned = Result.getOrThrow(planMobMovementRoster(roster, undefined, port, SimulationTick(1), 'overworld', PLAYER_OBSERVATION))
+        expect(planned.faults).toStrictEqual([])
+        expect(planned.roster.entities[0]?.feetPosition.y).toBeGreaterThan(64)
+        expect(planned.roster.entities[0]?.behaviour).toMatchObject({
+          movement: { profile: { kind: kind === 'squid' || kind === 'drowned' ? 'swimmer' : 'flyer' } },
+        })
+      }),
+    )
+  }
+
+  it.effect('moves a drowned from water onto land and switches to the ground profile', () =>
+    Effect.gen(function* () {
+      const port = yield* makeWorldPort([[block(8, 64, 8), blockId('water')], [block(9, 63, 8), STONE]])
+      const mob = {
+        id: EntityId('mob:amphibious-drowned'), kind: EntityKind('drowned'), feetPosition: at(8.99, 64, 8.5),
+        healthPoints: EntityHealthPoints(20), behaviour: { ...initialEcosystemMobState(), movementGoal: at(11.5, 64, 8.5) },
+        dimension: 'overworld' as const,
+      }
+      const first = Result.getOrThrow(planMobMovementRoster(
+        { entities: [mob], nextSerial: EntitySerial(1) }, undefined, port, SimulationTick(1), 'overworld', PLAYER_OBSERVATION,
+      ))
+      expect(first.faults).toEqual([])
+      expect(first.roster.entities[0]?.feetPosition.x).toBeGreaterThan(9)
+      expect(first.roster.entities[0]?.behaviour).toMatchObject({ movement: { profile: { kind: 'swimmer' } } })
+      const second = Result.getOrThrow(planMobMovementRoster(first.roster, undefined, port, SimulationTick(2), 'overworld', PLAYER_OBSERVATION))
+      expect(second.faults).toEqual([])
+      expect(second.roster.entities[0]?.behaviour).toMatchObject({ movement: { profile: { kind: 'ground' } } })
     }),
   )
 
