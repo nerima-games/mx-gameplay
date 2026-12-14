@@ -1,5 +1,5 @@
 import { BlockAxis, NonNegativeTickCount, PositionAxis, StackCount, blockPosition, blockTypeOfId, position } from '@nerima-games/mc-kernel'
-import { craftGrid } from '@nerima-games/mc-sim'
+import { craftGrid, type StorageLocation } from '@nerima-games/mc-sim'
 import { Result } from 'effect'
 import type { AutopilotDecision, AutopilotMemory } from '../decide.js'
 import type { AutopilotObservation } from '../observation.js'
@@ -14,15 +14,15 @@ const stonePickaxeGrid = Result.getOrThrow(craftGrid(3, 3, ['cobblestone', 'cobb
 const stoneSwordGrid = Result.getOrThrow(craftGrid(1, 3, ['cobblestone', 'cobblestone', 'stick']))
 const furnaceGrid = Result.getOrThrow(craftGrid(3, 3, ['cobblestone', 'cobblestone', 'cobblestone', 'cobblestone', undefined, 'cobblestone', 'cobblestone', 'cobblestone', 'cobblestone']))
 
-/** The slot of the first weapon that out-damages the one in hand, or -1; equal damage never triggers a swap, so no two tools can be selected in turn forever. */
-export const betterWeaponSlot = (memory: AutopilotMemory, observation: AutopilotObservation): number => {
+/** The slot of the strongest weapon that out-damages the one in hand, if any; equal damage never triggers a swap, so no two tools can be selected in turn forever. */
+export const betterWeapon = (memory: AutopilotMemory, observation: AutopilotObservation): StorageLocation | undefined => {
   const slots = observation.storage.inventory.slots
   const selected = memory.selected
   const held = selected?._tag === 'Inventory' ? slots[selected.slotIndex]?.item : undefined
-  let best = -1, bestDamage = held === undefined ? 1 : Result.getOrThrow(meleeDamageForItem(held))
+  let best: StorageLocation | undefined, bestDamage = held === undefined ? 1 : Result.getOrThrow(meleeDamageForItem(held))
   for (const [index, slot] of slots.entries()) {
     const damage = slot === undefined ? 0 : Result.getOrThrow(meleeDamageForItem(slot.item))
-    if (damage > bestDamage) { best = index; bestDamage = damage }
+    if (damage > bestDamage) { best = { _tag: 'Inventory', slotIndex: index }; bestDamage = damage }
   }
   return best
 }
@@ -31,8 +31,8 @@ export const decideGroupA = (memory: AutopilotMemory, observation: AutopilotObse
   const count = (item: string) => observation.storage.inventory.slots.reduce((sum, slot) => sum + (slot?.item === item ? slot.count : 0), 0)
   const feet = observation.pose.feetPosition
   const attack = (target: AutopilotObservation['entities'][number]['id']): AutopilotDecision => {
-    const best = betterWeaponSlot(memory, observation)
-    return best >= 0 ? { _tag: 'Continue', memory, intent: { _tag: 'Select', location: { _tag: 'Inventory', slotIndex: best } } } : { _tag: 'Continue', memory, intent: { _tag: 'Attack', target } }
+    const best = betterWeapon(memory, observation)
+    return best !== undefined ? { _tag: 'Continue', memory, intent: { _tag: 'Select', location: best } } : { _tag: 'Continue', memory, intent: { _tag: 'Attack', target } }
   }
   if (memory.objective.end === 'eat-meat') {
     if (memory.eating !== undefined) return count(memory.eating.item) < memory.eating.count ? { _tag: 'Finished', memory } : { _tag: 'GaveUp', memory, reason: 'UnsupportedObjective' }

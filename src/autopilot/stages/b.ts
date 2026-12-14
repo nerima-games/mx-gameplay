@@ -1,7 +1,7 @@
 import { BlockAxis, NonNegativeTickCount, StackCount, blockPosition, blockTypeOfId } from '@nerima-games/mc-kernel'
 import { VANILLA_FUEL_RULES, VANILLA_SMELTING_RECIPES, craftGrid, type CraftGrid } from '@nerima-games/mc-sim'
 import { Array as Arr, Option, Result } from 'effect'
-import { betterWeaponSlot, decideGroupA } from './a.js'
+import { betterWeapon, decideGroupA } from './a.js'
 import type { AutopilotDecision, AutopilotMemory } from '../decide.js'
 import type { AutopilotObservation } from '../observation.js'
 import { NIGHT_START_FRACTION, NIGHT_END_FRACTION, isNight } from '../../domain/day-night.js'
@@ -65,8 +65,8 @@ export const decideGroupB = (memory: AutopilotMemory, observation: AutopilotObse
   const attackNearest = (kind: string): AutopilotDecision => {
     const animal = observation.entities.filter((entity) => entity.kind === kind).sort((a, b) => Math.hypot(a.position.x - feet.x, a.position.z - feet.z) - Math.hypot(b.position.x - feet.x, b.position.z - feet.z))[0]
     if (animal === undefined) return { _tag: 'GaveUp', memory, reason: 'NoVisibleAnimal' }
-    const best = betterWeaponSlot(memory, observation)
-    return best >= 0 ? continueWith({ _tag: 'Select', location: { _tag: 'Inventory', slotIndex: best } }) : continueWith({ _tag: 'Attack', target: animal.id })
+    const best = betterWeapon(memory, observation)
+    return best !== undefined ? continueWith({ _tag: 'Select', location: best }) : continueWith({ _tag: 'Attack', target: animal.id })
   }
   /** A cell on top of a visible floor block next to the player, where a held block can go. */
   const placement = (item: string): AutopilotDecision => {
@@ -141,16 +141,16 @@ export const decideGroupB = (memory: AutopilotMemory, observation: AutopilotObse
         const source = nearest('water')
         return source === undefined ? { _tag: 'GaveUp', memory, reason: 'NoVisibleFluid' } : holding('bucket') ?? continueWith({ _tag: 'UseBlock', target: source.position })
       }
-      const settled = pour.tick + FLOW_SETTLE_TICKS - Number(observation.tick)
+      const settled = Number(pour.tick) + FLOW_SETTLE_TICKS - Number(observation.tick)
       return settled > 0 ? continueWith({ _tag: 'Wait', ticks: NonNegativeTickCount(settled) }) : holding('bucket') ?? continueWith({ _tag: 'UseBlock', target: pour.cell })
     }
-    const calm = pour === undefined ? 0 : pour.tick + FLOW_SETTLE_TICKS + DRAIN_SETTLE_TICKS - Number(observation.tick)
+    const calm = pour === undefined ? 0 : Number(pour.tick) + FLOW_SETTLE_TICKS + DRAIN_SETTLE_TICKS - Number(observation.tick)
     if (calm > 0) return continueWith({ _tag: 'Wait', ticks: NonNegativeTickCount(calm) })
     const cell = pourCell()
-    if (cell !== undefined) return holding('water_bucket') ?? { _tag: 'Continue', memory: { ...memory, pour: { cell, tick: Number(observation.tick) } }, intent: { _tag: 'UseBlock', target: cell } }
+    if (cell !== undefined) return holding('water_bucket') ?? { _tag: 'Continue', memory: { ...memory, pour: { cell, tick: observation.tick } }, intent: { _tag: 'UseBlock', target: cell } }
     const formed = nearest('obsidian')
     if (formed !== undefined) return holding('diamond_pickaxe') ?? continueWith({ _tag: 'Break', target: formed.position })
-    const draining = pour !== undefined && nearest('water') !== undefined && Number(observation.tick) < pour.tick + DRAIN_LIMIT_TICKS
+    const draining = pour !== undefined && nearest('water') !== undefined && Number(observation.tick) < Number(pour.tick) + DRAIN_LIMIT_TICKS
     return draining ? continueWith({ _tag: 'Wait', ticks: NonNegativeTickCount(FLOW_SETTLE_TICKS) }) : { _tag: 'GaveUp', memory, reason: 'NoVisibleFluid' }
   }
   const decideOre = (): AutopilotDecision => {

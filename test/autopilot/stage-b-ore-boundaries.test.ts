@@ -4,7 +4,7 @@ import { EntityKind, PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, i
 import { Effect, Option, Result, Schema } from 'effect'
 import { startAutopilot, type AutopilotMemory } from '../../src/autopilot/decide.js'
 import { observeForAutopilot, type AutopilotObservation } from '../../src/autopilot/observation.js'
-import { betterWeaponSlot } from '../../src/autopilot/stages/a.js'
+import { betterWeapon } from '../../src/autopilot/stages/a.js'
 import { decideGroupB } from '../../src/autopilot/stages/b.js'
 import type { MobBehaviour } from '../../src/domain/entities/mob-frame.js'
 import { GoalStageId } from '../../src/domain/goal-catalog.js'
@@ -79,7 +79,7 @@ describe('group B ore stages at observation boundaries', () => {
     const water = block('water', 5, 64, 6)
     const lava = block('lava', 2, 64, 7)
     const obsidian = block('obsidian', 4, 64, 6)
-    const pour = { cell: blockPosition(BlockAxis(4), BlockAxis(64), BlockAxis(5)), tick: 100 }
+    const pour = { cell: blockPosition(BlockAxis(4), BlockAxis(64), BlockAxis(5)), tick: SimulationTick(100) }
     expect(decideGroupB(memory('obsidian'), observation(empty))).toMatchObject({ _tag: 'GaveUp', reason: 'NoVisibleFluid' })
     expect(decideGroupB(memory('obsidian'), observation(empty, [water]))).toMatchObject({ intent: { _tag: 'Select', location: { slotIndex: 2 } } })
     expect(decideGroupB(memory('obsidian', holdingOf(empty, 'bucket')), observation(empty, [water]))).toMatchObject({ intent: { _tag: 'UseBlock', target: water.position } })
@@ -112,12 +112,12 @@ describe('weapon choice compares damage, not item names', () => {
       return { ...base, storage: storageFromInventory({ slots }), entities }
     }
     // stone sword and diamond pickaxe both deal 5; wooden sword and iron pickaxe both deal 4.
-    expect(betterWeaponSlot(memory('torch', 0), observation(['diamond_pickaxe', 'stone_sword']))).toBe(-1)
-    expect(betterWeaponSlot(memory('torch', 1), observation(['diamond_pickaxe', 'stone_sword']))).toBe(-1)
-    expect(betterWeaponSlot(memory('torch', 0), observation(['iron_pickaxe', 'wooden_sword']))).toBe(-1)
-    expect(betterWeaponSlot(memory('torch', 0), observation(['wooden_pickaxe', 'stone_sword']))).toBe(1)
-    expect(betterWeaponSlot(memory('torch'), observation(['stone_sword']))).toBe(0)
-    expect(betterWeaponSlot(memory('torch'), observation(['stick']))).toBe(-1)
+    expect(betterWeapon(memory('torch', 0), observation(['diamond_pickaxe', 'stone_sword']))).toBeUndefined()
+    expect(betterWeapon(memory('torch', 1), observation(['diamond_pickaxe', 'stone_sword']))).toBeUndefined()
+    expect(betterWeapon(memory('torch', 0), observation(['iron_pickaxe', 'wooden_sword']))).toBeUndefined()
+    expect(betterWeapon(memory('torch', 0), observation(['wooden_pickaxe', 'stone_sword']))).toEqual({ _tag: 'Inventory', slotIndex: 1 })
+    expect(betterWeapon(memory('torch'), observation(['stone_sword']))).toEqual({ _tag: 'Inventory', slotIndex: 0 })
+    expect(betterWeapon(memory('torch'), observation(['stick']))).toBeUndefined()
 
     const sheep = { id: EntityId('sheep'), kind: EntityKind('sheep'), position: Schema.decodeUnknownSync(WorldPositionSchema)({ x: 2.5, y: 64, z: 3.5, dimension: 'overworld' }) }
     const items = ['torch', 'stone_sword', 'diamond_pickaxe']

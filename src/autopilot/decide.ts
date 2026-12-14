@@ -8,7 +8,7 @@ import { decideGroupA } from './stages/a.js'
 import { decideGroupB } from './stages/b.js'
 
 export type AutopilotObjective = Readonly<{ start: GoalStageId; end: GoalStageId }>
-export type AutopilotMemory = Readonly<{ objective: AutopilotObjective; seed: RandomSeed; selected?: StorageLocation; smeltPhase?: 'fuel' | 'wait' | 'collect'; pour?: Readonly<{ cell: BlockPosition; tick: number }>; eating?: Readonly<{ item: ItemType; count: StackCount }> }>
+export type AutopilotMemory = Readonly<{ objective: AutopilotObjective; seed: RandomSeed; selected?: StorageLocation; smeltPhase?: 'fuel' | 'wait' | 'collect'; pour?: Readonly<{ cell: BlockPosition; tick: AutopilotObservation['tick'] }>; eating?: Readonly<{ item: ItemType; count: StackCount }> }>
 export type AutopilotDecision =
   | { readonly _tag: 'Continue'; readonly memory: AutopilotMemory; readonly intent: AutopilotIntent }
   | { readonly _tag: 'Finished'; readonly memory: AutopilotMemory }
