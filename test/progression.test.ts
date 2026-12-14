@@ -66,6 +66,16 @@ describe('progression aggregation', () => {
       for (const goal of PROGRESSION_GOALS) expect(result[goal].verdict, goal).toBe('unmeasurable')
     }
   })
+  it('rejects overlapping shard ranges', () => {
+    const left: Shard = { start: 0, end: 5001, complete: true, trials: trials.slice(0, 5001) }
+    const right: Shard = { start: 5000, end: 10000, complete: true, trials: trials.slice(5000) }
+    expect(aggregateProgression(0, 10000, [left, right], bots)['first-log'].verdict).toBe('unmeasurable')
+  })
+  it('rejects gaps between shard ranges', () => {
+    const left: Shard = { start: 0, end: 5000, complete: true, trials: trials.slice(0, 5000) }
+    const right: Shard = { start: 5001, end: 10000, complete: true, trials: trials.slice(5001) }
+    expect(aggregateProgression(0, 10000, [left, right], bots)['first-log'].verdict).toBe('unmeasurable')
+  })
   it('does not count seed trials again as bot trials', () => {
     const result = aggregateProgression(0, 10_000, [shard()], trials.slice(0, 20))
     for (const goal of PROGRESSION_GOALS) expect(result[goal].verdict, goal).toBe('unmeasurable')
