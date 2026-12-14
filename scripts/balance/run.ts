@@ -261,7 +261,7 @@ const nightDeathReport = (results: ReadonlyArray<SeedSimulationResult>, policy: 
   const ratePercent = measuredCount === 0 ? null : (eventCount / measuredCount) * 100
   const indicatorSummary = summarize(samples, { kind: 'max', threshold: 0 })
   return {
-    status: measuredCount === 0 ? 'unknown' : 'observed',
+    status: unavailableCount > 0 || measuredCount === 0 ? 'unknown' : 'observed',
     totalCount: results.length,
     measuredCount,
     unavailableCount,
@@ -272,7 +272,7 @@ const nightDeathReport = (results: ReadonlyArray<SeedSimulationResult>, policy: 
     target,
     goal,
     gapPercentagePoints: ratePercent === null ? null : goalGap(ratePercent, goal),
-    meetsTarget: ratePercent === null ? null : isGoalMet(ratePercent, goal),
+    meetsTarget: ratePercent === null || unavailableCount > 0 ? null : isGoalMet(ratePercent, goal),
     unavailableReasons: summarizeUnavailableReasons(samples),
   }
 }

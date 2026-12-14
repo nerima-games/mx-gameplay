@@ -218,6 +218,15 @@ describe('balance simulation runner', () => {
     expect(renderBalanceReport(report)).toContain('## Summary')
   })
 
+  it('does not pass a death rate with an unobserved trial', () => {
+    const complete = simulatedResult(0, observationsFor())
+    const missing = simulatedResult(1, observationsFor({ night1Death: { status: 'unavailable', reason: 'interrupted' } }))
+    const report = buildBalanceReport([complete, missing], 'shelter').night1Death
+    expect(report.ratePercent).toBe(0)
+    expect(report.meetsTarget).toBeNull()
+    expect(report.status).toBe('unknown')
+  })
+
   it('keeps known pre-twilight damage as a target failure and leaves incomplete no-hit runs unknown', () => {
     const diedAfterHostileDamage = simulatedResult(2, observationsFor({
       night1Death: { status: 'unavailable', reason: 'player died before hostile spawning began' },
