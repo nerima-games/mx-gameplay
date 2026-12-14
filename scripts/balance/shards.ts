@@ -1,4 +1,4 @@
-import { aggregateProgression, type Observation, type ProgressionResults, type TimedGoal, type Trial } from './progression.js'
+import { PROGRESSION_GOALS, aggregateProgression, type Observation, type ProgressionResults, type TimedGoal, type Trial } from './progression.js'
 
 export type PolicyShard = Readonly<{
   schemaVersion: 1
@@ -51,10 +51,14 @@ export const aggregatePolicyShards = (start: number, end: number, shards: Readon
   }
   if (byPolicy.shelter.size !== end - start || byPolicy.exposed.size !== end - start) return { ok: false, error: 'missing policy seed' }
   const trials: Trial[] = []
+  const incompleteStatuses = new Set<string>()
   for (let seed = start; seed < end; seed += 1) {
     const shelter = byPolicy.shelter.get(seed)
     const exposed = byPolicy.exposed.get(seed)
     if (shelter === undefined || exposed === undefined) return { ok: false, error: 'missing policy seed' }
+    for (const entry of [shelter, exposed]) {
+      if (entry.status === 'failed' || entry.status === 'timeout' || entry.status === 'partial') incompleteStatuses.add(entry.status)
+    }
     const a = shelter.observation
     const b = exposed.observation
     const goals = Object.fromEntries(timedGoals.map((goal) => [goal, worse(a.goals[goal], b.goals[goal], goal === 'first-night')])) as Record<TimedGoal, Observation<number>>
@@ -77,5 +81,12 @@ export const aggregatePolicyShards = (start: number, end: number, shards: Readon
       operations: [...a.operations, ...b.operations],
     })
   }
-  return { ok: true, results: aggregateProgression(start, end, [{ start, end, complete: true, trials }], bots) }
+  const results = { ...aggregateProgression(start, end, [{ start, end, complete: true, trials }], bots) }
+  for (const goal of PROGRESSION_GOALS) {
+    if (results[goal].verdict === 'unmeasurable' && results[goal].reason === 'Incomplete trial' && incompleteStatuses.size > 0) {
+      results[goal] = { verdict: 'unmeasurable', reason: [...incompleteStatuses].join(', ') }
+    }
+  }
+  for (const goal of craftingGoals) results[goal] = { verdict: 'unmeasurable', reason: 'unmeasurable: 製作の操作口が未着地' }
+  return { ok: true, results }
 }

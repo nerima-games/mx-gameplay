@@ -58,7 +58,7 @@ export const measurePolicySeed = async (seed: number, policy: PolicyShard['polic
       }
       const night = yield* observeNight(runtime, 22800, shelter?.status === 'closed' ? { store: world.chunkStore, position: shelter.position } : undefined)
       const completed = night.nightEnd.status === 'observed'
-      const status = night.died ? 'dead' as const : completed && policy === 'exposed' ? 'measured' as const : 'partial' as const
+      const status = night.died ? 'dead' as const : completed ? 'measured' as const : 'partial' as const
       const shelterDeath = unavailableDeath(policy === 'shelter' ? 'hostile reachability of shelter not verified' : 'not shelter policy')
       return {
         seed, status,
