@@ -12,6 +12,7 @@
  * here keeps the barrel honest, not the API frozen.
  */
 import { describe, expect, it } from '@effect/vitest'
+import { expectTypeOf } from 'vitest'
 import { Effect, Result, Schema } from 'effect'
 import { EntityId } from '@nerima-games/mc-sim'
 import * as gameplay from '../src/index'
@@ -39,6 +40,11 @@ describe('public API surface', () => {
   it.effect('re-exports the stage registration contract — the part mc-compose actually consumes', () =>
     Effect.sync(() => {
       const contract = [
+        'AutopilotObservationSchema',
+        'observeForAutopilot',
+        'decideAutopilot',
+        'startAutopilot',
+        'craftHeadless',
         'gameplayStages',
         'makeGameplayStages',
         // the full plan.md §4.1 module — Layer plus an Effect-valued
@@ -110,6 +116,18 @@ describe('public API surface', () => {
       expect(gameplay.GAMEPLAY_STAGE_IDS.blockStateRules).toBe('gameplay:block-state-rules')
     }),
   )
+
+  it('exports autopilot and headless types', () => {
+    expectTypeOf<gameplay.AutopilotObservation>().toEqualTypeOf<import('../src/autopilot/observation').AutopilotObservation>()
+    expectTypeOf<gameplay.AutopilotIntent>().toEqualTypeOf<import('../src/autopilot/intent').AutopilotIntent>()
+    expectTypeOf<gameplay.AutopilotOutcome>().toEqualTypeOf<import('../src/autopilot/intent').AutopilotOutcome>()
+    expectTypeOf<gameplay.SmeltOperation>().toEqualTypeOf<import('../src/autopilot/intent').SmeltOperation>()
+    expectTypeOf<gameplay.AutopilotDecision>().toEqualTypeOf<import('../src/autopilot/decide').AutopilotDecision>()
+    expectTypeOf<gameplay.AutopilotMemory>().toEqualTypeOf<import('../src/autopilot/decide').AutopilotMemory>()
+    expectTypeOf<gameplay.AutopilotObjective>().toEqualTypeOf<import('../src/autopilot/decide').AutopilotObjective>()
+    expectTypeOf<gameplay.HeadlessCraftResult>().toEqualTypeOf<import('../src/headless/crafting').HeadlessCraftResult>()
+    expectTypeOf<gameplay.HeadlessSmeltResult>().toEqualTypeOf<import('../src/headless/furnace').HeadlessSmeltResult>()
+  })
 
   it.effect('re-exports host-facing targeted right-click routing', () =>
     Effect.sync(() => {

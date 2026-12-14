@@ -27,6 +27,30 @@ describe('headless crafting', () => {
     expect((yield* craftHeadless(runtime, stores, { _tag: 'Craft', grid: invalid }))._tag).toBe('NoMatch')
   }))
 
+  it.effect('accepts every hand-sized grid and a reachable rectangular station grid', () => Effect.gen(function* () {
+    const table = Option.getOrThrow(blockIdOf('crafting_table'))
+    const world = yield* makeInMemoryWorld<MobBehaviour>({
+      world: { blocks: new Map([['2,64,3', table]]), loaded: ['0,0'] },
+      spawnPose: { feetPosition: position(2.5, 64, 4.5), yawRadians: 0, pitchRadians: 0 },
+    })
+    yield* world.inventory.add('oak_log', 4)
+    const stores = { forDimension: () => world.chunkStore }
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
+    for (const [width, height, cells] of [
+      [1, 1, ['oak_log']],
+      [1, 2, ['oak_log', undefined]],
+      [2, 1, ['oak_log', undefined]],
+      [2, 2, ['oak_log', undefined, undefined, undefined]],
+    ] as const) {
+      const grid = Result.getOrThrow(craftGrid(width, height, cells))
+      expect((yield* craftHeadless(runtime, stores, { _tag: 'Craft', grid }))._tag).toBe('Crafted')
+    }
+    const grid = Result.getOrThrow(craftGrid(3, 2, ['oak_planks', undefined, 'oak_planks', 'oak_planks', 'oak_planks', 'oak_planks']))
+    const station = blockPosition(BlockAxis(2), BlockAxis(64), BlockAxis(3))
+    expect((yield* craftHeadless(runtime, stores, { _tag: 'Craft', grid }))._tag).toBe('StationMissing')
+    expect((yield* craftHeadless(runtime, stores, { _tag: 'Craft', grid, station }))._tag).toBe('Crafted')
+  }))
+
   it.effect('requires a reachable crafting table for the 3 by 3 grid', () => Effect.gen(function* () {
     const table = Option.getOrThrow(blockIdOf('crafting_table'))
     const world = yield* makeInMemoryWorld<MobBehaviour>({

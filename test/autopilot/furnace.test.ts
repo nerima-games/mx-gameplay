@@ -1,11 +1,11 @@
 import { describe, expect, it } from '@effect/vitest'
 import { BlockAxis, BlockId, RandomSeed, StackCount, blockIdOf, blockPosition } from '@nerima-games/mc-kernel'
-import { Effect, Option } from 'effect'
+import { Effect, Option, Schema } from 'effect'
 import { CHUNK_NOT_LOADED } from '@nerima-games/mc-worldgen'
-import { PlayerStorageSnapshotSchema } from '@nerima-games/mc-sim'
+import { PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema } from '@nerima-games/mc-sim'
 import { makeInMemoryWorld } from '../../src/domain/in-memory-world.js'
 import { DroppedItemOwnerSnapshotSchema } from '../../src/domain/entities/dropped-item.js'
-import { GAMEPLAY_DROPPED_ITEMS_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../../src/stages/gameplay-owner-registrations.js'
+import { GAMEPLAY_DROPPED_ITEMS_OWNER_ID, GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../../src/stages/gameplay-owner-registrations.js'
 import type { MobBehaviour } from '../../src/domain/entities/mob-frame.js'
 import { makeHeadlessRuntime } from '../../src/headless/runtime.js'
 import { makeHeadlessFurnacePort } from '../../src/headless/furnace.js'
@@ -93,6 +93,28 @@ describe('headless furnace', () => {
     expect(result._tag).toBe('NoRoom')
     expect((yield* runtime.observe).furnaces).toEqual(before.furnaces)
     expect(yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)).toEqual(storage)
+  }))
+
+  it.effect('keeps furnaces at the same coordinates in different dimensions separate', () => Effect.gen(function* () {
+    const block = Option.getOrThrow(blockIdOf('furnace'))
+    const world = yield* makeInMemoryWorld<MobBehaviour>({
+      world: { blocks: new Map([['2,64,3', block]]), loaded: ['0,0'] },
+      spawnPose: { feetPosition: position(2.5, 64, 4.5), yawRadians: 0, pitchRadians: 0 },
+    })
+    yield* world.inventory.add('raw_iron', 2)
+    yield* world.inventory.add('coal', 1)
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), { forDimension: () => world.chunkStore })
+    const action = { _tag: 'Smelt' as const, station: furnace, operation: { _tag: 'InsertInput' as const, item: 'raw_iron' as const, count: StackCount(1) } }
+    expect((yield* runtime.furnace.operate(action))._tag).toBe('Transferred')
+    const player = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)
+    const nether = Schema.decodeUnknownSync(PlayerServiceSnapshotSchema)({ pose: { ...player.state.pose, feetPosition: { ...player.state.pose.feetPosition, dimension: 'nether' } } })
+    yield* runtime.coordinator.commit({ expectedRevision: player.revision, expectedDimensions: [], changes: [{ ownerId: GAMEPLAY_PLAYER_OWNER_ID, state: nether }] })
+    expect((yield* runtime.furnace.operate(action))._tag).toBe('Transferred')
+    expect((yield* runtime.furnace.operate({ _tag: 'Smelt', station: furnace, operation: { _tag: 'InsertFuel', item: 'coal', count: StackCount(1) } }))._tag).toBe('Transferred')
+    const entries = (yield* runtime.observe).furnaces
+    expect(entries).toHaveLength(2)
+    expect(entries.find((entry) => entry.dimension === 'overworld')?.state.fuel).toBeUndefined()
+    expect(entries.find((entry) => entry.dimension === 'nether')?.state.fuel?.item).toBe('coal')
   }))
 
   it.effect('reports unavailable stations, missing material, and invalid recipes', () => Effect.gen(function* () {

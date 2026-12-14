@@ -12,7 +12,7 @@ export type HeadlessCraftResult = CraftResult | { readonly _tag: 'StationMissing
 
 type CraftIntent = Extract<AutopilotIntent, { readonly _tag: 'Craft' }>
 
-/** Craft once against committed player inventory without advancing time. A Failed result retains its cause. */
+/** Craft once without advancing time. Grids up to 2 by 2 need no station; larger grids require a reachable crafting table. A Failed result retains its cause. */
 export const craftHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, intent: CraftIntent): Effect.Effect<HeadlessCraftResult> =>
   Effect.gen(function* () {
     const playerResult = yield* Effect.result(runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema))
@@ -20,8 +20,8 @@ export const craftHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegist
     const player = playerResult.success.state.pose
     const grid = intent.grid
     let context: { station: ReturnType<typeof RecipeStationTag> } | undefined
-    if (grid.width !== 2 || grid.height !== 2) {
-      if (grid.width !== 3 || grid.height !== 3 || intent.station === undefined) return { _tag: 'StationMissing' } as const
+    if (grid.width > 2 || grid.height > 2) {
+      if (intent.station === undefined) return { _tag: 'StationMissing' } as const
       const target: BlockPosition = intent.station
       const feet = player.feetPosition
       const distance = Math.hypot(Math.max(target.x - feet.x, 0, feet.x - (target.x + 1)), Math.max(target.y - (feet.y + EYE_LEVEL_OFFSET), 0, feet.y + EYE_LEVEL_OFFSET - (target.y + 1)), Math.max(target.z - feet.z, 0, feet.z - (target.z + 1)))
