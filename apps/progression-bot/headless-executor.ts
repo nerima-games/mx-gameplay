@@ -16,6 +16,8 @@ import { eatHeadless } from './food.js'
 import { useBlockHeadless } from './use-block.js'
 import { walkHeadless } from './walk.js'
 
+/** Mining obsidian with a diamond pickaxe takes 188 loop ticks, 189 with the aiming tick. */
+const MINING_TICK_LIMIT = 400
 const idle = { movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, sprint: false }
 
 type ExecutorState = { readonly selected: () => StorageLocation | undefined; readonly select: (location: StorageLocation) => void }
@@ -37,7 +39,7 @@ export const executeHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegi
   if (intent._tag === 'Attack') return yield* attackHeadless(runtime, stores, intent, state.selected())
   if (intent._tag === 'UseItem') return yield* eatHeadless(runtime, state.selected())
   if (intent._tag === 'Walk') return yield* walkHeadless(runtime, intent)
-  if (intent._tag === 'UseBlock') return yield* useBlockHeadless(runtime, intent)
+  if (intent._tag === 'UseBlock') return yield* useBlockHeadless(runtime, stores, intent, state.selected())
   if (intent._tag === 'Wait') {
     for (let tick = 0; tick < intent.ticks; tick += 1) {
       const waited = yield* Effect.result(runtime.tick(idle))
@@ -60,7 +62,7 @@ export const executeHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegi
     const aimed = yield* Effect.result(runtime.tick({ ...idle, viewpoint }))
     if (Result.isFailure(aimed)) return { _tag: 'Failed', reason: 'Blocked', cause: aimed.failure } as const
   }
-  for (let tick = 0; tick < 200; tick += 1) {
+  for (let tick = 0; tick < MINING_TICK_LIMIT; tick += 1) {
     if (selected !== undefined) {
       const aimed = yield* Effect.result(resolveTargetedBlock(store, { coordinator: runtime.coordinator, playerOwnerId: GAMEPLAY_PLAYER_OWNER_ID, entitiesOwnerId: GAMEPLAY_ENTITIES_OWNER_ID }))
       if (Result.isFailure(aimed)) return { _tag: 'Failed', reason: 'Unavailable', cause: aimed.failure } as const

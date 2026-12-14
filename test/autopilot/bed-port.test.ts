@@ -15,7 +15,7 @@ const near = blockPosition(BlockAxis(3), BlockAxis(64), BlockAxis(4))
 const far = blockPosition(BlockAxis(14), BlockAxis(64), BlockAxis(14))
 
 /** A flat floor with a bed beside the player and another out of reach; the clock starts at the given fraction of the day. */
-const makeBedroom = (timeOfDay: number, zombies: ReadonlyArray<readonly [number, number]> = []) => Effect.gen(function* () {
+const makeBedroom = (timeOfDay: number, zombies: ReadonlyArray<readonly [number, number]> = [], animals: ReadonlyArray<readonly [string, number, number]> = []) => Effect.gen(function* () {
   const id = (name: 'stone' | 'bed') => Option.getOrThrow(blockIdOf(name))
   const blocks = new Map<string, BlockId>()
   for (let x = 0; x <= 15; x += 1) for (let z = 0; z <= 15; z += 1) blocks.set(`${x},63,${z}`, id('stone'))
@@ -23,6 +23,7 @@ const makeBedroom = (timeOfDay: number, zombies: ReadonlyArray<readonly [number,
   const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,0'] }, spawnPose: { feetPosition: position(2.5, 64, 4.5), yawRadians: 0, pitchRadians: 0 } })
   yield* world.time.setTimeOfDay(InterpolationFraction(timeOfDay))
   for (const [x, z] of zombies) yield* world.entities.spawn({ kind: EntityKind('zombie'), feetPosition: position(x, 64, z), healthPoints: EntityHealthPoints(20), behaviour: hostileMobSnapshot(undefined) })
+  for (const [kind, x, z] of animals) yield* world.entities.spawn({ kind: EntityKind(kind), feetPosition: position(x, 64, z), healthPoints: EntityHealthPoints(10), behaviour: hostileMobSnapshot(undefined) })
   const stores = { forDimension: () => world.chunkStore }
   const runtime = yield* makeHeadlessRuntime(world, RandomSeed(7), stores)
   return { world, stores, runtime }
@@ -50,6 +51,12 @@ describe('headless bed port', () => {
     expect(yield* world.time.timeOfDay).toBeCloseTo(DAWN_FRACTION, 6)
   }))
 
+  it.effect('sleeps with a sheep and a cow standing beside the bed', () => Effect.gen(function* () {
+    const { runtime, world } = yield* makeBedroom(NIGHT, [], [['sheep', 3.5, 5.5], ['cow', 4.5, 4.5]])
+    expect(yield* runtime.bed.sleep(near)).toMatchObject({ _tag: 'SleepAccepted' })
+    expect(yield* world.time.timeOfDay).toBeCloseTo(DAWN_FRACTION, 6)
+  }))
+
   it.effect('wakes with Interrupted when a hostile closes in during the wait and keeps the night', () => Effect.gen(function* () {
     const { runtime, world } = yield* makeBedroom(NIGHT, [[12.5, 4.5]])
     const before = yield* Ref.get(runtime.state.tickCount)
@@ -73,6 +80,11 @@ describe('UseBlock executor', () => {
     expect(yield* executeHeadless(runtime, stores, { _tag: 'UseBlock', target: blockPosition(BlockAxis(4), BlockAxis(63), BlockAxis(4)) })).toEqual({ _tag: 'Failed', reason: 'Unavailable' })
     yield* world.time.setTimeOfDay(InterpolationFraction(NIGHT))
     expect(yield* executeHeadless(runtime, stores, { _tag: 'UseBlock', target: near })).toEqual({ _tag: 'Completed' })
+  }))
+
+  it.effect('maps a hostile closing in during the wait to Failed with reason Blocked', () => Effect.gen(function* () {
+    const { runtime, stores } = yield* makeBedroom(NIGHT, [[12.5, 4.5]])
+    expect(yield* executeHeadless(runtime, stores, { _tag: 'UseBlock', target: near })).toEqual({ _tag: 'Failed', reason: 'Blocked', cause: { _tag: 'Interrupted' } })
   }))
 })
 

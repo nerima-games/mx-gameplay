@@ -14,20 +14,25 @@ const stonePickaxeGrid = Result.getOrThrow(craftGrid(3, 3, ['cobblestone', 'cobb
 const stoneSwordGrid = Result.getOrThrow(craftGrid(1, 3, ['cobblestone', 'cobblestone', 'stick']))
 const furnaceGrid = Result.getOrThrow(craftGrid(3, 3, ['cobblestone', 'cobblestone', 'cobblestone', 'cobblestone', undefined, 'cobblestone', 'cobblestone', 'cobblestone', 'cobblestone']))
 
+/** The slot of the first weapon that out-damages the one in hand, or -1; equal damage never triggers a swap, so no two tools can be selected in turn forever. */
+export const betterWeaponSlot = (memory: AutopilotMemory, observation: AutopilotObservation): number => {
+  const slots = observation.storage.inventory.slots
+  const selected = memory.selected
+  const held = selected?._tag === 'Inventory' ? slots[selected.slotIndex]?.item : undefined
+  let best = -1, bestDamage = held === undefined ? 1 : Result.getOrThrow(meleeDamageForItem(held))
+  for (const [index, slot] of slots.entries()) {
+    const damage = slot === undefined ? 0 : Result.getOrThrow(meleeDamageForItem(slot.item))
+    if (damage > bestDamage) { best = index; bestDamage = damage }
+  }
+  return best
+}
+
 export const decideGroupA = (memory: AutopilotMemory, observation: AutopilotObservation): AutopilotDecision => {
   const count = (item: string) => observation.storage.inventory.slots.reduce((sum, slot) => sum + (slot?.item === item ? slot.count : 0), 0)
   const feet = observation.pose.feetPosition
   const attack = (target: AutopilotObservation['entities'][number]['id']): AutopilotDecision => {
-    const slots = observation.storage.inventory.slots
-    const best = slots.reduce((bestIndex, slot, index) => {
-      if (slot === undefined) return bestIndex
-      const damage = Result.getOrThrow(meleeDamageForItem(slot.item))
-      const bestDamage = bestIndex < 0 ? 1 : Result.getOrThrow(meleeDamageForItem(slots[bestIndex]?.item))
-      return damage > bestDamage ? index : bestIndex
-    }, -1)
-    const selected = memory.selected
-    if (best >= 0 && (selected?._tag !== 'Inventory' || slots[selected.slotIndex]?.item !== slots[best]?.item)) return { _tag: 'Continue', memory, intent: { _tag: 'Select', location: { _tag: 'Inventory', slotIndex: best } } }
-    return { _tag: 'Continue', memory, intent: { _tag: 'Attack', target } }
+    const best = betterWeaponSlot(memory, observation)
+    return best >= 0 ? { _tag: 'Continue', memory, intent: { _tag: 'Select', location: { _tag: 'Inventory', slotIndex: best } } } : { _tag: 'Continue', memory, intent: { _tag: 'Attack', target } }
   }
   if (memory.objective.end === 'eat-meat') {
     if (memory.eating !== undefined) return count(memory.eating.item) < memory.eating.count ? { _tag: 'Finished', memory } : { _tag: 'GaveUp', memory, reason: 'UnsupportedObjective' }

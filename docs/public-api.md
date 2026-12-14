@@ -257,11 +257,13 @@ plan.md §4.2 を素直に読むと `input` の後ろでもあり、`redstone` �
 
 `decideAutopilot` は観測と直前の `AutopilotOutcome` から次の intent を選ぶ。外部 executor は `Select(location)` の成功時、実際に選択したホットバーの storage location を `Completed.selected` で返す。決定側はこの結果から選択状態を記憶する。ホットバー外の物は空きスロットへ移し、空きがなければ交換して選択する。
 
-`GaveUp` の `NoVisibleLog`、`NoVisibleStone`、`NoVisibleOre`、`NoVisibleAnimal` は対象が観測範囲内で見つからないことを示す。`NoFuel`、`NoPlacementSpace`、`NoWalkableFloor` はそれぞれ燃料、設置場所、歩行先の床がないことを示す。`UnsupportedObjective` は未対応の目標や、食事後に消費が確認できない場合に使い、実行失敗は `ActionFailed` と元の outcome を返す。
+`GaveUp` の `NoVisibleLog`、`NoVisibleStone`、`NoVisibleOre`、`NoVisibleAnimal`、`NoVisibleFluid` は対象が観測範囲内で見つからないことを示す。`NoFuel`、`NoPlacementSpace`、`NoWalkableFloor` はそれぞれ燃料、設置場所、歩行先の床がないことを示す。`UnsupportedObjective` は未対応の目標や、食事後に消費が確認できない場合に使い、実行失敗は `ActionFailed` と元の outcome を返す。
 
-`UseBlock { target }` は、手に持った物で対象のセルに働きかける右クリックを表す。headless の実行器は、対象がベッドなら `runtime.bed.sleep(target)` を呼ぶ。`sleep` はベッドでないセルに `NotABed`、目の位置から届かないセルに `OutOfReach` を返す。判定は `resolveBedSleep` が行い、昼や敵が 8 ブロック以内にいる場合は `SleepRejected` を返す。受理後は runtime の tick を 1 回ずつ進めて 2 秒（40 tick）待ち、待つあいだに敵が近づけば `Interrupted` を返して時刻を変えない。待ちを終えたときだけ時刻を夜明けへ進めて `SleepAccepted` を返す。実行器は `SleepAccepted` を `Completed` に、`OutOfReach` を同名の失敗に、`NotABed` を `Unavailable` に、それ以外を `Blocked`（`cause` に元の結果）に写す。
+`UseBlock { target }` は、手に持った物で対象のセルに働きかける右クリックを表す。headless の実行器は、対象がベッドなら `runtime.bed.sleep(target)` を呼び、選択中の物がバケツなら `requestBucketUse` で汲む・注ぐ操作を 1 tick 進めて結果を返す。バケツの届く範囲は目の位置から `DEFAULT_BLOCK_REACH` までで、外は `OutOfReach` になる。選択中の物がバケツでないとき、対象が空気・水・溶岩なら `MissingItems`、ほかのブロックなら `Unavailable` を返す。バケツが拒んだ結果は `Blocked`（`cause` に元の結果）、持ち物が満杯なら `NoRoom` に写す。`sleep` はベッドでないセルに `NotABed`、目の位置から届かないセルに `OutOfReach` を返す。判定は `resolveBedSleep` が行い、昼や敵が 8 ブロック以内にいる場合は `SleepRejected` を返す。受理後は runtime の tick を 1 回ずつ進めて 2 秒（40 tick）待ち、待つあいだに敵が近づけば `Interrupted` を返して時刻を変えない。待ちを終えたときだけ時刻を夜明けへ進めて `SleepAccepted` を返す。実行器は `SleepAccepted` を `Completed` に、`OutOfReach` を同名の失敗に、それ以外を `Blocked`（`cause` に元の結果）に写す。
 
 目標 4 の段階 `torch`、`shelter-or-bed`、`morning` は、石炭鉱石、羊 3 頭の羊毛、ベッドの経路で解く。`shelter-or-bed` はベッドを所持するか、置いたベッドが観測に見えたときに終わる。`morning` は、ベッドを置き、昼のあいだ待ち、夜に入ったら眠り、初日の夜明け（`NIGHT_END_FRACTION`）に達したときに終わる。夜の屋外では待たない。眠れないときは `ActionFailed` で止まる。壁と屋根で囲う経路はこの段階では作らない。
+
+目標 5・6 の段階 `iron-ore`、`smelt-iron`、`iron-pickaxe`、`bucket`、`diamonds`、`diamond-pickaxe`、`obsidian` も `logs` から解く。鉄は石のつるはしで、ダイヤモンドは鉄のつるはしで、黒曜石はダイヤモンドのつるはしで掘る。精錬は 1 回の窯に raw_iron を必要な個数だけまとめて入れ、燃料は mc-sim の燃焼時間から全量を賄える個数を求める（燃焼時間ちょうどでは最後の 1 個が焼けない）。`obsidian` は水を汲み、溶岩の隣に注ぎ、`AutopilotMemory.pour` に注いだセルと tick を記憶して 20 tick 待ってから同じセルの水を汲み戻し、もう 20 tick 待ってプレイヤーが床に戻ってから黒曜石を掘る。同じ tick に注いで汲み戻すと水が引かないため待つ。水が見えない、または注いでから 600 tick たっても水が引かないときは `NoVisibleFluid` で止まる。終了時に手元に残るのは空のバケツではなく水の入ったバケツである。実行器の採掘は 400 tick で打ち切る。
 
 近接攻撃の inventory location は 0〜8 と mc-sim の `HOTBAR_START` から `HOTBAR_START + HOTBAR_SIZE - 1`（27〜35）を受け付ける。その他の位置は拒否する。
 
