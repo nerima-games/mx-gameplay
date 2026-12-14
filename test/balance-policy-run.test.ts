@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { collectPolicyShard, runWithSeedDeadline } from '../scripts/balance/policy-run.js'
+import { collectPolicyShard, runWithSeedDeadline, SEED_DEADLINE_MS } from '../scripts/balance/policy-run.js'
 import { Effect } from 'effect'
 import type { Trial } from '../scripts/balance/progression.js'
 
@@ -32,4 +32,15 @@ it('interrupts a running Effect at the deadline', async () => {
 
 it('preserves an early failure instead of reporting a timeout', async () => {
   await expect(runWithSeedDeadline(async () => { throw new Error('runtime failed') }, 1000)).rejects.toThrow('runtime failed')
+})
+
+it('keeps the seed deadline at fifteen minutes', () => {
+  expect(SEED_DEADLINE_MS).toBe(900_000)
+})
+
+it('reports timeout when a run resolves after its abort signal', async () => {
+  const result = await runWithSeedDeadline((signal) => new Promise<string>((resolve) => {
+    signal.addEventListener('abort', () => { resolve('late') })
+  }), 5)
+  expect(result).toEqual({ status: 'timeout' })
 })

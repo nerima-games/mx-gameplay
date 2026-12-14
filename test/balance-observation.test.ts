@@ -80,3 +80,40 @@ describe('balance observation', () => {
     expect(result.operations.some((entry) => entry.intent === 'move')).toBe(true)
   }))
 })
+
+it.effect('attributes a death after entering night to the night', () => Effect.gen(function* () {
+  const blocks = new Map<string, typeof stone>([['2,63,4', stone]])
+  const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,0'] }, spawnPose: { feetPosition: position(PositionAxis(2.5), PositionAxis(64), PositionAxis(4.5)), yawRadians: 0, pitchRadians: 0 } })
+  yield* world.time.restore({ ticks: 17999, dayLengthTicks: 24000 })
+  const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
+  let ticks = 0
+  const controlled = { ...runtime, tick: (input: Parameters<typeof runtime.tick>[0]) => Effect.gen(function* () {
+    yield* runtime.tick(input)
+    ticks += 1
+    if (ticks === 3) yield* runtime.state.survivalHunger.damage({ amount: 20, cause: 'generic' })
+  }) }
+  const result = yield* observeNight(controlled, 4)
+  expect(result.firstNight).toEqual({ status: 'observed', value: 2 })
+  expect(result.nightDeath).toEqual({ status: 'observed', value: true })
+}))
+
+it.effect('does not attribute a dusk death to the night', () => Effect.gen(function* () {
+  const blocks = new Map<string, typeof stone>([['2,63,4', stone]])
+  const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,0'] }, spawnPose: { feetPosition: position(PositionAxis(2.5), PositionAxis(64), PositionAxis(4.5)), yawRadians: 0, pitchRadians: 0 } })
+  yield* world.time.restore({ ticks: 12001, dayLengthTicks: 24000 })
+  const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
+  yield* runtime.state.survivalHunger.damage({ amount: 20, cause: 'generic' })
+  const result = yield* observeNight(runtime, 1)
+  expect(result.died).toBe(true)
+  expect(result.nightDeath).toEqual({ status: 'unobserved', reason: 'player died before night' })
+}))
+
+it.effect('reports death when exploration reaches zero health', () => Effect.gen(function* () {
+  const blocks = new Map<string, typeof stone>([['2,63,4', stone]])
+  const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,0'] }, spawnPose: { feetPosition: position(PositionAxis(2.5), PositionAxis(64), PositionAxis(4.5)), yawRadians: 0, pitchRadians: 0 } })
+  const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
+  yield* runtime.state.survivalHunger.damage({ amount: 20, cause: 'generic' })
+  const result = yield* exploreForFirstLog(runtime, world.chunkStore, 1)
+  expect((yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints).toBe(0)
+  expect(result.firstLog.status).toBe('death')
+}))

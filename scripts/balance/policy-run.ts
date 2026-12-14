@@ -50,6 +50,8 @@ const earlyDamage = (runtime: HeadlessRuntime, reason: string): Effect.Effect<Tr
   return { status: 'partial', value, reason }
 })
 
+export const SEED_DEADLINE_MS = 900_000
+
 export const runWithSeedDeadline = async <A>(run: (signal: AbortSignal) => Promise<A>, milliseconds: number): Promise<{ status: 'completed', value: A } | { status: 'timeout' }> => {
   const controller = new AbortController()
   let expired = false
@@ -112,7 +114,7 @@ export const measurePolicySeed = async (seed: number, policy: PolicyShard['polic
           operations: [...exploration.operations, ...(moreWood?.operations ?? []), ...crafting.operations, ...(shelter?.operations ?? []), ...night.operations],
         },
       }
-    }), { signal }), 900_000)
+    }), { signal }), SEED_DEADLINE_MS)
     if (outcome.status === 'timeout') return { seed, status: 'timeout', observation: await interruptedTrial('15 minute observation limit exceeded') }
     return outcome.value
   } catch (error) {
