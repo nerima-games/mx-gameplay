@@ -126,6 +126,11 @@ describe('balance simulation runner', () => {
     expect(parseRunArguments(['--seeds', '2']).ok).toBe(false)
   })
 
+  it('accepts shard JSON output without changing legacy output', () => {
+    expect(parseRunArguments(['--seed-start', '5', '--seeds', '1', '--policy', 'exposed', '--shard'])).toStrictEqual({ ok: true, value: { seedStart: 5, seedCount: 1, policy: 'exposed', shard: true } })
+    expect(parseRunArguments(['--seeds', '1', '--policy', 'exposed', '--shard', '--shard']).ok).toBe(false)
+  })
+
   it('accepts an explicit seed start and rejects overflow', () => {
     expect(parseRunArguments(['--seed-start', '42', '--seeds', '3', '--policy', 'shelter'])).toStrictEqual({
       ok: true, value: { seedStart: 42, seedCount: 3, policy: 'shelter' },

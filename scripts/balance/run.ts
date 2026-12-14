@@ -1,3 +1,4 @@
+import { collectPolicyShard, measurePolicySeed } from './policy-run.js'
 import { INITIAL_TIME_STATE } from '@nerima-games/mc-sim'
 import {
   balanceDayBoundaries,
@@ -22,6 +23,7 @@ export type PolicyName = 'shelter' | 'exposed'
 export type RunOptions = Readonly<{
   seedCount: number
   seedStart?: number
+  shard?: true
   policy: PolicyName
 }>
 
@@ -115,16 +117,23 @@ const goalDefinitions: ReadonlyArray<GoalDefinition> = [
   },
 ]
 
-const usage = 'Usage: tsx apps/balance-simulation/main.ts [--seed-start <nonnegative-integer>] --seeds <positive-integer> --policy <shelter|exposed>'
+const usage = 'Usage: tsx apps/balance-simulation/main.ts [--seed-start <nonnegative-integer>] --seeds <positive-integer> --policy <shelter|exposed> [--shard]'
 
 export const parseRunArguments = (args: ReadonlyArray<string>): CliParseResult => {
   let seedCount: number | undefined
   let seedStart: number | undefined
+  let shard = false
   let policy: PolicyName | undefined
 
-  for (let index = 0; index < args.length; index += 2) {
+  for (let index = 0; index < args.length; index += 1) {
     const option = args[index]
+    if (option === '--shard') {
+      if (shard) return { ok: false, error: 'duplicate --shard option' }
+      shard = true
+      continue
+    }
     const value = args[index + 1]
+    index += 1
     if (option !== '--seeds' && option !== '--seed-start' && option !== '--policy') {
       return { ok: false, error: `unknown argument: ${option ?? ''}` }
     }
@@ -156,7 +165,7 @@ export const parseRunArguments = (args: ReadonlyArray<string>): CliParseResult =
   if (seedCount === undefined) return { ok: false, error: 'missing required --seeds option' }
   if (policy === undefined) return { ok: false, error: 'missing required --policy option' }
   if (!Number.isSafeInteger((seedStart ?? 0) + seedCount)) return { ok: false, error: 'seed range exceeds safe integers' }
-  return { ok: true, value: { ...(seedStart === undefined ? {} : { seedStart }), seedCount, policy } }
+  return { ok: true, value: { ...(seedStart === undefined ? {} : { seedStart }), seedCount, policy, ...(shard ? { shard: true as const } : {}) } }
 }
 
 const policyFor = (name: PolicyName): BalancePolicy => name === 'shelter' ? shelterPolicy : exposedPolicy
@@ -443,6 +452,13 @@ export const runCli = async (
   if (!parsed.ok) {
     process.stderr.write(`${parsed.error}\n${usage}\n`)
     return 2
+  }
+  if (parsed.value.shard === true) {
+    const { seedCount, policy } = parsed.value
+    const start = parsed.value.seedStart ?? 0
+    const shard = await collectPolicyShard(start, start + seedCount, policy, (seed) => measurePolicySeed(seed, policy, runEffect))
+    process.stdout.write(JSON.stringify(shard) + '\n')
+    return 0
   }
   const report = await runBalanceSimulation(parsed.value, runEffect)
   process.stdout.write(renderBalanceReport(report))
