@@ -257,7 +257,11 @@ plan.md §4.2 を素直に読むと `input` の後ろでもあり、`redstone` �
 
 `decideAutopilot` は観測と直前の `AutopilotOutcome` から次の intent を選ぶ。外部 executor は `Select(location)` の成功時、実際に選択したホットバーの storage location を `Completed.selected` で返す。決定側はこの結果から選択状態を記憶する。ホットバー外の物は空きスロットへ移し、空きがなければ交換して選択する。
 
-`GaveUp` の `NoVisibleLog`、`NoVisibleStone`、`NoVisibleAnimal` は対象が観測範囲内で見つからないことを示す。`NoFuel`、`NoPlacementSpace`、`NoWalkableFloor` はそれぞれ燃料、設置場所、歩行先の床がないことを示す。`UnsupportedObjective` は未対応の目標や、食事後に消費が確認できない場合に使い、実行失敗は `ActionFailed` と元の outcome を返す。
+`GaveUp` の `NoVisibleLog`、`NoVisibleStone`、`NoVisibleOre`、`NoVisibleAnimal` は対象が観測範囲内で見つからないことを示す。`NoFuel`、`NoPlacementSpace`、`NoWalkableFloor` はそれぞれ燃料、設置場所、歩行先の床がないことを示す。`UnsupportedObjective` は未対応の目標や、食事後に消費が確認できない場合に使い、実行失敗は `ActionFailed` と元の outcome を返す。
+
+`UseBlock { target }` は、手に持った物で対象のセルに働きかける右クリックを表す。headless の実行器は、対象がベッドなら `runtime.bed.sleep(target)` を呼ぶ。`sleep` はベッドでないセルに `NotABed`、目の位置から届かないセルに `OutOfReach` を返す。判定は `resolveBedSleep` が行い、昼や敵が 8 ブロック以内にいる場合は `SleepRejected` を返す。受理後は runtime の tick を 1 回ずつ進めて 2 秒（40 tick）待ち、待つあいだに敵が近づけば `Interrupted` を返して時刻を変えない。待ちを終えたときだけ時刻を夜明けへ進めて `SleepAccepted` を返す。実行器は `SleepAccepted` を `Completed` に、`OutOfReach` を同名の失敗に、`NotABed` を `Unavailable` に、それ以外を `Blocked`（`cause` に元の結果）に写す。
+
+目標 4 の段階 `torch`、`shelter-or-bed`、`morning` は、石炭鉱石、羊 3 頭の羊毛、ベッドの経路で解く。`shelter-or-bed` はベッドを所持するか、置いたベッドが観測に見えたときに終わる。`morning` は、ベッドを置き、昼のあいだ待ち、夜に入ったら眠り、初日の夜明け（`NIGHT_END_FRACTION`）に達したときに終わる。夜の屋外では待たない。眠れないときは `ActionFailed` で止まる。壁と屋根で囲う経路はこの段階では作らない。
 
 近接攻撃の inventory location は 0〜8 と mc-sim の `HOTBAR_START` から `HOTBAR_START + HOTBAR_SIZE - 1`（27〜35）を受け付ける。その他の位置は拒否する。
 

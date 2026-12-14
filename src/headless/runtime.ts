@@ -26,6 +26,7 @@ import type { GameplayOwnerRegistrationFailure } from '../stages/gameplay-owner-
 import type { VelocityVector } from '@nerima-games/mc-physics'
 import { makeOwnerPlayer } from './owner-player.js'
 import { runtimeBlockStateWorld, runtimePhysics } from './world.js'
+import { makeHeadlessBedPort, type HeadlessBedPort } from './bed.js'
 import { makeHeadlessFurnacePort } from './furnace.js'
 
 const TICK = DeltaTimeSecs(1 / 20)
@@ -36,6 +37,7 @@ export type HeadlessRuntime = Readonly<{
   observe: Effect.Effect<Readonly<{ pose: PlayerPose; time: TimeState; velocity: VelocityVector; grounded: boolean; tick: SimulationTick; seed: RandomSeed; furnaces: Effect.Success<ReturnType<typeof makeHeadlessFurnacePort>['port']['snapshot']> }>>
   coordinator: WorldCommitCoordinatorApi
   furnace: ReturnType<typeof makeHeadlessFurnacePort>['port']
+  bed: HeadlessBedPort
   state: GameplayFrameState
   sim: SimFrameState
   physics: SimPhysicsConfig
@@ -182,5 +184,6 @@ export const makeHeadlessRuntime = (world: InMemoryWorld<MobBehaviour>, seed: Ra
     seed: Effect.map(Ref.get(state.rollSeed), RandomSeed),
     furnaces: furnace.port.snapshot,
   })
-  return { tick, observe, coordinator, furnace: furnace.port, state, sim, get physics() { return physics } }
+  const bed = makeHeadlessBedPort({ coordinator, stores, time: world.time, weather: state.weather, tick })
+  return { tick, observe, coordinator, furnace: furnace.port, bed, state, sim, get physics() { return physics } }
 })

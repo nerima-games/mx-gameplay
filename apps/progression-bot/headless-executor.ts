@@ -13,6 +13,7 @@ import { executeCraftSmelt } from './craft-smelt.js'
 import { placeHeadless } from './place.js'
 import { attackHeadless } from './attack.js'
 import { eatHeadless } from './food.js'
+import { useBlockHeadless } from './use-block.js'
 import { walkHeadless } from './walk.js'
 
 const idle = { movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, sprint: false }
@@ -36,6 +37,7 @@ export const executeHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegi
   if (intent._tag === 'Attack') return yield* attackHeadless(runtime, stores, intent, state.selected())
   if (intent._tag === 'UseItem') return yield* eatHeadless(runtime, state.selected())
   if (intent._tag === 'Walk') return yield* walkHeadless(runtime, intent)
+  if (intent._tag === 'UseBlock') return yield* useBlockHeadless(runtime, intent)
   if (intent._tag === 'Wait') {
     for (let tick = 0; tick < intent.ticks; tick += 1) {
       const waited = yield* Effect.result(runtime.tick(idle))

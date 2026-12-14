@@ -5,13 +5,14 @@ import type { GoalStageId } from '../domain/goal-catalog.js'
 import type { AutopilotIntent, AutopilotOutcome } from './intent.js'
 import type { AutopilotObservation } from './observation.js'
 import { decideGroupA } from './stages/a.js'
+import { decideGroupB } from './stages/b.js'
 
 export type AutopilotObjective = Readonly<{ start: GoalStageId; end: GoalStageId }>
 export type AutopilotMemory = Readonly<{ objective: AutopilotObjective; seed: RandomSeed; selected?: StorageLocation; smeltPhase?: 'fuel' | 'wait' | 'collect'; eating?: Readonly<{ item: ItemType; count: StackCount }> }>
 export type AutopilotDecision =
   | { readonly _tag: 'Continue'; readonly memory: AutopilotMemory; readonly intent: AutopilotIntent }
   | { readonly _tag: 'Finished'; readonly memory: AutopilotMemory }
-  | { readonly _tag: 'GaveUp'; readonly memory: AutopilotMemory; readonly reason: 'UnsupportedObjective' | 'NoVisibleLog' | 'NoVisibleAnimal' | 'NoVisibleStone' | 'NoFuel' | 'NoPlacementSpace' | 'NoWalkableFloor' }
+  | { readonly _tag: 'GaveUp'; readonly memory: AutopilotMemory; readonly reason: 'UnsupportedObjective' | 'NoVisibleLog' | 'NoVisibleAnimal' | 'NoVisibleStone' | 'NoVisibleOre' | 'NoFuel' | 'NoPlacementSpace' | 'NoWalkableFloor' }
   | { readonly _tag: 'GaveUp'; readonly memory: AutopilotMemory; readonly reason: 'ActionFailed'; readonly outcome: Exclude<AutopilotOutcome, { readonly _tag: 'Completed' }> }
 
 export const startAutopilot = (objective: AutopilotObjective, seed: RandomSeed): AutopilotMemory => ({ objective, seed })
@@ -21,6 +22,7 @@ export const decideAutopilot = (memory: AutopilotMemory, observation: AutopilotO
   if (lastOutcome !== undefined && lastOutcome._tag !== 'Completed') return { _tag: 'GaveUp', memory, reason: 'ActionFailed', outcome: lastOutcome }
   const current = lastOutcome?._tag === 'Completed' && lastOutcome.selected !== undefined ? { ...memory, selected: lastOutcome.selected } : memory
   if ((current.objective.end === 'crafting-table' || current.objective.end === 'wooden-pickaxe' || current.objective.end === 'cobblestone' || current.objective.end === 'stone-pickaxe' || current.objective.end === 'stone-sword' || current.objective.end === 'furnace' || current.objective.end === 'animal' || current.objective.end === 'raw-meat' || current.objective.end === 'cook-meat' || current.objective.end === 'eat-meat') && (current.objective.start === 'logs' || current.objective.start === current.objective.end)) return decideGroupA(current, observation)
+  if ((current.objective.end === 'torch' || current.objective.end === 'shelter-or-bed' || current.objective.end === 'morning') && (current.objective.start === 'logs' || current.objective.start === current.objective.end)) return decideGroupB(current, observation)
   if (memory.objective.start !== 'logs' || memory.objective.end !== 'logs') return { _tag: 'GaveUp', memory, reason: 'UnsupportedObjective' }
   const logs = observation.storage.inventory.slots.reduce((sum, slot) => sum + (slot?.item === 'oak_log' ? slot.count : 0), 0)
   if (logs >= 3) return { _tag: 'Finished', memory }
