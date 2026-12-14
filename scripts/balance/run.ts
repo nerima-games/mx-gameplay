@@ -457,7 +457,7 @@ export const runCli = async (
     const { seedCount, policy } = parsed.value
     const start = parsed.value.seedStart ?? 0
     const shard = await collectPolicyShard(start, start + seedCount, policy, (seed) => measurePolicySeed(seed, policy, runEffect))
-    process.stdout.write(JSON.stringify(shard) + '\n')
+    process.stdout.write(`${JSON.stringify(shard)}\n`)
     return 0
   }
   const report = await runBalanceSimulation(parsed.value, runEffect)

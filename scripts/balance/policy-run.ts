@@ -17,7 +17,9 @@ export const collectPolicyShard = async (
 ): Promise<PolicyShard> => {
   if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start >= end) throw new RangeError('invalid seed range')
   const trials: Array<PolicyShard['trials'][number]> = []
-  for (let seed = start; seed < end; seed += 1) trials.push(await measure(seed))
+  let pending = Promise.resolve()
+  for (let seed = start; seed < end; seed += 1) pending = pending.then(async () => { trials.push(await measure(seed)) })
+  await pending
   const complete = Number.isSafeInteger(start) && Number.isSafeInteger(end) && start < end && trials.length === end - start && trials.every((trial, index) => trial.seed === start + index && trial.observation.seed === trial.seed && ['measured', 'failed', 'dead', 'timeout', 'partial'].includes(trial.status))
   return { schemaVersion: 1, policy, start, end, complete, trials }
 }
@@ -70,7 +72,7 @@ export const measurePolicySeed = async (seed: number, policy: PolicyShard['polic
       }
     }))
   } catch (error) {
-    const reason = error instanceof Error ? 'runtime failed: ' + error.name : 'runtime failed: unknown error'
+    const reason = error instanceof Error ? `runtime failed: ${error.name}` : 'runtime failed: unknown error'
     return { seed, status: 'failed', observation: emptyTrial(seed, reason) }
   }
 }

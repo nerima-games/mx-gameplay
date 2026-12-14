@@ -33,8 +33,8 @@ describe('balance observation', () => {
   it.effect('does not acquire a log behind a collision wall', () => Effect.gen(function* () {
     const blocks = new Map<string, typeof stone>()
     for (let x = 0; x < 16; x += 1) {
-      for (let z = 0; z < 7; z += 1) blocks.set(x + ',63,' + z, stone)
-      for (let y = 64; y < 68; y += 1) blocks.set(x + ',' + y + ',3', stone)
+      for (let z = 0; z < 7; z += 1) blocks.set(`${x},63,${z}`, stone)
+      for (let y = 64; y < 68; y += 1) blocks.set(`${x},${y},3`, stone)
     }
     blocks.set('2,65,1', log)
     const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,0'] }, spawnPose: { feetPosition: position(PositionAxis(2.5), PositionAxis(64), PositionAxis(4.5)), yawRadians: 0, pitchRadians: 0 } })

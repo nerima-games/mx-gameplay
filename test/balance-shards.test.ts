@@ -18,8 +18,8 @@ describe('policy shards', () => {
     expect(aggregatePolicyShards(0, 2, [shard('shelter'), shard('exposed')], []).ok).toBe(true)
   })
   it('never passes a missed threshold in either policy', () => {
-    const many = (policy: PolicyShard['policy']): PolicyShard => ({ schemaVersion: 1, policy, start: 0, end: 10000, complete: true, trials: Array.from({ length: 10000 }, (_, seed) => ({ seed, status: 'measured' as const, observation: { ...sample, seed, trialId: 'seed-' + seed, goals: { ...sample.goals, 'first-log': observed(policy === 'exposed' && seed === 0 ? 601 : 600) } } })) })
-    const bots = Array.from({ length: 20 }, (_, seed) => ({ ...sample, seed, trialId: 'bot-' + seed }))
+    const many = (policy: PolicyShard['policy']): PolicyShard => ({ schemaVersion: 1, policy, start: 0, end: 10000, complete: true, trials: Array.from({ length: 10000 }, (_, seed) => ({ seed, status: 'measured' as const, observation: { ...sample, seed, trialId: `seed-${seed}`, goals: { ...sample.goals, 'first-log': observed(policy === 'exposed' && seed === 0 ? 601 : 600) } } })) })
+    const bots = Array.from({ length: 20 }, (_, seed) => ({ ...sample, seed, trialId: `bot-${seed}` }))
     const result = aggregatePolicyShards(0, 10000, [many('shelter'), many('exposed')], bots)
     expect(result.ok && result.results['first-log'].verdict).toBe('fail')
     for (const goal of ['wooden-pickaxe', 'stone-tools', 'first-cooked-food', 'first-iron', 'bed'] as const) {
