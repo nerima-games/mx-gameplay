@@ -1,5 +1,5 @@
 import { Brand } from 'effect'
-import { EYE_LEVEL_OFFSET, forwardVector, hotbarSlotIndex, HOTBAR_START, itemStack as makeHotbarStack } from '@nerima-games/mc-sim'
+import { EYE_LEVEL_OFFSET, forwardVector, hotbarSlotIndex, HOTBAR_SIZE, HOTBAR_START, itemStack as makeHotbarStack } from '@nerima-games/mc-sim'
 import { itemStackEqualsIgnoringCount } from '@nerima-games/mc-kernel'
 import { itemForPickedBlock } from '../domain/interactions/pick-block-item.js'
 import { planAnimalInteraction } from '../domain/mob/animal-interaction.js'
@@ -726,7 +726,7 @@ const isMeleeToolLocation = (location: unknown): location is Extract<StorageLoca
   typeof location === 'object' && location !== null &&
     '_tag' in location && location._tag === 'Inventory' &&
     'slotIndex' in location && typeof location.slotIndex === 'number' && Number.isSafeInteger(location.slotIndex) &&
-    location.slotIndex >= 0 && location.slotIndex < 9
+    ((location.slotIndex >= 0 && location.slotIndex < HOTBAR_SIZE) || (location.slotIndex >= HOTBAR_START && location.slotIndex < HOTBAR_START + HOTBAR_SIZE))
 
 const validatedMeleeWeaponAt = (
   storage: PlayerStorage,

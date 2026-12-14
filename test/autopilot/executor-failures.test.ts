@@ -29,7 +29,8 @@ describe('headless executor failures', () => {
   it.effect('rejects unsupported actions and absent blocks', () => Effect.gen(function* () {
     const { runtime, stores } = yield* setup
     const grid = Result.getOrThrow(craftGrid(1, 1, ['oak_log']))
-    expect(yield* executeHeadless(runtime, stores, { _tag: 'Craft', grid })).toEqual({ _tag: 'Failed', reason: 'Unavailable' })
+    expect(yield* executeHeadless(runtime, stores, { _tag: 'Craft', grid })).toEqual({ _tag: 'Failed', reason: 'MissingItems' })
+    expect(yield* executeHeadless(runtime, stores, { _tag: 'UseItem' })).toEqual({ _tag: 'Failed', reason: 'MissingItems' })
     expect(yield* executeHeadless(runtime, stores, { _tag: 'Break', target: blockPosition(BlockAxis(3), BlockAxis(65), BlockAxis(2)) })).toEqual({ _tag: 'Failed', reason: 'Unavailable' })
   }))
 

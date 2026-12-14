@@ -1,12 +1,13 @@
 import { BlockAxis, BlockIdSchema, BlockPositionSchema, EntityIdSchema, SimulationTickSchema, WorldPositionSchema, blockPosition } from '@nerima-games/mc-kernel'
-import { PlayerStorageSnapshotSchema, ReplicatedPlayerPoseSchema, TimeStateSchema, VitalsSchema } from '@nerima-games/mc-sim'
+import { EntitySchema, type EntityKind, PlayerStorageSnapshotSchema, ReplicatedPlayerPoseSchema, TimeStateSchema, VitalsSchema } from '@nerima-games/mc-sim'
 import type { ChunkStoreApi } from '@nerima-games/mc-worldgen'
 import { Effect, Schema } from 'effect'
 import { EYE_LEVEL_OFFSET } from '../domain/in-memory-player.js'
 import type { GoalObservation } from '../domain/goal-catalog.js'
 
 type VisibleBlock = Readonly<{ position: typeof BlockPositionSchema.Type; block: typeof BlockIdSchema.Type }>
-type VisibleEntity = Readonly<{ id: typeof EntityIdSchema.Type; position: typeof WorldPositionSchema.Type }>
+const EntityKindSchema: Schema.Codec<EntityKind, string> = EntitySchema(Schema.Unknown).fields.kind
+type VisibleEntity = Readonly<{ id: typeof EntityIdSchema.Type; kind: typeof EntityKindSchema.Type; position: typeof WorldPositionSchema.Type }>
 export type AutopilotObservation = Readonly<{
   tick: typeof SimulationTickSchema.Type
   pose: typeof ReplicatedPlayerPoseSchema.Type
@@ -18,7 +19,7 @@ export type AutopilotObservation = Readonly<{
   goals: GoalObservation
 }>
 const VisibleBlockSchema: Schema.Codec<VisibleBlock, unknown> = Schema.Struct({ position: BlockPositionSchema, block: BlockIdSchema })
-const VisibleEntitySchema: Schema.Codec<VisibleEntity, unknown> = Schema.Struct({ id: EntityIdSchema, position: WorldPositionSchema })
+const VisibleEntitySchema: Schema.Codec<VisibleEntity, unknown> = Schema.Struct({ id: EntityIdSchema, kind: EntityKindSchema, position: WorldPositionSchema })
 export const AutopilotObservationSchema: Schema.Codec<AutopilotObservation, unknown> = Schema.Struct({
   tick: SimulationTickSchema,
   pose: ReplicatedPlayerPoseSchema,
