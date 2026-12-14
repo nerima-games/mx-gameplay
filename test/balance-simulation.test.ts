@@ -163,11 +163,11 @@ describe('balance simulation runner', () => {
     expect(food).toMatchObject({
       summary: {
         totalCount: 2,
-        measuredCount: 1,
-        unavailableCount: 1,
-        median: 400,
-        p90: 400,
-        achievementRate: 1,
+        measuredCount: 0,
+        unavailableCount: 2,
+        median: null,
+        p90: null,
+        achievementRate: null,
       },
     })
     expect(bed?.summary).toStrictEqual({
@@ -216,6 +216,20 @@ describe('balance simulation runner', () => {
     expect(table).toContain('50% deaths')
     expect(renderBalanceReport(report)).toContain('"schemaVersion": 1')
     expect(renderBalanceReport(report)).toContain('## Summary')
+  })
+
+  it('marks crafting-dependent goals unmeasurable even when diagnostic estimates exist', () => {
+    const sample = simulatedResult(0, observationsFor({
+      woodenPickaxe: observedAt(1), stoneTool: observedAt(1), cookedFood: observedAt(1),
+      iron: observedAt(1), bedByNight1: observedAt(1),
+    }))
+    const report = buildBalanceReport([sample], 'shelter')
+    for (const key of ['woodenPickaxe', 'stoneTool', 'cookedFood', 'iron', 'bedByNight1']) {
+      const goal = report.goals.find((entry) => entry.key === key)
+      expect(goal?.verdict, key).toBe('unmeasurable')
+      expect(goal?.summary.measuredCount, key).toBe(0)
+      expect(goal?.unavailableReasons, key).toEqual([{ reason: '製作の操作口が未着地', count: 1 }])
+    }
   })
 
   it('does not pass a death rate with an unobserved trial', () => {

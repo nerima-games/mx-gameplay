@@ -33,6 +33,7 @@ export type GoalReport = Readonly<{
   label: string
   target: string
   timeBasis: 'estimated straight-line movement' | 'TimeService' | 'unavailable'
+  verdict: 'unmeasurable'
   measurementPath: string
   goal: AchievementGoal
   summary: TargetSummary
@@ -161,6 +162,9 @@ const sampleFromObservation = (observation: BalanceObservation): BalanceSample =
     : { status: 'unavailable', reason: observation.reason }
 
 const sampleForGoal = (result: SeedSimulationResult, key: GoalDefinition['key']): BalanceSample => {
+  if (key !== 'firstLog' && key !== 'firstNight') {
+    return { status: 'unavailable', reason: '製作の操作口が未着地' }
+  }
   if (result.status !== 'simulated') {
     return { status: 'unavailable', reason: unavailableReasonForSimulation(result) }
   }
@@ -216,6 +220,7 @@ const goalReport = (results: ReadonlyArray<SeedSimulationResult>, definition: Go
     label: definition.label,
     target: definition.target,
     timeBasis: definition.timeBasis,
+    verdict: 'unmeasurable',
     measurementPath: [...measurementPaths].join('; ') || 'no simulated path available',
     goal: definition.goal,
     summary,
