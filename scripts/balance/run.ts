@@ -1,3 +1,4 @@
+import { collectPolicyShard, measurePolicySeed } from './policy-run.js'
 import { INITIAL_TIME_STATE } from '@nerima-games/mc-sim'
 import {
   balanceDayBoundaries,
@@ -21,6 +22,8 @@ export type PolicyName = 'shelter' | 'exposed'
 
 export type RunOptions = Readonly<{
   seedCount: number
+  seedStart?: number
+  shard?: true
   policy: PolicyName
 }>
 
@@ -33,6 +36,7 @@ export type GoalReport = Readonly<{
   label: string
   target: string
   timeBasis: 'estimated straight-line movement' | 'TimeService' | 'unavailable'
+  verdict: 'unmeasurable'
   measurementPath: string
   goal: AchievementGoal
   summary: TargetSummary
@@ -113,22 +117,35 @@ const goalDefinitions: ReadonlyArray<GoalDefinition> = [
   },
 ]
 
-const usage = 'Usage: tsx apps/balance-simulation/main.ts --seeds <positive-integer> --policy <shelter|exposed>'
+const usage = 'Usage: tsx apps/balance-simulation/main.ts [--seed-start <nonnegative-integer>] --seeds <positive-integer> --policy <shelter|exposed> [--shard]'
 
 export const parseRunArguments = (args: ReadonlyArray<string>): CliParseResult => {
   let seedCount: number | undefined
+  let seedStart: number | undefined
+  let shard = false
   let policy: PolicyName | undefined
 
-  for (let index = 0; index < args.length; index += 2) {
+  for (let index = 0; index < args.length; index += 1) {
     const option = args[index]
+    if (option === '--shard') {
+      if (shard) return { ok: false, error: 'duplicate --shard option' }
+      shard = true
+      continue
+    }
     const value = args[index + 1]
-    if (option !== '--seeds' && option !== '--policy') {
+    index += 1
+    if (option !== '--seeds' && option !== '--seed-start' && option !== '--policy') {
       return { ok: false, error: `unknown argument: ${option ?? ''}` }
     }
     if (value === undefined || value.startsWith('--')) {
       return { ok: false, error: `missing value for ${option}` }
     }
-    if (option === '--seeds') {
+    if (option === '--seed-start') {
+      if (seedStart !== undefined || !/^(0|[1-9][0-9]*)$/.test(value) || !Number.isSafeInteger(Number(value))) {
+        return { ok: false, error: '--seed-start must be a nonnegative safe integer and appear once' }
+      }
+      seedStart = Number(value)
+    } else if (option === '--seeds') {
       if (seedCount !== undefined) return { ok: false, error: 'duplicate --seeds option' }
       if (!/^[1-9][0-9]*$/.test(value)) {
         return { ok: false, error: '--seeds must be a positive safe integer' }
@@ -147,7 +164,8 @@ export const parseRunArguments = (args: ReadonlyArray<string>): CliParseResult =
 
   if (seedCount === undefined) return { ok: false, error: 'missing required --seeds option' }
   if (policy === undefined) return { ok: false, error: 'missing required --policy option' }
-  return { ok: true, value: { seedCount, policy } }
+  if (!Number.isSafeInteger((seedStart ?? 0) + seedCount)) return { ok: false, error: 'seed range exceeds safe integers' }
+  return { ok: true, value: { ...(seedStart === undefined ? {} : { seedStart }), seedCount, policy, ...(shard ? { shard: true as const } : {}) } }
 }
 
 const policyFor = (name: PolicyName): BalancePolicy => name === 'shelter' ? shelterPolicy : exposedPolicy
@@ -161,6 +179,9 @@ const sampleFromObservation = (observation: BalanceObservation): BalanceSample =
     : { status: 'unavailable', reason: observation.reason }
 
 const sampleForGoal = (result: SeedSimulationResult, key: GoalDefinition['key']): BalanceSample => {
+  if (key !== 'firstLog' && key !== 'firstNight') {
+    return { status: 'unavailable', reason: '診断経路は製作操作を実行しない' }
+  }
   if (result.status !== 'simulated') {
     return { status: 'unavailable', reason: unavailableReasonForSimulation(result) }
   }
@@ -216,6 +237,7 @@ const goalReport = (results: ReadonlyArray<SeedSimulationResult>, definition: Go
     label: definition.label,
     target: definition.target,
     timeBasis: definition.timeBasis,
+    verdict: 'unmeasurable',
     measurementPath: [...measurementPaths].join('; ') || 'no simulated path available',
     goal: definition.goal,
     summary,
@@ -261,7 +283,7 @@ const nightDeathReport = (results: ReadonlyArray<SeedSimulationResult>, policy: 
   const ratePercent = measuredCount === 0 ? null : (eventCount / measuredCount) * 100
   const indicatorSummary = summarize(samples, { kind: 'max', threshold: 0 })
   return {
-    status: measuredCount === 0 ? 'unknown' : 'observed',
+    status: unavailableCount > 0 || measuredCount === 0 ? 'unknown' : 'observed',
     totalCount: results.length,
     measuredCount,
     unavailableCount,
@@ -272,7 +294,7 @@ const nightDeathReport = (results: ReadonlyArray<SeedSimulationResult>, policy: 
     target,
     goal,
     gapPercentagePoints: ratePercent === null ? null : goalGap(ratePercent, goal),
-    meetsTarget: ratePercent === null ? null : isGoalMet(ratePercent, goal),
+    meetsTarget: ratePercent === null || unavailableCount > 0 ? null : isGoalMet(ratePercent, goal),
     unavailableReasons: summarizeUnavailableReasons(samples),
   }
 }
@@ -358,13 +380,13 @@ export const runBalanceSimulation = async (
 ): Promise<BalanceReport> => {
   const policy = policyFor(options.policy)
   const results: SeedSimulationResult[] = []
-  const simulateNext = (seed: number): Promise<void> => seed >= options.seedCount
+  const simulateNext = (seed: number): Promise<void> => seed >= (options.seedStart ?? 0) + options.seedCount
     ? Promise.resolve()
     : simulateSeed(seed, policy, runEffect).then((result) => {
         results.push(result)
         return simulateNext(seed + 1)
       })
-  await simulateNext(0)
+  await simulateNext(options.seedStart ?? 0)
   return buildBalanceReport(results, options.policy)
 }
 
@@ -430,6 +452,13 @@ export const runCli = async (
   if (!parsed.ok) {
     process.stderr.write(`${parsed.error}\n${usage}\n`)
     return 2
+  }
+  if (parsed.value.shard === true) {
+    const { seedCount, policy } = parsed.value
+    const start = parsed.value.seedStart ?? 0
+    const shard = await collectPolicyShard(start, start + seedCount, policy, (seed) => measurePolicySeed(seed, policy, runEffect))
+    process.stdout.write(`${JSON.stringify(shard)}\n`)
+    return 0
   }
   const report = await runBalanceSimulation(parsed.value, runEffect)
   process.stdout.write(renderBalanceReport(report))

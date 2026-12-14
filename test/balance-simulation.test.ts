@@ -126,6 +126,20 @@ describe('balance simulation runner', () => {
     expect(parseRunArguments(['--seeds', '2']).ok).toBe(false)
   })
 
+  it('accepts shard JSON output without changing legacy output', () => {
+    expect(parseRunArguments(['--seed-start', '5', '--seeds', '1', '--policy', 'exposed', '--shard'])).toStrictEqual({ ok: true, value: { seedStart: 5, seedCount: 1, policy: 'exposed', shard: true } })
+    expect(parseRunArguments(['--seeds', '1', '--policy', 'exposed', '--shard', '--shard']).ok).toBe(false)
+  })
+
+  it('accepts an explicit seed start and rejects overflow', () => {
+    expect(parseRunArguments(['--seed-start', '42', '--seeds', '3', '--policy', 'shelter'])).toStrictEqual({
+      ok: true, value: { seedStart: 42, seedCount: 3, policy: 'shelter' },
+    })
+    expect(parseRunArguments(['--seed-start', '9007199254740991', '--seeds', '2', '--policy', 'shelter']).ok).toBe(false)
+    expect(parseRunArguments(['--seed-start', '-1', '--seeds', '2', '--policy', 'shelter']).ok).toBe(false)
+    expect(parseRunArguments(['--seed-start', '1', '--seed-start', '2', '--seeds', '2', '--policy', 'shelter']).ok).toBe(false)
+  })
+
   it('reports target summaries, aggregate death probability, unknown goals, and readable gaps', () => {
     const first = simulatedResult(0, observationsFor({
       firstLog: observedAt(20),
@@ -163,11 +177,11 @@ describe('balance simulation runner', () => {
     expect(food).toMatchObject({
       summary: {
         totalCount: 2,
-        measuredCount: 1,
-        unavailableCount: 1,
-        median: 400,
-        p90: 400,
-        achievementRate: 1,
+        measuredCount: 0,
+        unavailableCount: 2,
+        median: null,
+        p90: null,
+        achievementRate: null,
       },
     })
     expect(bed?.summary).toStrictEqual({
@@ -216,6 +230,29 @@ describe('balance simulation runner', () => {
     expect(table).toContain('50% deaths')
     expect(renderBalanceReport(report)).toContain('"schemaVersion": 1')
     expect(renderBalanceReport(report)).toContain('## Summary')
+  })
+
+  it('marks crafting-dependent goals unmeasurable even when diagnostic estimates exist', () => {
+    const sample = simulatedResult(0, observationsFor({
+      woodenPickaxe: observedAt(1), stoneTool: observedAt(1), cookedFood: observedAt(1),
+      iron: observedAt(1), bedByNight1: observedAt(1),
+    }))
+    const report = buildBalanceReport([sample], 'shelter')
+    for (const key of ['woodenPickaxe', 'stoneTool', 'cookedFood', 'iron', 'bedByNight1']) {
+      const goal = report.goals.find((entry) => entry.key === key)
+      expect(goal?.verdict, key).toBe('unmeasurable')
+      expect(goal?.summary.measuredCount, key).toBe(0)
+      expect(goal?.unavailableReasons, key).toEqual([{ reason: '診断経路は製作操作を実行しない', count: 1 }])
+    }
+  })
+
+  it('does not pass a death rate with an unobserved trial', () => {
+    const complete = simulatedResult(0, observationsFor())
+    const missing = simulatedResult(1, observationsFor({ night1Death: { status: 'unavailable', reason: 'interrupted' } }))
+    const report = buildBalanceReport([complete, missing], 'shelter').night1Death
+    expect(report.ratePercent).toBe(0)
+    expect(report.meetsTarget).toBeNull()
+    expect(report.status).toBe('unknown')
   })
 
   it('keeps known pre-twilight damage as a target failure and leaves incomplete no-hit runs unknown', () => {
