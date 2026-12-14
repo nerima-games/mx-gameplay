@@ -1,0 +1,38 @@
+import { describe, expect, it } from '@effect/vitest'
+import { Effect, Option } from 'effect'
+import { PositionAxis, RandomSeed, blockIdOf, position } from '@nerima-games/mc-kernel'
+import { makeInMemoryWorld } from '../src/domain/in-memory-world.js'
+import type { MobBehaviour } from '../src/domain/entities/mob-frame.js'
+import { makeHeadlessRuntime } from '../src/headless/runtime.js'
+import { exploreForFirstLog } from '../scripts/balance/observation.js'
+
+const stone = Option.getOrThrow(blockIdOf('stone'))
+const log = Option.getOrThrow(blockIdOf('oak_log'))
+
+describe('balance observation', () => {
+  it.effect('does not acquire a log behind a collision wall', () => Effect.gen(function* () {
+    const blocks = new Map<string, typeof stone>()
+    for (let x = 0; x < 16; x += 1) {
+      for (let z = 0; z < 7; z += 1) blocks.set(x + ',63,' + z, stone)
+      for (let y = 64; y < 68; y += 1) blocks.set(x + ',' + y + ',3', stone)
+    }
+    blocks.set('2,65,1', log)
+    const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,0'] }, spawnPose: { feetPosition: position(PositionAxis(2.5), PositionAxis(64), PositionAxis(4.5)), yawRadians: 0, pitchRadians: 0 } })
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
+    const result = yield* exploreForFirstLog(runtime, world.chunkStore, 40)
+    expect(result.firstLog.status).toBe('exploration-failed')
+    expect(result.operations.some((entry) => entry.result === 'blocked')).toBe(true)
+    expect(result.operations.every((entry) => entry.position.z >= 4.299)).toBe(true)
+  }))
+
+  it.effect('moves through the runtime and acquires a visible nearby log', () => Effect.gen(function* () {
+    const blocks = new Map<string, typeof stone>()
+    for (let x = 0; x < 6; x += 1) for (let z = 0; z < 7; z += 1) blocks.set(`${x},63,${z}`, stone)
+    blocks.set('2,65,1', log)
+    const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,0'] }, spawnPose: { feetPosition: position(PositionAxis(2.5), PositionAxis(64), PositionAxis(4.5)), yawRadians: 0, pitchRadians: 0 } })
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
+    const result = yield* exploreForFirstLog(runtime, world.chunkStore, 160)
+    expect(result.firstLog.status).toBe('observed')
+    expect(result.operations.some((entry) => entry.intent === 'move')).toBe(true)
+  }))
+})
