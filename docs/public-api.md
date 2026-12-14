@@ -253,6 +253,14 @@ plan.md §4.2 を素直に読むと `input` の後ろでもあり、`redstone` �
 ただしそのテストは「列挙されているものが全部契約だ」とは言っていない。
 バレルを正直に保っているだけで、API を凍結してはいない。
 
+### Autopilot
+
+`decideAutopilot` は観測と直前の `AutopilotOutcome` から次の intent を選ぶ。外部 executor は `Select(location)` の成功時、実際に選択したホットバーの storage location を `Completed.selected` で返す。決定側はこの結果から選択状態を記憶する。ホットバー外の物は空きスロットへ移し、空きがなければ交換して選択する。
+
+`GaveUp` の `NoVisibleLog`、`NoVisibleStone`、`NoVisibleAnimal` は対象が観測範囲内で見つからないことを示す。`NoFuel`、`NoPlacementSpace`、`NoWalkableFloor` はそれぞれ燃料、設置場所、歩行先の床がないことを示す。`UnsupportedObjective` は未対応の目標や、食事後に消費が確認できない場合に使い、実行失敗は `ActionFailed` と元の outcome を返す。
+
+近接攻撃の inventory location は 0〜8 と mc-sim の `HOTBAR_START` から `HOTBAR_START + HOTBAR_SIZE - 1`（27〜35）を受け付ける。その他の位置は拒否する。
+
 ### domain/entities/projectile-runtime.ts
 
 | export | 種別 | 備考 |

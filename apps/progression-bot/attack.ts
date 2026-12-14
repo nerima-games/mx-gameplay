@@ -30,9 +30,10 @@ export const attackHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegis
   const storage = yield* Effect.result(runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema))
   if (Result.isFailure(storage)) return { _tag: 'Failed', reason: 'Unavailable', cause: storage.failure }
   const held = selected?._tag === 'Inventory' ? storage.success.state.inventory.slots[selected.slotIndex] : undefined
+  if (selected !== undefined && held === undefined) return { _tag: 'Failed', reason: 'Unavailable' }
   const activity = yield* Effect.result(runtime.state.survivalHunger.submit({ _tag: 'attack', count: 1 }))
   if (Result.isFailure(activity)) return { _tag: 'Failed', reason: 'Unavailable', cause: activity.failure }
-  const queued = yield* Effect.result(requestTargetedPrimaryAttack(runtime.state, store, context, selected === undefined || held === undefined ? {} : { toolLocation: selected }))
+  const queued = yield* Effect.result(requestTargetedPrimaryAttack(runtime.state, store, context, selected === undefined ? {} : { toolLocation: selected }))
   if (Result.isFailure(queued)) return { _tag: 'Failed', reason: 'Unavailable', cause: queued.failure }
   if (queued.success._tag !== 'Melee' || queued.success.target.id !== intent.target) return { _tag: 'Failed', reason: 'Blocked' }
   const requestId = queued.success.requestId

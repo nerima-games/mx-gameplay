@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@effect/vitest'
 import { BlockAxis, RandomSeed, blockIdOf, blockPosition } from '@nerima-games/mc-kernel'
-import { craftGrid, HOTBAR_START, itemStack, PlayerStorageSnapshotSchema, ReplicatedOwnerUnknown } from '@nerima-games/mc-sim'
+import { craftGrid, damageAt, HOTBAR_START, itemStack, PlayerStorageSnapshotSchema, ReplicatedOwnerUnknown } from '@nerima-games/mc-sim'
 import { Effect, Option, Result } from 'effect'
 import { executeHeadless, makeExecutorState } from '../../apps/progression-bot/headless-executor.js'
 import type { MobBehaviour } from '../../src/domain/entities/mob-frame.js'
@@ -15,6 +15,23 @@ const station = blockPosition(BlockAxis(2), BlockAxis(64), BlockAxis(3))
 const stoneTarget = blockPosition(BlockAxis(2), BlockAxis(65), BlockAxis(2))
 
 describe('inventory selection', () => {
+  it.effect('preserves worn durability and prefers an empty hotbar slot', () => Effect.gen(function* () {
+    const world = yield* makeInMemoryWorld<MobBehaviour>()
+    yield* world.inventory.add('wooden_pickaxe', 1)
+    yield* world.inventory.setSlot(HOTBAR_START, Result.getOrThrow(itemStack('stone', 1)))
+    const stores = { forDimension: () => world.chunkStore }
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
+    const snapshot = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)
+    const worn = damageAt(snapshot.state, { _tag: 'Inventory', slotIndex: 0 }, 5).storage
+    yield* runtime.coordinator.commit({ expectedRevision: snapshot.revision, expectedDimensions: [], changes: [{ ownerId: GAMEPLAY_PLAYER_STORAGE_OWNER_ID, state: worn }] })
+    const before = worn.inventoryDurability[0]
+    expect(before?.current).toBeLessThan(before?.max ?? 0)
+    expect(yield* executeHeadless(runtime, stores, { _tag: 'Select', location: { _tag: 'Inventory', slotIndex: 0 } }, makeExecutorState())).toEqual({ _tag: 'Completed', selected: { _tag: 'Inventory', slotIndex: HOTBAR_START + 1 } })
+    const after = (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)).state
+    expect(after.inventory.slots[HOTBAR_START]?.item).toBe('stone')
+    expect(after.inventoryDurability[HOTBAR_START + 1]).toEqual(before)
+    expect(total(after.inventory.slots)).toBe(total(worn.inventory.slots))
+  }))
   it.effect('moves a crafted pickaxe to the hotbar and mines stone', () => Effect.gen(function* () {
     const table = Option.getOrThrow(blockIdOf('crafting_table'))
     const stone = Option.getOrThrow(blockIdOf('stone'))

@@ -4,6 +4,7 @@ import { Result } from 'effect'
 import type { AutopilotDecision, AutopilotMemory } from '../decide.js'
 import type { AutopilotObservation } from '../observation.js'
 import { GoalStageId } from '../../domain/goal-catalog.js'
+import { meleeDamageForItem } from '../../domain/interactions/melee-attack.js'
 
 const planksGrid = Result.getOrThrow(craftGrid(1, 1, ['oak_log']))
 const tableGrid = Result.getOrThrow(craftGrid(2, 2, ['oak_planks', 'oak_planks', 'oak_planks', 'oak_planks']))
@@ -16,6 +17,18 @@ const furnaceGrid = Result.getOrThrow(craftGrid(3, 3, ['cobblestone', 'cobblesto
 export const decideGroupA = (memory: AutopilotMemory, observation: AutopilotObservation): AutopilotDecision => {
   const count = (item: string) => observation.storage.inventory.slots.reduce((sum, slot) => sum + (slot?.item === item ? slot.count : 0), 0)
   const feet = observation.pose.feetPosition
+  const attack = (target: AutopilotObservation['entities'][number]['id']): AutopilotDecision => {
+    const slots = observation.storage.inventory.slots
+    const best = slots.reduce((bestIndex, slot, index) => {
+      if (slot === undefined) return bestIndex
+      const damage = Result.getOrThrow(meleeDamageForItem(slot.item))
+      const bestDamage = bestIndex < 0 ? 1 : Result.getOrThrow(meleeDamageForItem(slots[bestIndex]?.item))
+      return damage > bestDamage ? index : bestIndex
+    }, -1)
+    const selected = memory.selected
+    if (best >= 0 && (selected?._tag !== 'Inventory' || slots[selected.slotIndex]?.item !== slots[best]?.item)) return { _tag: 'Continue', memory, intent: { _tag: 'Select', location: { _tag: 'Inventory', slotIndex: best } } }
+    return { _tag: 'Continue', memory, intent: { _tag: 'Attack', target } }
+  }
   if (memory.objective.end === 'eat-meat') {
     if (memory.eating !== undefined) return count(memory.eating.item) < memory.eating.count ? { _tag: 'Finished', memory } : { _tag: 'GaveUp', memory, reason: 'UnsupportedObjective' }
     const cooked = (['cooked_beef', 'cooked_porkchop', 'cooked_chicken', 'cooked_mutton'] as const).find((item) => count(item) > 0)
@@ -26,7 +39,7 @@ export const decideGroupA = (memory: AutopilotMemory, observation: AutopilotObse
     if (observation.vitals.hungerPoints >= observation.vitals.maxHungerPoints) {
       const x = Math.floor(feet.x), y = Math.floor(feet.y), z = Math.floor(feet.z)
       const floor = observation.blocks.find((block) => block.position.y === y - 1 && Math.abs(block.position.x - x) + Math.abs(block.position.z - z) === 1 && !observation.blocks.some((other) => other.position.x === block.position.x && other.position.z === block.position.z && (other.position.y === y || other.position.y === y + 1)))
-      if (floor === undefined) return { _tag: 'GaveUp', memory, reason: 'UnsupportedObjective' }
+      if (floor === undefined) return { _tag: 'GaveUp', memory, reason: 'NoWalkableFloor' }
       return { _tag: 'Continue', memory, intent: { _tag: 'Walk', destination: position(PositionAxis(floor.position.x + 0.5), PositionAxis(feet.y), PositionAxis(floor.position.z + 0.5)) } }
     }
     const selected = memory.selected
@@ -50,12 +63,12 @@ export const decideGroupA = (memory: AutopilotMemory, observation: AutopilotObse
         return { _tag: 'Continue', memory, intent: { _tag: 'Select', location: { _tag: 'Inventory', slotIndex } } }
       }
       const support = observation.blocks.find((block) => block.position.y === Math.floor(feet.y) - 1 && (block.position.x !== Math.floor(feet.x) || block.position.z !== Math.floor(feet.z)) && !observation.blocks.some((other) => other.position.x === block.position.x && other.position.y === block.position.y + 1 && other.position.z === block.position.z))
-      if (support === undefined) return { _tag: 'GaveUp', memory, reason: 'UnsupportedObjective' }
+      if (support === undefined) return { _tag: 'GaveUp', memory, reason: 'NoPlacementSpace' }
       return { _tag: 'Continue', memory, intent: { _tag: 'Place', target: blockPosition(support.position.x, BlockAxis(support.position.y + 1), support.position.z) } }
     }
     if (memory.smeltPhase === 'fuel') {
       const fuel = (['coal', 'charcoal', 'oak_planks', 'oak_log'] as const).find((item) => count(item) > 0)
-      if (fuel === undefined) return { _tag: 'GaveUp', memory, reason: 'UnsupportedObjective' }
+      if (fuel === undefined) return { _tag: 'GaveUp', memory, reason: 'NoFuel' }
       return { _tag: 'Continue', memory: { ...memory, smeltPhase: 'wait' }, intent: { _tag: 'Smelt', station: furnace.position, operation: { _tag: 'InsertFuel', item: fuel, count: StackCount(1) } } }
     }
     if (memory.smeltPhase === 'wait') return { _tag: 'Continue', memory: { ...memory, smeltPhase: 'collect' }, intent: { _tag: 'Wait', ticks: NonNegativeTickCount(201) } }
@@ -63,16 +76,16 @@ export const decideGroupA = (memory: AutopilotMemory, observation: AutopilotObse
     const raw = (['beef', 'porkchop', 'chicken', 'mutton'] as const).find((item) => count(item) > 0)
     if (raw === undefined) {
       const animal = observation.entities.find((entity) => ['cow', 'pig', 'chicken', 'sheep'].includes(entity.kind))
-      return animal === undefined ? { _tag: 'GaveUp', memory, reason: 'UnsupportedObjective' } : { _tag: 'Continue', memory, intent: { _tag: 'Attack', target: animal.id } }
+      return animal === undefined ? { _tag: 'GaveUp', memory, reason: 'NoVisibleAnimal' } : attack(animal.id)
     }
     return { _tag: 'Continue', memory: { ...memory, smeltPhase: 'fuel' }, intent: { _tag: 'Smelt', station: furnace.position, operation: { _tag: 'InsertInput', item: raw, count: StackCount(1) } } }
   }
   if (memory.objective.end === 'animal' || memory.objective.end === 'raw-meat') {
     if (memory.objective.end === 'raw-meat' && ['beef', 'porkchop', 'chicken', 'mutton'].some((item) => count(item) > 0)) return { _tag: 'Finished', memory }
     const animal = observation.entities.find((entity) => ['cow', 'pig', 'chicken', 'sheep'].includes(entity.kind))
-    if (animal === undefined) return { _tag: 'GaveUp', memory, reason: 'UnsupportedObjective' }
+    if (animal === undefined) return { _tag: 'GaveUp', memory, reason: 'NoVisibleAnimal' }
     if (memory.objective.end === 'animal') return { _tag: 'Finished', memory }
-    return { _tag: 'Continue', memory, intent: { _tag: 'Attack', target: animal.id } }
+    return attack(animal.id)
   }
   const wantsStone = ['cobblestone', 'stone-pickaxe', 'stone-sword', 'furnace'].includes(memory.objective.end)
   const wantsPickaxe = memory.objective.end === 'wooden-pickaxe' || wantsStone
@@ -97,7 +110,7 @@ export const decideGroupA = (memory: AutopilotMemory, observation: AutopilotObse
       return { _tag: 'Continue', memory, intent: { _tag: 'Select', location: { _tag: 'Inventory', slotIndex } } }
     }
     const stone = observation.blocks.filter((block) => Result.getOrUndefined(blockTypeOfId(block.block)) === 'stone' && block.position.y >= Math.floor(feet.y)).sort((a, b) => Math.hypot(a.position.x + 0.5 - feet.x, a.position.y + 0.5 - feet.y, a.position.z + 0.5 - feet.z) - Math.hypot(b.position.x + 0.5 - feet.x, b.position.y + 0.5 - feet.y, b.position.z + 0.5 - feet.z))[0]
-    if (stone === undefined) return { _tag: 'GaveUp', memory, reason: 'UnsupportedObjective' }
+    if (stone === undefined) return { _tag: 'GaveUp', memory, reason: 'NoVisibleStone' }
     return { _tag: 'Continue', memory, intent: { _tag: 'Break', target: stone.position } }
   }
   if (wantsPickaxe && count('wooden_pickaxe') > 0) return { _tag: 'Finished', memory }
@@ -115,7 +128,7 @@ export const decideGroupA = (memory: AutopilotMemory, observation: AutopilotObse
       return { _tag: 'Continue', memory, intent: { _tag: 'Select', location: { _tag: 'Inventory', slotIndex } } }
     }
     const support = observation.blocks.find((block) => block.position.y === Math.floor(feet.y) - 1 && (block.position.x !== Math.floor(feet.x) || block.position.z !== Math.floor(feet.z)) && !observation.blocks.some((other) => other.position.x === block.position.x && other.position.y === block.position.y + 1 && other.position.z === block.position.z))
-    if (support === undefined) return { _tag: 'GaveUp', memory, reason: 'UnsupportedObjective' }
+    if (support === undefined) return { _tag: 'GaveUp', memory, reason: 'NoPlacementSpace' }
     return { _tag: 'Continue', memory, intent: { _tag: 'Place', target: blockPosition(support.position.x, BlockAxis(support.position.y + 1), support.position.z) } }
   }
   if (table === undefined && count('crafting_table') === 0 && count('oak_planks') >= 4) return { _tag: 'Continue', memory, intent: { _tag: 'Craft', grid: tableGrid } }

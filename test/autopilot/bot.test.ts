@@ -35,6 +35,13 @@ describe('progression bot', () => {
     expect(inventoryGoals(storage.state)).toMatchObject({ logs: 3, planks: 0 })
     expect(inventoryGoals(storage.state).animalSeen).toBeUndefined()
   }))
+  it.effect('maps a stone sword to the stoneSword signal', () => Effect.gen(function* () {
+    const world = yield* makeInMemoryWorld<MobBehaviour>()
+    yield* world.inventory.add('stone_sword', 1)
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
+    const storage = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)
+    expect(inventoryGoals(storage.state)).toMatchObject({ stoneSword: 1, stonePickaxe: 0, furnace: 0 })
+  }))
 
   it.effect('crafts a table from logs mined from the initial world', () => Effect.gen(function* () {
     const log = Option.getOrThrow(blockIdOf('oak_log'))

@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@effect/vitest'
 import { EntityHealthPoints, RandomSeed, blockIdOf } from '@nerima-games/mc-kernel'
-import { EntityKind, PlayerStorageSnapshotSchema } from '@nerima-games/mc-sim'
+import { EntityKind, HOTBAR_SIZE, HOTBAR_START, PlayerStorageSnapshotSchema } from '@nerima-games/mc-sim'
 import { Effect, Option } from 'effect'
 import { runProgressionBot } from '../../apps/progression-bot/main.js'
 import { executeHeadless, makeExecutorState } from '../../apps/progression-bot/headless-executor.js'
@@ -77,8 +77,26 @@ describe('animal actions', () => {
     expect(roster.state.entities.some((entity) => entity.id === cow.id)).toBe(false)
     const storage = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)
     expect(storage.state.inventory.slots.some((slot) => slot?.item === 'cooked_beef')).toBe(false)
+    const swordSlot = storage.state.inventory.slots.findIndex((slot) => slot?.item === 'stone_sword')
+    expect(swordSlot).toBeGreaterThanOrEqual(HOTBAR_START)
+    expect(swordSlot).toBeLessThan(HOTBAR_START + HOTBAR_SIZE)
+    const swordDurability = storage.state.inventoryDurability[swordSlot]
+    expect(swordDurability).toBeTruthy()
+    expect(swordDurability?.current).toBeLessThan(swordDurability?.max ?? 0)
+    expect(swordDurability?.current).toBeGreaterThanOrEqual((swordDurability?.max ?? 0) - 3)
     expect((yield* runtime.observe).furnaces).toHaveLength(1)
     expect((yield* runtime.state.survivalHunger.snapshot).vitals.hungerPoints).toBe(20)
+  }))
+  it.effect('does not treat a visible hostile as an animal', () => Effect.gen(function* () {
+    const stone = Option.getOrThrow(blockIdOf('stone'))
+    for (const kind of ['zombie', 'cow'] as const) {
+      const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks: new Map([['2,63,4', stone], ['2,63,3', stone]]), loaded: ['0,0'] }, spawnPose: { feetPosition: position(2.5, 64, 4.5), yawRadians: 0, pitchRadians: 0 } })
+      yield* world.entities.spawn({ kind: EntityKind(kind), feetPosition: position(2.5, 64, 3.3), healthPoints: EntityHealthPoints(10), behaviour: hostileMobSnapshot(undefined) })
+      const stores = { forDimension: () => world.chunkStore }
+      const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), stores)
+      const decision = yield* runProgressionBot(runtime, stores, { start: GoalStageId('animal'), end: GoalStageId('animal') }, RandomSeed(42))
+      expect(decision).toMatchObject(kind === 'zombie' ? { _tag: 'GaveUp', reason: 'NoVisibleAnimal' } : { _tag: 'Finished' })
+    }
   }))
   it.effect('attacks with a sword selected from inventory', () => Effect.gen(function* () {
     const stone = Option.getOrThrow(blockIdOf('stone'))
@@ -94,5 +112,17 @@ describe('animal actions', () => {
     expect(attack, JSON.stringify(attack)).toEqual({ _tag: 'Completed' })
     const roster = yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)
     expect(roster.state.entities.find((entity) => entity.id === cow.id)?.healthPoints).toBeLessThan(10)
+  }))
+  it.effect('rejects an attack when the selected slot is empty', () => Effect.gen(function* () {
+    const stone = Option.getOrThrow(blockIdOf('stone'))
+    const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks: new Map([['2,63,4', stone], ['2,63,3', stone]]), loaded: ['0,0'] }, spawnPose: { feetPosition: position(2.5, 64, 4.5), yawRadians: 0, pitchRadians: 0 } })
+    const cow = yield* world.entities.spawn({ kind: EntityKind('cow'), feetPosition: position(2.5, 64, 3.3), healthPoints: EntityHealthPoints(10), behaviour: hostileMobSnapshot(undefined) })
+    const stores = { forDimension: () => world.chunkStore }
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), stores)
+    const state = makeExecutorState()
+    state.select({ _tag: 'Inventory', slotIndex: HOTBAR_START })
+    expect(yield* executeHeadless(runtime, stores, { _tag: 'Attack', target: cow.id }, state)).toEqual({ _tag: 'Failed', reason: 'Unavailable' })
+    const roster = yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)
+    expect(roster.state.entities.find((entity) => entity.id === cow.id)?.healthPoints).toBe(10)
   }))
 })

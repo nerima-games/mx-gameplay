@@ -11,7 +11,7 @@ export type AutopilotMemory = Readonly<{ objective: AutopilotObjective; seed: Ra
 export type AutopilotDecision =
   | { readonly _tag: 'Continue'; readonly memory: AutopilotMemory; readonly intent: AutopilotIntent }
   | { readonly _tag: 'Finished'; readonly memory: AutopilotMemory }
-  | { readonly _tag: 'GaveUp'; readonly memory: AutopilotMemory; readonly reason: 'UnsupportedObjective' | 'NoVisibleLog' }
+  | { readonly _tag: 'GaveUp'; readonly memory: AutopilotMemory; readonly reason: 'UnsupportedObjective' | 'NoVisibleLog' | 'NoVisibleAnimal' | 'NoVisibleStone' | 'NoFuel' | 'NoPlacementSpace' | 'NoWalkableFloor' }
   | { readonly _tag: 'GaveUp'; readonly memory: AutopilotMemory; readonly reason: 'ActionFailed'; readonly outcome: Exclude<AutopilotOutcome, { readonly _tag: 'Completed' }> }
 
 export const startAutopilot = (objective: AutopilotObjective, seed: RandomSeed): AutopilotMemory => ({ objective, seed })
