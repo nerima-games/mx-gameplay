@@ -4,7 +4,7 @@ import type { GoalObservation, GoalSignal } from '../../src/domain/goal-catalog.
 const itemSignals = {
   oak_log: 'logs', oak_planks: 'planks', crafting_table: 'craftingTable', stick: 'sticks',
   wooden_pickaxe: 'woodenPickaxe', cobblestone: 'cobblestone', stone_pickaxe: 'stonePickaxe',
-  stone_sword: 'stoneSword', furnace: 'furnace',
+  stone_sword: 'stoneSword', furnace: 'furnace', torch: 'torch', bed: 'bed',
 } satisfies Readonly<Record<string, GoalSignal>>
 
 export const inventoryGoals = (storage: typeof PlayerStorageSnapshotSchema.Type): GoalObservation => {
