@@ -18,15 +18,15 @@ const timedGoals: ReadonlyArray<TimedGoal> = ['first-log', 'wooden-pickaxe', 'st
 const craftingGoals = new Set<TimedGoal>(['wooden-pickaxe', 'stone-tools', 'first-cooked-food', 'first-iron', 'bed'])
 const record = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 const validObservation = (value: unknown, kind: 'number' | 'boolean', partial = false): boolean => {
-  if (!record(value) || typeof value.status !== 'string') return false
-  if (value.status === 'observed' || (partial && value.status === 'partial')) {
-    return typeof value.value === kind && (kind !== 'number' || (Number.isSafeInteger(value.value) && (value.value as number) >= 0)) && (value.status !== 'partial' || typeof value.reason === 'string')
+  if (!record(value) || typeof value['status'] !== 'string') return false
+  if (value['status'] === 'observed' || (partial && value['status'] === 'partial')) {
+    return typeof value['value'] === kind && (kind !== 'number' || (Number.isSafeInteger(value['value']) && (value['value'] as number) >= 0)) && (value['status'] !== 'partial' || typeof value['reason'] === 'string')
   }
-  return ['unobserved', 'unmeasurable', 'death', 'exploration-failed'].includes(value.status) && typeof value.reason === 'string' && value.reason.length > 0
+  return ['unobserved', 'unmeasurable', 'death', 'exploration-failed'].includes(value['status']) && typeof value['reason'] === 'string' && value['reason'].length > 0
 }
 const validTrial = (value: unknown): value is Trial => {
-  if (!record(value) || !record(value.goals) || !Number.isSafeInteger(value.seed) || typeof value.trialId !== 'string' || typeof value.complete !== 'boolean' || typeof value.shelterOrigin !== 'string' || typeof value.exposedOrigin !== 'string' || !Array.isArray(value.operations)) return false
-  return timedGoals.every((goal) => validObservation((value.goals as Record<string, unknown>)[goal], 'number')) && validObservation(value.nightEndTick, 'number') && validObservation(value.damageBeforeDusk, 'number', true) && validObservation(value.shelterDeath, 'boolean') && validObservation(value.exposedDeath, 'boolean')
+  if (!record(value) || !record(value['goals']) || !Number.isSafeInteger(value['seed']) || typeof value['trialId'] !== 'string' || typeof value['complete'] !== 'boolean' || typeof value['shelterOrigin'] !== 'string' || typeof value['exposedOrigin'] !== 'string' || !Array.isArray(value['operations'])) return false
+  return timedGoals.every((goal) => validObservation((value['goals'] as Record<string, unknown>)[goal], 'number')) && validObservation(value['nightEndTick'], 'number') && validObservation(value['damageBeforeDusk'], 'number', true) && validObservation(value['shelterDeath'], 'boolean') && validObservation(value['exposedDeath'], 'boolean')
 }
 
 const worse = (a: Observation<number>, b: Observation<number>, minimum: boolean): Observation<number> => {
@@ -45,7 +45,7 @@ export const aggregatePolicyShards = (start: number, end: number, shards: Readon
     const seen = byPolicy[shard.policy]
     if (shard.trials.length !== shard.end - shard.start) return { ok: false, error: 'missing seed in shard' }
     for (const entry of shard.trials) {
-      if (!record(entry) || !Number.isSafeInteger(entry.seed) || entry.seed < shard.start || entry.seed >= shard.end || seen.has(entry.seed) || !['measured', 'failed', 'dead', 'timeout', 'partial'].includes(entry.status) || !validTrial(entry.observation) || entry.observation.seed !== entry.seed) return { ok: false, error: 'invalid or duplicate seed' }
+      if (!record(entry as unknown) || typeof entry.seed !== 'number' || !Number.isSafeInteger(entry.seed) || entry.seed < shard.start || entry.seed >= shard.end || seen.has(entry.seed) || !['measured', 'failed', 'dead', 'timeout', 'partial'].includes(entry.status) || !validTrial(entry.observation) || entry.observation.seed !== entry.seed) return { ok: false, error: 'invalid or duplicate seed' }
       seen.set(entry.seed, entry)
     }
   }
@@ -65,14 +65,14 @@ export const aggregatePolicyShards = (start: number, end: number, shards: Readon
     for (const goal of craftingGoals) goals[goal] = { status: 'unmeasurable', reason: '製作の操作口が未着地' }
 
     const damage = [a.damageBeforeDusk, b.damageBeforeDusk]
-    const positive = damage.find((value) => (value.status === 'observed' || value.status === 'partial') && value.value > 0)
-    const unknown = damage.find((value) => value.status !== 'observed')
+    const positive = damage.find((value) => (value['status'] === 'observed' || value['status'] === 'partial') && value['value'] > 0)
+    const unknown = damage.find((value) => value['status'] !== 'observed')
     trials.push({
       ...a, seed, trialId: `seed-${seed}`,
       complete: a.complete && b.complete && ['measured', 'dead'].includes(shelter.status) && ['measured', 'dead'].includes(exposed.status),
       goals, nightEndTick: a.nightEndTick,
       damageBeforeDusk: positive ?? unknown ?? a.damageBeforeDusk,
-      shelterDeath: a.shelterDeath, exposedDeath: b.exposedDeath,
+      shelterDeath: shelter.status === 'dead' && !(a.shelterDeath.status === 'observed' && a.shelterDeath.value) ? { status: 'unobserved', reason: 'death outside observed night' } : a.shelterDeath, exposedDeath: exposed.status === 'dead' && !(b.exposedDeath.status === 'observed' && b.exposedDeath.value) ? { status: 'unobserved', reason: 'death outside observed night' } : b.exposedDeath,
       shelterOrigin: a.shelterOrigin, exposedOrigin: b.exposedOrigin,
       operations: [...a.operations, ...b.operations],
     })

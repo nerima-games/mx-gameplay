@@ -19,6 +19,10 @@ for (const status of ['failed', 'dead', 'timeout', 'partial'] as const) {
     expect(result.ok && result.results['first-log'].verdict).not.toBe('pass')
   })
 }
+it('does not pass a falsely negative night observation when the player died', () => {
+  const result = aggregatePolicyShards(0, 10000, [shard('shelter', 'dead', false), shard('exposed', 'measured', false)], bots)
+  expect(result.ok && result.results['death-risk-shelter'].verdict).toBe('unmeasurable')
+})
 it('does not pass an unknown observation', () => {
   const result = aggregatePolicyShards(0, 10000, [shard('shelter', 'measured', true), shard('exposed', 'measured', false)], bots)
   expect(result.ok && result.results['first-log'].verdict).toBe('unmeasurable')
