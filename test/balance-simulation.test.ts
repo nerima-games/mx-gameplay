@@ -126,6 +126,15 @@ describe('balance simulation runner', () => {
     expect(parseRunArguments(['--seeds', '2']).ok).toBe(false)
   })
 
+  it('accepts an explicit seed start and rejects overflow', () => {
+    expect(parseRunArguments(['--seed-start', '42', '--seeds', '3', '--policy', 'shelter'])).toStrictEqual({
+      ok: true, value: { seedStart: 42, seedCount: 3, policy: 'shelter' },
+    })
+    expect(parseRunArguments(['--seed-start', '9007199254740991', '--seeds', '2', '--policy', 'shelter']).ok).toBe(false)
+    expect(parseRunArguments(['--seed-start', '-1', '--seeds', '2', '--policy', 'shelter']).ok).toBe(false)
+    expect(parseRunArguments(['--seed-start', '1', '--seed-start', '2', '--seeds', '2', '--policy', 'shelter']).ok).toBe(false)
+  })
+
   it('reports target summaries, aggregate death probability, unknown goals, and readable gaps', () => {
     const first = simulatedResult(0, observationsFor({
       firstLog: observedAt(20),

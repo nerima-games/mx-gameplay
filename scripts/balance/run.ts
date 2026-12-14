@@ -21,6 +21,7 @@ export type PolicyName = 'shelter' | 'exposed'
 
 export type RunOptions = Readonly<{
   seedCount: number
+  seedStart?: number
   policy: PolicyName
 }>
 
@@ -114,22 +115,28 @@ const goalDefinitions: ReadonlyArray<GoalDefinition> = [
   },
 ]
 
-const usage = 'Usage: tsx apps/balance-simulation/main.ts --seeds <positive-integer> --policy <shelter|exposed>'
+const usage = 'Usage: tsx apps/balance-simulation/main.ts [--seed-start <nonnegative-integer>] --seeds <positive-integer> --policy <shelter|exposed>'
 
 export const parseRunArguments = (args: ReadonlyArray<string>): CliParseResult => {
   let seedCount: number | undefined
+  let seedStart: number | undefined
   let policy: PolicyName | undefined
 
   for (let index = 0; index < args.length; index += 2) {
     const option = args[index]
     const value = args[index + 1]
-    if (option !== '--seeds' && option !== '--policy') {
+    if (option !== '--seeds' && option !== '--seed-start' && option !== '--policy') {
       return { ok: false, error: `unknown argument: ${option ?? ''}` }
     }
     if (value === undefined || value.startsWith('--')) {
       return { ok: false, error: `missing value for ${option}` }
     }
-    if (option === '--seeds') {
+    if (option === '--seed-start') {
+      if (seedStart !== undefined || !/^(0|[1-9][0-9]*)$/.test(value) || !Number.isSafeInteger(Number(value))) {
+        return { ok: false, error: '--seed-start must be a nonnegative safe integer and appear once' }
+      }
+      seedStart = Number(value)
+    } else if (option === '--seeds') {
       if (seedCount !== undefined) return { ok: false, error: 'duplicate --seeds option' }
       if (!/^[1-9][0-9]*$/.test(value)) {
         return { ok: false, error: '--seeds must be a positive safe integer' }
@@ -148,7 +155,8 @@ export const parseRunArguments = (args: ReadonlyArray<string>): CliParseResult =
 
   if (seedCount === undefined) return { ok: false, error: 'missing required --seeds option' }
   if (policy === undefined) return { ok: false, error: 'missing required --policy option' }
-  return { ok: true, value: { seedCount, policy } }
+  if (!Number.isSafeInteger((seedStart ?? 0) + seedCount)) return { ok: false, error: 'seed range exceeds safe integers' }
+  return { ok: true, value: { ...(seedStart === undefined ? {} : { seedStart }), seedCount, policy } }
 }
 
 const policyFor = (name: PolicyName): BalancePolicy => name === 'shelter' ? shelterPolicy : exposedPolicy
@@ -363,13 +371,13 @@ export const runBalanceSimulation = async (
 ): Promise<BalanceReport> => {
   const policy = policyFor(options.policy)
   const results: SeedSimulationResult[] = []
-  const simulateNext = (seed: number): Promise<void> => seed >= options.seedCount
+  const simulateNext = (seed: number): Promise<void> => seed >= (options.seedStart ?? 0) + options.seedCount
     ? Promise.resolve()
     : simulateSeed(seed, policy, runEffect).then((result) => {
         results.push(result)
         return simulateNext(seed + 1)
       })
-  await simulateNext(0)
+  await simulateNext(options.seedStart ?? 0)
   return buildBalanceReport(results, options.policy)
 }
 
