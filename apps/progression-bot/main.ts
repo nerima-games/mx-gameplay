@@ -1,0 +1,31 @@
+import { RandomSeed, WorldPositionSchema } from '@nerima-games/mc-kernel'
+import { PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, type WorldCommitCoordinatorError } from '@nerima-games/mc-sim'
+import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
+import { Effect, Schema } from 'effect'
+import { decideAutopilot, startAutopilot, type AutopilotDecision, type AutopilotObjective } from '../../src/autopilot/decide.js'
+import type { AutopilotOutcome } from '../../src/autopilot/intent.js'
+import { observeForAutopilot } from '../../src/autopilot/observation.js'
+import type { HeadlessRuntime } from '../../src/headless/runtime.js'
+import { GAMEPLAY_ENTITIES_OWNER_ID, GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID, GameplayEntityRosterSchema } from '../../src/stages/gameplay-owner-registrations.js'
+import { executeHeadless } from './headless-executor.js'
+
+export const runProgressionBot = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, objective: AutopilotObjective, seed: RandomSeed): Effect.Effect<Exclude<AutopilotDecision, { readonly _tag: 'Continue' }>, WorldCommitCoordinatorError | Schema.SchemaError | Effect.Error<HeadlessRuntime["state"]["survivalHunger"]["snapshot"]>> => Effect.gen(function* () {
+  let memory = startAutopilot(objective, seed)
+  let lastOutcome: AutopilotOutcome | undefined
+  for (;;) {
+    const frame = yield* runtime.observe
+    const player = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)
+    const storage = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)
+    const roster = yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)
+    const vitals = (yield* runtime.state.survivalHunger.snapshot).vitals
+    const observation = yield* observeForAutopilot({
+      tick: frame.tick, pose: player.state.pose, storage: storage.state, vitals, time: frame.time,
+      entities: yield* Effect.forEach(roster.state.entities, (entity) => Effect.map(Schema.decodeUnknownEffect(WorldPositionSchema)({ ...entity.feetPosition, dimension: entity.dimension }), (position) => ({ id: entity.id, position }))),
+      goals: {}, getBlock: stores.forDimension(player.state.pose.feetPosition.dimension).getBlock,
+    })
+    const decision = decideAutopilot(memory, observation, lastOutcome)
+    memory = decision.memory
+    if (decision._tag !== 'Continue') return decision
+    lastOutcome = yield* executeHeadless(runtime, stores, decision.intent)
+  }
+})
