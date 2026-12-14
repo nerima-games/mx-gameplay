@@ -1,0 +1,25 @@
+import { expect, it } from 'vitest'
+import { aggregatePolicyShards, type PolicyShard } from '../scripts/balance/shards.js'
+import type { Trial } from '../scripts/balance/progression.js'
+
+const observed = <T>(value: T) => ({ status: 'observed' as const, value })
+const trial = (seed: number): Trial => ({
+  seed, trialId: `seed-${seed}`, complete: true,
+  goals: { 'first-log': observed(600), 'wooden-pickaxe': observed(3000), 'stone-tools': observed(4800), 'first-cooked-food': observed(8400), 'first-night': observed(9600), 'first-iron': observed(18000), bed: observed(15000) },
+  nightEndTick: observed(15000), damageBeforeDusk: observed(0), shelterDeath: observed(false), exposedDeath: observed(seed % 5 < 2), shelterOrigin: 'initial', exposedOrigin: 'initial', operations: [],
+})
+const bots = Array.from({ length: 20 }, (_, seed) => ({ ...trial(seed), trialId: `bot-${seed}` }))
+const shard = (policy: PolicyShard['policy'], status: PolicyShard['trials'][number]['status'], unknown: boolean): PolicyShard => ({
+  schemaVersion: 1, policy, start: 0, end: 10000, complete: true,
+  trials: Array.from({ length: 10000 }, (_, seed) => ({ seed, status: seed === 0 ? status : 'measured', observation: { ...trial(seed), goals: { ...trial(seed).goals, 'first-log': seed === 0 && unknown ? { status: 'unobserved', reason: 'missing observation' } : observed(600) } } })),
+})
+for (const status of ['failed', 'dead', 'timeout', 'partial'] as const) {
+  it(`does not pass ${status}`, () => {
+    const result = aggregatePolicyShards(0, 10000, [shard('shelter', status, false), shard('exposed', 'measured', false)], bots)
+    expect(result.ok && result.results['first-log'].verdict).not.toBe('pass')
+  })
+}
+it('does not pass an unknown observation', () => {
+  const result = aggregatePolicyShards(0, 10000, [shard('shelter', 'measured', true), shard('exposed', 'measured', false)], bots)
+  expect(result.ok && result.results['first-log'].verdict).toBe('unmeasurable')
+})
