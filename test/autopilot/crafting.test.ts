@@ -42,6 +42,8 @@ describe('headless crafting', () => {
     expect(missing._tag).toBe('StationMissing')
     const far = blockPosition(BlockAxis(12), BlockAxis(64), BlockAxis(3))
     expect((yield* craftHeadless(runtime, stores, { _tag: 'Craft', grid, station: far }))._tag).toBe('OutOfReach')
+    const absent = blockPosition(BlockAxis(3), BlockAxis(64), BlockAxis(3))
+    expect((yield* craftHeadless(runtime, stores, { _tag: 'Craft', grid, station: absent }))._tag).toBe('StationMissing')
     const near = blockPosition(BlockAxis(2), BlockAxis(64), BlockAxis(3))
     expect(yield* craftHeadless(runtime, stores, { _tag: 'Craft', grid, station: near })).toMatchObject({ _tag: 'Crafted', output: { item: 'wooden_pickaxe' } })
   }))

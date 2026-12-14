@@ -1,10 +1,10 @@
-import { blockTypeOfId, position, PositionAxis, type BlockPosition, type Dimension } from '@nerima-games/mc-kernel'
-import { collectFurnaceOutput, emptyFurnaceState, matchSmeltingRecipe, PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, transferToFurnace, VANILLA_FUEL_RULES, withInventory, type FurnaceCollectionResult, type FurnaceState, type FurnaceTransferResult, type WorldCommitCoordinatorApi } from '@nerima-games/mc-sim'
+import { blockTypeOfId, position as worldPosition, PositionAxis, type BlockPosition, type Dimension } from '@nerima-games/mc-kernel'
+import { collectFurnaceOutput, emptyFurnaceState, matchSmeltingRecipe, PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, transferToFurnace, VANILLA_FUEL_RULES, withInventory, type FurnaceCollectionResult, type FurnaceFailure, type FurnaceState, type FurnaceTransferResult, type WorldCommitCoordinatorApi, type WorldCommitCoordinatorError } from '@nerima-games/mc-sim'
 import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
-import { Effect, Result, Semaphore } from 'effect'
+import { Effect, Result, Semaphore, type Schema } from 'effect'
 import type { AutopilotIntent } from '../autopilot/intent.js'
 import { EYE_LEVEL_OFFSET } from '../domain/in-memory-player.js'
-import { appendDroppedItemSpawns, DroppedItemOwnerSnapshotSchema, droppedItemSpawnMetadataFromStack } from '../domain/entities/dropped-item.js'
+import { appendDroppedItemSpawns, DroppedItemOwnerSnapshotSchema, droppedItemSpawnMetadataFromStack, type DroppedItemSpawnError } from '../domain/entities/dropped-item.js'
 import { advanceFurnaceRuntime, planFurnaceAdvance } from '../domain/interactions/advance-furnace.js'
 import { GAMEPLAY_DROPPED_ITEMS_OWNER_ID, GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../stages/gameplay-owner-registrations.js'
 import { DEFAULT_BLOCK_REACH } from '../stages/registration-core.js'
@@ -13,7 +13,13 @@ type SmeltIntent = Extract<AutopilotIntent, { readonly _tag: 'Smelt' }>
 type FurnaceEntry = Readonly<{ dimension: Dimension; position: BlockPosition; state: FurnaceState }>
 export type HeadlessSmeltResult = FurnaceTransferResult | FurnaceCollectionResult | { readonly _tag: 'StationMissing' | 'OutOfReach' | 'NoRecipe' | 'NoFuel' | 'Failed' }
 
-export const makeHeadlessFurnacePort = (coordinator: WorldCommitCoordinatorApi, stores: ChunkStoreRegistryApi) => {
+type FurnacePort = Readonly<{ operate: (intent: SmeltIntent) => Effect.Effect<HeadlessSmeltResult>; snapshot: Effect.Effect<ReadonlyArray<FurnaceEntry>> }>
+type FurnaceRuntime = Readonly<{
+  port: FurnacePort
+  advance: (seconds: Parameters<typeof planFurnaceAdvance>[1]) => Effect.Effect<void, FurnaceFailure | WorldCommitCoordinatorError | Schema.SchemaError | DroppedItemSpawnError>
+}>
+
+export const makeHeadlessFurnacePort = (coordinator: WorldCommitCoordinatorApi, stores: ChunkStoreRegistryApi): FurnaceRuntime => {
   const entries = new Map<string, FurnaceEntry>()
   const mutex = Semaphore.makeUnsafe(1)
   const snapshot = mutex.withPermits(1)(Effect.sync((): ReadonlyArray<FurnaceEntry> => [...entries.values()]))
@@ -62,7 +68,7 @@ export const makeHeadlessFurnacePort = (coordinator: WorldCommitCoordinatorApi, 
         const contents = [entry.state.input, entry.state.fuel, entry.state.output].filter((item) => item !== undefined)
         if (contents.length > 0) {
           const drops = yield* coordinator.snapshot(GAMEPLAY_DROPPED_ITEMS_OWNER_ID, DroppedItemOwnerSnapshotSchema)
-          const at = position(PositionAxis(entry.position.x + 0.5), PositionAxis(entry.position.y + 0.5), PositionAxis(entry.position.z + 0.5))
+          const at = worldPosition(PositionAxis(entry.position.x + 0.5), PositionAxis(entry.position.y + 0.5), PositionAxis(entry.position.z + 0.5))
           const spawns = yield* Effect.forEach(contents, (stack) => Effect.map(Effect.fromResult(droppedItemSpawnMetadataFromStack(stack, null)), (metadata) => ({ item: stack.item, count: stack.count, at, dimension: entry.dimension, ...metadata })))
           const updated = yield* Effect.fromResult(appendDroppedItemSpawns(drops.state, spawns, drops.revision))
           yield* coordinator.commit({ expectedRevision: drops.revision, expectedDimensions: [], changes: [{ ownerId: GAMEPLAY_DROPPED_ITEMS_OWNER_ID, state: updated }] })

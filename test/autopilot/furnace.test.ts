@@ -1,9 +1,10 @@
 import { describe, expect, it } from '@effect/vitest'
 import { BlockAxis, BlockId, RandomSeed, StackCount, blockIdOf, blockPosition } from '@nerima-games/mc-kernel'
 import { Effect, Option } from 'effect'
+import { PlayerStorageSnapshotSchema } from '@nerima-games/mc-sim'
 import { makeInMemoryWorld } from '../../src/domain/in-memory-world.js'
 import { DroppedItemOwnerSnapshotSchema } from '../../src/domain/entities/dropped-item.js'
-import { GAMEPLAY_DROPPED_ITEMS_OWNER_ID } from '../../src/stages/gameplay-owner-registrations.js'
+import { GAMEPLAY_DROPPED_ITEMS_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../../src/stages/gameplay-owner-registrations.js'
 import type { MobBehaviour } from '../../src/domain/entities/mob-frame.js'
 import { makeHeadlessRuntime } from '../../src/headless/runtime.js'
 import { position } from '../support/coordinate-fixtures.js'
@@ -52,6 +53,24 @@ describe('headless furnace', () => {
     expect(drops.state.items.map((drop) => drop.behaviour.item)).toContain('raw_iron')
   }))
 
+  it.effect('does not consume items when the furnace slot is full', () => Effect.gen(function* () {
+    const block = Option.getOrThrow(blockIdOf('furnace'))
+    const world = yield* makeInMemoryWorld<MobBehaviour>({
+      world: { blocks: new Map([['2,64,3', block]]), loaded: ['0,0'] },
+      spawnPose: { feetPosition: position(2.5, 64, 4.5), yawRadians: 0, pitchRadians: 0 },
+    })
+    yield* world.inventory.add('raw_iron', 65)
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), { forDimension: () => world.chunkStore })
+    const fill = { _tag: 'Smelt' as const, station: furnace, operation: { _tag: 'InsertInput' as const, item: 'raw_iron' as const, count: StackCount(64) } }
+    expect((yield* runtime.furnace.operate(fill))._tag).toBe('Transferred')
+    const before = yield* runtime.observe
+    const storage = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)
+    const result = yield* runtime.furnace.operate({ ...fill, operation: { ...fill.operation, count: StackCount(1) } })
+    expect(result._tag).toBe('NoRoom')
+    expect((yield* runtime.observe).furnaces).toEqual(before.furnaces)
+    expect(yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)).toEqual(storage)
+  }))
+
   it.effect('reports unavailable stations, missing material, and invalid recipes', () => Effect.gen(function* () {
     const block = Option.getOrThrow(blockIdOf('furnace'))
     const world = yield* makeInMemoryWorld<MobBehaviour>({
@@ -67,6 +86,7 @@ describe('headless furnace', () => {
     expect((yield* runtime.furnace.operate({ _tag: 'Smelt', station: far, operation: input }))._tag).toBe('OutOfReach')
     expect((yield* runtime.furnace.operate({ _tag: 'Smelt', station: furnace, operation: input }))._tag).toBe('InsufficientItems')
     expect((yield* runtime.furnace.operate({ _tag: 'Smelt', station: furnace, operation: { _tag: 'InsertInput', item: 'stick', count: StackCount(1) } }))._tag).toBe('NoRecipe')
+    expect((yield* runtime.furnace.operate({ _tag: 'Smelt', station: furnace, operation: { _tag: 'InsertFuel', item: 'raw_iron', count: StackCount(1) } }))._tag).toBe('NoFuel')
     expect((yield* runtime.observe).furnaces).toStrictEqual([])
   }))
 })
