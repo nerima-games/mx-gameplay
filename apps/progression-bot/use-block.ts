@@ -1,14 +1,53 @@
-import { Effect } from 'effect'
+import { blockTypeOfId } from '@nerima-games/mc-kernel'
+import { PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, type StorageLocation } from '@nerima-games/mc-sim'
+import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
+import { Effect, Ref, Result } from 'effect'
 import type { AutopilotIntent, AutopilotOutcome } from '../../src/autopilot/intent.js'
+import { isBucketItem } from '../../src/domain/interactions/use-bucket.js'
+import { EYE_LEVEL_OFFSET } from '../../src/domain/in-memory-player.js'
 import type { HeadlessRuntime } from '../../src/headless/runtime.js'
+import { GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../../src/stages/gameplay-owner-registrations.js'
+import { DEFAULT_BLOCK_REACH, drainItemUseResults, requestBucketUse, type BucketItemUseResult, type ItemUseResult } from '../../src/stages/registration-core.js'
 
-/** `UseBlock` is a right click on the target cell; a bed puts the player to sleep. */
-export const useBlockHeadless = (runtime: HeadlessRuntime, intent: Extract<AutopilotIntent, { readonly _tag: 'UseBlock' }>): Effect.Effect<AutopilotOutcome> => Effect.gen(function* () {
+const isBucketResult = (entry: ItemUseResult): entry is BucketItemUseResult => 'action' in entry && entry.action === 'UseBucket'
+
+const idle = { movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, sprint: false }
+
+/**
+ * `UseBlock` is a right click on the target cell. A bed puts the player to sleep; with a bucket selected,
+ * the cell is the fluid to scoop up or the empty cell to pour into.
+ */
+export const useBlockHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, intent: Extract<AutopilotIntent, { readonly _tag: 'UseBlock' }>, selected: StorageLocation | undefined): Effect.Effect<AutopilotOutcome> => Effect.gen(function* () {
+  const player = yield* Effect.result(runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema))
+  const storage = yield* Effect.result(runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema))
+  if (Result.isFailure(player)) return { _tag: 'Failed', reason: 'Unavailable', cause: player.failure } as const
+  if (Result.isFailure(storage)) return { _tag: 'Failed', reason: 'Unavailable', cause: storage.failure } as const
+  const feet = player.success.state.pose.feetPosition
+  const target = intent.target
+  const reading = yield* stores.forDimension(feet.dimension).getBlock(target)
+  const type = reading._tag === 'Block' ? Result.getOrUndefined(blockTypeOfId(reading.block)) : undefined
+  const held = selected?._tag === 'Inventory' ? storage.success.state.inventory.slots[selected.slotIndex]?.item : undefined
+  if (type === 'bed') return yield* sleepOn(runtime, intent)
+  if (held === undefined || !isBucketItem(held)) return type === 'air' || type === 'water' || type === 'lava' ? { _tag: 'Failed', reason: 'MissingItems' } as const : { _tag: 'Failed', reason: 'Unavailable' } as const
+  const eyeY = feet.y + EYE_LEVEL_OFFSET
+  const distance = Math.hypot(Math.max(target.x - feet.x, 0, feet.x - (target.x + 1)), Math.max(target.y - eyeY, 0, eyeY - (target.y + 1)), Math.max(target.z - feet.z, 0, feet.z - (target.z + 1)))
+  if (distance > DEFAULT_BLOCK_REACH) return { _tag: 'Failed', reason: 'OutOfReach' } as const
+  const requestId = `autopilot-bucket-${yield* Ref.get(runtime.state.tickCount)}`
+  yield* requestBucketUse(runtime.state, requestId, target, held, feet.dimension)
+  const ticked = yield* Effect.result(runtime.tick(idle))
+  if (Result.isFailure(ticked)) return { _tag: 'Failed', reason: 'Blocked', cause: ticked.failure } as const
+  const result = (yield* drainItemUseResults(runtime.state)).filter(isBucketResult).find((entry) => entry.requestId === requestId)
+  if (result === undefined) return { _tag: 'Failed', reason: 'Unavailable', cause: result } as const
+  if (result.success) return { _tag: 'Completed' } as const
+  return result.outcome._tag === 'MissingItem' ? { _tag: 'Failed', reason: 'MissingItems', cause: result.outcome } as const : { _tag: 'Failed', reason: result.outcome._tag === 'InventoryFull' ? 'NoRoom' : 'Blocked', cause: result.outcome } as const
+})
+
+const sleepOn = (runtime: HeadlessRuntime, intent: Extract<AutopilotIntent, { readonly _tag: 'UseBlock' }>): Effect.Effect<AutopilotOutcome> => Effect.gen(function* () {
   const slept = yield* runtime.bed.sleep(intent.target)
   switch (slept._tag) {
     case 'SleepAccepted': return { _tag: 'Completed' } as const
     case 'OutOfReach': return { _tag: 'Failed', reason: 'OutOfReach' } as const
-    case 'NotABed': return { _tag: 'Failed', reason: 'Unavailable' } as const
+    case 'NotABed':
     case 'SleepRejected':
     case 'Interrupted':
     case 'Failed': return { _tag: 'Failed', reason: 'Blocked', cause: slept } as const

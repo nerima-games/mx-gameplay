@@ -2,7 +2,7 @@ import { InterpolationFraction, PositionAxis, blockTypeOfId, position, type Bloc
 import { PlayerServiceSnapshotSchema, type TimeServiceApi, type WorldCommitCoordinatorApi } from '@nerima-games/mc-sim'
 import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { Effect, Ref, Result } from 'effect'
-import { advanceSleep, enterSleep, initialSleepRuntimeState, isDangerNearby, leaveSleep, resolveBedSleep, type BedSleepDecision } from '../domain/bed-sleep.js'
+import { advanceSleep, enterSleep, initialSleepRuntimeState, isDangerNearby, resolveBedSleep, type BedSleepDecision } from '../domain/bed-sleep.js'
 import { DAWN_FRACTION } from '../domain/day-night.js'
 import { HOSTILE_KINDS } from '../domain/entities/mob-frame.js'
 import { EYE_LEVEL_OFFSET } from '../domain/in-memory-player.js'
@@ -55,10 +55,7 @@ export const makeHeadlessBedPort = (dependencies: BedPortDependencies): Headless
     let state = enterSleep(initialSleepRuntimeState(), PLAYER_ID, { dimension: 'overworld', position: decision.respawnLocation.position, bedPosition })
     for (;;) {
       yield* dependencies.tick(idle)
-      if (yield* hostilesNear(bed, feet.dimension)) {
-        state = leaveSleep(state, PLAYER_ID)
-        return { _tag: 'Interrupted' } as const
-      }
+      if (yield* hostilesNear(bed, feet.dimension)) return { _tag: 'Interrupted' } as const
       const advance = yield* Effect.fromResult(advanceSleep(state, TICK_SECS, 1, 1, SLEEP_DELAY_SECS))
       state = advance.state
       if (advance.skipToMorning) {

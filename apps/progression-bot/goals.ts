@@ -5,6 +5,8 @@ const itemSignals = {
   oak_log: 'logs', oak_planks: 'planks', crafting_table: 'craftingTable', stick: 'sticks',
   wooden_pickaxe: 'woodenPickaxe', cobblestone: 'cobblestone', stone_pickaxe: 'stonePickaxe',
   stone_sword: 'stoneSword', furnace: 'furnace', torch: 'torch', bed: 'bed',
+  raw_iron: 'ironOre', iron_ore: 'ironOre', deepslate_iron_ore: 'ironOre', iron_pickaxe: 'ironPickaxe', bucket: 'bucket',
+  diamond: 'diamonds', diamond_pickaxe: 'diamondPickaxe', obsidian: 'obsidian',
 } satisfies Readonly<Record<string, GoalSignal>>
 
 export const inventoryGoals = (storage: typeof PlayerStorageSnapshotSchema.Type): GoalObservation => {

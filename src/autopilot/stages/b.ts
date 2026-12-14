@@ -1,19 +1,41 @@
-import { BlockAxis, NonNegativeTickCount, blockPosition, blockTypeOfId } from '@nerima-games/mc-kernel'
-import { craftGrid } from '@nerima-games/mc-sim'
-import { Result } from 'effect'
-import { decideGroupA } from './a.js'
+import { BlockAxis, NonNegativeTickCount, StackCount, blockPosition, blockTypeOfId } from '@nerima-games/mc-kernel'
+import { VANILLA_FUEL_RULES, VANILLA_SMELTING_RECIPES, craftGrid, type CraftGrid } from '@nerima-games/mc-sim'
+import { Array as Arr, Option, Result } from 'effect'
+import { betterWeapon, decideGroupA } from './a.js'
 import type { AutopilotDecision, AutopilotMemory } from '../decide.js'
 import type { AutopilotObservation } from '../observation.js'
 import { NIGHT_START_FRACTION, NIGHT_END_FRACTION, isNight } from '../../domain/day-night.js'
 import { GoalStageId } from '../../domain/goal-catalog.js'
-import { meleeDamageForItem } from '../../domain/interactions/melee-attack.js'
 
 const planksGrid = Result.getOrThrow(craftGrid(1, 1, ['oak_log']))
 const tableGrid = Result.getOrThrow(craftGrid(2, 2, ['oak_planks', 'oak_planks', 'oak_planks', 'oak_planks']))
 const sticksGrid = Result.getOrThrow(craftGrid(1, 2, ['oak_planks', 'oak_planks']))
 const torchGrid = Result.getOrThrow(craftGrid(1, 2, ['coal', 'stick']))
 const bedGrid = Result.getOrThrow(craftGrid(3, 2, ['wool', 'wool', 'wool', 'oak_planks', 'oak_planks', 'oak_planks']))
+const ironPickaxeGrid = Result.getOrThrow(craftGrid(3, 3, ['iron_ingot', 'iron_ingot', 'iron_ingot', undefined, 'stick', undefined, undefined, 'stick', undefined]))
+const diamondPickaxeGrid = Result.getOrThrow(craftGrid(3, 3, ['diamond', 'diamond', 'diamond', undefined, 'stick', undefined, undefined, 'stick', undefined]))
+const bucketGrid = Result.getOrThrow(craftGrid(3, 2, ['iron_ingot', undefined, 'iron_ingot', undefined, 'iron_ingot', undefined]))
+const furnaceFuelSecs = (fuel: string) => Number(Option.getOrThrow(Arr.findFirst(VANILLA_FUEL_RULES, (rule) => rule.fuel === fuel)).burnTimeSecs)
+const COAL_BURN_SECS = furnaceFuelSecs('coal')
+const PLANKS_BURN_SECS = furnaceFuelSecs('oak_planks')
+const IRON_COOK_SECS = Number(Option.getOrThrow(Arr.findFirst(VANILLA_SMELTING_RECIPES, (recipe) => recipe.input === 'raw_iron')).cookTimeSecs)
+const TICKS_PER_SECOND = 20
 const WAIT_CHUNK_TICKS = 200
+/** Water poured and taken back within the same tick leaves flowing water that never drains, so let it spread first. */
+const FLOW_SETTLE_TICKS = 20
+/** Flowing water drains, and the player settles back onto the floor, within about 10 ticks of the source being taken back. */
+const DRAIN_SETTLE_TICKS = 20
+/** Water still in sight this long after the last pour is not draining. */
+const DRAIN_LIMIT_TICKS = 600
+const DIAMONDS_FOR_PICKAXE = 3
+const OBSIDIAN_GOAL = 10
+const NEIGHBOURS = [[1, 0], [-1, 0], [0, 1], [0, -1]] as const
+
+const withoutSmeltPhase = (memory: AutopilotMemory): AutopilotMemory => {
+  const copy: { -readonly [Key in keyof AutopilotMemory]: AutopilotMemory[Key] } = { ...memory }
+  delete copy.smeltPhase
+  return copy
+}
 
 type Block = AutopilotObservation['blocks'][number]
 
@@ -21,11 +43,13 @@ type Block = AutopilotObservation['blocks'][number]
 export const decideGroupB = (memory: AutopilotMemory, observation: AutopilotObservation): AutopilotDecision => {
   const count = (item: string) => observation.storage.inventory.slots.reduce((sum, slot) => sum + (slot?.item === item ? slot.count : 0), 0)
   const feet = observation.pose.feetPosition
-  const blockType = (block: Block) => Result.getOrUndefined(blockTypeOfId(block.block))
-  const nearest = (type: string): Block | undefined => observation.blocks.filter((block) => blockType(block) === type).sort((a, b) => distanceTo(a) - distanceTo(b))[0]
+  const end = memory.objective.end
+  const blockType = (block: Block) => Result.getOrThrow(blockTypeOfId(block.block))
+  const nearestOf = (types: ReadonlyArray<string>): Block | undefined => observation.blocks.filter((block) => types.some((type) => type === blockType(block))).sort((a, b) => distanceTo(a) - distanceTo(b))[0]
+  const nearest = (type: string): Block | undefined => nearestOf([type])
   const distanceTo = (block: Block) => Math.hypot(block.position.x + 0.5 - feet.x, block.position.y + 0.5 - feet.y, block.position.z + 0.5 - feet.z)
-  const prerequisite = (end: string): AutopilotDecision => {
-    const decision = decideGroupB({ ...memory, objective: { ...memory.objective, end: GoalStageId(end) } }, observation)
+  const prerequisite = (target: string, decide: typeof decideGroupB = decideGroupB): AutopilotDecision => {
+    const decision = decide({ ...memory, objective: { ...memory.objective, end: GoalStageId(target) } }, observation)
     return { ...decision, memory: { ...decision.memory, objective: memory.objective } }
   }
   const continueWith = (intent: Extract<AutopilotDecision, { readonly _tag: 'Continue' }>['intent']): AutopilotDecision => ({ _tag: 'Continue', memory, intent })
@@ -41,53 +65,135 @@ export const decideGroupB = (memory: AutopilotMemory, observation: AutopilotObse
   const attackNearest = (kind: string): AutopilotDecision => {
     const animal = observation.entities.filter((entity) => entity.kind === kind).sort((a, b) => Math.hypot(a.position.x - feet.x, a.position.z - feet.z) - Math.hypot(b.position.x - feet.x, b.position.z - feet.z))[0]
     if (animal === undefined) return { _tag: 'GaveUp', memory, reason: 'NoVisibleAnimal' }
-    let best = -1, bestDamage = selectedItem === undefined ? 1 : Result.getOrThrow(meleeDamageForItem(selectedItem))
-    for (const [index, slot] of observation.storage.inventory.slots.entries()) {
-      const damage = slot === undefined || slot === null ? 0 : Result.getOrThrow(meleeDamageForItem(slot.item))
-      if (damage > bestDamage) { best = index; bestDamage = damage }
-    }
-    return best >= 0 ? continueWith({ _tag: 'Select', location: { _tag: 'Inventory', slotIndex: best } }) : continueWith({ _tag: 'Attack', target: animal.id })
+    const best = betterWeapon(memory, observation)
+    return best !== undefined ? continueWith({ _tag: 'Select', location: best }) : continueWith({ _tag: 'Attack', target: animal.id })
   }
   /** A cell on top of a visible floor block next to the player, where a held block can go. */
   const placement = (item: string): AutopilotDecision => {
     const selecting = holding(item)
     if (selecting !== undefined) return selecting
-    const support = observation.blocks.find((block) => block.position.y === Math.floor(feet.y) - 1 && (block.position.x !== Math.floor(feet.x) || block.position.z !== Math.floor(feet.z)) && !observation.blocks.some((other) => other.position.x === block.position.x && other.position.y === block.position.y + 1 && other.position.z === block.position.z))
+    const support = observation.blocks.filter((block) => block.position.y === Math.floor(feet.y) - 1 && (block.position.x !== Math.floor(feet.x) || block.position.z !== Math.floor(feet.z)) && !observation.blocks.some((other) => other.position.x === block.position.x && other.position.y === block.position.y + 1 && other.position.z === block.position.z)).sort((a, b) => distanceTo(a) - distanceTo(b))[0]
     if (support === undefined) return { _tag: 'GaveUp', memory, reason: 'NoPlacementSpace' }
     return continueWith({ _tag: 'Place', target: blockPosition(support.position.x, BlockAxis(support.position.y + 1), support.position.z) })
   }
 
-  if (memory.objective.end === 'torch') {
+  /** Craft on a visible crafting table, placing or making one first. */
+  const craftAtTable = (grid: CraftGrid): AutopilotDecision => {
+    const table = nearest('crafting_table')
+    if (table !== undefined) return continueWith({ _tag: 'Craft', grid, station: table.position })
+    if (count('crafting_table') > 0) return placement('crafting_table')
+    return count('oak_planks') >= 4 ? continueWith({ _tag: 'Craft', grid: tableGrid }) : logsToPlanks()
+  }
+  const sticksFor = (wanted: number): AutopilotDecision | undefined => count('stick') >= wanted ? undefined : count('oak_planks') >= 2 ? continueWith({ _tag: 'Craft', grid: sticksGrid }) : logsToPlanks()
+  const mine = (types: ReadonlyArray<string>, tool: string): AutopilotDecision => {
+    const target = nearestOf(types)
+    return target === undefined ? { _tag: 'GaveUp', memory, reason: 'NoVisibleOre' } : holding(tool) ?? continueWith({ _tag: 'Break', target: target.position })
+  }
+
+
+  const bucketsHeld = () => count('bucket') + count('water_bucket') + count('lava_bucket')
+  const ironToWork = (early: boolean) => {
+    const needsPickaxe = !early && count('iron_pickaxe') === 0
+    const needsBucket = (end === 'bucket' || end === 'obsidian') && bucketsHeld() === 0
+    return { needsPickaxe, wanted: early ? 1 : (needsPickaxe ? 3 : 0) + (needsBucket ? 3 : 0) }
+  }
+  const furnaceOrStep = (): Block | AutopilotDecision => nearest('furnace') ?? (count('furnace') > 0 ? placement('furnace') : prerequisite('furnace', decideGroupA))
+  /** Smelt the raw iron in one furnace load: input, fuel for the whole load, a wait as long as the load, then collect. */
+  const smelt = (load: number, furnace: Block): AutopilotDecision => {
+    const station = furnace.position
+    const secs = load * IRON_COOK_SECS
+    if (memory.smeltPhase === undefined) return { _tag: 'Continue', memory: { ...memory, smeltPhase: 'fuel' }, intent: { _tag: 'Smelt', station, operation: { _tag: 'InsertInput', item: 'raw_iron', count: StackCount(load) } } }
+    if (memory.smeltPhase === 'fuel') {
+      const coal = Math.floor(secs / COAL_BURN_SECS) + 1, planks = Math.floor(secs / PLANKS_BURN_SECS) + 1
+      const fuel = count('coal') >= coal ? { item: 'coal', count: coal } as const : count('oak_planks') >= planks ? { item: 'oak_planks', count: planks } as const : undefined
+      return fuel === undefined ? logsToPlanks() : { _tag: 'Continue', memory: { ...memory, smeltPhase: 'wait' }, intent: { _tag: 'Smelt', station, operation: { _tag: 'InsertFuel', item: fuel.item, count: StackCount(fuel.count) } } }
+    }
+    if (memory.smeltPhase === 'wait') return { _tag: 'Continue', memory: { ...memory, smeltPhase: 'collect' }, intent: { _tag: 'Wait', ticks: NonNegativeTickCount(Math.ceil(secs * TICKS_PER_SECOND) + 1) } }
+    return { _tag: 'Continue', memory: withoutSmeltPhase(memory), intent: { _tag: 'Smelt', station, operation: { _tag: 'CollectOutput' } } }
+  }
+  const ironChain = (early: boolean): AutopilotDecision => {
+    const { needsPickaxe, wanted } = ironToWork(early)
+    const raw = count('raw_iron'), ingots = count('iron_ingot')
+    if (raw + ingots < wanted && memory.smeltPhase === undefined) {
+      if (count('stone_pickaxe') === 0 && count('iron_pickaxe') === 0) return prerequisite('stone-pickaxe', decideGroupA)
+      return mine(['iron_ore', 'deepslate_iron_ore'], count('iron_pickaxe') > 0 ? 'iron_pickaxe' : 'stone_pickaxe')
+    }
+    if (ingots < wanted) {
+      const furnace = furnaceOrStep()
+      return 'position' in furnace ? smelt(memory.smeltPhase === undefined ? Math.min(raw, wanted - ingots) : wanted - ingots, furnace) : furnace
+    }
+    if (needsPickaxe) return sticksFor(2) ?? craftAtTable(ironPickaxeGrid)
+    return craftAtTable(bucketGrid)
+  }
+  /** A cell beside a visible lava source that is not a visible block, outside the player's own column; a hidden solid there would make the pour fail rather than do harm. */
+  const pourCell = () => {
+    const key = (x: number, y: number, z: number) => `${x},${y},${z}`
+    const solid = new Set(observation.blocks.map((block) => key(block.position.x, block.position.y, block.position.z)))
+    const cells = observation.blocks.filter((block) => blockType(block) === 'lava').flatMap((lava) => NEIGHBOURS.map(([dx, dz]) => blockPosition(BlockAxis(lava.position.x + dx), lava.position.y, BlockAxis(lava.position.z + dz))))
+      .filter((cell) => !solid.has(key(cell.x, cell.y, cell.z)) && (cell.x !== Math.floor(feet.x) || cell.z !== Math.floor(feet.z)))
+    return cells.sort((a, b) => Math.hypot(a.x + 0.5 - feet.x, a.y + 0.5 - feet.y, a.z + 0.5 - feet.z) - Math.hypot(b.x + 0.5 - feet.x, b.y + 0.5 - feet.y, b.z + 0.5 - feet.z))[0]
+  }
+  /** Turn lava sources into obsidian with a water bucket, take the water back, and mine what formed. */
+  const obsidianLoop = (): AutopilotDecision => {
+    const pour = memory.pour
+    if (count('water_bucket') === 0) {
+      if (pour === undefined) {
+        const source = nearest('water')
+        return source === undefined ? { _tag: 'GaveUp', memory, reason: 'NoVisibleFluid' } : holding('bucket') ?? continueWith({ _tag: 'UseBlock', target: source.position })
+      }
+      const settled = Number(pour.tick) + FLOW_SETTLE_TICKS - Number(observation.tick)
+      return settled > 0 ? continueWith({ _tag: 'Wait', ticks: NonNegativeTickCount(settled) }) : holding('bucket') ?? continueWith({ _tag: 'UseBlock', target: pour.cell })
+    }
+    const calm = pour === undefined ? 0 : Number(pour.tick) + FLOW_SETTLE_TICKS + DRAIN_SETTLE_TICKS - Number(observation.tick)
+    if (calm > 0) return continueWith({ _tag: 'Wait', ticks: NonNegativeTickCount(calm) })
+    const cell = pourCell()
+    if (cell !== undefined) return holding('water_bucket') ?? { _tag: 'Continue', memory: { ...memory, pour: { cell, tick: observation.tick } }, intent: { _tag: 'UseBlock', target: cell } }
+    const formed = nearest('obsidian')
+    if (formed !== undefined) return holding('diamond_pickaxe') ?? continueWith({ _tag: 'Break', target: formed.position })
+    const draining = pour !== undefined && nearest('water') !== undefined && Number(observation.tick) < Number(pour.tick) + DRAIN_LIMIT_TICKS
+    return draining ? continueWith({ _tag: 'Wait', ticks: NonNegativeTickCount(FLOW_SETTLE_TICKS) }) : { _tag: 'GaveUp', memory, reason: 'NoVisibleFluid' }
+  }
+  const decideOre = (): AutopilotDecision => {
+    if (end === 'iron-ore') return count('raw_iron') > 0 ? { _tag: 'Finished', memory } : ironChain(true)
+    if (end === 'smelt-iron') return count('iron_ingot') > 0 ? { _tag: 'Finished', memory } : ironChain(true)
+    if (end === 'iron-pickaxe') return count('iron_pickaxe') > 0 ? { _tag: 'Finished', memory } : ironChain(false)
+    if (end === 'bucket') return count('bucket') > 0 ? { _tag: 'Finished', memory } : ironChain(false)
+    if (end === 'diamonds' && count('diamond') >= DIAMONDS_FOR_PICKAXE) return { _tag: 'Finished', memory }
+    if (end === 'diamond-pickaxe' && count('diamond_pickaxe') > 0) return { _tag: 'Finished', memory }
+    if (end === 'obsidian' && count('obsidian') >= OBSIDIAN_GOAL) return { _tag: 'Finished', memory }
+    if (count('iron_pickaxe') === 0 || (end === 'obsidian' && bucketsHeld() === 0)) return ironChain(false)
+    if (count('diamond_pickaxe') === 0 && count('diamond') < DIAMONDS_FOR_PICKAXE) return mine(['diamond_ore', 'deepslate_diamond_ore'], 'iron_pickaxe')
+    if (count('diamond_pickaxe') === 0) return sticksFor(2) ?? craftAtTable(diamondPickaxeGrid)
+    return obsidianLoop()
+  }
+
+  if (end === 'torch') {
     if (count('torch') > 0) return { _tag: 'Finished', memory }
     if (count('coal') > 0 && count('stick') > 0) return continueWith({ _tag: 'Craft', grid: torchGrid })
     if (count('coal') === 0) {
-      if (count('wooden_pickaxe') === 0) {
-        const decision = decideGroupA({ ...memory, objective: { ...memory.objective, end: GoalStageId('wooden-pickaxe') } }, observation)
-        return { ...decision, memory: { ...decision.memory, objective: memory.objective } }
-      }
+      if (count('wooden_pickaxe') === 0) return prerequisite('wooden-pickaxe', decideGroupA)
       return holding('wooden_pickaxe') ?? breakNearest('coal_ore', 'NoVisibleOre')
     }
     if (count('oak_planks') >= 2) return continueWith({ _tag: 'Craft', grid: sticksGrid })
     return logsToPlanks()
   }
 
-  if (memory.objective.end === 'shelter-or-bed') {
+  if (end === 'shelter-or-bed') {
     if (count('bed') > 0 || nearest('bed') !== undefined) return { _tag: 'Finished', memory }
     if (count('torch') === 0) return prerequisite('torch')
     if (count('wool') < 3) return attackNearest('sheep')
-    const table = nearest('crafting_table')
     if (count('oak_planks') < 3) return logsToPlanks()
-    if (table === undefined) {
-      if (count('crafting_table') > 0) return placement('crafting_table')
-      return count('oak_planks') >= 4 ? continueWith({ _tag: 'Craft', grid: tableGrid }) : logsToPlanks()
-    }
-    return continueWith({ _tag: 'Craft', grid: bedGrid, station: table.position })
+    return craftAtTable(bedGrid)
   }
 
   const ticks = observation.time.ticks, dayLength = observation.time.dayLengthTicks
-  if (ticks >= Math.round(NIGHT_END_FRACTION * dayLength)) return { _tag: 'Finished', memory }
-  const bed = nearest('bed')
-  if (bed === undefined) return count('bed') === 0 ? prerequisite('shelter-or-bed') : placement('bed')
-  if (Result.getOrThrow(isNight(ticks / dayLength))) return continueWith({ _tag: 'UseBlock', target: bed.position })
-  return continueWith({ _tag: 'Wait', ticks: NonNegativeTickCount(Math.min(WAIT_CHUNK_TICKS, Math.max(1, Math.round(NIGHT_START_FRACTION * dayLength - ticks)))) })
+  if (end === 'morning') {
+    if (ticks >= Math.round(NIGHT_END_FRACTION * dayLength)) return { _tag: 'Finished', memory }
+    const bed = nearest('bed')
+    if (bed === undefined) return count('bed') === 0 ? prerequisite('shelter-or-bed') : placement('bed')
+    if (Result.getOrThrow(isNight(ticks / dayLength))) return continueWith({ _tag: 'UseBlock', target: bed.position })
+    return continueWith({ _tag: 'Wait', ticks: NonNegativeTickCount(Math.min(WAIT_CHUNK_TICKS, Math.max(1, Math.round(NIGHT_START_FRACTION * dayLength - ticks)))) })
+  }
+
+  return decideOre()
 }
