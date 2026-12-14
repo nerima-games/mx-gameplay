@@ -50,7 +50,8 @@ describe('progression bot', () => {
     const withEntities = yield* observeForAutopilot({ tick: frame.tick, pose: player.state.pose, storage: storage.state, vitals, time: frame.time, goals: {}, entities, getBlock: world.chunkStore.getBlock })
     expect(withEntities.entities.map((item) => item.id)).toEqual([EntityId('visible')])
     const memory = startAutopilot({ start: GoalStageId('logs'), end: GoalStageId('logs') }, RandomSeed(42))
-    expect(decideAutopilot(memory, observation, { _tag: 'Failed', reason: 'Blocked' })).toMatchObject({ _tag: 'GaveUp', reason: 'ActionFailed', outcome: { _tag: 'Failed', reason: 'Blocked' } })
+    const cause = { kind: 'original failure' }
+    expect(decideAutopilot(memory, observation, { _tag: 'Failed', reason: 'Blocked', cause })).toMatchObject({ _tag: 'GaveUp', reason: 'ActionFailed', outcome: { _tag: 'Failed', reason: 'Blocked', cause } })
     expect(decideAutopilot(memory, observation, undefined)).toMatchObject({ _tag: 'GaveUp', reason: 'NoVisibleLog' })
     const unsupported = startAutopilot({ start: GoalStageId('planks'), end: GoalStageId('planks') }, RandomSeed(42))
     expect(decideAutopilot(unsupported, observation, undefined)).toMatchObject({ _tag: 'GaveUp', reason: 'UnsupportedObjective' })

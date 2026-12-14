@@ -1,12 +1,14 @@
 import { describe, expect, it } from '@effect/vitest'
 import { BlockAxis, BlockId, RandomSeed, StackCount, blockIdOf, blockPosition } from '@nerima-games/mc-kernel'
 import { Effect, Option } from 'effect'
+import { CHUNK_NOT_LOADED } from '@nerima-games/mc-worldgen'
 import { PlayerStorageSnapshotSchema } from '@nerima-games/mc-sim'
 import { makeInMemoryWorld } from '../../src/domain/in-memory-world.js'
 import { DroppedItemOwnerSnapshotSchema } from '../../src/domain/entities/dropped-item.js'
 import { GAMEPLAY_DROPPED_ITEMS_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../../src/stages/gameplay-owner-registrations.js'
 import type { MobBehaviour } from '../../src/domain/entities/mob-frame.js'
 import { makeHeadlessRuntime } from '../../src/headless/runtime.js'
+import { makeHeadlessFurnacePort } from '../../src/headless/furnace.js'
 import { position } from '../support/coordinate-fixtures.js'
 
 const idle = { movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, sprint: false }
@@ -34,6 +36,10 @@ describe('headless furnace', () => {
     expect(observed.furnaces[0]?.state.output?.item).toBe('iron_ingot')
     const collected = yield* runtime.furnace.operate({ _tag: 'Smelt', station: furnace, operation: { _tag: 'CollectOutput' } })
     expect(collected).toMatchObject({ _tag: 'Collected', output: { item: 'iron_ingot', count: 1 } })
+    yield* world.chunkStore.setBlock(furnace, BlockId(0))
+    yield* runtime.tick(idle)
+    expect((yield* runtime.observe).furnaces).toEqual([])
+    expect((yield* runtime.coordinator.snapshot(GAMEPLAY_DROPPED_ITEMS_OWNER_ID, DroppedItemOwnerSnapshotSchema)).state.items).toEqual([])
   }))
 
   it.effect('drops the contents when a furnace block is removed', () => Effect.gen(function* () {
@@ -51,6 +57,24 @@ describe('headless furnace', () => {
     expect((yield* runtime.observe).furnaces).toStrictEqual([])
     const drops = yield* runtime.coordinator.snapshot(GAMEPLAY_DROPPED_ITEMS_OWNER_ID, DroppedItemOwnerSnapshotSchema)
     expect(drops.state.items.map((drop) => drop.behaviour.item)).toContain('raw_iron')
+  }))
+
+  it.effect('retains the state while the furnace chunk is unloaded', () => Effect.gen(function* () {
+    const block = Option.getOrThrow(blockIdOf('furnace'))
+    const world = yield* makeInMemoryWorld<MobBehaviour>({
+      world: { blocks: new Map([['2,64,3', block]]), loaded: ['0,0'] },
+      spawnPose: { feetPosition: position(2.5, 64, 4.5), yawRadians: 0, pitchRadians: 0 },
+    })
+    yield* world.inventory.add('raw_iron', 1)
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), { forDimension: () => world.chunkStore })
+    let loaded = true
+    const stores = { forDimension: () => ({ ...world.chunkStore, getBlock: (target: typeof furnace) => loaded ? world.chunkStore.getBlock(target) : Effect.succeed(CHUNK_NOT_LOADED) }) }
+    const port = makeHeadlessFurnacePort(runtime.coordinator, stores)
+    expect((yield* port.port.operate({ _tag: 'Smelt', station: furnace, operation: { _tag: 'InsertInput', item: 'raw_iron', count: StackCount(1) } }))._tag).toBe('Transferred')
+    const before = yield* port.port.snapshot
+    loaded = false
+    yield* port.advance(1)
+    expect(yield* port.port.snapshot).toEqual(before)
   }))
 
   it.effect('does not consume items when the furnace slot is full', () => Effect.gen(function* () {

@@ -23,5 +23,5 @@ export type SmeltOperation =
 
 export type AutopilotOutcome =
   | { readonly _tag: 'Completed' }
-  | { readonly _tag: 'Failed'; readonly reason: 'Unavailable' | 'OutOfReach' | 'Blocked' | 'MissingItems' | 'NoRecipe' | 'NoFuel' | 'NoRoom' }
+  | { readonly _tag: 'Failed'; readonly reason: 'Unavailable' | 'OutOfReach' | 'Blocked' | 'MissingItems' | 'NoRecipe' | 'NoFuel' | 'NoRoom'; readonly cause?: unknown }
   | { readonly _tag: 'TimedOut' }

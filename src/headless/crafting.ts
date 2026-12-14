@@ -8,15 +8,15 @@ import { GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../s
 import { DEFAULT_BLOCK_REACH } from '../stages/registration-core.js'
 import type { HeadlessRuntime } from './runtime.js'
 
-export type HeadlessCraftResult = CraftResult | { readonly _tag: 'StationMissing' | 'OutOfReach' | 'Failed' }
+export type HeadlessCraftResult = CraftResult | { readonly _tag: 'StationMissing' | 'OutOfReach' } | { readonly _tag: 'Failed'; readonly cause: unknown }
 
 type CraftIntent = Extract<AutopilotIntent, { readonly _tag: 'Craft' }>
 
-/** Craft once against the committed player inventory, without advancing the clock. */
+/** Craft once against committed player inventory without advancing time. A Failed result retains its cause. */
 export const craftHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, intent: CraftIntent): Effect.Effect<HeadlessCraftResult> =>
   Effect.gen(function* () {
     const playerResult = yield* Effect.result(runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema))
-    if (Result.isFailure(playerResult)) return { _tag: 'Failed' } as const
+    if (Result.isFailure(playerResult)) return { _tag: 'Failed', cause: playerResult.failure } as const
     const player = playerResult.success.state.pose
     const grid = intent.grid
     let context: { station: ReturnType<typeof RecipeStationTag> } | undefined
@@ -31,13 +31,14 @@ export const craftHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegist
       context = { station: RecipeStationTag('crafting_table') }
     }
     const storageResult = yield* Effect.result(runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema))
-    if (Result.isFailure(storageResult) || Result.isFailure(STARTER_RECIPES)) return { _tag: 'Failed' } as const
+    if (Result.isFailure(storageResult)) return { _tag: 'Failed', cause: storageResult.failure } as const
+    if (Result.isFailure(STARTER_RECIPES)) return { _tag: 'Failed', cause: STARTER_RECIPES.failure } as const
     const storage = storageResult.success
     const outcome = craftFromGrid(storage.state.inventory, STARTER_RECIPES.success, grid, context)
-    if (Result.isFailure(outcome)) return { _tag: 'Failed' } as const
+    if (Result.isFailure(outcome)) return { _tag: 'Failed', cause: outcome.failure } as const
     if (outcome.success.result._tag !== 'Crafted') return outcome.success.result
     const updated = withInventory(storage.state, outcome.success.inventory)
-    if (Result.isFailure(updated)) return { _tag: 'Failed' } as const
+    if (Result.isFailure(updated)) return { _tag: 'Failed', cause: updated.failure } as const
     const committed = yield* Effect.result(runtime.coordinator.commit({ expectedRevision: storage.revision, expectedDimensions: [], changes: [{ ownerId: GAMEPLAY_PLAYER_STORAGE_OWNER_ID, state: updated.success }] }))
-    return Result.isSuccess(committed) ? outcome.success.result : { _tag: 'Failed' } as const
+    return Result.isSuccess(committed) ? outcome.success.result : { _tag: 'Failed', cause: committed.failure } as const
   })

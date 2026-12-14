@@ -14,7 +14,7 @@ const idle = { movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, s
 export const executeHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, intent: AutopilotIntent): Effect.Effect<AutopilotOutcome> => Effect.gen(function* () {
   if (intent._tag !== 'Break') return { _tag: 'Failed', reason: 'Unavailable' } as const
   const player = yield* Effect.result(runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema))
-  if (Result.isFailure(player)) return { _tag: 'Failed', reason: 'Unavailable' } as const
+  if (Result.isFailure(player)) return { _tag: 'Failed', reason: 'Unavailable', cause: player.failure } as const
   const feet = player.success.state.pose.feetPosition
   const target = intent.target
   const dx = target.x + 0.5 - feet.x, dy = target.y + 0.5 - (feet.y + EYE_LEVEL_OFFSET), dz = target.z + 0.5 - feet.z
@@ -24,16 +24,16 @@ export const executeHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegi
   if (initial._tag !== 'Block' || initial.block === 0) return { _tag: 'Failed', reason: 'Unavailable' } as const
   for (let tick = 0; tick < 200; tick += 1) {
     const result = yield* Effect.result(runtime.tick({ ...idle, mine: true, viewpoint }))
-    if (Result.isFailure(result)) return { _tag: 'Failed', reason: 'Blocked' } as const
+    if (Result.isFailure(result)) return { _tag: 'Failed', reason: 'Blocked', cause: result.failure } as const
     const current = yield* store.getBlock(target)
     if (current._tag === 'Block' && current.block !== initial.block) {
       const observation = yield* runtime.observe
       const drops = yield* Effect.result(runtime.coordinator.snapshot(GAMEPLAY_DROPPED_ITEMS_OWNER_ID, DroppedItemOwnerSnapshotSchema))
-      if (Result.isFailure(drops)) return { _tag: 'Failed', reason: 'Unavailable' } as const
+      if (Result.isFailure(drops)) return { _tag: 'Failed', reason: 'Unavailable', cause: drops.failure } as const
       if (drops.success.state.items.some((item) => item.dimension === feet.dimension && Math.hypot(item.feetPosition.x - observation.pose.feetPosition.x, item.feetPosition.y - observation.pose.feetPosition.y, item.feetPosition.z - observation.pose.feetPosition.z) <= 2)) {
         yield* requestDroppedItemPickup(runtime.state, { actor: EntityId('autopilot'), tick: SimulationTick(observation.tick), position: observation.pose.feetPosition })
         const pickup = yield* Effect.result(runtime.tick({ ...idle, mine: false }))
-        if (Result.isFailure(pickup)) return { _tag: 'Failed', reason: 'Blocked' } as const
+        if (Result.isFailure(pickup)) return { _tag: 'Failed', reason: 'Blocked', cause: pickup.failure } as const
       }
       return { _tag: 'Completed' } as const
     }
