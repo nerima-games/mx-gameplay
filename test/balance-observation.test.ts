@@ -4,12 +4,32 @@ import { PositionAxis, RandomSeed, blockIdOf, position } from '@nerima-games/mc-
 import { makeInMemoryWorld } from '../src/domain/in-memory-world.js'
 import type { MobBehaviour } from '../src/domain/entities/mob-frame.js'
 import { makeHeadlessRuntime } from '../src/headless/runtime.js'
-import { exploreForFirstLog } from '../scripts/balance/observation.js'
+import { exploreForFirstLog, observeNight } from '../scripts/balance/observation.js'
 
 const stone = Option.getOrThrow(blockIdOf('stone'))
 const log = Option.getOrThrow(blockIdOf('oak_log'))
 
 describe('balance observation', () => {
+  it.effect('requires observing dusk before reporting zero damage', () => Effect.gen(function* () {
+    const blocks = new Map<string, typeof stone>([['2,63,4', stone]])
+    const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,0'] }, spawnPose: { feetPosition: position(PositionAxis(2.5), PositionAxis(64), PositionAxis(4.5)), yawRadians: 0, pitchRadians: 0 } })
+    yield* world.time.restore({ ticks: 11999, dayLengthTicks: 24000 })
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
+    const result = yield* observeNight(runtime, 3)
+    expect(result.damageBeforeDusk).toEqual({ status: 'observed', value: 0 })
+    expect(result.nightDeath.status).toBe('unobserved')
+  }))
+
+  it.effect('records the actual first-night transition and leaves an interrupted night unknown', () => Effect.gen(function* () {
+    const blocks = new Map<string, typeof stone>([['2,63,4', stone]])
+    const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,0'] }, spawnPose: { feetPosition: position(PositionAxis(2.5), PositionAxis(64), PositionAxis(4.5)), yawRadians: 0, pitchRadians: 0 } })
+    yield* world.time.restore({ ticks: 17999, dayLengthTicks: 24000 })
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
+    const result = yield* observeNight(runtime, 3)
+    expect(result.firstNight).toEqual({ status: 'observed', value: 2 })
+    expect(result.nightEnd.status).toBe('unobserved')
+  }))
+
   it.effect('does not acquire a log behind a collision wall', () => Effect.gen(function* () {
     const blocks = new Map<string, typeof stone>()
     for (let x = 0; x < 16; x += 1) {
