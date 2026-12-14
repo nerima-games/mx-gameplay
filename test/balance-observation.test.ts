@@ -1,8 +1,9 @@
 import { describe, expect, it } from '@effect/vitest'
 import { Effect, Option } from 'effect'
-import { PositionAxis, RandomSeed, blockIdOf, position } from '@nerima-games/mc-kernel'
+import { EntityHealthPoints, PositionAxis, RandomSeed, blockIdOf, position } from '@nerima-games/mc-kernel'
 import { makeInMemoryWorld } from '../src/domain/in-memory-world.js'
-import type { MobBehaviour } from '../src/domain/entities/mob-frame.js'
+import { hostileMobSnapshot, type MobBehaviour } from '../src/domain/entities/mob-frame.js'
+import { ZOMBIE_KIND } from '../src/domain/mob/hostile-combat.js'
 import { makeHeadlessRuntime } from '../src/headless/runtime.js'
 import { exploreForFirstLog, observeNight } from '../scripts/balance/observation.js'
 
@@ -18,6 +19,18 @@ describe('balance observation', () => {
     const result = yield* observeNight(runtime, 3)
     expect(result.damageBeforeDusk).toEqual({ status: 'observed', value: 0 })
     expect(result.nightDeath.status).toBe('unobserved')
+  }))
+
+  it.effect('distinguishes hostile damage before and at dusk', () => Effect.gen(function* () {
+    for (const [initialTick, expected] of [[11999, 1], [12000, 0]] as const) {
+      const blocks = new Map<string, typeof stone>([['2,63,4', stone], ['3,63,4', stone]])
+      const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,0'] }, spawnPose: { feetPosition: position(PositionAxis(2.5), PositionAxis(64), PositionAxis(4.5)), yawRadians: 0, pitchRadians: 0 } })
+      yield* world.time.restore({ ticks: initialTick, dayLengthTicks: 24000 })
+      yield* world.entities.spawn({ kind: ZOMBIE_KIND, feetPosition: position(PositionAxis(3.25), PositionAxis(64), PositionAxis(4.5)), healthPoints: EntityHealthPoints(20), behaviour: hostileMobSnapshot(undefined) })
+      const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
+      const result = yield* observeNight(runtime, 3)
+      expect(result.damageBeforeDusk).toEqual({ status: 'observed', value: expected })
+    }
   }))
 
   it.effect('records the actual first-night transition and leaves an interrupted night unknown', () => Effect.gen(function* () {
