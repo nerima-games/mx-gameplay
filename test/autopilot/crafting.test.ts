@@ -1,12 +1,13 @@
 import { describe, expect, it } from '@effect/vitest'
-import { RandomSeed } from '@nerima-games/mc-kernel'
+import { BlockAxis, RandomSeed, blockIdOf, blockPosition } from '@nerima-games/mc-kernel'
 import { craftGrid, PlayerStorageSnapshotSchema } from '@nerima-games/mc-sim'
-import { Effect, Result } from 'effect'
+import { Effect, Option, Result } from 'effect'
 import { makeInMemoryWorld } from '../../src/domain/in-memory-world.js'
 import type { MobBehaviour } from '../../src/domain/entities/mob-frame.js'
 import { craftHeadless } from '../../src/headless/crafting.js'
 import { makeHeadlessRuntime } from '../../src/headless/runtime.js'
 import { GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../../src/stages/gameplay-owner-registrations.js'
+import { position } from '../support/coordinate-fixtures.js'
 
 describe('headless crafting', () => {
   it.effect('crafts from the committed inventory and preserves failures', () => Effect.gen(function* () {
@@ -24,5 +25,24 @@ describe('headless crafting', () => {
     expect(after).toStrictEqual(before)
     const invalid = Result.getOrThrow(craftGrid(2, 2, ['oak_planks', undefined, undefined, 'oak_planks']))
     expect((yield* craftHeadless(runtime, stores, { _tag: 'Craft', grid: invalid }))._tag).toBe('NoMatch')
+  }))
+
+  it.effect('requires a reachable crafting table for the 3 by 3 grid', () => Effect.gen(function* () {
+    const table = Option.getOrThrow(blockIdOf('crafting_table'))
+    const world = yield* makeInMemoryWorld<MobBehaviour>({
+      world: { blocks: new Map([['2,64,3', table], ['12,64,3', table]]), loaded: ['0,0'] },
+      spawnPose: { feetPosition: position(2.5, 64, 4.5), yawRadians: 0, pitchRadians: 0 },
+    })
+    yield* world.inventory.add('oak_planks', 3)
+    yield* world.inventory.add('stick', 2)
+    const stores = { forDimension: () => world.chunkStore }
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
+    const grid = Result.getOrThrow(craftGrid(3, 3, ['oak_planks', 'oak_planks', 'oak_planks', undefined, 'stick', undefined, undefined, 'stick', undefined]))
+    const missing = yield* craftHeadless(runtime, stores, { _tag: 'Craft', grid })
+    expect(missing._tag).toBe('StationMissing')
+    const far = blockPosition(BlockAxis(12), BlockAxis(64), BlockAxis(3))
+    expect((yield* craftHeadless(runtime, stores, { _tag: 'Craft', grid, station: far }))._tag).toBe('OutOfReach')
+    const near = blockPosition(BlockAxis(2), BlockAxis(64), BlockAxis(3))
+    expect(yield* craftHeadless(runtime, stores, { _tag: 'Craft', grid, station: near })).toMatchObject({ _tag: 'Crafted', output: { item: 'wooden_pickaxe' } })
   }))
 })

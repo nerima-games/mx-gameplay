@@ -1,0 +1,72 @@
+import { describe, expect, it } from '@effect/vitest'
+import { BlockAxis, BlockId, RandomSeed, StackCount, blockIdOf, blockPosition } from '@nerima-games/mc-kernel'
+import { Effect, Option } from 'effect'
+import { makeInMemoryWorld } from '../../src/domain/in-memory-world.js'
+import { DroppedItemOwnerSnapshotSchema } from '../../src/domain/entities/dropped-item.js'
+import { GAMEPLAY_DROPPED_ITEMS_OWNER_ID } from '../../src/stages/gameplay-owner-registrations.js'
+import type { MobBehaviour } from '../../src/domain/entities/mob-frame.js'
+import { makeHeadlessRuntime } from '../../src/headless/runtime.js'
+import { position } from '../support/coordinate-fixtures.js'
+
+const idle = { movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, sprint: false }
+const furnace = blockPosition(BlockAxis(2), BlockAxis(64), BlockAxis(3))
+
+describe('headless furnace', () => {
+  it.effect('transfers materials and advances through ordinary runtime ticks', () => Effect.gen(function* () {
+    const block = Option.getOrThrow(blockIdOf('furnace'))
+    const stone = Option.getOrThrow(blockIdOf('stone'))
+    const world = yield* makeInMemoryWorld<MobBehaviour>({
+      world: { blocks: new Map([['2,64,3', block], ['2,63,4', stone]]), loaded: ['0,0'] },
+      spawnPose: { feetPosition: position(2.5, 64, 4.5), yawRadians: 0, pitchRadians: 0 },
+    })
+    yield* world.inventory.add('raw_iron', 1)
+    yield* world.inventory.add('coal', 1)
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), { forDimension: () => world.chunkStore })
+    const insert = yield* runtime.furnace.operate({ _tag: 'Smelt', station: furnace, operation: { _tag: 'InsertInput', item: 'raw_iron', count: StackCount(1) } })
+    expect(insert._tag).toBe('Transferred')
+    const noFuel = yield* runtime.furnace.operate({ _tag: 'Smelt', station: furnace, operation: { _tag: 'CollectOutput' } })
+    expect(noFuel._tag).toBe('NoFuel')
+    const fuel = yield* runtime.furnace.operate({ _tag: 'Smelt', station: furnace, operation: { _tag: 'InsertFuel', item: 'coal', count: StackCount(1) } })
+    expect(fuel._tag).toBe('Transferred')
+    for (let tick = 0; tick < 201; tick += 1) yield* runtime.tick(idle)
+    const observed = yield* runtime.observe
+    expect(observed.furnaces[0]?.state.output?.item).toBe('iron_ingot')
+    const collected = yield* runtime.furnace.operate({ _tag: 'Smelt', station: furnace, operation: { _tag: 'CollectOutput' } })
+    expect(collected).toMatchObject({ _tag: 'Collected', output: { item: 'iron_ingot', count: 1 } })
+  }))
+
+  it.effect('drops the contents when a furnace block is removed', () => Effect.gen(function* () {
+    const block = Option.getOrThrow(blockIdOf('furnace'))
+    const stone = Option.getOrThrow(blockIdOf('stone'))
+    const world = yield* makeInMemoryWorld<MobBehaviour>({
+      world: { blocks: new Map([['2,64,3', block], ['2,63,4', stone]]), loaded: ['0,0'] },
+      spawnPose: { feetPosition: position(2.5, 64, 4.5), yawRadians: 0, pitchRadians: 0 },
+    })
+    yield* world.inventory.add('raw_iron', 1)
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), { forDimension: () => world.chunkStore })
+    expect((yield* runtime.furnace.operate({ _tag: 'Smelt', station: furnace, operation: { _tag: 'InsertInput', item: 'raw_iron', count: StackCount(1) } }))._tag).toBe('Transferred')
+    yield* world.chunkStore.setBlock(furnace, BlockId(0))
+    yield* runtime.tick(idle)
+    expect((yield* runtime.observe).furnaces).toStrictEqual([])
+    const drops = yield* runtime.coordinator.snapshot(GAMEPLAY_DROPPED_ITEMS_OWNER_ID, DroppedItemOwnerSnapshotSchema)
+    expect(drops.state.items.map((drop) => drop.behaviour.item)).toContain('raw_iron')
+  }))
+
+  it.effect('reports unavailable stations, missing material, and invalid recipes', () => Effect.gen(function* () {
+    const block = Option.getOrThrow(blockIdOf('furnace'))
+    const world = yield* makeInMemoryWorld<MobBehaviour>({
+      world: { blocks: new Map([['2,64,3', block]]), loaded: ['0,0'] },
+      spawnPose: { feetPosition: position(2.5, 64, 4.5), yawRadians: 0, pitchRadians: 0 },
+    })
+    yield* world.inventory.add('stick', 1)
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), { forDimension: () => world.chunkStore })
+    const input = { _tag: 'InsertInput' as const, item: 'raw_iron' as const, count: StackCount(1) }
+    const missing = blockPosition(BlockAxis(3), BlockAxis(64), BlockAxis(3))
+    expect((yield* runtime.furnace.operate({ _tag: 'Smelt', station: missing, operation: input }))._tag).toBe('StationMissing')
+    const far = blockPosition(BlockAxis(15), BlockAxis(64), BlockAxis(3))
+    expect((yield* runtime.furnace.operate({ _tag: 'Smelt', station: far, operation: input }))._tag).toBe('OutOfReach')
+    expect((yield* runtime.furnace.operate({ _tag: 'Smelt', station: furnace, operation: input }))._tag).toBe('InsufficientItems')
+    expect((yield* runtime.furnace.operate({ _tag: 'Smelt', station: furnace, operation: { _tag: 'InsertInput', item: 'stick', count: StackCount(1) } }))._tag).toBe('NoRecipe')
+    expect((yield* runtime.observe).furnaces).toStrictEqual([])
+  }))
+})
