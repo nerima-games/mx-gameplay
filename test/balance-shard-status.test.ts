@@ -27,3 +27,11 @@ it('does not pass an unknown observation', () => {
   const result = aggregatePolicyShards(0, 10000, [shard('shelter', 'measured', true), shard('exposed', 'measured', false)], bots)
   expect(result.ok && result.results['first-log'].verdict).toBe('unmeasurable')
 })
+
+it('keeps known hostile damage as a failure when a seed times out', () => {
+  const input = shard('shelter', 'timeout', false)
+  const first = input.trials[0]!
+  const damaged: PolicyShard = { ...input, trials: [{ ...first, observation: { ...first.observation, damageBeforeDusk: { status: 'partial', value: 1, reason: 'timeout' } } }, ...input.trials.slice(1)] }
+  const result = aggregatePolicyShards(0, 10000, [damaged, shard('exposed', 'measured', false)], bots)
+  expect(result.ok && result.results['hostile-damage-before-dusk'].verdict).toBe('fail')
+})

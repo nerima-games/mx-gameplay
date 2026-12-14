@@ -33,6 +33,17 @@ describe('balance observation', () => {
     }
   }))
 
+  it.effect('checkpoints known hostile damage before the observation completes', () => Effect.gen(function* () {
+    const blocks = new Map<string, typeof stone>([['2,63,4', stone], ['3,63,4', stone]])
+    const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,0'] }, spawnPose: { feetPosition: position(PositionAxis(2.5), PositionAxis(64), PositionAxis(4.5)), yawRadians: 0, pitchRadians: 0 } })
+    yield* world.time.restore({ ticks: 11999, dayLengthTicks: 24000 })
+    yield* world.entities.spawn({ kind: ZOMBIE_KIND, feetPosition: position(PositionAxis(3.25), PositionAxis(64), PositionAxis(4.5)), healthPoints: EntityHealthPoints(20), behaviour: hostileMobSnapshot(undefined) })
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
+    const checkpoints: number[] = []
+    yield* observeNight(runtime, 3, undefined, (count) => { checkpoints.push(count) })
+    expect(checkpoints).toContain(1)
+  }))
+
   it.effect('records the actual first-night transition and leaves an interrupted night unknown', () => Effect.gen(function* () {
     const blocks = new Map<string, typeof stone>([['2,63,4', stone]])
     const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,0'] }, spawnPose: { feetPosition: position(PositionAxis(2.5), PositionAxis(64), PositionAxis(4.5)), yawRadians: 0, pitchRadians: 0 } })

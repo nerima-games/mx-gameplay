@@ -10,7 +10,7 @@ import { countPlayerStorageItem } from './gameplay-harness.js'
 import type { Observation, OperationRecord, Trial } from './progression.js'
 import { isShelterClosed } from './shelter.js'
 
-export const exploreForFirstLog = (runtime: HeadlessRuntime, store: ChunkStoreApi, maxTicks: number): Effect.Effect<{ firstLog: Observation<number>, operations: OperationRecord[] }, unknown> => Effect.gen(function* () {
+export const exploreForFirstLog = (runtime: HeadlessRuntime, store: ChunkStoreApi, maxTicks: number, targetCount: number = 1): Effect.Effect<{ firstLog: Observation<number>, operations: OperationRecord[] }, unknown> => Effect.gen(function* () {
   const context = { coordinator: runtime.coordinator, playerOwnerId: GAMEPLAY_PLAYER_OWNER_ID, entitiesOwnerId: GAMEPLAY_ENTITIES_OWNER_ID }
   const operations: OperationRecord[] = []
   let firstLog: Observation<number> = { status: 'exploration-failed', reason: 'no log acquired within exploration limit' }
@@ -35,7 +35,7 @@ export const exploreForFirstLog = (runtime: HeadlessRuntime, store: ChunkStoreAp
       break
     }
     const storage = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)
-    if (countPlayerStorageItem(storage.state, 'oak_log') > 0) {
+    if (countPlayerStorageItem(storage.state, 'oak_log') >= targetCount) {
       firstLog = { status: 'observed', value: after.tick }
       break
     }
@@ -43,7 +43,7 @@ export const exploreForFirstLog = (runtime: HeadlessRuntime, store: ChunkStoreAp
   return { firstLog, operations }
 })
 
-export const observeNight = (runtime: HeadlessRuntime, maxTicks: number, shelter?: { store: ChunkStoreApi, position: { x: number, y: number, z: number } }): Effect.Effect<{ firstNight: Observation<number>, nightEnd: Observation<number>, nightDeath: Observation<boolean>, damageBeforeDusk: Trial['damageBeforeDusk'], died: boolean, operations: OperationRecord[] }, unknown> => Effect.gen(function* () {
+export const observeNight = (runtime: HeadlessRuntime, maxTicks: number, shelter?: { store: ChunkStoreApi, position: { x: number, y: number, z: number } }, onDamage?: (count: number) => void): Effect.Effect<{ firstNight: Observation<number>, nightEnd: Observation<number>, nightDeath: Observation<boolean>, damageBeforeDusk: Trial['damageBeforeDusk'], died: boolean, operations: OperationRecord[] }, unknown> => Effect.gen(function* () {
   let firstNight: Observation<number> = { status: 'unobserved', reason: 'night did not begin' }
   let nightEnd: Observation<number> = { status: 'unobserved', reason: 'night did not end' }
   const initial = yield* runtime.observe
@@ -53,6 +53,7 @@ export const observeNight = (runtime: HeadlessRuntime, maxTicks: number, shelter
   const initialDamage = yield* Ref.get(runtime.state.playerDamages)
   let damageIndex = initialDamage.length
   let preDuskDamage = duskSeen ? 0 : initialDamage.filter((event) => (event._tag === 'HostileContact' || event._tag === 'Explosion') && event.damage.amount > 0).length
+  if (preDuskDamage > 0) onDamage?.(preDuskDamage)
   let died = false
   let diedAtNight = false
   const operations: OperationRecord[] = []
@@ -66,7 +67,9 @@ export const observeNight = (runtime: HeadlessRuntime, maxTicks: number, shelter
     const phase = Result.getOrThrow(dayPhase(timeOfDay(current.time)))
     const duskNow = phase === 'dusk' || phase === 'night'
     const damage = yield* Ref.get(runtime.state.playerDamages)
+    const beforeDamage = preDuskDamage
     if (!duskSeen && !duskNow) preDuskDamage += damage.slice(damageIndex).filter((event) => (event._tag === 'HostileContact' || event._tag === 'Explosion') && event.damage.amount > 0).length
+    if (preDuskDamage > beforeDamage) onDamage?.(preDuskDamage)
     damageIndex = damage.length
     duskSeen ||= duskNow
     const health = (yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints

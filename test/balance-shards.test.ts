@@ -23,8 +23,21 @@ describe('policy shards', () => {
     const result = aggregatePolicyShards(0, 10000, [many('shelter'), many('exposed')], bots)
     expect(result.ok && result.results['first-log'].verdict).toBe('fail')
     for (const goal of ['wooden-pickaxe', 'stone-tools', 'first-cooked-food', 'first-iron', 'bed'] as const) {
-      expect(result.ok && result.results[goal]).toEqual({ verdict: 'unmeasurable', reason: 'unmeasurable: 製作の操作口が未着地' })
+      expect(result.ok && result.results[goal].verdict).toBe('pass')
     }
+  })
+  it('judges an observed wooden pickaxe and retains missing resource reasons', () => {
+    const missing = { status: 'unmeasurable' as const, reason: 'resource exploration unavailable' }
+    const many = (policy: PolicyShard['policy']): PolicyShard => ({
+      schemaVersion: 1, policy, start: 0, end: 10000, complete: true,
+      trials: Array.from({ length: 10000 }, (_, seed) => ({ seed, status: 'measured' as const, observation: { ...sample, seed, trialId: `seed-${seed}`, goals: { ...sample.goals, 'wooden-pickaxe': observed(policy === 'exposed' && seed === 0 ? 3001 : 3000), 'stone-tools': missing, 'first-cooked-food': missing, 'first-iron': missing, bed: missing } } })),
+    })
+    const bots = Array.from({ length: 20 }, (_, seed) => ({ ...sample, seed, trialId: `bot-${seed}` }))
+    const result = aggregatePolicyShards(0, 10000, [many('shelter'), many('exposed')], bots)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.results['wooden-pickaxe'].verdict).toBe('fail')
+    for (const goal of ['stone-tools', 'first-cooked-food', 'first-iron', 'bed'] as const) expect(result.results[goal]).toEqual({ verdict: 'unmeasurable', reason: 'unmeasurable: resource exploration unavailable' })
   })
   it('rejects missing, duplicate, out-of-range, incomplete and wrong-version shards', () => {
     const shelter = shard('shelter')

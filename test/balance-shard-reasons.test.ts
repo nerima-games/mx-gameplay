@@ -22,11 +22,11 @@ for (const status of ['failed', 'timeout', 'partial'] as const) {
     expect(result.results['first-log'].reason).toContain(status)
   })
 }
-it('preserves the unavailable crafting port reason when a trial is incomplete', () => {
+it('keeps crafting goals unmeasurable when a trial is incomplete', () => {
   const result = aggregatePolicyShards(0, 10000, [shard('shelter', 'partial'), shard('exposed', 'measured')], bots)
   expect(result.ok).toBe(true)
   if (!result.ok) return
   for (const goal of ['wooden-pickaxe', 'stone-tools', 'first-cooked-food', 'first-iron', 'bed'] as const) {
-    expect(result.results[goal]).toEqual({ verdict: 'unmeasurable', reason: 'unmeasurable: 製作の操作口が未着地' })
+    expect(result.results[goal]).toEqual({ verdict: 'unmeasurable', reason: 'partial' })
   }
 })

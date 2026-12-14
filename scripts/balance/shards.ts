@@ -15,7 +15,7 @@ export type PolicyShard = Readonly<{
 
 type Aggregation = { readonly ok: true; readonly results: ProgressionResults } | { readonly ok: false; readonly error: string }
 const timedGoals: ReadonlyArray<TimedGoal> = ['first-log', 'wooden-pickaxe', 'stone-tools', 'first-cooked-food', 'first-night', 'first-iron', 'bed']
-const craftingGoals = new Set<TimedGoal>(['wooden-pickaxe', 'stone-tools', 'first-cooked-food', 'first-iron', 'bed'])
+
 const record = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 const validObservation = (value: unknown, kind: 'number' | 'boolean', partial = false): boolean => {
   if (!record(value) || typeof value['status'] !== 'string') return false
@@ -66,7 +66,7 @@ export const aggregatePolicyShards = (start: number, end: number, shards: Readon
       goals['first-log'] = { status: 'death', reason: 'player died during trial' }
       goals['first-night'] = { status: 'death', reason: 'player died during trial' }
     }
-    for (const goal of craftingGoals) goals[goal] = { status: 'unmeasurable', reason: '製作の操作口が未着地' }
+
 
     const damage = [a.damageBeforeDusk, b.damageBeforeDusk]
     const positive = damage.find((value) => (value['status'] === 'observed' || value['status'] === 'partial') && value['value'] > 0)
@@ -87,6 +87,6 @@ export const aggregatePolicyShards = (start: number, end: number, shards: Readon
       results[goal] = { verdict: 'unmeasurable', reason: [...incompleteStatuses].join(', ') }
     }
   }
-  for (const goal of craftingGoals) results[goal] = { verdict: 'unmeasurable', reason: 'unmeasurable: 製作の操作口が未着地' }
+
   return { ok: true, results }
 }

@@ -242,7 +242,7 @@ describe('balance simulation runner', () => {
       const goal = report.goals.find((entry) => entry.key === key)
       expect(goal?.verdict, key).toBe('unmeasurable')
       expect(goal?.summary.measuredCount, key).toBe(0)
-      expect(goal?.unavailableReasons, key).toEqual([{ reason: '製作の操作口が未着地', count: 1 }])
+      expect(goal?.unavailableReasons, key).toEqual([{ reason: '診断経路は製作操作を実行しない', count: 1 }])
     }
   })
 

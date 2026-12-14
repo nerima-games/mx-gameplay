@@ -180,7 +180,7 @@ const sampleFromObservation = (observation: BalanceObservation): BalanceSample =
 
 const sampleForGoal = (result: SeedSimulationResult, key: GoalDefinition['key']): BalanceSample => {
   if (key !== 'firstLog' && key !== 'firstNight') {
-    return { status: 'unavailable', reason: '製作の操作口が未着地' }
+    return { status: 'unavailable', reason: '診断経路は製作操作を実行しない' }
   }
   if (result.status !== 'simulated') {
     return { status: 'unavailable', reason: unavailableReasonForSimulation(result) }
