@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@effect/vitest'
 import { BlockAxis, RandomSeed, blockIdOf, blockPosition } from '@nerima-games/mc-kernel'
-import { craftGrid, PlayerStorageSnapshotSchema } from '@nerima-games/mc-sim'
+import { craftGrid, HOTBAR_START, PlayerStorageSnapshotSchema } from '@nerima-games/mc-sim'
 import { Effect, Option, Result } from 'effect'
 import { makeInMemoryWorld } from '../../src/domain/in-memory-world.js'
 import type { MobBehaviour } from '../../src/domain/entities/mob-frame.js'
@@ -46,6 +46,8 @@ describe('headless crafting', () => {
       expect((yield* craftHeadless(runtime, stores, { _tag: 'Craft', grid }))._tag).toBe('Crafted')
     }
     const grid = Result.getOrThrow(craftGrid(3, 2, ['oak_planks', undefined, 'oak_planks', 'oak_planks', 'oak_planks', 'oak_planks']))
+    const tallGrid = Result.getOrThrow(craftGrid(2, 3, ['oak_planks', 'oak_planks', 'oak_planks', 'oak_planks', 'oak_planks', undefined]))
+    expect((yield* craftHeadless(runtime, stores, { _tag: 'Craft', grid: tallGrid }))._tag).toBe('StationMissing')
     const station = blockPosition(BlockAxis(2), BlockAxis(64), BlockAxis(3))
     expect((yield* craftHeadless(runtime, stores, { _tag: 'Craft', grid }))._tag).toBe('StationMissing')
     expect((yield* craftHeadless(runtime, stores, { _tag: 'Craft', grid, station }))._tag).toBe('Crafted')
@@ -70,5 +72,9 @@ describe('headless crafting', () => {
     expect((yield* craftHeadless(runtime, stores, { _tag: 'Craft', grid, station: absent }))._tag).toBe('StationMissing')
     const near = blockPosition(BlockAxis(2), BlockAxis(64), BlockAxis(3))
     expect(yield* craftHeadless(runtime, stores, { _tag: 'Craft', grid, station: near })).toMatchObject({ _tag: 'Crafted', output: { item: 'wooden_pickaxe' } })
+    const storage = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)
+    const pickaxeSlot = storage.state.inventory.slots.findIndex((slot) => slot?.item === 'wooden_pickaxe')
+    expect(pickaxeSlot).toBeGreaterThanOrEqual(0)
+    expect(pickaxeSlot).toBeLessThan(HOTBAR_START)
   }))
 })

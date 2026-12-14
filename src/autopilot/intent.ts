@@ -22,6 +22,6 @@ export type SmeltOperation =
   | { readonly _tag: 'CollectOutput' }
 
 export type AutopilotOutcome =
-  | { readonly _tag: 'Completed' }
+  | { readonly _tag: 'Completed'; readonly selected?: StorageLocation }
   | { readonly _tag: 'Failed'; readonly reason: 'Unavailable' | 'OutOfReach' | 'Blocked' | 'MissingItems' | 'NoRecipe' | 'NoFuel' | 'NoRoom'; readonly cause?: unknown }
   | { readonly _tag: 'TimedOut' }

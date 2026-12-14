@@ -1,11 +1,13 @@
-import { blockTypeOfId, type RandomSeed } from '@nerima-games/mc-kernel'
+import { blockTypeOfId, type ItemType, type RandomSeed, type StackCount } from '@nerima-games/mc-kernel'
 import { Result } from 'effect'
+import type { StorageLocation } from '@nerima-games/mc-sim'
 import type { GoalStageId } from '../domain/goal-catalog.js'
 import type { AutopilotIntent, AutopilotOutcome } from './intent.js'
 import type { AutopilotObservation } from './observation.js'
+import { decideGroupA } from './stages/a.js'
 
 export type AutopilotObjective = Readonly<{ start: GoalStageId; end: GoalStageId }>
-export type AutopilotMemory = Readonly<{ objective: AutopilotObjective; seed: RandomSeed }>
+export type AutopilotMemory = Readonly<{ objective: AutopilotObjective; seed: RandomSeed; selected?: StorageLocation; smeltPhase?: 'fuel' | 'wait' | 'collect'; eating?: Readonly<{ item: ItemType; count: StackCount }> }>
 export type AutopilotDecision =
   | { readonly _tag: 'Continue'; readonly memory: AutopilotMemory; readonly intent: AutopilotIntent }
   | { readonly _tag: 'Finished'; readonly memory: AutopilotMemory }
@@ -17,10 +19,13 @@ export const startAutopilot = (objective: AutopilotObjective, seed: RandomSeed):
 /** Choose the next action from the bounded observation and the preceding result. */
 export const decideAutopilot = (memory: AutopilotMemory, observation: AutopilotObservation, lastOutcome: AutopilotOutcome | undefined): AutopilotDecision => {
   if (lastOutcome !== undefined && lastOutcome._tag !== 'Completed') return { _tag: 'GaveUp', memory, reason: 'ActionFailed', outcome: lastOutcome }
+  const current = lastOutcome?._tag === 'Completed' && lastOutcome.selected !== undefined ? { ...memory, selected: lastOutcome.selected } : memory
+  if ((current.objective.end === 'crafting-table' || current.objective.end === 'wooden-pickaxe' || current.objective.end === 'cobblestone' || current.objective.end === 'stone-pickaxe' || current.objective.end === 'stone-sword' || current.objective.end === 'furnace' || current.objective.end === 'animal' || current.objective.end === 'raw-meat' || current.objective.end === 'cook-meat' || current.objective.end === 'eat-meat') && (current.objective.start === 'logs' || current.objective.start === current.objective.end)) return decideGroupA(current, observation)
   if (memory.objective.start !== 'logs' || memory.objective.end !== 'logs') return { _tag: 'GaveUp', memory, reason: 'UnsupportedObjective' }
   const logs = observation.storage.inventory.slots.reduce((sum, slot) => sum + (slot?.item === 'oak_log' ? slot.count : 0), 0)
   if (logs >= 3) return { _tag: 'Finished', memory }
-  const log = observation.blocks.find((block) => Result.getOrUndefined(blockTypeOfId(block.block)) === 'oak_log')
+  const feet = observation.pose.feetPosition
+  const log = observation.blocks.filter((block) => Result.getOrUndefined(blockTypeOfId(block.block)) === 'oak_log').sort((a, b) => Math.hypot(a.position.x + 0.5 - feet.x, a.position.y + 0.5 - feet.y, a.position.z + 0.5 - feet.z) - Math.hypot(b.position.x + 0.5 - feet.x, b.position.y + 0.5 - feet.y, b.position.z + 0.5 - feet.z))[0]
   if (log === undefined) return { _tag: 'GaveUp', memory, reason: 'NoVisibleLog' }
   return { _tag: 'Continue', memory, intent: { _tag: 'Break', target: log.position } }
 }

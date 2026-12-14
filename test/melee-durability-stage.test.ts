@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@effect/vitest'
 import { AttackRangeDistance, DamageAmountSchema, EntityHealthPoints, EntityId, EntityKind, EntitySerial, ItemDamage, SimulationTickSchema, StackCount, itemComponents, itemStack, weaponComponent, type BlockId, type EntityRoster, type ItemType } from '@nerima-games/mc-kernel'
-import { PlayerStorageSnapshotSchema, damageAt, equipFromInventory, makeReplicatedOwnerId, makeTimeService, storageFromInventory, type PlayerStorage, type ReplicatedOwnerId, type StorageLocation, type WorldCommitCoordinatorApi } from '@nerima-games/mc-sim'
+import { HOTBAR_SIZE, HOTBAR_START, PlayerStorageSnapshotSchema, damageAt, equipFromInventory, makeReplicatedOwnerId, makeTimeService, storageFromInventory, type PlayerStorage, type ReplicatedOwnerId, type StorageLocation, type WorldCommitCoordinatorApi } from '@nerima-games/mc-sim'
 import { Effect, Ref, Result, Schema } from 'effect'
 import type { MobBehaviour } from '../src/domain/entities/mob-frame'
 import {
@@ -195,6 +195,29 @@ const runInteractions = (stages: ReturnType<typeof gameplayStages>) =>
   runFrame(stages.filter(({ id }) => id === GAMEPLAY_STAGE_IDS.interactions))
 
 describe('gameplay melee durability stage', () => {
+  it.effect('wears swords at both ends of the legacy and inventory hotbar ranges in the hit commit', () =>
+    Effect.gen(function* () {
+      for (const slotIndex of [0, HOTBAR_SIZE - 1, HOTBAR_START, HOTBAR_START + HOTBAR_SIZE - 1]) {
+        const slots = [...emptySlots()]
+        slots[slotIndex] = Result.getOrThrow(itemStack('iron_sword', StackCount(1)))
+        const initialStorage = storageFromInventory({ slots })
+        const initialDurability = initialStorage.inventoryDurability[slotIndex]
+        if (initialDurability === null || initialDurability === undefined) throw new Error('The sword needs durability.')
+        const commits: Array<ReadonlyArray<ReplicatedOwnerId>> = []
+        const { state, commit, stages, store, targeting } = yield* scene(initialStorage, GAMEPLAY_PLAYER_STORAGE_OWNER_ID, (coordinator) => ({
+          ...coordinator,
+          commit: (request) => Effect.tap(coordinator.commit(request), () => Effect.sync(() => { commits.push(request.changes.map((change) => change.ownerId)) })),
+        }))
+        const queued = yield* requestTargetedPrimaryAttack(state, store.api, targeting, { toolLocation: { _tag: 'Inventory', slotIndex } })
+        expect(queued._tag).toBe('Melee')
+        yield* runInteractions(stages)
+        expect((yield* ownerRoster(commit)).entities[0]?.healthPoints).toBeLessThan(20)
+        expect((yield* ownerStorage(commit)).inventoryDurability[slotIndex]).toStrictEqual({ current: initialDurability.current - WEAPON_WEAR, max: initialDurability.max })
+        expect(commits.some((owners) => owners.includes(GAMEPLAY_ENTITIES_OWNER_ID) && owners.includes(GAMEPLAY_PLAYER_STORAGE_OWNER_ID))).toBe(true)
+      }
+    }),
+  )
+
   it.effect('wears a sword by the kernel weapon component amount in the hit commit', () =>
     Effect.gen(function* () {
       // Catches sword hits that damage the target without wearing the held sword.
@@ -659,7 +682,7 @@ describe('gameplay melee durability stage', () => {
       const { state, commit, stages, store, targeting } = yield* scene(initialStorage)
       const requestIds = new Set<string>()
 
-      for (const slotIndex of [-1, 9, 1.5]) {
+      for (const slotIndex of [-1, HOTBAR_SIZE, HOTBAR_START - 1, HOTBAR_START + HOTBAR_SIZE, 1.5, HOTBAR_START + 0.5]) {
         const queued = yield* requestTargetedPrimaryAttack(state, store.api, targeting, {
           toolLocation: { _tag: 'Inventory', slotIndex },
         })
