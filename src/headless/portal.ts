@@ -12,7 +12,9 @@ type Edit = Readonly<{ position: BlockPosition; block: BlockId }>
 const key = (position: BlockPosition) => JSON.stringify([position.x, position.y, position.z])
 const block = (name: 'air' | 'stone' | 'obsidian' | 'nether_portal') => Option.getOrThrow(blockIdOf(name))
 
-export const makeHeadlessPortalHandler = ({ state, stores, coordinator, player }: Dependencies): { apply: (radius: number) => Effect.Effect<void, HeadlessPortalArrivalFailure> } => {
+type HeadlessPortalHandler = Readonly<{ apply: (radius: number) => Effect.Effect<void, HeadlessPortalArrivalFailure> }>
+
+export const makeHeadlessPortalHandler = ({ state, stores, coordinator, player }: Dependencies): HeadlessPortalHandler => {
   let failed: HeadlessPortalArrivalFailure | undefined
   const applyTravel = (travel: PortalTravelEvent, radius: number) => Effect.gen(function* () {
     const { destination, toDimension, portalToCreate } = travel.plan

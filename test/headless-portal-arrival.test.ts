@@ -5,16 +5,17 @@ import { GoalStageId } from '../src/domain/goal-catalog.js'
 import { makeGeneratedWorld } from '../src/domain/in-memory-world.js'
 import { makeHeadlessPortalHandler } from '../src/headless/portal.js'
 import { makeOwnerPlayer } from '../src/headless/owner-player.js'
-import { PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema } from '@nerima-games/mc-sim'
+import { itemStack, PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema } from '@nerima-games/mc-sim'
 import { GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../src/stages/gameplay-owner-registrations.js'
 import { describe, expect, it } from '@effect/vitest'
-import { BlockAxis, RandomSeed, blockIdOf, blockPosition, blockTypeOfId } from '@nerima-games/mc-kernel'
+import { BlockAxis, RandomSeed, StackCount, blockIdOf, blockPosition, blockTypeOfId, type ItemType } from '@nerima-games/mc-kernel'
 import { resolveNetherTravel } from '@nerima-games/mc-worldgen'
 import { Effect, Option, Ref, Result } from 'effect'
 import { makeInMemoryWorld } from '../src/domain/in-memory-world.js'
 import type { MobBehaviour } from '../src/domain/entities/mob-frame.js'
 import { makeHeadlessRuntime } from '../src/headless/runtime.js'
 import { position } from './support/coordinate-fixtures.js'
+import { emptySlots } from './support/inventory-service-double.js'
 
 const cell = (x: number, y: number, z: number) => blockPosition(BlockAxis(x), BlockAxis(y), BlockAxis(z))
 const idle = { movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, sprint: false }
@@ -22,7 +23,7 @@ const idle = { movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, s
 describe('headless portal arrival', () => {
   it.effect('materializes the destination portal after a travel event', () => Effect.gen(function* () {
     const source = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks: new Map(), loaded: ['0,0'] }, spawnPose: { feetPosition: position(8, 64, 8), yawRadians: 0, pitchRadians: 0 } })
-    const destination = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks: new Map(), loaded: ['0,0'] } })
+    const destination = yield* makeGeneratedWorld<MobBehaviour>({ seed: 42, chunkSource: generatedDimensionChunkSource(NoiseSeed(42), 'nether') })
     const runtime = yield* makeHeadlessRuntime(source, RandomSeed(42), { forDimension: (dimension) => dimension === 'nether' ? destination.chunkStore : source.chunkStore })
     const sourcePosition = cell(8, 64, 8)
     const plan = resolveNetherTravel('overworld', sourcePosition, [])
@@ -196,8 +197,15 @@ describe('portal candidate selection', () => {
   }))
 })
 describe('hand-built world', () => {
-  it.effect('手組みの世界。実際の地形（seed 42）での探索は GR3-e', () => Effect.gen(function* () {
-    // This world is hand-built; exploration of generated seed 42 terrain belongs to GR3-e.
+  const inventoryFixture = (phase: 'tools' | 'portal') => {
+    const slots = [...emptySlots()]
+    const items: ReadonlyArray<readonly [number, ItemType, number]> = phase === 'tools'
+      ? [[0, 'bucket', 1], [1, 'diamond_pickaxe', 1], [2, 'stick', 3], [3, 'stone_sword', 1], [4, 'oak_planks', 2], [27, 'wooden_pickaxe', 1], [28, 'stone_pickaxe', 1], [29, 'iron_pickaxe', 1]]
+      : [[0, 'water_bucket', 1], [1, 'obsidian', 10], [2, 'stick', 3], [3, 'stone_sword', 1], [4, 'oak_planks', 1], [5, 'flint_and_steel', 1], [27, 'wooden_pickaxe', 1], [28, 'stone_pickaxe', 1], [29, 'iron_pickaxe', 1], [30, 'diamond_pickaxe', 1]]
+    for (const [index, item, count] of items) slots[index] = Result.getOrThrow(itemStack(item, StackCount(count)))
+    return slots
+  }
+  const makeBlocks = () => {
     const id = (name: Parameters<typeof blockIdOf>[0]) => Option.getOrThrow(blockIdOf(name))
     const blocks = new Map<string, ReturnType<typeof id>>()
     const put = (name: Parameters<typeof blockIdOf>[0], x: number, y: number, z: number) => { blocks.set([x, y, z].join(','), id(name)) }
@@ -216,13 +224,50 @@ describe('hand-built world', () => {
     put('air', 1, 63, 9)
     put('water', 2, 64, 10)
     put('gravel', 5, 64, 6)
+    return blocks
+  }
+  it.effect('手組みの世界。実際の地形（seed 42）での探索は GR3-e: gathers tools', () => Effect.gen(function* () {
+    // This world is hand-built; exploration of generated seed 42 terrain belongs to GR3-e.
+    const blocks = makeBlocks()
     const source = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,0'] }, spawnPose: { feetPosition: position(2.5, 64, 6.5), yawRadians: 0, pitchRadians: 0 } })
-    const target = yield* makeGeneratedWorld<MobBehaviour>({ seed: 42, chunkSource: generatedDimensionChunkSource(NoiseSeed(42), 'nether') })
+    const target = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks: new Map(), loaded: [] } })
     const stores = { forDimension: (dimension: string) => dimension === 'nether' ? target.chunkStore : source.chunkStore }
     const runtime = yield* makeHeadlessRuntime(source, RandomSeed(42), stores)
-    const result = yield* runProgressionBot(runtime, stores, { start: GoalStageId('logs'), end: GoalStageId('enter-nether') }, RandomSeed(42))
-    const failureContext = { result, frame: yield* runtime.observe, storage: yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema) }
-    expect(result, JSON.stringify(failureContext)).toMatchObject({ _tag: 'Finished' })
+    const result = yield* runProgressionBot(runtime, stores, { start: GoalStageId('logs'), end: GoalStageId('enter-nether') }, RandomSeed(42), (observation) => observation.storage.inventory.slots.some((slot) => slot?.item === 'diamond_pickaxe'))
+    expect(result, JSON.stringify(result)).toMatchObject({ _tag: 'Stopped' })
+    expect((yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)).state.inventory.slots).toEqual(inventoryFixture('tools'))
+  }))
+  it.effect('手組みの世界。実際の地形（seed 42）での探索は GR3-e: gathers obsidian and a lighter', () => Effect.gen(function* () {
+    // This world is hand-built; exploration of generated seed 42 terrain belongs to GR3-e.
+    const blocks = makeBlocks()
+    for (const x of [1, 3]) for (const z of [6, 7, 8]) for (const y of [64, 65]) blocks.delete(`${x},${y},${z}`)
+    for (const z of [7, 8, 9]) for (const y of [64, 65]) blocks.delete(`2,${y},${z}`)
+    for (const x of [4, 5, 6]) blocks.delete(`${x},64,8`)
+    blocks.delete('2,66,7')
+    blocks.set('1,64,6', Option.getOrThrow(blockIdOf('furnace')))
+    blocks.set('0,64,4', Option.getOrThrow(blockIdOf('crafting_table')))
+    const source = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,0'] }, inventory: inventoryFixture('tools'), spawnPose: { feetPosition: position(2.5, 64, 6.5), yawRadians: 0, pitchRadians: 0 } })
+    const target = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks: new Map(), loaded: [] } })
+    const stores = { forDimension: (dimension: string) => dimension === 'nether' ? target.chunkStore : source.chunkStore }
+    const runtime = yield* makeHeadlessRuntime(source, RandomSeed(42), stores)
+    const result = yield* runProgressionBot(runtime, stores, { start: GoalStageId('enter-nether'), end: GoalStageId('enter-nether') }, RandomSeed(42), (observation) => observation.storage.inventory.slots.some((slot) => slot?.item === 'obsidian' && slot.count >= 10) && observation.storage.inventory.slots.some((slot) => slot?.item === 'flint_and_steel'))
+    expect(result, JSON.stringify(result)).toMatchObject({ _tag: 'Stopped' })
+    expect((yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)).state.inventory.slots).toEqual(inventoryFixture('portal'))
+  }))
+  it.effect('手組みの世界。実際の地形（seed 42）での探索は GR3-e: builds and travels from the inventory fixture', () => Effect.gen(function* () {
+    // This world is hand-built; exploration of generated seed 42 terrain belongs to GR3-e.
+    const inventory = inventoryFixture('portal')
+    const stone = Option.getOrThrow(blockIdOf('stone'))
+    const blocks = new Map<string, typeof stone>()
+    for (let x = 0; x <= 8; x += 1) for (let z = 0; z <= 9; z += 1) for (const y of [62, 63]) blocks.set(`${x},${y},${z}`, stone)
+    for (let x = 0; x <= 5; x += 1) for (let y = 63; y <= 68; y += 1) blocks.set(`${x},${y},3`, stone)
+    const source = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,0'] }, inventory, spawnPose: { feetPosition: position(2.5, 64, 6.5), yawRadians: 0, pitchRadians: 0 } })
+    const target = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks: new Map(), loaded: [] } })
+    const stores = { forDimension: (dimension: string) => dimension === 'nether' ? target.chunkStore : source.chunkStore }
+    const runtime = yield* makeHeadlessRuntime(source, RandomSeed(42), stores)
+    expect((yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)).state.inventory.slots).toEqual(inventory)
+    const result = yield* runProgressionBot(runtime, stores, { start: GoalStageId('enter-nether'), end: GoalStageId('enter-nether') }, RandomSeed(42))
+    expect(result, JSON.stringify(result)).toMatchObject({ _tag: 'Finished' })
     const player = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)
     expect(player.state.pose.feetPosition.dimension).toBe('nether')
   }))
