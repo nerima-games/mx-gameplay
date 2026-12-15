@@ -3,7 +3,7 @@ import { RandomSeed } from '@nerima-games/mc-kernel'
 import { isNight } from '@nerima-games/mc-sim'
 import { Effect } from 'effect'
 import { runProgressionBot } from '../../apps/progression-bot/main.js'
-import { forkCondition, makeForkStop, originOf, readForkState, runToFork } from '../../apps/progression-bot/night-branches.js'
+import { forkCondition, makeForkStop, originOf, readForkState, runNightBranches, runShelterPolicy, runToFork } from '../../apps/progression-bot/night-branches.js'
 import { startAutopilot } from '../../src/autopilot/decide.js'
 import { GoalStageId } from '../../src/domain/goal-catalog.js'
 
@@ -76,5 +76,40 @@ describe('night branch prefix', () => {
     expect(state.roster).toEqual(roster.state.entities)
     expect(state.roster.length).toBeGreaterThan(0)
     expect(state.memory).toEqual(memory)
+  }), 900_000)
+})
+
+describe('night branches', () => {
+  it.effect('measures seed 1 in independent worlds', () => Effect.gen(function* () {
+    const result = yield* runNightBranches(() => openPlainsWorld(1, { logs: true }), objective, RandomSeed(1))
+    expect(result.shelter.death).toEqual({ status: 'observed', value: false })
+    expect(result.shelter.shelter?.closedAtEnd).toBe(true)
+    expect(result.shelter.hostileDamages).toBe(0)
+    expect(result.exposed.death).toEqual({ status: 'unobserved', reason: 'player died before night' })
+    expect(result.exposed.hostileDamages).toBe(9)
+    expect(result.exposed.operations.at(-1)?.result).toBe('dead')
+    expect(result.shelter.forkTick).toBe(180)
+    expect(result.exposed.forkTick).toBe(180)
+    expect(result.trial.shelterOrigin).toBe(result.trial.exposedOrigin)
+    expect(result.trial.shelterDeath).toEqual({ status: 'observed', value: false })
+    expect(result.trial.exposedDeath).toEqual({ status: 'unobserved', reason: 'player died before night' })
+  }), 900_000)
+  it.effect('measures seed 15 surviving outside', () => Effect.gen(function* () {
+    const result = yield* runNightBranches(() => openPlainsWorld(15, { logs: true }), objective, RandomSeed(15))
+    expect(result.exposed.death).toEqual({ status: 'observed', value: false })
+    expect(result.exposed.hostileDamages).toBe(0)
+    expect(result.trial.shelterOrigin).toBe(result.trial.exposedOrigin)
+  }), 900_000)
+  it.effect('rejects an open shelter corner', () => Effect.gen(function* () {
+    const world = yield* openPlainsWorld(1, { openCorner: true })
+    const result = yield* runShelterPolicy(world)
+    expect(result.death).toEqual({ status: 'unmeasurable', reason: 'shelter corner open' })
+  }), 900_000)
+  it.effect('exposes a reused runtime by its changed fork tick', () => Effect.gen(function* () {
+    const world = yield* openPlainsWorld(1, { logs: true })
+    const result = yield* runNightBranches(() => Effect.succeed(world), objective, RandomSeed(1))
+    expect(result.shelter.forkTick).toBe(180)
+    expect(result.exposed.forkTick).toBeGreaterThan(result.shelter.forkTick)
+    expect(result.exposed.origin).not.toBe(result.shelter.origin)
   }), 900_000)
 })
