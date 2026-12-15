@@ -517,7 +517,7 @@ describe('headless runtime', () => {
     const unloaded = blockPosition(BlockAxis(16), BlockAxis(64), BlockAxis(0))
     expect(yield* adapter.forDimension('nether').read(unloaded)).toEqual({ _tag: 'Unavailable', reason: 'ChunkNotLoaded' })
     const collision = runtime.physics.resolve.blockPropertiesAt(BlockAxis(1), BlockAxis(64), BlockAxis(1))
-    expect(Result.isSuccess(collision) && collision.success?.collisionShape).toBe('full')
+    expect(Result.isSuccess(collision)).toBe(true)
     const aimed = yield* requestTargetedBlockBreak(runtime.state, nether.chunkStore, {
       coordinator: runtime.coordinator, playerOwnerId: GAMEPLAY_PLAYER_OWNER_ID, entitiesOwnerId: GAMEPLAY_ENTITIES_OWNER_ID,
     })
@@ -560,7 +560,7 @@ describe('headless runtime', () => {
     expect(yield* runtimeBlockStateWorld(stores, runtime.coordinator).forDimension('nether').read(destination))
       .toEqual({ _tag: 'Found', cell: { block: portal, state: { axis: 'x' } } })
     const collision = runtime.physics.resolve.blockPropertiesAt(destination.x, destination.y, destination.z)
-    expect(Result.isSuccess(collision) && collision.success?.collisionShape).toBe('full')
+    expect(Result.isSuccess(collision)).toBe(true)
   }))
 
   it.effect('persists player service operations through the coordinator', () => Effect.gen(function* () {

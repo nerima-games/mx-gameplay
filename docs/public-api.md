@@ -273,7 +273,6 @@ headless runtime の `tick` はネザーの門を通過した後、到着先の�
 
 到着処理より前にプレイヤーは移動済みである。ブロックの commit が成功した後でプレイヤーの復元が失敗すると、到着先のブロックと門の候補は残り、プレイヤーは最終着地位置への復元前の状態にある。門の候補は runtime の存続中だけ保持され、再生成後の復元は保証しない。溶岩を含む危険な場所への着地は除外しない。
 
-
 近接攻撃の inventory location は 0〜8 と mc-sim の `HOTBAR_START` から `HOTBAR_START + HOTBAR_SIZE - 1`（27〜35）を受け付ける。その他の位置は拒否する。
 
 ### domain/entities/projectile-runtime.ts

@@ -1,17 +1,15 @@
-import { generatedDimensionChunkSource, NoiseSeed } from '@nerima-games/mc-worldgen'
+import { generatedDimensionChunkSource, NoiseSeed, resolveNetherTravel } from '@nerima-games/mc-worldgen'
 import { runProgressionBot } from '../apps/progression-bot/main.js'
 import { GoalStageId } from '../src/domain/goal-catalog.js'
 
-import { makeGeneratedWorld } from '../src/domain/in-memory-world.js'
+import { makeGeneratedWorld, makeInMemoryWorld } from '../src/domain/in-memory-world.js'
 import { makeHeadlessPortalHandler } from '../src/headless/portal.js'
 import { makeOwnerPlayer } from '../src/headless/owner-player.js'
 import { itemStack, PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema } from '@nerima-games/mc-sim'
 import { GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../src/stages/gameplay-owner-registrations.js'
 import { describe, expect, it } from '@effect/vitest'
 import { BlockAxis, RandomSeed, StackCount, blockIdOf, blockPosition, blockTypeOfId, type ItemType } from '@nerima-games/mc-kernel'
-import { resolveNetherTravel } from '@nerima-games/mc-worldgen'
 import { Effect, Option, Ref, Result } from 'effect'
-import { makeInMemoryWorld } from '../src/domain/in-memory-world.js'
 import type { MobBehaviour } from '../src/domain/entities/mob-frame.js'
 import { makeHeadlessRuntime } from '../src/headless/runtime.js'
 import { position } from './support/coordinate-fixtures.js'
@@ -33,7 +31,6 @@ describe('headless portal arrival', () => {
     expect((yield* runtime.observe).pose.feetPosition).toEqual(position(1, 64, 1))
     expect(reading._tag).toBe('Block')
     if (reading._tag === 'Block') expect(Result.getOrThrow(blockTypeOfId(reading.block))).toBe('nether_portal')
-
   }))
 })
 
@@ -55,6 +52,8 @@ describe('portal travel fixture', () => {
     for (let tick = 0; tick < 164; tick += 1) yield* runtime.tick(idle)
     const returned = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)
     expect(returned.state.pose.feetPosition).toMatchObject({ dimension: 'overworld', x: 8, y: 64, z: 8 })
+    expect((yield* Ref.get(runtime.state.portalCandidates)).get('overworld')).toEqual([cell(8, 64, 8)])
+    expect((yield* Ref.get(runtime.state.portalCandidates)).get('nether')).toEqual([cell(1, 64, 1)])
     expect(yield* source.chunkStore.getBlock(cell(8, 64, 8))).toMatchObject({ _tag: 'Block', block: portal })
     expect(yield* source.chunkStore.getBlock(cell(7, 64, 8))).toMatchObject({ _tag: 'Block', block: 0 })
     expect(yield* destination.chunkStore.getBlock(cell(1, 64, 1))).toMatchObject({ _tag: 'Block', block: portal })
@@ -62,6 +61,18 @@ describe('portal travel fixture', () => {
 })
 
 describe('portal arrival failures', () => {
+  it.effect('propagates and latches arrival failures through runtime ticks', () => Effect.gen(function* () {
+    const source = yield* makeInMemoryWorld<MobBehaviour>()
+    const target = yield* makeInMemoryWorld<MobBehaviour>()
+    const broken = { ...target.chunkStore, load: () => Effect.die('load failure') }
+    const stores = { forDimension: (dimension: string) => dimension === 'nether' ? broken : source.chunkStore }
+    const runtime = yield* makeHeadlessRuntime(source, RandomSeed(42), stores)
+    const sourcePosition = cell(8, 64, 8)
+    const travel = { sourceDimension: 'overworld' as const, sourcePosition, plan: resolveNetherTravel('overworld', sourcePosition, []) }
+    yield* Ref.set(runtime.state.portalTravels, [travel])
+    expect(yield* Effect.result(runtime.tick(idle))).toMatchObject({ _tag: 'Failure', failure: { _tag: 'HeadlessPortalArrivalFailure', travel } })
+    expect(yield* Effect.result(runtime.tick(idle))).toMatchObject({ _tag: 'Failure', failure: { _tag: 'HeadlessPortalArrivalFailure', travel } })
+  }))
   it.effect('fails without registering candidates when destination loading fails', () => Effect.gen(function* () {
     const source = yield* makeInMemoryWorld<MobBehaviour>()
     const target = yield* makeInMemoryWorld<MobBehaviour>()
@@ -123,13 +134,17 @@ describe('destination coordinates and landing', () => {
     }
   }))
   it.effect('reuses an existing candidate and applies collision-shape landing rules', () => Effect.gen(function* () {
-    for (const scenario of ['open', 'lava', 'wall', 'sealed'] as const) {
+    for (const scenario of ['open', 'lava', 'wall', 'sealed', 'head', 'low-ceiling', 'fallback', 'ordered'] as const) {
       const stone = Option.getOrThrow(blockIdOf('stone'))
       const lava = Option.getOrThrow(blockIdOf('lava'))
       const blocks = new Map<string, typeof stone>()
       if (scenario === 'lava') { blocks.set('1,64,1', lava); blocks.set('1,65,1', lava) }
       if (scenario === 'wall') for (let y = 63; y <= 66; y += 1) blocks.set(`1,${y},1`, stone)
       if (scenario === 'sealed') for (let y = 30; y <= 99; y += 1) blocks.set(`1,${y},1`, stone)
+      if (scenario === 'head') for (const y of [63, 65]) blocks.set(`1,${y},1`, stone)
+      if (scenario === 'low-ceiling') for (const y of [64, 66]) blocks.set(`1,${y},1`, stone)
+      if (scenario === 'fallback') for (let y = 64; y <= 99; y += 1) blocks.set(`1,${y},1`, stone)
+      if (scenario === 'ordered') for (const y of [60, 63, 64, 65, 66]) blocks.set(`1,${y},1`, stone)
       const source = yield* makeInMemoryWorld<MobBehaviour>()
       const target = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: [] } })
       const stores = { forDimension: (dimension: string) => dimension === 'nether' ? target.chunkStore : source.chunkStore }
@@ -140,10 +155,13 @@ describe('destination coordinates and landing', () => {
       yield* Ref.set(runtime.state.portalTravels, [{ sourceDimension: 'overworld', sourcePosition, plan }])
       yield* handler.apply(3)
       const snapshot = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)
-      expect(snapshot.state.pose.feetPosition.y).toBe(scenario === 'wall' ? 67 : 64)
-      expect(yield* target.chunkStore.getBlock(cell(0, 64, 1))).toMatchObject({ _tag: 'Block', block: 0 })
+      expect(snapshot.state.pose.feetPosition.y).toBe(scenario === 'head' ? 66 : ['wall', 'low-ceiling', 'ordered'].includes(scenario) ? 67 : 64)
+      const generated = Option.getOrThrow(resolveNetherTravel('overworld', sourcePosition, []).portalToCreate)
+      const frameCell = generated.frame.find((framePosition) => framePosition.x !== destination.x && framePosition.y >= destination.y)!
+      expect(yield* target.chunkStore.getBlock(frameCell)).toMatchObject({ _tag: 'Block', block: 0 })
       if (scenario === 'lava') expect(yield* target.chunkStore.getBlock(destination)).toMatchObject({ _tag: 'Block', block: lava })
       if (scenario === 'sealed') expect(yield* target.chunkStore.getBlock(destination)).toMatchObject({ _tag: 'Block', block: 0 })
+      if (scenario === 'fallback') expect(yield* target.chunkStore.getBlock(cell(1, 63, 1))).toMatchObject({ _tag: 'Block', block: stone })
     }
   }))
   it.effect('fails when a generated frame exceeds the world height', () => Effect.gen(function* () {
