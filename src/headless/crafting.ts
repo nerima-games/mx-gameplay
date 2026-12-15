@@ -3,9 +3,8 @@ import { craftFromGrid, PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema
 import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { Effect, Result } from 'effect'
 import type { AutopilotIntent } from '../autopilot/intent.js'
-import { EYE_LEVEL_OFFSET } from '../domain/in-memory-player.js'
+import { withinBlockReach } from './reach.js'
 import { GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../stages/gameplay-owner-registrations.js'
-import { DEFAULT_BLOCK_REACH } from '../stages/registration-core.js'
 import type { HeadlessRuntime } from './runtime.js'
 
 export type HeadlessCraftResult = CraftResult | { readonly _tag: 'StationMissing' | 'OutOfReach' } | { readonly _tag: 'Failed'; readonly cause: unknown }
@@ -24,8 +23,7 @@ export const craftHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegist
       if (intent.station === undefined) return { _tag: 'StationMissing' } as const
       const target: BlockPosition = intent.station
       const feet = player.feetPosition
-      const distance = Math.hypot(Math.max(target.x - feet.x, 0, feet.x - (target.x + 1)), Math.max(target.y - (feet.y + EYE_LEVEL_OFFSET), 0, feet.y + EYE_LEVEL_OFFSET - (target.y + 1)), Math.max(target.z - feet.z, 0, feet.z - (target.z + 1)))
-      if (distance > DEFAULT_BLOCK_REACH) return { _tag: 'OutOfReach' } as const
+      if (!withinBlockReach(feet, target)) return { _tag: 'OutOfReach' } as const
       const reading = yield* stores.forDimension(feet.dimension).getBlock(target)
       if (reading._tag !== 'Block' || Result.getOrUndefined(blockTypeOfId(reading.block)) !== 'crafting_table') return { _tag: 'StationMissing' } as const
       context = { station: RecipeStationTag('crafting_table') }

@@ -1,4 +1,4 @@
-import { blockOfPlaceableItem, blockTypeOfId, isPlaceableItem } from '@nerima-games/mc-kernel'
+import { BlockAxis, blockPosition, blockOfPlaceableItem, blockTypeOfId, isPlaceableItem } from '@nerima-games/mc-kernel'
 import { PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, type StorageLocation } from '@nerima-games/mc-sim'
 import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { Effect, Option, Result } from 'effect'
@@ -19,17 +19,28 @@ export const placeHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegist
   const player = yield* Effect.result(runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema))
   if (Result.isFailure(player)) return { _tag: 'Failed', reason: 'Unavailable', cause: player.failure } as const
   const feet = player.success.state.pose.feetPosition
-  const dx = intent.target.x + 0.5 - feet.x, dy = intent.target.y - 0.01 - (feet.y + EYE_LEVEL_OFFSET), dz = intent.target.z + 0.5 - feet.z
-  const viewpoint = { yawRadians: Math.atan2(-dx, -dz), pitchRadians: Math.atan2(dy, Math.hypot(dx, dz)) }
-  const aimed = yield* Effect.result(runtime.tick({ ...idle, viewpoint }))
-  if (Result.isFailure(aimed)) return { _tag: 'Failed', reason: 'Blocked', cause: aimed.failure } as const
   const store = stores.forDimension(feet.dimension)
   const before = yield* store.getBlock(intent.target)
   if (before._tag !== 'Block' || before.block !== 0) return { _tag: 'Failed', reason: 'Blocked' } as const
   const context = { coordinator: runtime.coordinator, playerOwnerId: GAMEPLAY_PLAYER_OWNER_ID, entitiesOwnerId: GAMEPLAY_ENTITIES_OWNER_ID }
-  const target = yield* Effect.result(resolveTargetedBlock(store, context))
-  if (Result.isFailure(target)) return { _tag: 'Failed', reason: 'Unavailable', cause: target.failure } as const
-  if (Option.isNone(target.success) || Number(target.success.value.adjacentPosition.x) !== intent.target.x || Number(target.success.value.adjacentPosition.y) !== intent.target.y || Number(target.success.value.adjacentPosition.z) !== intent.target.z) return { _tag: 'Failed', reason: 'OutOfReach' } as const
+  let found = false
+  for (const [sx, sy, sz] of [[0, -1, 0], [-1, 0, 0], [1, 0, 0], [0, 0, -1], [0, 0, 1], [0, 1, 0]] as const) {
+    const support = blockPosition(BlockAxis(intent.target.x + sx), BlockAxis(intent.target.y + sy), BlockAxis(intent.target.z + sz))
+    const reading = yield* store.getBlock(support)
+    const type = reading._tag === 'Block' ? Result.getOrUndefined(blockTypeOfId(reading.block)) : undefined
+    if (type === undefined || type === 'air' || type === 'water' || type === 'lava') continue
+    const dx = support.x + 0.5 - sx * 0.49 - feet.x, dy = support.y + 0.5 - sy * 0.49 - (feet.y + EYE_LEVEL_OFFSET), dz = support.z + 0.5 - sz * 0.49 - feet.z
+    const viewpoint = { yawRadians: Math.atan2(-dx, -dz), pitchRadians: Math.atan2(dy, Math.hypot(dx, dz)) }
+    const aimed = yield* Effect.result(runtime.tick({ ...idle, viewpoint }))
+    if (Result.isFailure(aimed)) return { _tag: 'Failed', reason: 'Blocked', cause: aimed.failure } as const
+    const target = yield* Effect.result(resolveTargetedBlock(store, context))
+    if (Result.isFailure(target)) return { _tag: 'Failed', reason: 'Unavailable', cause: target.failure } as const
+    if (Option.isSome(target.success) && Number(target.success.value.adjacentPosition.x) === intent.target.x && Number(target.success.value.adjacentPosition.y) === intent.target.y && Number(target.success.value.adjacentPosition.z) === intent.target.z) {
+      found = true
+      break
+    }
+  }
+  if (!found) return { _tag: 'Failed', reason: 'OutOfReach' } as const
   const queued = yield* Effect.result(requestTargetedBlockPlacement(runtime.state, store, context, item))
   if (Result.isFailure(queued)) return { _tag: 'Failed', reason: 'Unavailable', cause: queued.failure } as const
   const placed = yield* Effect.result(runtime.tick(idle))
