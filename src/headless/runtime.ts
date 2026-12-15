@@ -28,12 +28,13 @@ import { makeOwnerPlayer } from './owner-player.js'
 import { runtimeBlockStateWorld, runtimePhysics } from './world.js'
 import { makeHeadlessBedPort, type HeadlessBedPort } from './bed.js'
 import { makeHeadlessFurnacePort } from './furnace.js'
+import { makeHeadlessPortalHandler, type HeadlessPortalArrivalFailure } from './portal.js'
 
 const TICK = DeltaTimeSecs(1 / 20)
 const WORLD = Schema.decodeUnknownSync(WorldIdSchema)('headless-runtime')
 export type HeadlessInput = Readonly<{ movement: MovementIntent; jump: boolean; sneak: boolean; sprint: boolean; mine?: boolean; viewpoint?: Pick<PlayerPose, 'yawRadians' | 'pitchRadians'> }>
 export type HeadlessRuntime = Readonly<{
-  tick: (input: HeadlessInput) => Effect.Effect<void, Brand.BrandError | SurvivalHungerError | Effect.Error<ReturnType<PlayerServiceApi['moveTo']>> | Effect.Error<ReturnType<typeof resolveTargetedBlock>> | Effect.Error<ReturnType<ReturnType<typeof makeHeadlessFurnacePort>['advance']>>>
+  tick: (input: HeadlessInput) => Effect.Effect<void, HeadlessPortalArrivalFailure | Brand.BrandError | SurvivalHungerError | Effect.Error<ReturnType<PlayerServiceApi['moveTo']>> | Effect.Error<ReturnType<typeof resolveTargetedBlock>> | Effect.Error<ReturnType<ReturnType<typeof makeHeadlessFurnacePort>['advance']>>>
   observe: Effect.Effect<Readonly<{ pose: PlayerPose; time: TimeState; velocity: VelocityVector; grounded: boolean; tick: SimulationTick; seed: RandomSeed; furnaces: Effect.Success<ReturnType<typeof makeHeadlessFurnacePort>['port']['snapshot']> }>>
   coordinator: WorldCommitCoordinatorApi
   furnace: ReturnType<typeof makeHeadlessFurnacePort>['port']
@@ -54,6 +55,7 @@ export const makeHeadlessRuntime = (world: InMemoryWorld<MobBehaviour>, seed: Ra
   const player = makeOwnerPlayer(coordinator)
   const furnace = makeHeadlessFurnacePort(coordinator, stores)
   const state = yield* makeGameplayFrameStateForOwner({ coordinator, vitalsOwnerId: GAMEPLAY_VITALS_OWNER_ID })
+  const portal = makeHeadlessPortalHandler({ state, stores, coordinator, player })
   yield* Ref.set(state.rollSeed, seed)
   const sim = yield* makeSimFrameState
   const simInput = makeSimInputPort(sim)
@@ -148,6 +150,7 @@ export const makeHeadlessRuntime = (world: InMemoryWorld<MobBehaviour>, seed: Ra
       yield* Effect.provide(stagesFor(currentStore)[index]!.run(TICK), clock)
     }
     yield* furnace.advance(TICK)
+    yield* portal.apply(radius)
     const destinationDimension = yield* player.dimension
     if (destinationDimension !== currentDimension) {
       const destinationPose = yield* player.pose
