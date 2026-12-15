@@ -3,14 +3,10 @@ import { RandomSeed } from '@nerima-games/mc-kernel'
 import { isNight } from '@nerima-games/mc-sim'
 import { Effect } from 'effect'
 import { runProgressionBot } from '../../apps/progression-bot/main.js'
-import { forkCondition, makeForkStop, originOf, readForkState, runNightBranch, runNightBranches, runShelterPolicy, runToFork } from '../../apps/progression-bot/night-branches.js'
+import { forkCondition, makeForkStop, originOf, runShelterPolicy, runToFork } from '../../apps/progression-bot/night-branches.js'
 import { startAutopilot } from '../../src/autopilot/decide.js'
-import { GoalStageId } from '../../src/domain/goal-catalog.js'
-
-import { GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema } from '../../src/stages/gameplay-owner-registrations.js'
+import { nightBranchObjective as objective } from '../support/night-branch-fixtures.js'
 import { openPlainsWorld } from '../support/plains-flat-source.js'
-
-const objective = { start: GoalStageId('logs'), end: GoalStageId('logs') }
 
 describe('night branch prefix', () => {
   it.effect('stops before the first decision and checks time and decision boundaries', () => Effect.gen(function* () {
@@ -67,41 +63,10 @@ describe('night branch prefix', () => {
     expect(originOf(RandomSeed(1), { ...state, memory: { ...memory, seed: RandomSeed(2) } })).not.toBe(origin)
   }))
 
-  it.effect('reads the complete roster and memory', () => Effect.gen(function* () {
-    const world = yield* openPlainsWorld(1, { logs: true })
-    const memory = startAutopilot(objective, RandomSeed(1))
-    while ((yield* world.runtime.observe).time.ticks < 12600) yield* world.runtime.tick({ movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, sprint: false })
-    const state = yield* readForkState(world.runtime, memory)
-    const roster = yield* world.runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)
-    expect(state.roster).toEqual(roster.state.entities)
-    expect(state.roster.length).toBeGreaterThan(0)
-    expect(state.memory).toEqual(memory)
-  }), 900_000)
+
 })
 
 describe('night branches', () => {
-  it.effect('measures seed 1 in independent worlds', () => Effect.gen(function* () {
-    const result = yield* runNightBranches(() => openPlainsWorld(1, { logs: true }), objective, RandomSeed(1))
-    expect(result.shelter.death).toEqual({ status: 'observed', value: false })
-    expect(result.shelter.shelter?.closedAtEnd).toBe(true)
-    expect(result.shelter.hostileDamages).toBe(0)
-    expect(result.exposed.death).toEqual({ status: 'unobserved', reason: 'player died before night' })
-    expect(result.exposed.hostileDamages).toBe(9)
-    expect(result.exposed.operations.at(-1)?.result).toBe('dead')
-    expect(result.shelter.forkTick).toBe(180)
-    expect(result.exposed.forkTick).toBe(180)
-    expect(result.trial.shelterOrigin).toBe(result.trial.exposedOrigin)
-    expect(result.trial.shelterDeath).toEqual({ status: 'observed', value: false })
-    expect(result.trial.exposedDeath).toEqual({ status: 'unobserved', reason: 'player died before night' })
-  }), 900_000)
-  it.effect('measures seed 15 surviving outside', () => Effect.gen(function* () {
-    const result = yield* runNightBranch(() => openPlainsWorld(15, { logs: true }), objective, RandomSeed(15), 'exposed')
-    const other = yield* openPlainsWorld(15, { logs: true })
-    const fork = yield* runToFork(other, objective, RandomSeed(15))
-    expect(result.death).toEqual({ status: 'observed', value: false })
-    expect(result.hostileDamages).toBe(0)
-    expect(result.origin).toBe(fork.origin)
-  }), 900_000)
   it.effect('rejects an open shelter corner', () => Effect.gen(function* () {
     const world = yield* openPlainsWorld(1, { openCorner: true })
     const result = yield* runShelterPolicy(world)

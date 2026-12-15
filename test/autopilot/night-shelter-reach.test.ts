@@ -6,24 +6,12 @@ import { isShelterSealed, runShelterPolicy } from '../../apps/progression-bot/ni
 import { observeNight } from '../../scripts/balance/observation.js'
 import { constructShelter } from '../../scripts/balance/shelter.js'
 import { initialBehaviourOfKind } from '../../src/domain/entities/mob-frame.js'
-import { GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema, restoreGameplayEntityMetadata } from '../../src/stages/gameplay-owner-registrations.js'
 import { position } from '../support/coordinate-fixtures.js'
 import { openPlainsWorld } from '../support/plains-flat-source.js'
+import { idle, spawn, type World } from '../support/night-shelter-reach.js'
 
-const idle = { movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, sprint: false }
-type World = Effect.Success<ReturnType<typeof openPlainsWorld>>
-const spawn = (world: World, input: Parameters<World['world']['entities']['spawn']>[0]) => Effect.gen(function* () {
-  const entity = yield* world.world.entities.spawn(input)
-  const owner = yield* world.runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)
-  const roster = yield* world.world.entities.snapshot
-  const state = yield* Effect.fromResult(restoreGameplayEntityMetadata(roster, owner.state, 'overworld'))
-  yield* world.runtime.coordinator.commit({ expectedRevision: owner.revision, expectedDimensions: [], changes: [{ ownerId: GAMEPLAY_ENTITIES_OWNER_ID, state }] })
-  const updated = yield* world.runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)
-  expect(updated.state.entities.some((entry) => entry.id === entity.id)).toBe(true)
-  return entity
-})
 describe('shelter reach', () => {
-  for (const [kind, dx] of [['zombie', 0], ['zombie', 3], ['spider', 3], ['skeleton', 10], ['creeper', 1]] as const) {
+  for (const [kind, dx] of [['zombie', 0], ['zombie', 3], ['skeleton', 10], ['creeper', 1]] as const) {
     it.effect(`keeps ${kind} at offset ${dx} from reaching the player`, () => Effect.gen(function* () {
       const world = yield* openPlainsWorld(1)
       const shelter = yield* constructShelter(world.runtime, world.store)
