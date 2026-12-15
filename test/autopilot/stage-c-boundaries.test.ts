@@ -1,7 +1,7 @@
 import { describe, expect, it } from '@effect/vitest'
-import { BlockAxis, RandomSeed, StackCount, blockIdOf, blockPosition, type ItemType } from '@nerima-games/mc-kernel'
+import { BlockAxis, RandomSeed, StackCount, WorldPositionSchema, blockIdOf, blockPosition, type ItemType } from '@nerima-games/mc-kernel'
 import { itemStack, storageFromInventory, PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema } from '@nerima-games/mc-sim'
-import { Effect, Option, Result } from 'effect'
+import { Effect, Option, Result, Schema } from 'effect'
 import { decideAutopilot, startAutopilot } from '../../src/autopilot/decide.js'
 import { observeForAutopilot } from '../../src/autopilot/observation.js'
 import type { MobBehaviour } from '../../src/domain/entities/mob-frame.js'
@@ -60,5 +60,53 @@ describe('portal ignition position', () => {
     const lit = { ...memory('portal-frame'), selected: { _tag: 'Inventory', slotIndex: 0 } as const }
     const outside = decideAutopilot(lit, { ...base, blocks: obsidian.concat(floor), storage: stock([['flint_and_steel', 1]]) }, undefined)
     expect(outside).toMatchObject({ intent: { _tag: 'Walk', destination: { x: 2.5, y: 64, z: 4.5 } } })
+  }))
+})
+
+describe('group C remaining decision branches', () => {
+  const frame = (bottom: 'obsidian' | 'stone' | 'none') => [1, 4].flatMap((x) => [64, 65, 66].map((y) => block('obsidian', x, y, 4)))
+    .concat([2, 3].map((x) => block('obsidian', x, 67, 4)))
+    .concat(bottom === 'none' ? [] : [2, 3].map((x) => block(bottom, x, 63, 4)))
+  const floor = [2, 3].flatMap((x) => [5, 6].map((z) => block('stone', x, 63, z)))
+  const kit = stock([['flint_and_steel', 1], ['obsidian', 10]])
+  it.effect('finishes flint-and-steel when one is already held', () => Effect.gen(function* () {
+    const base = yield* setup
+    expect(decideAutopilot(memory('flint-and-steel'), { ...base, blocks: [], storage: stock([['flint_and_steel', 1]]) }, undefined)).toMatchObject({ _tag: 'Finished' })
+  }))
+  it.effect('gives up when gravel has nowhere to be placed', () => Effect.gen(function* () {
+    const base = yield* setup
+    expect(decideAutopilot(memory('flint-and-steel'), { ...base, blocks: [], storage: stock([['iron_ingot', 1], ['gravel', 1]]) }, undefined)).toMatchObject({ _tag: 'GaveUp', reason: 'NoPlacementSpace' })
+  }))
+  it.effect('finishes portal-frame when a portal is visible or the player is in the Nether', () => Effect.gen(function* () {
+    const base = yield* setup
+    expect(decideAutopilot(memory('portal-frame'), { ...base, blocks: [block('nether_portal', 2, 64, 4)] }, undefined)).toMatchObject({ _tag: 'Finished' })
+    const pose = { ...base.pose, feetPosition: Schema.decodeUnknownSync(WorldPositionSchema)({ ...base.pose.feetPosition, dimension: 'nether' }) }
+    expect(decideAutopilot(memory('portal-frame'), { ...base, pose, blocks: [] }, undefined)).toMatchObject({ _tag: 'Finished' })
+  }))
+  it.effect('collects obsidian first when the frame needs more than the bag holds', () => Effect.gen(function* () {
+    const base = yield* setup
+    const blocks = frame('obsidian').filter((b) => !(b.position.x === 2 && b.position.y === 67)).concat([block('stone', 2, 67, 3)], floor)
+    const decision = decideAutopilot(memory('portal-frame'), { ...base, blocks, storage: stock([['flint_and_steel', 1]]) }, undefined)
+    expect(decision).toMatchObject({ memory: { objective: { end: 'portal-frame' } } })
+    expect(decision).not.toMatchObject({ intent: { _tag: 'Place' } })
+  }))
+  it.effect('breaks a floor cell by hand when no pickaxe is carried', () => Effect.gen(function* () {
+    const base = yield* setup
+    expect(decideAutopilot(memory('portal-frame'), { ...base, blocks: frame('stone').concat(floor), storage: kit }, undefined)).toMatchObject({ intent: { _tag: 'Break', target: { x: 2, y: 63, z: 4 } } })
+  }))
+  it.effect('accepts hidden floor cells whether or not a solid lies beneath them', () => Effect.gen(function* () {
+    const base = yield* setup
+    const under = [2, 3].map((x) => block('stone', x, 62, 4))
+    for (const blocks of [frame('none').concat(floor), frame('none').concat(floor, under)]) {
+      expect(decideAutopilot(memory('portal-frame'), { ...base, blocks, storage: kit }, undefined)).toMatchObject({ _tag: 'Continue' })
+    }
+  }))
+  it.effect('rejects a site whose floor cells are fluid or hidden above fluid', () => Effect.gen(function* () {
+    const base = yield* setup
+    const water = [2, 3].map((x) => block('water', x, 62, 4))
+    const wet = [2, 3].map((x) => block('water', x, 63, 4))
+    for (const blocks of [frame('none').concat(floor, water), frame('none').concat(floor, wet)]) {
+      expect(decideAutopilot(memory('portal-frame'), { ...base, blocks, storage: kit }, undefined)).toMatchObject({ _tag: 'GaveUp', reason: 'NoPlacementSpace' })
+    }
   }))
 })
