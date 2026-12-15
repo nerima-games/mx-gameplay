@@ -13,11 +13,11 @@ export type AutopilotMemory = Readonly<{ objective: AutopilotObjective; seed: Ra
 export type AutopilotDecision =
   | { readonly _tag: 'Continue'; readonly memory: AutopilotMemory; readonly intent: AutopilotIntent }
   | { readonly _tag: 'Finished'; readonly memory: AutopilotMemory }
-  | { readonly _tag: 'GaveUp'; readonly memory: AutopilotMemory; readonly reason: 'UnsupportedObjective' | 'NoVisibleLog' | 'NoVisibleAnimal' | 'NoVisibleStone' | 'NoVisibleOre' | 'NoVisibleFluid' | 'NoVisibleGravel' | 'NoFuel' | 'NoPlacementSpace' | 'NoWalkableFloor' }
+  | { readonly _tag: 'GaveUp'; readonly memory: AutopilotMemory; readonly reason: 'UnsupportedObjective' | 'NoVisibleLog' | 'NoVisibleAnimal' | 'NoVisibleStone' | 'NoVisibleOre' | 'NoVisibleFluid' | 'NoVisibleGravel' | 'NoVisibleMob' | 'NoVisibleFortress' | 'NoFuel' | 'NoPlacementSpace' | 'NoWalkableFloor' }
   | { readonly _tag: 'GaveUp'; readonly memory: AutopilotMemory; readonly reason: 'ActionFailed'; readonly outcome: Exclude<AutopilotOutcome, { readonly _tag: 'Completed' }> }
 
 const groupBEnds: ReadonlyArray<GoalStageId> = ['torch', 'shelter-or-bed', 'morning', 'iron-ore', 'smelt-iron', 'iron-pickaxe', 'bucket', 'diamonds', 'diamond-pickaxe', 'obsidian'].map((end) => GoalStageId(end))
-const groupCEnds: ReadonlyArray<GoalStageId> = ['flint-and-steel', 'portal-frame', 'enter-nether'].map((end) => GoalStageId(end))
+const groupCEnds: ReadonlyArray<GoalStageId> = ['flint-and-steel', 'portal-frame', 'enter-nether', 'nether-fortress', 'defeat-blaze', 'blaze-rods', 'blaze-powder', 'ender-pearls'].map((end) => GoalStageId(end))
 
 export const startAutopilot = (objective: AutopilotObjective, seed: RandomSeed): AutopilotMemory => ({ objective, seed })
 

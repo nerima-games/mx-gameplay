@@ -16,7 +16,6 @@ vi.mock('@nerima-games/mc-sim', async (importOriginal) => {
   const { Result: FaultResult } = await import('effect')
   return {
     ...original,
-    get STARTER_RECIPES() { return faults.at === 'recipes' ? FaultResult.fail(faults.error) : original.STARTER_RECIPES },
     craftFromGrid: (...args: Parameters<typeof original.craftFromGrid>) => faults.at === 'craft' ? FaultResult.fail(faults.error) : original.craftFromGrid(...args),
     emptyFurnaceState: (...args: Parameters<typeof original.emptyFurnaceState>) => faults.at === 'empty' ? FaultResult.fail(faults.error) : original.emptyFurnaceState(...args),
     matchSmeltingRecipe: (...args: Parameters<typeof original.matchSmeltingRecipe>) => faults.at === 'recipe' ? FaultResult.fail(faults.error) : original.matchSmeltingRecipe(...args),
@@ -31,7 +30,7 @@ describe('headless domain failures', () => {
     const stores = { forDimension: () => world.chunkStore }
     const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
     const grid = Result.getOrThrow(craftGrid(2, 2, ['oak_log', undefined, undefined, undefined]))
-    for (const at of ['recipes', 'craft', 'inventory']) {
+    for (const at of ['craft', 'inventory']) {
       faults.at = at
       expect(yield* craftHeadless(runtime, stores, { _tag: 'Craft', grid })).toEqual({ _tag: 'Failed', cause: faults.error })
     }

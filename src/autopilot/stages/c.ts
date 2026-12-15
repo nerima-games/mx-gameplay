@@ -4,9 +4,15 @@ import { Result } from 'effect'
 import { GoalStageId } from '../../domain/goal-catalog.js'
 import type { AutopilotDecision, AutopilotMemory } from '../decide.js'
 import type { AutopilotObservation } from '../observation.js'
+import { betterWeapon } from './a.js'
 import { decideGroupB } from './b.js'
 
 const flintAndSteel = Result.getOrThrow(craftGrid(2, 2, ['iron_ingot', undefined, undefined, 'flint']))
+const blazePowder = Result.getOrThrow(craftGrid(1, 1, ['blaze_rod']))
+const BLAZE_ROD_GOAL = 6
+const ENDER_PEARL_GOAL = 12
+const ATTACK_PICKUP_DISTANCE = 1.15
+const APPROACH_STANDOFF = 0.75
 type Cell = readonly [number, number, number]
 type Frame = Readonly<{ cells: ReadonlyArray<Cell>; stand: Cell; inside: Cell; ignite: Cell; obsidian: number; distance: number }>
 const key = ([x, y, z]: Cell) => `${x},${y},${z}`
@@ -59,6 +65,30 @@ export const decideGroupC = (memory: AutopilotMemory, observation: AutopilotObse
   const type = (block: AutopilotObservation['blocks'][number]) => Result.getOrUndefined(blockTypeOfId(block.block))
   const nearest = (name: string) => observation.blocks.filter((b) => type(b) === name).sort((a, b) => Math.hypot(a.position.x + 0.5 - feet.x, a.position.y + 0.5 - feet.y, a.position.z + 0.5 - feet.z) - Math.hypot(b.position.x + 0.5 - feet.x, b.position.y + 0.5 - feet.y, b.position.z + 0.5 - feet.z))[0]
   const walk = ([x, y, z]: Cell) => action({ _tag: 'Walk', destination: position(PositionAxis(x + 0.5), PositionAxis(y), PositionAxis(z + 0.5)) })
+  const fightNearest = (kind: 'blaze' | 'enderman'): AutopilotDecision => {
+    const mob = observation.entities.filter((entity) => entity.kind === kind).sort((a, b) => Math.hypot(a.position.x - feet.x, a.position.z - feet.z) - Math.hypot(b.position.x - feet.x, b.position.z - feet.z))[0]
+    if (mob === undefined) return { _tag: 'GaveUp', memory, reason: 'NoVisibleMob' }
+    const dx = mob.position.x - feet.x, dz = mob.position.z - feet.z
+    const distance = Math.hypot(dx, dz)
+    if (distance > ATTACK_PICKUP_DISTANCE) return action({ _tag: 'Walk', destination: position(PositionAxis(mob.position.x - dx / distance * APPROACH_STANDOFF), PositionAxis(feet.y), PositionAxis(mob.position.z - dz / distance * APPROACH_STANDOFF)) })
+    const weapon = betterWeapon(memory, observation)
+    return weapon === undefined ? action({ _tag: 'Attack', target: mob.id }) : action({ _tag: 'Select', location: weapon })
+  }
+  if (memory.objective.end === 'nether-fortress') {
+    if (feet.dimension !== 'nether') return prerequisite('enter-nether')
+    return nearest('nether_brick') === undefined ? { _tag: 'GaveUp', memory, reason: 'NoVisibleFortress' } : finished()
+  }
+  if (memory.objective.end === 'defeat-blaze' || memory.objective.end === 'blaze-rods' || memory.objective.end === 'blaze-powder') {
+    if (memory.objective.end === 'defeat-blaze' && count('blaze_rod') >= 1) return finished()
+    if (memory.objective.end === 'blaze-rods' && count('blaze_rod') >= BLAZE_ROD_GOAL) return finished()
+    if (memory.objective.end === 'blaze-powder') {
+      if (count('blaze_powder') >= 1) return finished()
+      if (count('blaze_rod') >= 1) return action({ _tag: 'Craft', grid: blazePowder })
+    }
+    if (feet.dimension !== 'nether') return prerequisite('enter-nether')
+    return fightNearest('blaze')
+  }
+  if (memory.objective.end === 'ender-pearls') return count('ender_pearl') >= ENDER_PEARL_GOAL ? finished() : fightNearest('enderman')
   if (memory.objective.end === 'flint-and-steel') {
     if (count('flint_and_steel') > 0) return finished()
     if (count('iron_ingot') === 0) return prerequisite('smelt-iron', decideGroupB)

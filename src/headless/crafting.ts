@@ -1,5 +1,5 @@
 import { blockTypeOfId, RecipeStationTag, type BlockPosition } from '@nerima-games/mc-kernel'
-import { craftFromGrid, PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, STARTER_RECIPES, withInventory, type CraftResult } from '@nerima-games/mc-sim'
+import { craftFromGrid, PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, VANILLA_CRAFTING_RECIPES, withInventory, type CraftResult } from '@nerima-games/mc-sim'
 import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { Effect, Result } from 'effect'
 import type { AutopilotIntent } from '../autopilot/intent.js'
@@ -30,9 +30,8 @@ export const craftHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegist
     }
     const storageResult = yield* Effect.result(runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema))
     if (Result.isFailure(storageResult)) return { _tag: 'Failed', cause: storageResult.failure } as const
-    if (Result.isFailure(STARTER_RECIPES)) return { _tag: 'Failed', cause: STARTER_RECIPES.failure } as const
     const storage = storageResult.success
-    const outcome = craftFromGrid(storage.state.inventory, STARTER_RECIPES.success, grid, context)
+    const outcome = craftFromGrid(storage.state.inventory, VANILLA_CRAFTING_RECIPES, grid, context)
     if (Result.isFailure(outcome)) return { _tag: 'Failed', cause: outcome.failure } as const
     if (outcome.success.result._tag !== 'Crafted') return outcome.success.result
     const updated = withInventory(storage.state, outcome.success.inventory)
