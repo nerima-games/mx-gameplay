@@ -3,7 +3,7 @@ import { RandomSeed } from '@nerima-games/mc-kernel'
 import { isNight } from '@nerima-games/mc-sim'
 import { Effect } from 'effect'
 import { runProgressionBot } from '../../apps/progression-bot/main.js'
-import { forkCondition, makeForkStop, originOf, readForkState, runNightBranches, runShelterPolicy, runToFork } from '../../apps/progression-bot/night-branches.js'
+import { forkCondition, makeForkStop, originOf, readForkState, runNightBranch, runNightBranches, runShelterPolicy, runToFork } from '../../apps/progression-bot/night-branches.js'
 import { startAutopilot } from '../../src/autopilot/decide.js'
 import { GoalStageId } from '../../src/domain/goal-catalog.js'
 
@@ -95,10 +95,12 @@ describe('night branches', () => {
     expect(result.trial.exposedDeath).toEqual({ status: 'unobserved', reason: 'player died before night' })
   }), 900_000)
   it.effect('measures seed 15 surviving outside', () => Effect.gen(function* () {
-    const result = yield* runNightBranches(() => openPlainsWorld(15, { logs: true }), objective, RandomSeed(15))
-    expect(result.exposed.death).toEqual({ status: 'observed', value: false })
-    expect(result.exposed.hostileDamages).toBe(0)
-    expect(result.trial.shelterOrigin).toBe(result.trial.exposedOrigin)
+    const result = yield* runNightBranch(() => openPlainsWorld(15, { logs: true }), objective, RandomSeed(15), 'exposed')
+    const other = yield* openPlainsWorld(15, { logs: true })
+    const fork = yield* runToFork(other, objective, RandomSeed(15))
+    expect(result.death).toEqual({ status: 'observed', value: false })
+    expect(result.hostileDamages).toBe(0)
+    expect(result.origin).toBe(fork.origin)
   }), 900_000)
   it.effect('rejects an open shelter corner', () => Effect.gen(function* () {
     const world = yield* openPlainsWorld(1, { openCorner: true })
@@ -107,9 +109,11 @@ describe('night branches', () => {
   }), 900_000)
   it.effect('exposes a reused runtime by its changed fork tick', () => Effect.gen(function* () {
     const world = yield* openPlainsWorld(1, { logs: true })
-    const result = yield* runNightBranches(() => Effect.succeed(world), objective, RandomSeed(1))
-    expect(result.shelter.forkTick).toBe(180)
-    expect(result.exposed.forkTick).toBeGreaterThan(result.shelter.forkTick)
-    expect(result.exposed.origin).not.toBe(result.shelter.origin)
+    const first = yield* runToFork(world, objective, RandomSeed(1))
+    yield* world.runtime.tick({ movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, sprint: false })
+    const second = yield* runToFork(world, objective, RandomSeed(1))
+    expect(first.tick).toBe(180)
+    expect(second.tick).toBeGreaterThan(first.tick)
+    expect(second.origin).not.toBe(first.origin)
   }), 900_000)
 })
