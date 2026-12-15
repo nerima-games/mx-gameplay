@@ -10,7 +10,7 @@ const config: ReturnType<typeof defineConfig> = defineConfig({
     globals: false,
     pool: 'forks',
     isolate: true,
-    maxWorkers: '75%',
+    maxWorkers: '50%',
     include: ['test/**/*.{test,spec}.ts'],
     exclude: ['**/node_modules/**', '**/dist/**', '**/coverage/**', '**/.git/**'],
     testTimeout: 10000,
