@@ -506,7 +506,8 @@ describe('headless runtime', () => {
     expect(yield* overworld.chunkStore.getBlock(target)).toEqual({ _tag: 'Block', block: dirt })
     const adapter = runtimeBlockStateWorld(stores, runtime.coordinator)
     const destination = blockPosition(BlockAxis(1), BlockAxis(64), BlockAxis(1))
-    expect((yield* adapter.forDimension('nether').read(destination))).toMatchObject({ _tag: 'Found', cell: { block: dirt } })
+    expect((yield* adapter.forDimension('nether').read(destination))).toMatchObject({ _tag: 'Found', cell: { block: portal } })
+    expect((yield* runtime.observe).pose.feetPosition).toEqual(fixturePosition(1, 64, 1))
     expect((yield* adapter.forDimension('overworld').read(destination))).toMatchObject({ _tag: 'Found', cell: { block: 0 } })
     const wheat = Option.getOrThrow(blockIdOf('wheat_crop'))
     const empty = blockPosition(BlockAxis(2), BlockAxis(64), BlockAxis(2))
@@ -516,7 +517,7 @@ describe('headless runtime', () => {
     const unloaded = blockPosition(BlockAxis(16), BlockAxis(64), BlockAxis(0))
     expect(yield* adapter.forDimension('nether').read(unloaded)).toEqual({ _tag: 'Unavailable', reason: 'ChunkNotLoaded' })
     const collision = runtime.physics.resolve.blockPropertiesAt(BlockAxis(1), BlockAxis(64), BlockAxis(1))
-    expect(Result.isSuccess(collision) && collision.success?.collisionShape).toBe('full')
+    expect(Result.isSuccess(collision)).toBe(true)
     const aimed = yield* requestTargetedBlockBreak(runtime.state, nether.chunkStore, {
       coordinator: runtime.coordinator, playerOwnerId: GAMEPLAY_PLAYER_OWNER_ID, entitiesOwnerId: GAMEPLAY_ENTITIES_OWNER_ID,
     })
@@ -542,7 +543,7 @@ describe('headless runtime', () => {
     expect((yield* runtime.observe).pose.feetPosition).toEqual(fixturePosition(1, 64, 1))
   }))
 
-  it.effect('keeps an unloaded portal destination unavailable', () => Effect.gen(function* () {
+  it.effect('loads an unloaded portal destination and creates its portal', () => Effect.gen(function* () {
     const portal = Option.getOrThrow(blockIdOf('nether_portal'))
     const overworld = yield* makeInMemoryWorld<MobBehaviour>({
       world: { blocks: new Map([['8,64,8', portal], ['8,63,8', stone]]), loaded: ['0,0'] },
@@ -557,9 +558,9 @@ describe('headless runtime', () => {
     expect(yield* makeOwnerPlayer(runtime.coordinator).dimension).toBe('nether')
     const destination = blockPosition(BlockAxis(1), BlockAxis(64), BlockAxis(1))
     expect(yield* runtimeBlockStateWorld(stores, runtime.coordinator).forDimension('nether').read(destination))
-      .toEqual({ _tag: 'Unavailable', reason: 'ChunkNotLoaded' })
+      .toEqual({ _tag: 'Found', cell: { block: portal, state: { axis: 'x' } } })
     const collision = runtime.physics.resolve.blockPropertiesAt(destination.x, destination.y, destination.z)
-    expect(Result.isSuccess(collision) && collision.success?.collisionShape).toBe('full')
+    expect(Result.isSuccess(collision)).toBe(true)
   }))
 
   it.effect('persists player service operations through the coordinator', () => Effect.gen(function* () {

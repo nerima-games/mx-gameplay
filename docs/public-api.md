@@ -269,6 +269,9 @@ plan.md §4.2 を素直に読むと `input` の後ろでもあり、`redstone` �
 
 headless の `Place` は対象に接する支えを下、左右、前後、上の順に試す。どの面にも照準できなければ `OutOfReach` を返す。
 
+headless runtime の `tick` はネザーの門を通過した後、到着先の門を作るか既知の門を再利用する。到着処理が失敗すると `HeadlessPortalArrivalFailure` を返す。この失敗には通過元と到着先を含む `travel` と失敗の `cause` が入る。失敗後の runtime は保存や再試行に使わず、破棄する。
+
+到着処理より前にプレイヤーは移動済みである。ブロックの commit が成功した後でプレイヤーの復元が失敗すると、到着先のブロックと門の候補は残り、プレイヤーは最終着地位置への復元前の状態にある。門の候補は runtime の存続中だけ保持され、再生成後の復元は保証しない。溶岩を含む危険な場所への着地は除外しない。
 
 近接攻撃の inventory location は 0〜8 と mc-sim の `HOTBAR_START` から `HOTBAR_START + HOTBAR_SIZE - 1`（27〜35）を受け付ける。その他の位置は拒否する。
 
