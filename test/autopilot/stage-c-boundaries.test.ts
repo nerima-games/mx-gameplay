@@ -2,6 +2,7 @@ import { describe, expect, it } from '@effect/vitest'
 import { BlockAxis, RandomSeed, StackCount, WorldPositionSchema, blockIdOf, blockPosition, type ItemType } from '@nerima-games/mc-kernel'
 import { itemStack, storageFromInventory, PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema } from '@nerima-games/mc-sim'
 import { Effect, Option, Result, Schema } from 'effect'
+import { inventoryGoals } from '../../apps/progression-bot/goals.js'
 import { decideAutopilot, startAutopilot } from '../../src/autopilot/decide.js'
 import { observeForAutopilot } from '../../src/autopilot/observation.js'
 import type { MobBehaviour } from '../../src/domain/entities/mob-frame.js'
@@ -28,6 +29,35 @@ const stock = (items: ReadonlyArray<readonly [ItemType, number]>) => {
   items.forEach(([item, count], index) => { slots[index] = Result.getOrThrow(itemStack(item, StackCount(count))) })
   return storageFromInventory({ slots })
 }
+
+describe('Nether decision boundaries', () => {
+  it('maps Nether inventory signals', () => {
+    expect(inventoryGoals(stock([['blaze_rod', 6], ['blaze_powder', 2], ['ender_pearl', 12]]))).toMatchObject({ blazeRods: 6, blazePowder: 2, enderPearls: 12 })
+  })
+  it.effect('uses Nether thresholds and prerequisites', () => Effect.gen(function* () {
+    const base = yield* setup
+    const pose = { ...base.pose, feetPosition: Schema.decodeUnknownSync(WorldPositionSchema)({ ...base.pose.feetPosition, dimension: 'nether' }) }
+    const nether = { ...base, pose, blocks: [], entities: [] }
+    for (const [end, item, amount] of [['defeat-blaze', 'blaze_rod', 1], ['blaze-rods', 'blaze_rod', 6], ['blaze-powder', 'blaze_powder', 1], ['ender-pearls', 'ender_pearl', 12]] as const) {
+      expect(decideAutopilot(memory(end), { ...nether, storage: stock([[item, amount]]) }, undefined)).toMatchObject({ _tag: 'Finished' })
+      expect(decideAutopilot(memory(end), { ...nether, storage: stock(amount === 1 ? [] : [[item, amount - 1]]) }, undefined)).toMatchObject({ _tag: 'GaveUp', reason: 'NoVisibleMob' })
+    }
+    expect(decideAutopilot(memory('blaze-powder'), { ...nether, storage: stock([['blaze_rod', 1]]) }, undefined)).toMatchObject({ intent: { _tag: 'Craft' } })
+    for (const end of ['defeat-blaze', 'blaze-rods', 'blaze-powder']) {
+      expect(decideAutopilot(memory(end), { ...base, blocks: [block('nether_portal', 2, 64, 5)], storage: stock([]) }, undefined)).toMatchObject({ _tag: 'Continue' })
+    }
+  }))
+  it.effect('requires a fortress in the Nether and reports missing mobs', () => Effect.gen(function* () {
+    const base = yield* setup
+    const pose = { ...base.pose, feetPosition: Schema.decodeUnknownSync(WorldPositionSchema)({ ...base.pose.feetPosition, dimension: 'nether' }) }
+    const nether = { ...base, pose, blocks: [], entities: [] }
+    expect(decideAutopilot(memory('nether-fortress'), nether, undefined)).toMatchObject({ _tag: 'GaveUp', reason: 'NoVisibleFortress' })
+    for (const end of ['defeat-blaze', 'blaze-rods', 'blaze-powder', 'ender-pearls']) {
+      expect(decideAutopilot(memory(end), nether, undefined)).toMatchObject({ _tag: 'GaveUp', reason: 'NoVisibleMob' })
+    }
+    expect(decideAutopilot(memory('nether-fortress'), { ...base, blocks: [block('nether_brick', 2, 64, 4), block('nether_portal', 2, 64, 5)] }, undefined)).toMatchObject({ _tag: 'Continue' })
+  }))
+})
 
 describe('group C decision boundaries', () => {
   it.effect('reports a missing gravel source and missing portal site', () => Effect.gen(function* () {
