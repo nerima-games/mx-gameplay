@@ -3,11 +3,10 @@ import { collectFurnaceOutput, emptyFurnaceState, matchSmeltingRecipe, PlayerSer
 import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { Effect, Result, Semaphore, type Schema } from 'effect'
 import type { AutopilotIntent } from '../autopilot/intent.js'
-import { EYE_LEVEL_OFFSET } from '../domain/in-memory-player.js'
+import { withinBlockReach } from './reach.js'
 import { appendDroppedItemSpawns, DroppedItemOwnerSnapshotSchema, droppedItemSpawnMetadataFromStack, type DroppedItemSpawnError } from '../domain/entities/dropped-item.js'
 import { advanceFurnaceRuntime, planFurnaceAdvance } from '../domain/interactions/advance-furnace.js'
 import { GAMEPLAY_DROPPED_ITEMS_OWNER_ID, GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../stages/gameplay-owner-registrations.js'
-import { DEFAULT_BLOCK_REACH } from '../stages/registration-core.js'
 
 type SmeltIntent = Extract<AutopilotIntent, { readonly _tag: 'Smelt' }>
 type FurnaceEntry = Readonly<{ dimension: Dimension; position: BlockPosition; state: FurnaceState }>
@@ -28,8 +27,7 @@ export const makeHeadlessFurnacePort = (coordinator: WorldCommitCoordinatorApi, 
     if (Result.isFailure(player)) return { _tag: 'Failed', cause: player.failure } as const
     const feet = player.success.state.pose.feetPosition
     const position = intent.station
-    const distance = Math.hypot(Math.max(position.x - feet.x, 0, feet.x - (position.x + 1)), Math.max(position.y - (feet.y + EYE_LEVEL_OFFSET), 0, feet.y + EYE_LEVEL_OFFSET - (position.y + 1)), Math.max(position.z - feet.z, 0, feet.z - (position.z + 1)))
-    if (distance > DEFAULT_BLOCK_REACH) return { _tag: 'OutOfReach' } as const
+    if (!withinBlockReach(feet, position)) return { _tag: 'OutOfReach' } as const
     const reading = yield* stores.forDimension(feet.dimension).getBlock(position)
     if (reading._tag !== 'Block' || Result.getOrUndefined(blockTypeOfId(reading.block)) !== 'furnace') return { _tag: 'StationMissing' } as const
     const storage = yield* Effect.result(coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema))

@@ -5,10 +5,9 @@ import { Effect, Ref, Result } from 'effect'
 import { advanceSleep, enterSleep, initialSleepRuntimeState, isDangerNearby, resolveBedSleep, type BedSleepDecision } from '../domain/bed-sleep.js'
 import { DAWN_FRACTION } from '../domain/day-night.js'
 import { HOSTILE_KINDS } from '../domain/entities/mob-frame.js'
-import { EYE_LEVEL_OFFSET } from '../domain/in-memory-player.js'
+import { withinBlockReach } from './reach.js'
 import type { WeatherState } from '../domain/weather.js'
 import { GAMEPLAY_ENTITIES_OWNER_ID, GAMEPLAY_PLAYER_OWNER_ID, GameplayEntityRosterSchema } from '../stages/gameplay-owner-registrations.js'
-import { DEFAULT_BLOCK_REACH } from '../stages/registration-core.js'
 import type { HeadlessInput } from './runtime.js'
 
 /** `SleepAccepted` and `SleepRejected` come from the sleep rules; the other tags are this port's own refusals. */
@@ -43,9 +42,7 @@ export const makeHeadlessBedPort = (dependencies: BedPortDependencies): Headless
     const feet = player.state.pose.feetPosition
     const reading = yield* dependencies.stores.forDimension(feet.dimension).getBlock(bedPosition)
     if (reading._tag !== 'Block' || Result.getOrUndefined(blockTypeOfId(reading.block)) !== 'bed') return { _tag: 'NotABed' } as const
-    const eyeY = feet.y + EYE_LEVEL_OFFSET
-    const distance = Math.hypot(Math.max(bedPosition.x - feet.x, 0, feet.x - (bedPosition.x + 1)), Math.max(bedPosition.y - eyeY, 0, eyeY - (bedPosition.y + 1)), Math.max(bedPosition.z - feet.z, 0, feet.z - (bedPosition.z + 1)))
-    if (distance > DEFAULT_BLOCK_REACH) return { _tag: 'OutOfReach' } as const
+    if (!withinBlockReach(feet, bedPosition)) return { _tag: 'OutOfReach' } as const
     const bed = position(PositionAxis(bedPosition.x + 0.5), PositionAxis(bedPosition.y), PositionAxis(bedPosition.z + 0.5))
     const decision = yield* Effect.fromResult(resolveBedSleep({
       bedPosition, dangerNearby: yield* hostilesNear(bed, feet.dimension), dimension: feet.dimension,

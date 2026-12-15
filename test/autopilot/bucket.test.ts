@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@effect/vitest'
-import { BlockAxis, RandomSeed, blockIdOf, blockPosition, blockTypeOfId, type BlockId, type ItemType } from '@nerima-games/mc-kernel'
-import { PlayerStorageSnapshotSchema } from '@nerima-games/mc-sim'
+import { BlockAxis, RandomSeed, StackCount, blockIdOf, blockPosition, blockTypeOfId, type BlockId, type ItemType } from '@nerima-games/mc-kernel'
+import { PlayerStorageSnapshotSchema, itemStack } from '@nerima-games/mc-sim'
 import { Effect, Option, Result } from 'effect'
 import { executeHeadless, makeExecutorState } from '../../apps/progression-bot/headless-executor.js'
 import type { MobBehaviour } from '../../src/domain/entities/mob-frame.js'
@@ -8,6 +8,7 @@ import { makeInMemoryWorld } from '../../src/domain/in-memory-world.js'
 import { makeHeadlessRuntime } from '../../src/headless/runtime.js'
 import { GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../../src/stages/gameplay-owner-registrations.js'
 import { position } from '../support/coordinate-fixtures.js'
+import { emptySlots } from '../support/inventory-service-double.js'
 
 type BlockName = Parameters<typeof blockIdOf>[0]
 type Cell = readonly [number, number, number]
@@ -115,5 +116,22 @@ describe('Break with a diamond pickaxe', () => {
     expect(Result.getOrUndefined(blockTypeOfId(((yield* world.chunkStore.getBlock(cell([2, 64, 2]))) as { block: BlockId }).block))).toBe('air')
     const storage = (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)).state
     expect(storage.inventory.slots.some((slot) => slot?.item === 'obsidian')).toBe(true)
+  }))
+})
+
+describe('UseBlock with a full inventory', () => {
+  it.effect('reports NoRoom when scooping with two stacked buckets', () => Effect.gen(function* () {
+    const id = (name: BlockName) => Option.getOrThrow(blockIdOf(name))
+    const blocks = new Map<string, BlockId>()
+    for (let x = 0; x <= 6; x += 1) for (let z = 0; z <= 6; z += 1) blocks.set(`${x},63,${z}`, id('stone'))
+    blocks.set(WATER.join(','), id('water'))
+    const slots = emptySlots().map(() => Result.getOrThrow(itemStack('stone_sword', StackCount(1))))
+    slots[0] = Result.getOrThrow(itemStack('bucket', StackCount(2)))
+    const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,0'] }, inventory: slots, spawnPose: { feetPosition: position(2.5, 64, 4.5), yawRadians: 0, pitchRadians: 0 } })
+    const stores = { forDimension: () => world.chunkStore }
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(5), stores)
+    const state = makeExecutorState()
+    yield* executeHeadless(runtime, stores, { _tag: 'Select', location: { _tag: 'Inventory', slotIndex: 0 } }, state)
+    expect(yield* executeHeadless(runtime, stores, { _tag: 'UseBlock', target: cell(WATER) }, state)).toMatchObject({ _tag: 'Failed', reason: 'NoRoom', cause: { _tag: 'InventoryFull' } })
   }))
 })
