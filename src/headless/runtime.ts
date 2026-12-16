@@ -6,7 +6,7 @@ import {
 } from '@nerima-games/mc-sim'
 import { Effect, Option, Ref, Result, Schema, type Brand } from 'effect'
 import { BlockLength, BlocksPerSecond } from '@nerima-games/mc-physics'
-import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
+import type { ChunkStoreRegistryApi, NoiseSeed } from '@nerima-games/mc-worldgen'
 import { chunkCoordsAround, openChunkWindow } from '../domain/chunk-window.js'
 import { advancePlayerSwimming, initialPlayerSwimmingState } from '../domain/player-swimming.js'
 import { PLAYER_WALK_SPEED } from '../domain/player-movement-constants.js'
@@ -29,6 +29,7 @@ import { runtimeBlockStateWorld, runtimePhysics } from './world.js'
 import { makeHeadlessBedPort, type HeadlessBedPort } from './bed.js'
 import { makeHeadlessFurnacePort } from './furnace.js'
 import { makeHeadlessPortalHandler, type HeadlessPortalArrivalFailure } from './portal.js'
+import { makeHeadlessEndPort, type HeadlessEndPort } from './end.js'
 
 const TICK = DeltaTimeSecs(1 / 20)
 const WORLD = Schema.decodeUnknownSync(WorldIdSchema)('headless-runtime')
@@ -39,12 +40,13 @@ export type HeadlessRuntime = Readonly<{
   coordinator: WorldCommitCoordinatorApi
   furnace: ReturnType<typeof makeHeadlessFurnacePort>['port']
   bed: HeadlessBedPort
+  end: HeadlessEndPort
   state: GameplayFrameState
   sim: SimFrameState
   physics: SimPhysicsConfig
 }>
 
-export const makeHeadlessRuntime = (world: InMemoryWorld<MobBehaviour>, seed: RandomSeed, stores: ChunkStoreRegistryApi): Effect.Effect<HeadlessRuntime, GameplayOwnerRegistrationFailure> => Effect.gen(function* () {
+export const makeHeadlessRuntime = (world: InMemoryWorld<MobBehaviour>, seed: RandomSeed, stores: ChunkStoreRegistryApi, options?: { worldSeed?: NoiseSeed }): Effect.Effect<HeadlessRuntime, GameplayOwnerRegistrationFailure> => Effect.gen(function* () {
   const [playerPose, dimension, playerStorage, entities] = yield* Effect.all([
     world.player.pose, world.player.dimension, world.inventory.storageSnapshot, world.entities.snapshot,
   ])
@@ -56,6 +58,7 @@ export const makeHeadlessRuntime = (world: InMemoryWorld<MobBehaviour>, seed: Ra
   const furnace = makeHeadlessFurnacePort(coordinator, stores)
   const state = yield* makeGameplayFrameStateForOwner({ coordinator, vitalsOwnerId: GAMEPLAY_VITALS_OWNER_ID })
   const portal = makeHeadlessPortalHandler({ state, stores, coordinator, player })
+  const end = makeHeadlessEndPort({ state, stores, coordinator, player, worldSeed: options?.worldSeed })
   yield* Ref.set(state.rollSeed, seed)
   const sim = yield* makeSimFrameState
   const simInput = makeSimInputPort(sim)
@@ -177,6 +180,7 @@ export const makeHeadlessRuntime = (world: InMemoryWorld<MobBehaviour>, seed: Ra
     }
     const weather = yield* Ref.get(state.weatherAdvanced)
     if (weather !== undefined) yield* Ref.set(state.weather, weather)
+    yield* end.apply(TICK)
   })
   const observe = Effect.all({
     pose: player.pose,
@@ -188,5 +192,5 @@ export const makeHeadlessRuntime = (world: InMemoryWorld<MobBehaviour>, seed: Ra
     furnaces: furnace.port.snapshot,
   })
   const bed = makeHeadlessBedPort({ coordinator, stores, time: world.time, weather: state.weather, tick })
-  return { tick, observe, coordinator, furnace: furnace.port, bed, state, sim, get physics() { return physics } }
+  return { tick, observe, coordinator, furnace: furnace.port, bed, end: end.port, state, sim, get physics() { return physics } }
 })
