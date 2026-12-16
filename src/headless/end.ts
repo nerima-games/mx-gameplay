@@ -50,11 +50,9 @@ export const makeHeadlessEndPort = ({ coordinator, stores, player, state, worldS
     const stack = selected?._tag === 'Inventory' ? snapshot.state.inventory.slots[selected.slotIndex] : undefined
     return { snapshot, stack }
   })
-  const consume = (snapshot: Effect.Success<ReturnType<typeof storage>>['snapshot'], selected: StorageLocation) => {
-    if (selected._tag !== 'Inventory') return undefined
-    const removed = Result.getOrUndefined(removeItemAt(snapshot.state.inventory, selected.slotIndex, 'eye_of_ender', 1))
-    if (removed?.result._tag !== 'Removed') return undefined
-    return Result.getOrUndefined(withInventory(snapshot.state, removed.inventory))
+  const consume = (snapshot: Effect.Success<ReturnType<typeof storage>>['snapshot'], selected: Extract<StorageLocation, { _tag: 'Inventory' }>) => {
+    const removed = Result.getOrThrow(removeItemAt(snapshot.state.inventory, selected.slotIndex, 'eye_of_ender', 1))
+    return Result.getOrThrow(withInventory(snapshot.state, removed.inventory))
   }
   const drop = (item: ItemType, at: Position3, dimension: Dimension) => Effect.gen(function* () {
     const snapshot = yield* Effect.orDie(coordinator.snapshot(GAMEPLAY_DROPPED_ITEMS_OWNER_ID, DroppedItemOwnerSnapshotSchema))
@@ -69,12 +67,11 @@ export const makeHeadlessEndPort = ({ coordinator, stores, player, state, worldS
   const throwEye: HeadlessEndPort['throwEye'] = (selected) => Effect.gen(function* () {
     if (worldSeed === undefined || (yield* player.dimension) !== 'overworld') return failed('Unavailable')
     const { snapshot: inventory, stack } = yield* storage(selected)
-    if (stack?.item !== 'eye_of_ender' || selected === undefined) return failed('MissingItems')
+    if (selected?._tag !== 'Inventory' || stack?.item !== 'eye_of_ender') return failed('MissingItems')
     const pose = yield* player.pose
     const site = nearestStrongholdSite(worldSeed, BlockAxis(Math.floor(pose.feetPosition.x)), BlockAxis(Math.floor(pose.feetPosition.z)))
     if (Option.isNone(site)) return failed('Unavailable')
     const updated = consume(inventory, selected)
-    if (updated === undefined) return failed('MissingItems')
     yield* Effect.orDie(coordinator.commit({ expectedRevision: inventory.revision, expectedDimensions: [], changes: [{ ownerId: GAMEPLAY_PLAYER_STORAGE_OWNER_ID, state: updated }] }))
     const roll = yield* Effect.orDie(Effect.fromResult(nextRoll(yield* Ref.get(state.rollSeed))))
     yield* Ref.set(state.rollSeed, roll.seed)
@@ -84,7 +81,7 @@ export const makeHeadlessEndPort = ({ coordinator, stores, player, state, worldS
   const insertEye: HeadlessEndPort['insertEye'] = (target, selected) => Effect.gen(function* () {
     if (worldSeed === undefined || (yield* player.dimension) !== 'overworld') return failed('Unavailable')
     const { snapshot: inventory, stack } = yield* storage(selected)
-    if (stack?.item !== 'eye_of_ender' || selected === undefined) return failed('MissingItems')
+    if (selected?._tag !== 'Inventory' || stack?.item !== 'eye_of_ender') return failed('MissingItems')
     const store = stores.forDimension('overworld')
     const reading = yield* store.getBlock(target)
     if (reading._tag !== 'Block' || reading.block !== END_PORTAL_BLOCK.FRAME_EMPTY) return failed('Blocked')
@@ -95,7 +92,6 @@ export const makeHeadlessEndPort = ({ coordinator, stores, player, state, worldS
     if (Math.hypot(center.x - pose.feetPosition.x, center.y - pose.feetPosition.y, center.z - pose.feetPosition.z) > 9) return failed('OutOfReach')
     if (target.y !== center.y || !END_PORTAL_FRAME_OFFSETS.some((offset) => target.x === center.x + offset.dx && target.z === center.z + offset.dz)) return failed('Blocked')
     const updated = consume(inventory, selected)
-    if (updated === undefined) return failed('MissingItems')
     const frames = new Map<string, BlockId>()
     for (const offset of END_PORTAL_FRAME_OFFSETS) {
       const p = cell(center.x + offset.dx, center.y, center.z + offset.dz)

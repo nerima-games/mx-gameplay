@@ -11,6 +11,13 @@ import { emptySlots } from './support/inventory-service-double.js'
 import { makeInMemoryWorld } from '../src/domain/in-memory-world.js'
 import type { MobBehaviour } from '../src/domain/entities/mob-frame.js'
 import { makeHeadlessRuntime } from '../src/headless/runtime.js'
+import * as worldgen from '@nerima-games/mc-worldgen'
+import { vi } from 'vitest'
+
+vi.mock('@nerima-games/mc-worldgen', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@nerima-games/mc-worldgen')>()
+  return { ...original, nearestStrongholdSite: vi.fn(original.nearestStrongholdSite) }
+})
 
 describe('headless End port', () => {
   it.effect('rejects an eye throw when the world seed is absent', () => Effect.gen(function* () {
@@ -26,6 +33,41 @@ describe('headless End port', () => {
 const cell = (x: number, y: number, z: number) => blockPosition(BlockAxis(x), BlockAxis(y), BlockAxis(z))
 const selected = { _tag: 'Inventory', slotIndex: 0 } as const
 const idle = { movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, sprint: false }
+
+it.effect('reports missing eyes, invalid frames, distant frames, and unavailable strongholds', () => Effect.gen(function* () {
+  const center = endPortalCenterForStronghold(Option.getOrThrow(nearestStrongholdSite(NoiseSeed(42), BlockAxis(0), BlockAxis(0))))
+  const frame = cell(center.x + END_PORTAL_FRAME_OFFSETS[0]!.dx, center.y, center.z + END_PORTAL_FRAME_OFFSETS[0]!.dz)
+  const wrong = cell(center.x, center.y, center.z)
+  const blocks = new Map([[`${frame.x},${frame.y},${frame.z}`, END_PORTAL_BLOCK.FRAME_EMPTY], [`${wrong.x},${wrong.y},${wrong.z}`, END_PORTAL_BLOCK.FRAME_EMPTY]])
+  const slots = [...emptySlots()]
+  slots[0] = Result.getOrThrow(itemStack('eye_of_ender', StackCount(2)))
+  const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: [] }, inventory: slots, spawnPose: { feetPosition: position(center.x, center.y, center.z), yawRadians: 0, pitchRadians: 0 } })
+  const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), { forDimension: () => world.chunkStore }, { worldSeed: NoiseSeed(42) })
+  yield* world.chunkStore.load(chunkCoordOfBlock(frame))
+  yield* world.chunkStore.load(chunkCoordOfBlock(wrong))
+  expect(yield* runtime.end.insertEye(frame, undefined)).toEqual({ kind: 'Failed', reason: 'MissingItems' })
+  expect(yield* runtime.end.insertEye(wrong, selected)).toEqual({ kind: 'Failed', reason: 'Blocked' })
+  const player = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)
+  yield* runtime.coordinator.commit({ expectedRevision: player.revision, expectedDimensions: [], changes: [{ ownerId: GAMEPLAY_PLAYER_OWNER_ID, state: { pose: { ...player.state.pose, feetPosition: { ...player.state.pose.feetPosition, x: center.x + 20 } } } }] })
+  expect(yield* runtime.end.insertEye(frame, selected)).toEqual({ kind: 'Failed', reason: 'OutOfReach' })
+  const nearest = vi.spyOn(worldgen, 'nearestStrongholdSite').mockReturnValue(Option.none())
+  try {
+    expect(yield* runtime.end.throwEye(selected)).toEqual({ kind: 'Failed', reason: 'Unavailable' })
+    expect(yield* runtime.end.insertEye(frame, selected)).toEqual({ kind: 'Failed', reason: 'Unavailable' })
+  } finally { nearest.mockRestore() }
+}))
+
+it.effect('rejects portals and dragon attacks outside the End, and exposes a defeated dragon', () => Effect.gen(function* () {
+  const world = yield* makeInMemoryWorld<MobBehaviour>({ dimension: 'nether' })
+  const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
+  expect(yield* runtime.end.usePortal(cell(0, 64, 0))).toEqual({ kind: 'Failed', reason: 'Unavailable' })
+  expect(yield* runtime.end.attackDragon(undefined)).toEqual({ kind: 'Failed', reason: 'Unavailable' })
+  const end = yield* makeInMemoryWorld<MobBehaviour>({ dimension: 'end' })
+  const endRuntime = yield* makeHeadlessRuntime(end, RandomSeed(42), { forDimension: () => end.chunkStore })
+  yield* endRuntime.state.enderDragonEncounter.restore({ phase: 'dead', phaseTimerSecs: 0, health: 0, rewardEmitted: true })
+  expect((yield* endRuntime.end.snapshot).dragon?.defeated).toBe(true)
+  expect(yield* endRuntime.end.attackDragon(undefined)).toEqual({ kind: 'Failed', reason: 'Unavailable' })
+}))
 
 it.effect('throws towards the seeded stronghold and consumes the selected eye', () => Effect.gen(function* () {
   const slots = [...emptySlots()]
@@ -61,6 +103,28 @@ it.effect('opens the portal only when the twelfth empty frame is filled', () => 
   expect(yield* world.chunkStore.getBlock(center)).toMatchObject({ _tag: 'Block', block: 0 })
   expect(yield* runtime.end.insertEye(frames[11]!, selected)).toEqual({ kind: 'Completed' })
   for (let x = -1; x <= 1; x += 1) for (let z = -1; z <= 1; z += 1) expect(yield* world.chunkStore.getBlock(cell(center.x + x, center.y, center.z + z))).toMatchObject({ _tag: 'Block', block: END_PORTAL_BLOCK.PORTAL })
+}))
+
+it.effect('does not complete a portal when a frame chunk is not loaded', () => Effect.gen(function* () {
+  let seed = 0
+  let center = endPortalCenterForStronghold(Option.getOrThrow(nearestStrongholdSite(NoiseSeed(seed), BlockAxis(0), BlockAxis(0))))
+  const chunkOffset = (value: number) => ((value % 16) + 16) % 16
+  while (chunkOffset(center.x) > 1 && chunkOffset(center.x) < 14 && chunkOffset(center.z) > 1 && chunkOffset(center.z) < 14) {
+    seed += 1
+    center = endPortalCenterForStronghold(Option.getOrThrow(nearestStrongholdSite(NoiseSeed(seed), BlockAxis(0), BlockAxis(0))))
+  }
+  const frames = END_PORTAL_FRAME_OFFSETS.map(({ dx, dz }) => cell(center.x + dx, center.y, center.z + dz))
+  const target = frames[0]!
+  const blocks = new Map(frames.map((p, i) => [`${p.x},${p.y},${p.z}`, i === 0 ? END_PORTAL_BLOCK.FRAME_EMPTY : END_PORTAL_BLOCK.FRAME_FILLED]))
+  const slots = [...emptySlots()]
+  slots[0] = Result.getOrThrow(itemStack('eye_of_ender', StackCount(1)))
+  const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: [] }, inventory: slots, spawnPose: { feetPosition: position(center.x, center.y, center.z), yawRadians: 0, pitchRadians: 0 } })
+  yield* world.chunkStore.load(chunkCoordOfBlock(target))
+  expect((yield* Effect.all(frames.map((p) => world.chunkStore.getBlock(p)))).some((reading) => reading._tag !== 'Block')).toBe(true)
+  const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), { forDimension: () => world.chunkStore }, { worldSeed: NoiseSeed(seed) })
+  expect(yield* runtime.end.insertEye(target, selected)).toEqual({ kind: 'Completed' })
+  yield* world.chunkStore.load(chunkCoordOfBlock(center))
+  expect(yield* world.chunkStore.getBlock(center)).toMatchObject({ _tag: 'Block', block: 0 })
 }))
 
 it.effect('creates the End platform, rejects premature return, and materializes the exit after defeat', () => Effect.gen(function* () {
