@@ -1,9 +1,11 @@
-import type { RandomSeed } from '@nerima-games/mc-kernel'
+import { BlockAxis, blockPosition, resolvedBlockOfId, type RandomSeed } from '@nerima-games/mc-kernel'
 import { isNight, PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, timeOfDay } from '@nerima-games/mc-sim'
 import type { ChunkStoreApi, ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
-import { Effect, Result } from 'effect'
+import { Effect, Ref, Result } from 'effect'
 import { createHash } from 'node:crypto'
-import type { Observation } from '../../scripts/balance/progression.js'
+import type { Observation, OperationRecord, Trial } from '../../scripts/balance/progression.js'
+import { observeNight } from '../../scripts/balance/observation.js'
+import { constructShelter, isShelterClosed } from '../../scripts/balance/shelter.js'
 import type { AutopilotMemory, AutopilotObjective } from '../../src/autopilot/decide.js'
 import type { AutopilotObservation } from '../../src/autopilot/observation.js'
 import { dayPhase } from '../../src/domain/day-night.js'
@@ -61,4 +63,73 @@ export const runToFork = (world: NightBranchWorld, objective: AutopilotObjective
   if (hp <= 0) return { _tag: 'NoFork', origin, tick: frame.tick, death: { status: 'death', reason: 'player died before the fork' } } as const
   if (isNight(frame.time)) return { _tag: 'NoFork', origin, tick: frame.tick, death: { status: 'unmeasurable', reason: 'fork after night start' } } as const
   return { _tag: 'Forked', origin, tick: frame.tick } as const
+})
+
+export type NightBranchKind = 'shelter' | 'exposed'
+export type NightBranchRecord = Readonly<{
+  branch: NightBranchKind
+  seed: number
+  origin: string
+  forkTick: number
+  death: Observation<boolean>
+  shelter?: Readonly<{ position: { x: number; y: number; z: number }; closedAtEnd: boolean }>
+  hostileDamages: number
+  operations: ReadonlyArray<OperationRecord>
+}>
+export type BranchOutcome = Pick<NightBranchRecord, 'death' | 'shelter' | 'hostileDamages' | 'operations'>
+
+export const isShelterSealed = (store: ChunkStoreApi, position: { x: number; y: number; z: number }): Effect.Effect<boolean, unknown> => Effect.gen(function* () {
+  const { x, y, z } = position
+  if (!(yield* isShelterClosed(store, x, y, z))) return false
+  for (const dx of [-1, 1]) for (const dz of [-1, 1]) {
+    const reading = yield* store.getBlock(blockPosition(BlockAxis(x + dx), BlockAxis(y), BlockAxis(z + dz)))
+    if (reading._tag !== 'Block' || Result.getOrThrow(resolvedBlockOfId(reading.block))?.properties.collisionShape !== 'full') return false
+  }
+  return true
+})
+
+const damageCount = (world: NightBranchWorld, before: number) => Effect.map(Ref.get(world.runtime.state.playerDamages), (events) => events.slice(before).filter((event) => event.damage.amount > 0).length)
+
+export const runShelterPolicy = (world: NightBranchWorld): Effect.Effect<BranchOutcome, unknown> => Effect.gen(function* () {
+  const before = (yield* Ref.get(world.runtime.state.playerDamages)).length
+  const result = yield* constructShelter(world.runtime, world.store)
+  if (result.status === 'unmeasurable') {
+    const death: Observation<boolean> = result.operations.some((operation) => operation.result === 'dead')
+      ? { status: 'death', reason: 'player died while constructing shelter' }
+      : { status: 'unmeasurable', reason: result.reason }
+    return { death, hostileDamages: yield* damageCount(world, before), operations: result.operations }
+  }
+  if (!(yield* isShelterSealed(world.store, result.position))) return { death: { status: 'unmeasurable', reason: 'shelter corner open' }, hostileDamages: yield* damageCount(world, before), operations: result.operations }
+  const night = yield* observeNight(world.runtime, 24000)
+  return {
+    death: night.nightDeath,
+    shelter: { position: result.position, closedAtEnd: yield* isShelterSealed(world.store, result.position) },
+    hostileDamages: yield* damageCount(world, before),
+    operations: [...result.operations, ...night.operations],
+  }
+})
+
+export const runExposedPolicy = (world: NightBranchWorld): Effect.Effect<BranchOutcome, unknown> => Effect.gen(function* () {
+  const before = (yield* Ref.get(world.runtime.state.playerDamages)).length
+  const night = yield* observeNight(world.runtime, 24000)
+  return { death: night.nightDeath, hostileDamages: yield* damageCount(world, before), operations: night.operations }
+})
+
+export const runNightBranch = (open: () => Effect.Effect<NightBranchWorld, unknown>, objective: AutopilotObjective, seed: RandomSeed, branch: NightBranchKind): Effect.Effect<NightBranchRecord, unknown> => Effect.gen(function* () {
+  const world = yield* open()
+  const fork = yield* runToFork(world, objective, seed)
+  const outcome: BranchOutcome = fork._tag === 'NoFork'
+    ? { death: fork.death, hostileDamages: 0, operations: [] }
+    : yield* (branch === 'shelter' ? runShelterPolicy(world) : runExposedPolicy(world))
+  return { branch, seed: Number(seed), origin: fork.origin, forkTick: fork.tick, ...outcome }
+})
+
+export const runNightBranches = (open: () => Effect.Effect<NightBranchWorld, unknown>, objective: AutopilotObjective, seed: RandomSeed): Effect.Effect<Readonly<{
+  shelter: NightBranchRecord
+  exposed: NightBranchRecord
+  trial: Pick<Trial, 'shelterDeath' | 'exposedDeath' | 'shelterOrigin' | 'exposedOrigin'>
+}>, unknown> => Effect.gen(function* () {
+  const shelter = yield* runNightBranch(open, objective, seed, 'shelter')
+  const exposed = yield* runNightBranch(open, objective, seed, 'exposed')
+  return { shelter, exposed, trial: { shelterDeath: shelter.death, exposedDeath: exposed.death, shelterOrigin: shelter.origin, exposedOrigin: exposed.origin } }
 })

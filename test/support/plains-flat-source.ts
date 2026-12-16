@@ -7,7 +7,7 @@ import type { NightBranchWorld } from '../../apps/progression-bot/night-branches
 import { makeHeadlessRuntime } from '../../src/headless/runtime.js'
 
 const id = (name: string) => Option.getOrThrow(blockIdOf(name as never)) as unknown as number
-export const plainsFlatSource = (seed: number, options?: { readonly logs?: boolean }): { readonly source: ChunkSource; readonly surface: number } => {
+export const plainsFlatSource = (seed: number, options?: { readonly logs?: boolean; readonly openCorner?: boolean }): { readonly source: ChunkSource; readonly surface: number } => {
   const surface = surfaceHeightAt(NoiseSeed(seed), BlockAxis(0), BlockAxis(0))
   const source: ChunkSource = (coord) => {
     const blocks = new Uint16Array(CHUNK_VOLUME)
@@ -18,12 +18,13 @@ export const plainsFlatSource = (seed: number, options?: { readonly logs?: boole
     }
     if (coord.cx === 0 && coord.cz === 0) {
       if (options?.logs) for (let y = surface + 1; y <= surface + 3; y += 1) blocks[blockIndex(2, y, 2)] = id('oak_log')
+      if (options?.openCorner) blocks[blockIndex(1, surface - 2, 1)] = id('air')
     }
     return Effect.succeed({ coord, blocks, biomes: Array.from({ length: 256 }, () => 'plains' as const) } as never)
   }
   return { source, surface }
 }
-export const openPlainsWorld = (seed: number, options?: { readonly logs?: boolean; readonly runtimeSeed?: number }): Effect.Effect<NightBranchWorld & { readonly world: GeneratedWorld<MobBehaviour> }, Effect.Error<ReturnType<typeof makeGeneratedWorld>> | Effect.Error<ReturnType<GeneratedWorld<MobBehaviour>["chunkStore"]["load"]>> | Effect.Error<ReturnType<typeof makeHeadlessRuntime>>> => Effect.gen(function* () {
+export const openPlainsWorld = (seed: number, options?: { readonly logs?: boolean; readonly openCorner?: boolean; readonly runtimeSeed?: number }): Effect.Effect<NightBranchWorld & { readonly world: GeneratedWorld<MobBehaviour> }, Effect.Error<ReturnType<typeof makeGeneratedWorld>> | Effect.Error<ReturnType<GeneratedWorld<MobBehaviour>["chunkStore"]["load"]>> | Effect.Error<ReturnType<typeof makeHeadlessRuntime>>> => Effect.gen(function* () {
   const { source } = plainsFlatSource(seed, options)
   const world = yield* makeGeneratedWorld<MobBehaviour>({ seed, chunkSource: source })
   for (let x = -3; x <= 2; x += 1) for (let z = -3; z <= 2; z += 1) yield* world.chunkStore.load(chunkCoord(ChunkAxis(x), ChunkAxis(z)))

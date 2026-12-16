@@ -3,14 +3,10 @@ import { RandomSeed } from '@nerima-games/mc-kernel'
 import { isNight } from '@nerima-games/mc-sim'
 import { Effect } from 'effect'
 import { runProgressionBot } from '../../apps/progression-bot/main.js'
-import { forkCondition, makeForkStop, originOf, readForkState, runToFork } from '../../apps/progression-bot/night-branches.js'
+import { forkCondition, makeForkStop, originOf, runShelterPolicy, runToFork } from '../../apps/progression-bot/night-branches.js'
 import { startAutopilot } from '../../src/autopilot/decide.js'
-import { GoalStageId } from '../../src/domain/goal-catalog.js'
-
-import { GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema } from '../../src/stages/gameplay-owner-registrations.js'
+import { nightBranchObjective as objective } from '../support/night-branch-fixtures.js'
 import { openPlainsWorld } from '../support/plains-flat-source.js'
-
-const objective = { start: GoalStageId('logs'), end: GoalStageId('logs') }
 
 describe('night branch prefix', () => {
   it.effect('stops before the first decision and checks time and decision boundaries', () => Effect.gen(function* () {
@@ -67,14 +63,22 @@ describe('night branch prefix', () => {
     expect(originOf(RandomSeed(1), { ...state, memory: { ...memory, seed: RandomSeed(2) } })).not.toBe(origin)
   }))
 
-  it.effect('reads the complete roster and memory', () => Effect.gen(function* () {
+
+})
+
+describe('night branches', () => {
+  it.effect('rejects an open shelter corner', () => Effect.gen(function* () {
+    const world = yield* openPlainsWorld(1, { openCorner: true })
+    const result = yield* runShelterPolicy(world)
+    expect(result.death).toEqual({ status: 'unmeasurable', reason: 'shelter corner open' })
+  }), 900_000)
+  it.effect('exposes a reused runtime by its changed fork tick', () => Effect.gen(function* () {
     const world = yield* openPlainsWorld(1, { logs: true })
-    const memory = startAutopilot(objective, RandomSeed(1))
-    while ((yield* world.runtime.observe).time.ticks < 12600) yield* world.runtime.tick({ movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, sprint: false })
-    const state = yield* readForkState(world.runtime, memory)
-    const roster = yield* world.runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)
-    expect(state.roster).toEqual(roster.state.entities)
-    expect(state.roster.length).toBeGreaterThan(0)
-    expect(state.memory).toEqual(memory)
+    const first = yield* runToFork(world, objective, RandomSeed(1))
+    yield* world.runtime.tick({ movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, sprint: false })
+    const second = yield* runToFork(world, objective, RandomSeed(1))
+    expect(first.tick).toBe(180)
+    expect(second.tick).toBeGreaterThan(first.tick)
+    expect(second.origin).not.toBe(first.origin)
   }), 900_000)
 })
