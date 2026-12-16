@@ -39,5 +39,13 @@ overrides:
   shell-quote: '1.11.0'
   # Stryker's current dependency constraints still select versions flagged by pnpm audit.
   '@stryker-mutator/core>minimatch': '11.0.10'
+  '@stryker-mutator/core>semver': '7.8.6'
+  '@stryker-mutator/instrumenter>semver': '7.8.6'
+  # GHSA-rfgr-cjwv-66j6 affects semver through Changesets; remove when its dependency tree uses patched versions.
+  '@changesets/cli>semver': '7.8.6'
+  '@changesets/apply-release-plan>semver': '7.8.6'
+  '@changesets/get-dependents-graph>semver': '7.8.6'
+  '@changesets/assemble-release-plan>semver': '7.8.6'
+  '@stryker-mutator/vitest-runner>semver': '7.8.6'
   'execa>cross-spawn': '7.1.2'
   'typed-rest-client>qs': '6.16.1'
