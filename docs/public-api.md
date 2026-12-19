@@ -269,7 +269,7 @@ plan.md §4.2 を素直に読むと `input` の後ろでもあり、`redstone` �
 
 headless の `Place` は対象に接する支えを下、左右、前後、上の順に試す。どの面にも照準できなければ `OutOfReach` を返す。
 
-`makeHeadlessRuntime` の第 4 引数に `{ worldSeed }` を渡すと、`runtime.end` でエンダーアイの投擲とフレームへの装着を行える。種を省略すると両操作は `Unavailable` を返す。`selected` は選択した `StorageLocation` で、各操作は `{ kind: 'Completed' }` または `{ kind: 'Failed', reason }` を返す。`usePortal` は End への移動と帰還を行い、`attackDragon` は距離と視線を判定する。`HeadlessEndPort` の結果型 `HeadlessEndResult` の失敗理由 `HeadlessEndFailureReason` は `Unavailable`、`MissingItems`、`OutOfReach`、`Blocked` である。`HeadlessEndSnapshot` は飛行中の目の ID と位置、および End にいるときの竜の ID、位置、`defeated` を返す。`tick` は目の飛行と竜の事象を進める。
+`makeHeadlessRuntime` の第 4 引数に `{ worldSeed }` を渡すと、`runtime.end` でエンダーアイの投擲とフレームへの装着を行える。種を省略すると両操作は `Unavailable` を返す。`selected` は選択した `StorageLocation` で、各操作は `{ kind: 'Completed' }` または `{ kind: 'Failed', reason }` を返す。`usePortal` は End への移動と帰還を行い、`attackDragon` は距離と視線を判定する。`HeadlessEndPort` の結果型 `HeadlessEndResult` の失敗理由 `HeadlessEndFailureReason` は `Unavailable`、`MissingItems`、`OutOfReach`、`Blocked` である。`HeadlessEndSnapshot` は飛行中の目の ID と位置、および End にいる生存中の竜の ID と位置を返す。`tick` は目の飛行と竜の事象を進める。
 
 headless runtime の `tick` はネザーの門を通過した後、到着先の門を作るか既知の門を再利用する。到着処理が失敗すると `HeadlessPortalArrivalFailure` を返す。この失敗には通過元と到着先を含む `travel` と失敗の `cause` が入る。失敗後の runtime は保存や再試行に使わず、破棄する。
 

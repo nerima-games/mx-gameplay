@@ -11,6 +11,7 @@ import { emptySlots } from './support/inventory-service-double.js'
 import { makeInMemoryWorld } from '../src/domain/in-memory-world.js'
 import type { MobBehaviour } from '../src/domain/entities/mob-frame.js'
 import { makeHeadlessRuntime } from '../src/headless/runtime.js'
+import { EYE_LEVEL_OFFSET } from '../src/domain/in-memory-player.js'
 import * as chunkWindow from '../src/domain/chunk-window.js'
 import * as worldgen from '@nerima-games/mc-worldgen'
 import { vi } from 'vitest'
@@ -58,7 +59,7 @@ it.effect('reports missing eyes, invalid frames, distant frames, and unavailable
   } finally { nearest.mockRestore() }
 }))
 
-it.effect('rejects portals and dragon attacks outside the End, and exposes a defeated dragon', () => Effect.gen(function* () {
+it.effect('rejects portals and dragon attacks outside the End, and hides a defeated dragon', () => Effect.gen(function* () {
   const world = yield* makeInMemoryWorld<MobBehaviour>({ dimension: 'nether' })
   const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
   expect(yield* runtime.end.usePortal(cell(0, 64, 0))).toEqual({ kind: 'Failed', reason: 'Unavailable' })
@@ -66,7 +67,7 @@ it.effect('rejects portals and dragon attacks outside the End, and exposes a def
   const end = yield* makeInMemoryWorld<MobBehaviour>({ dimension: 'end' })
   const endRuntime = yield* makeHeadlessRuntime(end, RandomSeed(42), { forDimension: () => end.chunkStore })
   yield* endRuntime.state.enderDragonEncounter.restore({ phase: 'dead', phaseTimerSecs: 0, health: 0, rewardEmitted: true })
-  expect((yield* endRuntime.end.snapshot).dragon?.defeated).toBe(true)
+  expect((yield* endRuntime.end.snapshot).dragon).toBeUndefined()
   expect(yield* endRuntime.end.attackDragon(undefined)).toEqual({ kind: 'Failed', reason: 'Unavailable' })
 }))
 
@@ -188,6 +189,17 @@ it.effect('only damages a dragon in range and in the direction of view', () => E
   expect((yield* runtime.state.enderDragonEncounter.snapshot).health).toBe(199)
   yield* runtime.state.enderDragonEncounter.restore({ phase: 'circling', phaseTimerSecs: 0, health: 200, rewardEmitted: false })
   expect(yield* runtime.end.attackDragon(undefined)).toEqual({ kind: 'Failed', reason: 'OutOfReach' })
+}))
+
+it.effect('rejects an attack when the dragon is at eye position', () => Effect.gen(function* () {
+  const world = yield* makeInMemoryWorld<MobBehaviour>({ dimension: 'end', spawnPose: { feetPosition: position(4, 64 - EYE_LEVEL_OFFSET, 0), yawRadians: 0, pitchRadians: 0 } })
+  const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
+  yield* runtime.state.enderDragonEncounter.restore({ phase: 'perching', phaseTimerSecs: 0, health: 200, rewardEmitted: false })
+  const dragon = (yield* runtime.end.snapshot).dragon!
+  const pose = (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)).state.pose
+  expect({ x: pose.feetPosition.x, y: pose.feetPosition.y + EYE_LEVEL_OFFSET, z: pose.feetPosition.z }).toEqual(dragon.position)
+  expect(yield* runtime.end.attackDragon(undefined)).toEqual({ kind: 'Failed', reason: 'OutOfReach' })
+  expect((yield* runtime.state.enderDragonEncounter.snapshot).health).toBe(200)
 }))
 
 it.effect('applies dragon contact damage only within six blocks', () => Effect.gen(function* () {

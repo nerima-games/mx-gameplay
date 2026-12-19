@@ -14,7 +14,7 @@ import type { GameplayFrameState } from '../stages/registration-core.js'
 
 export type HeadlessEndFailureReason = 'Unavailable' | 'MissingItems' | 'OutOfReach' | 'Blocked'
 export type HeadlessEndResult = { readonly kind: 'Completed' } | { readonly kind: 'Failed'; readonly reason: HeadlessEndFailureReason }
-export type HeadlessEndSnapshot = Readonly<{ eyes: ReadonlyArray<Readonly<{ id: EntityId; position: Position3 }>>; dragon: Readonly<{ id: 'ender-dragon'; position: Position3; defeated: boolean }> | undefined }>
+export type HeadlessEndSnapshot = Readonly<{ eyes: ReadonlyArray<Readonly<{ id: EntityId; position: Position3 }>>; dragon: Readonly<{ id: 'ender-dragon'; position: Position3 }> | undefined }>
 export type HeadlessEndPort = Readonly<{
   throwEye: (selected: StorageLocation | undefined) => Effect.Effect<HeadlessEndResult>
   insertEye: (target: BlockPosition, selected: StorageLocation | undefined) => Effect.Effect<HeadlessEndResult>
@@ -62,7 +62,7 @@ export const makeHeadlessEndPort = ({ coordinator, stores, player, state, worldS
   const snapshot: HeadlessEndPort['snapshot'] = Effect.gen(function* () {
     const dimension = yield* player.dimension
     const encounter = yield* state.enderDragonEncounter.snapshot
-    return { eyes: eyes.eyes.filter((eye) => eye.dimension === dimension).map(({ id, position }) => ({ id: EntityId(id), position })), dragon: dimension === 'end' ? { id: 'ender-dragon' as const, position: encounter.phase === 'dead' ? lastDragonPosition ?? dragonPosition(encounter.phase, encounter.phaseTimerSecs) : dragonPosition(encounter.phase, encounter.phaseTimerSecs), defeated: encounter.phase === 'dead' } : undefined }
+    return { eyes: eyes.eyes.filter((eye) => eye.dimension === dimension).map(({ id, position }) => ({ id: EntityId(id), position })), dragon: dimension === 'end' && encounter.phase !== 'dead' ? { id: 'ender-dragon' as const, position: dragonPosition(encounter.phase, encounter.phaseTimerSecs) } : undefined }
   })
   const throwEye: HeadlessEndPort['throwEye'] = (selected) => Effect.gen(function* () {
     if (worldSeed === undefined || (yield* player.dimension) !== 'overworld') return failed('Unavailable')
@@ -123,10 +123,11 @@ export const makeHeadlessEndPort = ({ coordinator, stores, player, state, worldS
     if (encounter.phase === 'dead') return failed('Unavailable')
     const target = dragonPosition(encounter.phase, encounter.phaseTimerSecs)
     const pose = yield* player.pose
-    const dx = target.x - pose.feetPosition.x, dy = target.y - pose.feetPosition.y - EYE_LEVEL_OFFSET, dz = target.z - pose.feetPosition.z
+    const dx = target.x - pose.feetPosition.x, dy = target.y - (pose.feetPosition.y + EYE_LEVEL_OFFSET), dz = target.z - pose.feetPosition.z
     const distance = Math.hypot(dx, dy, dz)
+    if (!Number.isFinite(distance) || distance <= 0 || distance > 8) return failed('OutOfReach')
     const dot = (-Math.sin(pose.yawRadians) * Math.cos(pose.pitchRadians) * dx + Math.sin(pose.pitchRadians) * dy - Math.cos(pose.yawRadians) * Math.cos(pose.pitchRadians) * dz) / distance
-    if (distance > 8 || dot < 0.8) return failed('OutOfReach')
+    if (!(dot >= 0.8)) return failed('OutOfReach')
     const { stack } = yield* storage(selected)
     lastDragonPosition = target
     yield* state.enderDragonEncounter.damageByPlayer(Math.max(1, Result.getOrThrow(meleeDamageForItem(stack?.item))))
