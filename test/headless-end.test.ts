@@ -11,6 +11,7 @@ import { emptySlots } from './support/inventory-service-double.js'
 import { makeInMemoryWorld } from '../src/domain/in-memory-world.js'
 import type { MobBehaviour } from '../src/domain/entities/mob-frame.js'
 import { makeHeadlessRuntime } from '../src/headless/runtime.js'
+import * as chunkWindow from '../src/domain/chunk-window.js'
 import * as worldgen from '@nerima-games/mc-worldgen'
 import { vi } from 'vitest'
 
@@ -149,7 +150,11 @@ it.effect('creates the End platform, rejects premature return, and materializes 
   expect(rewards.state.items.filter(({ behaviour }) => behaviour.item === 'dragon_egg')).toHaveLength(1)
   expect((yield* runtime.state.survivalHunger.snapshot).vitals.totalExperience).toBe(12000)
   expect(yield* runtime.end.usePortal(cell(0, 60, 0))).toEqual({ kind: 'Completed' })
+  const arrival = (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)).state.pose.feetPosition
+  const window = vi.spyOn(chunkWindow, 'openChunkWindow')
   yield* runtime.tick(idle)
+  expect(window).toHaveBeenCalledWith(world.chunkStore, expect.arrayContaining([chunkCoordOfBlock(cell(Math.floor(arrival.x), Math.floor(arrival.y), Math.floor(arrival.z)))]))
+  window.mockRestore()
   const returned = (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)).state.pose.feetPosition
   expect(returned.dimension).toBe('overworld')
   expect(returned.y).toBe(64)
