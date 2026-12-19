@@ -34,7 +34,7 @@ overrides:
   '@nerima-games/mc-kernel': '0.18.0'
   nanoid: '>=3.3.18'
   source-map-js: '1.2.2'
-  vite: '8.3.5'
+  vite: '8.3.8'
   launch-editor: '2.14.2'
   shell-quote: '1.11.0'
   # Stryker's current dependency constraints still select versions flagged by pnpm audit.
