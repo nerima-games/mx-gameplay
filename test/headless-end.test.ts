@@ -200,6 +200,10 @@ it.effect('rejects an attack when the dragon is at eye position', () => Effect.g
   expect({ x: pose.feetPosition.x, y: pose.feetPosition.y + EYE_LEVEL_OFFSET, z: pose.feetPosition.z }).toEqual(dragon.position)
   expect(yield* runtime.end.attackDragon(undefined)).toEqual({ kind: 'Failed', reason: 'OutOfReach' })
   expect((yield* runtime.state.enderDragonEncounter.snapshot).health).toBe(200)
+  const player = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)
+  yield* runtime.coordinator.commit({ expectedRevision: player.revision, expectedDimensions: [], changes: [{ ownerId: GAMEPLAY_PLAYER_OWNER_ID, state: { pose: { ...player.state.pose, feetPosition: { ...player.state.pose.feetPosition, ...position(Number.MAX_VALUE, Number.MAX_VALUE, Number.MAX_VALUE) } } } }] })
+  expect(yield* runtime.end.attackDragon(undefined)).toEqual({ kind: 'Failed', reason: 'OutOfReach' })
+  expect((yield* runtime.state.enderDragonEncounter.snapshot).health).toBe(200)
 }))
 
 it.effect('applies dragon contact damage only within six blocks', () => Effect.gen(function* () {
