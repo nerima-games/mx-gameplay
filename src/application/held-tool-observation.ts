@@ -1,10 +1,17 @@
-import type { Dimension, MapId, Position } from '@nerima-games/mc-kernel'
+import {
+  AngleRadians,
+  InterpolationFraction,
+  type Dimension,
+  type MapId,
+  type Position,
+} from '@nerima-games/mc-kernel'
 import {
   hotbarSlotIndex,
   timeOfDay,
   type InventoryCarriedSlot,
   type MapError,
   type MapView,
+  type PlayerPose,
   type SpawnUnavailable,
   type TimeState,
   type WorldSpawn,
@@ -13,11 +20,11 @@ import { Effect, Result } from 'effect'
 import type { SpyglassUseState } from '../domain/interactions/spyglass-use.js'
 
 export type CompassView =
-  | Readonly<{ kind: 'target'; target: Position; bearingRadians: number }>
+  | Readonly<{ kind: 'target'; target: Position; bearingRadians: AngleRadians }>
   | Readonly<{ kind: 'spinning' }>
 
 export type ClockView =
-  | Readonly<{ kind: 'time'; dayFraction: number }>
+  | Readonly<{ kind: 'time'; dayFraction: InterpolationFraction }>
   | Readonly<{ kind: 'spinning' }>
 
 export type HeldToolView =
@@ -35,7 +42,7 @@ export type HeldToolError =
 export type HeldToolPlayerSnapshot = Readonly<{
   dimension: Dimension
   position: Position
-  yawRadians: number
+  yawRadians: PlayerPose['yawRadians']
 }>
 
 /**
@@ -46,7 +53,7 @@ export type HeldToolPlayerSnapshot = Readonly<{
 export type HeldToolSnapshot = Readonly<{
   player: HeldToolPlayerSnapshot
   /** Zero-based hotbar selection, not a player-inventory slot index. */
-  selectedSlot: number
+  selectedSlot: Parameters<typeof hotbarSlotIndex>[0]
   /** The player-inventory slots, with the hotbar at HOTBAR_START. */
   inventorySlots: ReadonlyArray<InventoryCarriedSlot>
   time: TimeState
@@ -89,7 +96,7 @@ export const getCompassView = (
   return Result.succeed({
     kind: 'target',
     target: worldSpawn.position,
-    bearingRadians: Math.atan2(Math.sin(relative), Math.cos(relative)),
+    bearingRadians: AngleRadians(Math.atan2(Math.sin(relative), Math.cos(relative))),
   })
 }
 
@@ -138,7 +145,7 @@ export const getHeldToolView = (
         return {
           kind: 'clock',
           clock: player.dimension === 'overworld'
-            ? { kind: 'time', dayFraction: timeOfDay(time) }
+            ? { kind: 'time', dayFraction: InterpolationFraction(timeOfDay(time)) }
             : { kind: 'spinning' },
         }
       case 'spyglass':
