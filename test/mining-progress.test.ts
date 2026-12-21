@@ -29,6 +29,7 @@ import {
   miningProgressFraction,
   MiningProgressFractionSchema,
   miningToolForItem,
+  miningView,
   type MiningProgressState,
   NETHERITE_PICKAXE_MINING_TOOL,
   WOODEN_PICKAXE_MINING_TOOL,
@@ -59,6 +60,21 @@ const blockLoot = (...args: Parameters<typeof resolveBlockLoot>) => Result.getOr
 const completedPositionAcceptedByRequestBlockBreak: Parameters<typeof requestBlockBreak>[1] =
   STONE.position
 void completedPositionAcceptedByRequestBlockBreak
+
+describe('mining observation', () => {
+  it('reports the tool requirement and remaining time until interruption or completion', () => {
+    const target = { position: STONE.position, blockId: registeredBlockId('iron_ore') }
+    const active = advanceMiningProgress({ current: null, target, isMining: true, selectedItem: 'wooden_pickaxe', deltaSecs: deltaTimeSecs(0.1) }).nextProgress
+    expect(miningView(active, 'wooden_pickaxe')).toMatchObject({ canHarvest: false, requirement: { category: 'pickaxe', minTier: 'stone' } })
+    expect(miningView(active, 'stone_pickaxe')?.canHarvest).toBe(true)
+    expect(miningView(active, 'wooden_pickaxe')?.remainingSecs).toBeGreaterThan(0)
+    expect(miningView(null, null)).toBeNull()
+    const completed = advanceMiningProgress({ current: active, target, isMining: true, selectedItem: 'wooden_pickaxe', deltaSecs: deltaTimeSecs(100) }).nextProgress
+    expect(miningView(completed, 'wooden_pickaxe')).toBeNull()
+    const unbreakable = advanceMiningProgress({ current: null, target: END_GATEWAY, isMining: true, selectedItem: null, deltaSecs: deltaTimeSecs(0.1) }).nextProgress
+    expect(miningView(unbreakable, null)?.remainingSecs).toBeNull()
+  })
+})
 
 describe('mining duration', () => {
   it.effect('maps the selected item to its loot context', () =>

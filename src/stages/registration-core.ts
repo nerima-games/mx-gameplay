@@ -88,6 +88,7 @@ import {
   EntityIdSchema,
   blockIdOf,
   SimulationTickSchema,
+  NonNegativeTickCount,
   WorldWriteBatchSchema,
   type WorldWriteBatch,
   blockPosition as kernelBlockPosition,
@@ -132,6 +133,7 @@ import {
   type InventoryServiceApi,
   PlayerServiceSnapshotSchema,
   FishingServiceReelSuccessSchema,
+  FishingStateSchema,
   FishingProgressOutcomeSchema,
   FishingCancelOutcomeSchema,
   FishingElapsedTicksSchema,
@@ -144,6 +146,7 @@ import {
   PotionDrinkOutcomeSchema,
   PotionDrinkFailureSchema,
   type FishingServiceApi,
+  type FishingRodState,
   type DomainEventBusApi,
   type ProjectileServiceApi,
   type TntServiceApi,
@@ -171,6 +174,8 @@ import {
   SaturationModifier,
   type TimeServiceApi,
   type VehicleServiceApi,
+  type Vehicle,
+  type OccupantId,
   type VehicleOperationError,
 } from '@nerima-games/mc-sim'
 import { Brand, Effect, Equal, Option, Ref, Result, Schema, SchemaParser, Semaphore } from 'effect'
@@ -241,6 +246,7 @@ import type {
   ShieldBlockingPreparationError,
   ShieldBlockingState,
 } from '../domain/mob/hostile-combat.js'
+import { SHIELD_BLOCKING_DELAY_TICKS } from '../domain/mob/hostile-combat.js'
 import { targetabilityFromStore } from '../domain/in-memory-world.js'
 import {
   BREWING_INGREDIENTS,
@@ -390,6 +396,7 @@ import { breakBlock } from '../domain/interactions/break-block.js'
 import type { BreakTransactionFailure } from '../domain/interactions/break-block.js'
 import {
   miningProgressFraction,
+  miningView,
   type MiningProgressFraction,
   type MiningProgressState,
 } from '../domain/interactions/mining-progress.js'
@@ -1408,6 +1415,29 @@ export type GameplayFrameState = {
    */
   readonly portalDwell: Ref.Ref<PortalDwell>
 }
+
+type ShieldCooldownMap = ReadonlyMap<Schema.Schema.Type<typeof EntityIdSchema>, SimulationTick>
+const shieldCooldowns = new WeakMap<Ref.Ref<ShieldBlockingState | null>, Ref.Ref<ShieldCooldownMap>>()
+
+export const shieldCooldownsFor = (state: GameplayFrameState): Ref.Ref<ShieldCooldownMap> => shieldCooldowns.get(state.shieldBlocking)!
+
+export const getShieldView = (state: GameplayFrameState, actor: Schema.Schema.Type<typeof EntityIdSchema>): Effect.Effect<Readonly<{
+  raised: boolean
+  blocking: boolean
+  disabledRemainingTicks: ReturnType<typeof NonNegativeTickCount>
+}>> =>
+  Effect.gen(function* () {
+    const raised = yield* Ref.get(state.shieldBlocking)
+    const tick = yield* Ref.get(state.tickCount)
+    const cooldowns = yield* Ref.get(shieldCooldownsFor(state))
+    const disabledRemainingTicks = NonNegativeTickCount(Math.max(0, (cooldowns.get(actor) ?? tick) - tick))
+    const isRaised = raised !== null && raised.actor === actor
+    return {
+      raised: isRaised,
+      blocking: isRaised && disabledRemainingTicks === 0 && tick - raised.raisedAt >= SHIELD_BLOCKING_DELAY_TICKS,
+      disabledRemainingTicks,
+    }
+  })
 
 /** A completed crossing and the source context needed to apply its world changes. */
 export type PortalTravelEvent = {
@@ -2957,6 +2987,7 @@ const makeGameplayFrameStateWithOptions = (
     state: breakRequests,
     mutex: breakRequestMutex,
   })
+  shieldCooldowns.set(state.shieldBlocking, yield* Ref.make<ShieldCooldownMap>(new Map()))
   return state
 })
 
@@ -3299,6 +3330,23 @@ export const getMiningProgressFraction = (
   Ref.get(state.miningProgress),
   miningProgressFraction,
 )
+
+export const getMiningView = (state: GameplayFrameState, selectedItem: ItemType | null): Effect.Effect<ReturnType<typeof miningView>> =>
+  Effect.map(Ref.get(state.miningProgress), (progress) => miningView(progress, selectedItem))
+
+export const getFishingView = (
+  coordinator: WorldCommitCoordinatorApi,
+  ownerId: ReplicatedOwnerId,
+  actor: Schema.Schema.Type<typeof EntityIdSchema>,
+): Effect.Effect<FishingRodState | null, WorldCommitCoordinatorError | Schema.SchemaError> =>
+  Effect.map(coordinator.snapshot(ownerId, FishingStateSchema), ({ state }) =>
+  state.rods.find((rod) => rod.actor === actor) ?? null)
+
+export const getRidingView = (
+  service: VehicleServiceApi,
+  occupant: OccupantId,
+): Effect.Effect<Vehicle | null> => Effect.map(service.vehicles, (vehicles) =>
+  vehicles.find((vehicle) => vehicle.occupant === occupant) ?? null)
 
 /** Put a drained break back without changing its request identity or inputs. */
 const requeueBlockBreak = (

@@ -289,6 +289,26 @@ headless runtime の `tick` はネザーの門を通過した後、到着先の�
 | --- | --- | --- |
 | `ProjectileRuntime` / `makeProjectileRuntime` | 内部(可視) | `mc-sim` の `ProjectileServiceApi` から `launch` と `step` を委譲する。projectile の識別子、物理、commit、event は mc-sim が所有する |
 
+### domain/interactions/draw-bow.ts
+
+| export | 種別 | 備考 |
+| --- | --- | --- |
+| `bowDrawView` | **契約** | ホストが `FixedDurationSecs` の引き時間または未使用を渡し、引き具合と発射可能かを取得する |
+| `BowDrawFraction` / `BowDrawFractionSchema` | **契約** | 弓の引き具合を 0 以上 1 以下で表す型と schema |
+
+### domain/interactions/mining-progress.ts
+
+| export | 種別 | 備考 |
+| --- | --- | --- |
+| `miningView` | **契約** | 採掘進捗と選択 item から必要な道具、採取可能か、残り秒を導く |
+
+### domain/mob/hostile-combat.ts
+
+| export | 種別 | 備考 |
+| --- | --- | --- |
+| `SHIELD_DISABLE_TICKS` | 内部(可視) | 盾の無効化期間、100 tick |
+| `prepareHostileAttackWithShieldCooldown` | 内部(可視) | 盾の無効化を考慮して敵の攻撃結果と期限を計算する |
+
 ### stages/registration.ts
 
 | export | 種別 | 備考 |
@@ -305,6 +325,10 @@ headless runtime の `tick` はネザーの門を通過した後、到着先の�
 | `GameplayFrameState` | **契約（handle 型のみ）** | stage 構築と fault 回収に渡す handle。内部は一時状態でありセーブ対象ではない。文書化された受信箱以外の内部Refへの直接書き込みは契約に含めない |
 | `setUseHeld` / `getSpyglassUse` | **契約** | ホストは `selectedHotbarSlot` に選択中の inventory slot（27〜35）または `undefined` を毎 frame 設定し、`setUseHeld` で使用ボタンの押下・解放を積む。`getSpyglassUse` は望遠鏡の使用状態を返す |
 | `getHeldToolView` | **契約** | ホストが同一 tick の snapshot と地図・初期地点の取得手段を port に渡し、選択中の道具の表示状態を取得する |
+| `getMiningView` | **契約** | 採掘進捗と同一 tick の選択 item から必要な道具、採取可能か、残り秒を取得する。採掘中でなければ `null`、破壊不能なら残り秒は `null` |
+| `getFishingView` | **契約** | coordinator の釣り owner から actor の浮き ID と `cast` / `bite` を読む。釣りをしていなければ `null`。owner の読取失敗は Effect のエラーとして返す |
+| `getRidingView` | **契約** | 車両 service から乗員の車両を読む。乗っていなければ `null` |
+| `getShieldView` | **契約** | 構えと防御の有効状態、無効化の残り tick を読む。無効化は保存されず、読み込み直すと消える。現在の敵攻撃は盾を無効化する入力を出さない |
 | `requestUseEmptyMap` / `MapItemUseResult` | **契約** | 空地図の使用を要求し、`drainItemUseResults` で結果を取得する。消費と地図台帳の追加は同じ commit で確定する |
 | `GAMEPLAY_MAPS_OWNER_ID` | **契約** | 地図台帳を登録し、stage の `mapsOwnerId` に渡す owner ID |
 | `requestShieldBlocking` | 内部(可視) | `SetShieldBlocking` を次の entities tick に積む。盾の装備状態と構え時間は stage が検証する |

@@ -17,6 +17,7 @@ import {
   rollCasualtyExperience,
   rollAt,
   searchSpawnCandidates,
+  shieldCooldownsFor,
   settled,
   takeBatch,
   drawRolls,
@@ -163,7 +164,7 @@ import { PLAYER_DIMENSIONS, ENDERMAN_DIMENSIONS, entityDimensionsOf } from '../d
 import type { BurningActor } from '../domain/fire-lifecycle.js'
 import {
   resolveHostileContacts,
-  prepareHostileAttack,
+  prepareHostileAttackWithShieldCooldown,
   prepareShieldBlocking,
   resolvePlayerBlastDamage,
   type DamageImmunityState,
@@ -1112,6 +1113,7 @@ const resolveMobProjectileImpactsOnce = (
   seed: number,
   currentShield: ShieldBlockingState | null,
   currentImmunity: DamageImmunityState | null,
+  disabledUntil: import('@nerima-games/mc-kernel').SimulationTick | null,
 ): Effect.Effect<MobProjectileResolution, unknown> => Effect.gen(function* () {
   const { commit } = context
   const noChange: MobProjectileResolution = {
@@ -1283,7 +1285,7 @@ const resolveMobProjectileImpactsOnce = (
         actor: PLAYER_BLAST_ENTITY_ID,
         blocking: shield !== null,
       }
-      const prepared: HostileAttackPreparation = yield* Effect.fromResult(prepareHostileAttack(intent, {
+      const prepared: HostileAttackPreparation = (yield* Effect.fromResult(prepareHostileAttackWithShieldCooldown(intent, {
         tick,
         dimension,
         pose,
@@ -1292,7 +1294,7 @@ const resolveMobProjectileImpactsOnce = (
         incoming,
         difficulty,
         damageState: immunity,
-      }))
+      }, disabledUntil, false))).attack
       shield = prepared.shield.blocking && prepared.shield.raisedAt !== null
         ? { actor: prepared.shield.actor, raisedAt: prepared.shield.raisedAt }
         : null
@@ -1421,6 +1423,7 @@ const resolveMobProjectileImpacts = (
   seed: number,
   currentShield: ShieldBlockingState | null,
   currentImmunity: DamageImmunityState | null,
+  disabledUntil: import('@nerima-games/mc-kernel').SimulationTick | null,
 ): Effect.Effect<MobProjectileResolution, unknown> => {
   const retryRevisionConflict = (retriesRemaining: number): Effect.Effect<MobProjectileResolution, unknown> =>
     resolveMobProjectileImpactsOnce(
@@ -1433,6 +1436,7 @@ const resolveMobProjectileImpacts = (
       seed,
       currentShield,
       currentImmunity,
+      disabledUntil,
     ).pipe(Effect.catchIf(
       (error): error is WorldRevisionConflict => error instanceof WorldRevisionConflict,
       (error) => retriesRemaining > 0
@@ -2226,6 +2230,7 @@ const runMobSimulation = (
     event: HostileDamageEvent
     attackKind: 'melee' | 'projectile' | 'explosion'
     difficulty: typeof difficulty
+    disablesShield?: boolean
   }>
   const damageInputs: ReadonlyArray<HostileDamageInput> = [
     ...activeAttacks.filter(({ mode }) => mode === 'melee').map((attack) => ({
@@ -2255,6 +2260,10 @@ const runMobSimulation = (
   const damages = damageInputs.map(({ event }) => event)
   const pendingShieldBlocking = yield* Ref.get(state.pendingShieldBlocking)
   let shieldState = yield* Ref.get(state.shieldBlocking)
+  const shieldCooldowns = new Map(yield* Ref.get(shieldCooldownsFor(state)))
+  for (const [actor, until] of shieldCooldowns) {
+    if (until <= damageTick) shieldCooldowns.delete(actor)
+  }
   let damageImmunityState = yield* Ref.get(state.damageImmunity)
   const combatPose = {
     feetPosition: {
@@ -2384,7 +2393,10 @@ const runMobSimulation = (
             difficulty: attackDifficulty,
             damageState: eventDamageImmunityState,
           }
-          const prepared = yield* Effect.fromResult(prepareHostileAttack(intent, hostileAttackInput))
+          const resolved = yield* Effect.fromResult(prepareHostileAttackWithShieldCooldown(
+            intent, hostileAttackInput, shieldCooldowns.get(PLAYER_BLAST_ENTITY_ID) ?? null, input.disablesShield ?? false,
+          ))
+          const prepared = resolved.attack
           eventShieldState = prepared.shield.blocking && prepared.shield.raisedAt !== null
             ? { actor: prepared.shield.actor, raisedAt: prepared.shield.raisedAt }
             : null
@@ -2407,6 +2419,7 @@ const runMobSimulation = (
               storage: eventStorage,
               seed: eventSeed,
               shieldState: eventShieldState,
+              disabledUntil: resolved.disabledUntil,
               damageImmunityState: eventDamageImmunityState,
               vitals: eventVitals,
               status: eventStatus,
@@ -2476,6 +2489,7 @@ const runMobSimulation = (
             storage: eventStorage,
             seed: eventSeed,
             shieldState: eventShieldState,
+            disabledUntil: resolved.disabledUntil,
             damageImmunityState: eventDamageImmunityState,
             vitals: eventVitals,
             status: eventStatus,
@@ -2494,6 +2508,7 @@ const runMobSimulation = (
         storage = attempted.success.storage
         nextRollSeed = attempted.success.seed
         shieldState = attempted.success.shieldState
+        if (attempted.success.disabledUntil !== null) shieldCooldowns.set(PLAYER_BLAST_ENTITY_ID, attempted.success.disabledUntil)
         damageImmunityState = attempted.success.damageImmunityState
         vitals = attempted.success.vitals
         status = attempted.success.status
@@ -2719,6 +2734,7 @@ const runMobSimulation = (
     nextRollSeed,
     shieldState,
     damageImmunityState,
+    shieldCooldowns.get(PLAYER_BLAST_ENTITY_ID) ?? null,
   )
   resolvedDamages = [...resolvedDamages, ...projectileResolution.playerDamages]
   shieldState = projectileResolution.shield
@@ -2757,6 +2773,7 @@ const runMobSimulation = (
   }
   yield* Ref.set(state.hostileContactCooldowns, contact.cooldowns)
   yield* Ref.set(state.shieldBlocking, shieldState)
+  yield* Ref.set(shieldCooldownsFor(state), shieldCooldowns)
   yield* Ref.set(state.damageImmunity, damageImmunityState)
   if (pendingShieldBlocking.length > 0) {
     yield* Ref.update(state.pendingShieldBlocking, (pending) => pending.slice(pendingShieldBlocking.length))

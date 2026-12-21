@@ -46,9 +46,9 @@
  * draw in seconds (`interaction-bow-handler.ts:172`, `nowSecs - chargeStartSecs`).
  */
 import { DamageAmountSchema, EntityIdSchema, SimulationTickSchema } from '@nerima-games/mc-kernel'
-import type { EntityId, SimulationTick } from '@nerima-games/mc-kernel'
+import type { EntityId, FixedDurationSecs, SimulationTick } from '@nerima-games/mc-kernel'
 import { IntentPayloadSchema, type IntentPayload } from '@nerima-games/mc-sim'
-import { Result, Schema } from 'effect'
+import { Brand, Result, Schema } from 'effect'
 
 /** Minimum hold for a bow shot, in seconds. Java Edition's no-charge shot starts at 0.1 seconds. */
 export const BOW_MIN_CHARGE_SECS = 0.1
@@ -124,6 +124,19 @@ export const bowCharge = (secsHeld: number): number => {
  */
 export const canFireBow = (secsHeld: number): boolean =>
   Number.isFinite(secsHeld) && secsHeld >= BOW_MIN_CHARGE_SECS
+
+export type BowDrawFraction = number & Brand.Brand<'BowDrawFraction'>
+export const BowDrawFractionSchema: Schema.Codec<BowDrawFraction, number> = Schema.Finite
+  .check(Schema.isBetween({ minimum: 0, maximum: 1 }))
+  .pipe(Schema.brand('BowDrawFraction'))
+
+export const bowDrawView = (drawing: Readonly<{ chargeSecs: FixedDurationSecs }> | null): Readonly<{
+  drawing: boolean
+  charge: BowDrawFraction
+  canFire: boolean
+}> => drawing === null
+  ? { drawing: false, charge: Schema.decodeUnknownSync(BowDrawFractionSchema)(0), canFire: false }
+  : { drawing: true, charge: Schema.decodeUnknownSync(BowDrawFractionSchema)(bowCharge(drawing.chargeSecs)), canFire: canFireBow(drawing.chargeSecs) }
 
 /**
  * Everything about the bow that the damage depends on, beyond the draw.

@@ -52,6 +52,7 @@ import {
   drainGameplayEntityStageFaults,
   drainItemUseResults,
   gameplayStages,
+  getFishingView,
   makeGameplayFrameStateForOwner,
   requestFishingAdvance,
   requestFishingCancel,
@@ -296,11 +297,13 @@ describe('fishing enchantment record owner', () => {
       const { commit, stageInstance } = yield* scene({ storage })
       const { state, stages } = yield* stageInstance
       const before = yield* observeOwners(commit)
+      expect(yield* getFishingView(commit.coordinator, GAMEPLAY_FISHING_OWNER_ID, FISHER)).toBeNull()
 
       yield* requestFishingCast(state, castRequest('cast-record', rod))
       yield* runInteractions(stages)
 
       expect(yield* drainItemUseResults(state)).toMatchObject([{ action: 'CastFishing', success: true }])
+      expect(yield* getFishingView(commit.coordinator, GAMEPLAY_FISHING_OWNER_ID, FISHER)).toMatchObject({ bobber: BOBBER, phase: 'cast' })
       const cast = yield* observeOwners(commit)
       expect(cast.revision).toBe(before.revision + 1)
       expect(cast.rods).toStrictEqual([{ actor: FISHER, bobber: BOBBER, phase: 'cast' }])
@@ -312,6 +315,7 @@ describe('fishing enchantment record owner', () => {
       yield* runInteractions(stages)
 
       expect(yield* drainItemUseResults(state)).toMatchObject([{ action: 'CancelFishing', success: true }])
+      expect(yield* getFishingView(commit.coordinator, GAMEPLAY_FISHING_OWNER_ID, FISHER)).toBeNull()
       const cancelled = yield* observeOwners(commit)
       expect(cancelled.revision).toBe(cast.revision + 1)
       expect(cancelled.rods).toStrictEqual([])
@@ -346,6 +350,7 @@ describe('fishing enchantment record owner', () => {
         success: true,
         outcome: { _tag: 'Bite' },
       }])
+      expect(yield* getFishingView(commit.coordinator, GAMEPLAY_FISHING_OWNER_ID, FISHER)).toMatchObject({ bobber: BOBBER, phase: 'bite' })
 
       yield* Ref.set(second.state.rollSeed, LUCK_SAMPLE_SEED)
       expect(Result.getOrThrow(nextRoll(LUCK_SAMPLE_SEED)).roll).toBeCloseTo(0.88700156, 8)
@@ -358,6 +363,7 @@ describe('fishing enchantment record owner', () => {
         success: true,
         outcome: { _tag: 'Caught', item: 'name_tag' },
       }])
+      expect(yield* getFishingView(commit.coordinator, GAMEPLAY_FISHING_OWNER_ID, FISHER)).toBeNull()
       const reeled = yield* observeOwners(commit)
       expect(reeled.revision).toBe(beforeReel.revision + 1)
       expect(reeled.rods).toStrictEqual([])

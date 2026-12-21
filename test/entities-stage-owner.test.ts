@@ -72,6 +72,8 @@ import {
   drainGameplayUnsupportedOperations,
   makeGameplayFrameState,
   requestShieldBlocking,
+  getShieldView,
+  shieldCooldownsFor,
   requestDroppedItemPickup,
   requestExperienceOrbAbsorption,
   HOSTILE_SPAWN_INTERVAL_TICKS,
@@ -1708,6 +1710,26 @@ describe('entities stage owner-backed MobSimulation', () => {
     expect(contactCooldowns.get(EntityId('test:zombie'))).toBe(SimulationTick(20))
   })
 
+  it('does not block hostile contact while a shield cooldown is active', async () => {
+    const playerPose = {
+      ...INITIAL_PLAYER_POSE,
+      feetPosition: position(PositionAxis(0), PositionAxis(64), PositionAxis(0)),
+      yawRadians: -Math.PI / 2 as typeof INITIAL_PLAYER_POSE.yawRadians,
+    }
+    const harness = await Effect.runPromise(makeHarness({ entity: zombieAt(1, 64), playerPose, synthesizeShieldStorageSnapshot: true }))
+    const actor = EntityId('mx-gameplay:player-avatar')
+    await Effect.runPromise(harness.state.survivalHunger.setDifficulty('easy'))
+    await Effect.runPromise(Ref.set(harness.state.hostileContactCooldowns, new Map([[EntityId('test:zombie'), SimulationTick(0)]])))
+    await Effect.runPromise(Ref.set(shieldCooldownsFor(harness.state), new Map([[actor, SimulationTick(101)]])))
+    await Effect.runPromise(requestShieldBlocking(harness.state, { _tag: 'SetShieldBlocking', actor, blocking: true }))
+    await Effect.runPromise(Effect.forEach(Array.from({ length: 20 }, (_, index) => index + 1), (tick) => Effect.gen(function* () {
+      yield* Ref.set(harness.state.tickCount, SimulationTick(tick))
+      yield* Effect.promise(() => harness.run(0.05 as DeltaTimeSecs))
+    }), { concurrency: 1 }))
+    expect(await Effect.runPromise(Ref.get(harness.state.playerDamages))).toMatchObject([{ damage: { amount: 2.5, cause: 'mob' } }])
+    expect(await Effect.runPromise(getShieldView(harness.state, actor))).toMatchObject({ raised: true, blocking: false })
+  })
+
   it('damages or breaks a shield after a blocked hard contact', async () => {
     const playerPose = {
       ...INITIAL_PLAYER_POSE,
@@ -1763,6 +1785,26 @@ describe('entities stage owner-backed MobSimulation', () => {
     expect(broken.storageCandidate).toMatchObject({
       equipment: { slots: { offhand: null } },
     })
+  })
+
+  it('observes shield raising, cooldown after release, and expiry', async () => {
+    const actor = EntityId('mx-gameplay:player-avatar')
+    const harness = await Effect.runPromise(makeHarness({ entity: null, synthesizeShieldStorageSnapshot: true }))
+    expect(await Effect.runPromise(getShieldView(harness.state, actor))).toEqual({ raised: false, blocking: false, disabledRemainingTicks: 0 })
+    await Effect.runPromise(requestShieldBlocking(harness.state, { _tag: 'SetShieldBlocking', actor, blocking: true }))
+    await harness.run(0.05 as DeltaTimeSecs)
+    expect(await Effect.runPromise(getShieldView(harness.state, actor))).toMatchObject({ raised: true, blocking: false })
+    await Effect.runPromise(Ref.set(harness.state.tickCount, SimulationTick(6)))
+    expect(await Effect.runPromise(getShieldView(harness.state, actor))).toMatchObject({ raised: true, blocking: true })
+    await Effect.runPromise(Ref.set(shieldCooldownsFor(harness.state), new Map([[actor, SimulationTick(106)]])))
+    expect(await Effect.runPromise(getShieldView(harness.state, actor))).toEqual({ raised: true, blocking: false, disabledRemainingTicks: 100 })
+    await Effect.runPromise(requestShieldBlocking(harness.state, { _tag: 'SetShieldBlocking', actor, blocking: false }))
+    await harness.run(0.05 as DeltaTimeSecs)
+    expect(await Effect.runPromise(getShieldView(harness.state, actor))).toEqual({ raised: false, blocking: false, disabledRemainingTicks: 100 })
+    await Effect.runPromise(Ref.set(harness.state.tickCount, SimulationTick(106)))
+    await harness.run(0.05 as DeltaTimeSecs)
+    expect(await Effect.runPromise(getShieldView(harness.state, actor))).toEqual({ raised: false, blocking: false, disabledRemainingTicks: 0 })
+    expect((await Effect.runPromise(Ref.get(shieldCooldownsFor(harness.state)))).size).toBe(0)
   })
 
   it('rejects shield-block requests from the wrong actor and without a shield', async () => {
