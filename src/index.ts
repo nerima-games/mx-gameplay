@@ -22,6 +22,7 @@
 export * from './domain/day-night.js'
 export * from './domain/bed-sleep.js'
 export * from './application/held-tool-observation.js'
+export { getSpyglassUse, setUseHeld } from './stages/registration-core.js'
 export * from './domain/death-cause.js'
 export * from './domain/environmental-contact-damage.js'
 export * from './domain/enchantment.js'

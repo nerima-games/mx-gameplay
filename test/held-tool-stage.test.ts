@@ -13,8 +13,64 @@ import { emptySlots, makeInventoryDouble } from './support/inventory-service-dou
 import { SPAWN_POSE } from './support/player-service-double.js'
 import { makeGameplayCommitServices, makeTransactionalChunkStoreDouble } from './support/transactional-stage-doubles.js'
 import { itemStack } from '@nerima-games/mc-sim'
+import { getSpyglassUse, setUseHeld } from '../src/index.js'
+import { setPlayerDead } from '../src/stages/registration.js'
 
 describe('held tool stage', () => {
+  it.effect('processes spyglass presses, release, slot changes and death in the interaction stage', () => Effect.gen(function* () {
+    const slots = [...emptySlots()]
+    slots[27] = Result.getOrThrow(itemStack('spyglass', 1))
+    slots[28] = Result.getOrThrow(itemStack('spyglass', 1))
+    const store = yield* makeTransactionalChunkStoreDouble(world([]), ['0,0'])
+    const roster = yield* makeEntityManagerDouble<MobBehaviour>()
+    const inventory = yield* makeInventoryDouble(slots)
+    const time = yield* makeTimeService()
+    const commit = yield* makeGameplayCommitServices(store.api, inventory.api, { playerPose: SPAWN_POSE })
+    const state = yield* makeGameplayFrameStateForOwner({ coordinator: commit.coordinator, vitalsOwnerId: commit.vitalsOwnerId! })
+    const stage = gameplayStages(state, store.api, roster.api, inventory.api, undefined, time, undefined, {}, commit)
+      .find((entry) => entry.id === GAMEPLAY_STAGE_IDS.interactions)!
+    const frame = () => stage.run(DeltaTimeSecs(0)).pipe(Effect.provide(FrameServicesLayer))
+    yield* setUseHeld(state, true)
+    yield* frame()
+    expect((yield* getSpyglassUse(state)).active).toBe(false)
+    yield* Ref.set(state.selectedHotbarSlot, 27)
+    yield* setUseHeld(state, true)
+    yield* frame()
+    expect((yield* getSpyglassUse(state)).active).toBe(true)
+    yield* setUseHeld(state, false)
+    yield* frame()
+    expect((yield* getSpyglassUse(state)).active).toBe(false)
+    yield* setUseHeld(state, true)
+    yield* frame()
+    yield* Ref.set(state.selectedHotbarSlot, 28)
+    yield* frame()
+    expect((yield* getSpyglassUse(state)).active).toBe(false)
+    yield* setUseHeld(state, true)
+    yield* frame()
+    expect((yield* getSpyglassUse(state)).active).toBe(true)
+    const storage = yield* commit.coordinator.snapshot(commit.playerStorageOwnerId, PlayerStorageSnapshotSchema)
+    const changedSlots = [...storage.state.inventory.slots]
+    changedSlots[28] = undefined
+    yield* commit.coordinator.commit({
+      expectedRevision: storage.revision,
+      expectedDimensions: [],
+      changes: [{ ownerId: commit.playerStorageOwnerId, state: { ...storage.state, inventory: { ...storage.state.inventory, slots: changedSlots } } }],
+    })
+    yield* frame()
+    expect((yield* getSpyglassUse(state)).active).toBe(false)
+    yield* Ref.set(state.selectedHotbarSlot, 27)
+    yield* setUseHeld(state, true)
+    yield* setUseHeld(state, false)
+    yield* frame()
+    expect((yield* getSpyglassUse(state)).active).toBe(false)
+    yield* setUseHeld(state, true)
+    yield* frame()
+    expect((yield* getSpyglassUse(state)).active).toBe(true)
+    yield* setPlayerDead(state, true)
+    yield* frame()
+    expect((yield* getSpyglassUse(state)).active).toBe(false)
+  }))
+
   it.effect('commits instant potion healing with consumption', () => Effect.gen(function* () {
     const slots = [...emptySlots()]
     slots[0] = Result.getOrThrow(itemStack('potion_of_healing', 1))

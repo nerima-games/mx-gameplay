@@ -4,6 +4,7 @@ import { itemStackEqualsIgnoringCount } from '@nerima-games/mc-kernel'
 import { itemForPickedBlock } from '../domain/interactions/pick-block-item.js'
 import { planAnimalInteraction } from '../domain/mob/animal-interaction.js'
 import { nextRoll } from '../domain/frame-rolls.js'
+import { advanceSpyglassUse } from '../domain/interactions/spyglass-use.js'
 import {
   GameplayBrewingBottleItemUseResultSchema,
   GameplayBrewingItemUseResultSchema,
@@ -2083,6 +2084,41 @@ const recordBrewingItemUseResult = (
 ): Effect.Effect<void> =>
   Ref.update(state.itemUseResults, (results) => [...results, result])
 
+const processSpyglassUse = (
+  state: GameplayFrameState,
+  commit: GameplayStageContext['commit'],
+  playerDead: boolean,
+  inputs: ReadonlyArray<boolean>,
+): Effect.Effect<void> => Effect.gen(function* () {
+  let use = yield* Ref.get(state.spyglassUse)
+  let activeSlot = yield* Ref.get(state.spyglassSlot)
+  const slot = yield* Ref.get(state.selectedHotbarSlot)
+  let holdingSpyglass = false
+  if (!playerDead && slot !== undefined && commit !== undefined && (use.active || inputs.includes(true))) {
+    const storage = yield* Effect.result(commit.coordinator.snapshot(commit.playerStorageOwnerId, PlayerStorageSnapshotSchema))
+    if (Result.isSuccess(storage)) {
+      holdingSpyglass = storage.success.state.inventory.slots[slot]?.item === 'spyglass'
+    } else {
+      yield* recordGameplayStageFailure(state, {
+        _tag: 'Failed', operation: 'OwnerSnapshot', subject: 'ItemUse', error: storage.failure,
+      })
+    }
+  }
+  if (playerDead) {
+    use = advanceSpyglassUse(use, { kind: 'death' })
+  } else {
+    if (use.active && (slot !== activeSlot || !holdingSpyglass)) {
+      use = advanceSpyglassUse(use, { kind: 'change-item' })
+    }
+    for (const pressed of inputs) {
+      use = advanceSpyglassUse(use, pressed ? { kind: 'press', holdingSpyglass } : { kind: 'release' })
+      activeSlot = use.active ? slot : undefined
+    }
+  }
+  yield* Ref.set(state.spyglassUse, use)
+  yield* Ref.set(state.spyglassSlot, use.active ? activeSlot : undefined)
+})
+
 const processBrewingItemUse = (
   state: GameplayStageContext['state'],
   context: GameplayStageContext['commit'],
@@ -3851,8 +3887,10 @@ export const makeInteractionsStage = (context: GameplayStageContext): StageRegis
     // after `interactions` one stage down.
     run: (dt) =>
       Effect.gen(function* () {
+        const useInputs = yield* Ref.getAndSet(state.pendingUseHeld, [])
         const vitalsSnapshot = yield* Effect.result(state.survivalHunger.snapshot)
         if (Result.isFailure(vitalsSnapshot)) {
+          yield* processSpyglassUse(state, undefined, true, useInputs)
           yield* recordGameplayStageFailure(state, {
             _tag: 'Failed',
             operation: 'OwnerSnapshot',
@@ -3862,6 +3900,7 @@ export const makeInteractionsStage = (context: GameplayStageContext): StageRegis
           return
         }
         const playerDead = vitalsSnapshot.success.vitals.healthPoints <= 0
+        yield* processSpyglassUse(state, commit, playerDead, useInputs)
         yield* processEnchantmentTableRequests(
           state,
           enchantmentTableMailbox,
