@@ -226,7 +226,7 @@ describe('held tool stage', () => {
           if (ownerId === vitalsOwnerId && fault === 'revision-conflict') {
             const storage = yield* commit.coordinator.snapshot(commit.playerStorageOwnerId, PlayerStorageSnapshotSchema)
             yield* commit.coordinator.commit({ expectedRevision: storage.revision, expectedDimensions: [],
-              changes: [{ ownerId: commit.playerStorageOwnerId, state: storage.state }] })
+              changes: [{ ownerId: commit.playerStorageOwnerId, state: storage.state }] }).pipe(Effect.orDie)
           }
           return yield* commit.coordinator.observe(ownerId, schema, reads)
         }),
