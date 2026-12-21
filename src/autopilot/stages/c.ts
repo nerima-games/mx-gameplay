@@ -9,8 +9,8 @@ import { decideGroupB } from './b.js'
 
 const flintAndSteel = Result.getOrThrow(craftGrid(2, 2, ['iron_ingot', undefined, undefined, 'flint']))
 const blazePowder = Result.getOrThrow(craftGrid(1, 1, ['blaze_rod']))
-const BLAZE_ROD_GOAL = 6
-const ENDER_PEARL_GOAL = 12
+const BLAZE_ROD_GOAL = 7
+const ENDER_PEARL_GOAL = 13
 const ATTACK_PICKUP_DISTANCE = 1.15
 const APPROACH_STANDOFF = 0.75
 type Cell = readonly [number, number, number]
