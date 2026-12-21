@@ -24,6 +24,7 @@ import {
 import { makeGameplayCommitServices } from '../support/transactional-stage-doubles'
 import { runFrame } from '../support/frame-runner'
 import { emptySlots } from '../../src/domain/in-memory-inventory'
+import { getGoalProgressView } from '../../src/stages/goal-observation'
 
 describe('player state gameplay scenarios', () => {
   it.effect('eating cooked beef commits one item and raises low hunger through gameplay stages', () =>
@@ -62,6 +63,8 @@ describe('player state gameplay scenarios', () => {
         maxHungerPoints: lowVitals.maxHungerPoints,
       })
       yield* runFrame(stages, DeltaTimeSecs(0))
+
+      expect((yield* getGoalProgressView(state, 'goal.3')).completed).toContain('eat-meat')
 
       expect(yield* drainItemUseResults(state)).toStrictEqual([
         {

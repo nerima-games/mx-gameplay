@@ -9,6 +9,8 @@ import type { Weather } from './weather.js'
 
 export type SleepRejectionReason =
   | 'wrong-dimension'
+  | 'too-far'
+  | 'obstructed'
   | 'danger-nearby'
   | 'not-night-or-thunder'
 
@@ -19,6 +21,8 @@ export type RespawnLocation = {
 
 export type BedSleepInput = {
   readonly bedPosition: BlockPosition
+  readonly withinReach: boolean
+  readonly obstructed: boolean
   readonly dangerNearby: boolean
   readonly dimension: Dimension
   readonly timeOfDay: number
@@ -47,6 +51,12 @@ export const resolveBedSleep = (
 ): Result.Result<BedSleepDecision, DayNightInputFailure> => {
   if (input.dimension !== 'overworld') {
     return Result.succeed({ _tag: 'SleepRejected', reason: 'wrong-dimension' })
+  }
+  if (!input.withinReach) {
+    return Result.succeed({ _tag: 'SleepRejected', reason: 'too-far' })
+  }
+  if (input.obstructed) {
+    return Result.succeed({ _tag: 'SleepRejected', reason: 'obstructed' })
   }
   if (input.dangerNearby) {
     return Result.succeed({ _tag: 'SleepRejected', reason: 'danger-nearby' })

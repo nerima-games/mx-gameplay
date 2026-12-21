@@ -3,7 +3,7 @@ import { BlockAxis, EntityHealthPoints, EntityId, EntityKind, PositionAxis, Rand
 import { itemStack, PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, storageFromInventory } from '@nerima-games/mc-sim'
 import { END_PORTAL_BLOCK, END_PORTAL_FRAME_OFFSETS, NoiseSeed, endPortalCenterForStronghold, nearestStrongholdSite } from '@nerima-games/mc-worldgen'
 import { Effect, Option, Result, Schema } from 'effect'
-import { inventoryGoals } from '../../apps/progression-bot/goals.js'
+import { inventoryGoals } from '../../src/stages/goal-observation.js'
 import { executeHeadless } from '../../apps/progression-bot/headless-executor.js'
 import { runProgressionBot } from '../../apps/progression-bot/main.js'
 import { decideAutopilot, startAutopilot, type AutopilotMemory } from '../../src/autopilot/decide.js'

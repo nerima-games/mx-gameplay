@@ -46,6 +46,8 @@ describe('bed sleep', () => {
   it('accepts night and returns the safe respawn location above the bed', () => {
     expect(resolveBedSleep({
       bedPosition,
+      withinReach: true,
+      obstructed: false,
       dangerNearby: false,
       dimension: 'overworld',
       timeOfDay: 0.9,
@@ -63,6 +65,8 @@ describe('bed sleep', () => {
   it('accepts thunder during daytime but rejects ordinary daytime weather', () => {
     const common = {
       bedPosition,
+      withinReach: true,
+      obstructed: false,
       dangerNearby: false,
       dimension: 'overworld' as const,
       timeOfDay: 0.5,
@@ -82,6 +86,8 @@ describe('bed sleep', () => {
   it('rejects danger before considering otherwise valid sleep conditions', () => {
     expect(resolveBedSleep({
       bedPosition,
+      withinReach: true,
+      obstructed: false,
       dangerNearby: true,
       dimension: 'overworld',
       timeOfDay: 0,
@@ -93,6 +99,8 @@ describe('bed sleep', () => {
     for (const dimension of ['nether', 'end'] as const) {
       expect(resolveBedSleep({
         bedPosition,
+        withinReach: true,
+        obstructed: false,
         dangerNearby: true,
         dimension,
         timeOfDay: 0,
@@ -106,6 +114,8 @@ describe('bed sleep', () => {
       const { setTimeOfDay, time } = makeTime(0.9)
       const decision = yield* attemptBedSleep(makePlayer('overworld'), time, {
         bedPosition,
+        withinReach: true,
+        obstructed: false,
         dangerNearby: false,
         weather: 'clear',
       })
@@ -120,6 +130,8 @@ describe('bed sleep', () => {
       const { setTimeOfDay, time } = makeTime(0.5)
       const decision = yield* attemptBedSleep(makePlayer('overworld'), time, {
         bedPosition,
+        withinReach: true,
+        obstructed: false,
         dangerNearby: false,
         weather: 'clear',
       })

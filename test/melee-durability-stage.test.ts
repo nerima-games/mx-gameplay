@@ -324,7 +324,10 @@ describe('gameplay melee durability stage', () => {
       yield* runFrame(stages)
 
       const operationFailures = yield* Ref.get(state.operationFailures)
-      expect(operationFailures).toHaveLength(2)
+      expect(operationFailures).toHaveLength(3)
+      expect(operationFailures).toContainEqual(expect.objectContaining({
+        operation: 'OwnerSnapshot', subject: 'Player', requestId: 'goal-progress',
+      }))
       expect(operationFailures).toContainEqual(expect.objectContaining({
         operation: 'OwnerSnapshot',
         subject: 'Player',

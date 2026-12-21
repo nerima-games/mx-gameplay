@@ -3,7 +3,7 @@ import { BlockAxis, RandomSeed, blockIdOf, blockPosition, blockTypeOfId, type Bl
 import { PlayerStorageSnapshotSchema } from '@nerima-games/mc-sim'
 import { Effect, Option, Result } from 'effect'
 import { runProgressionBot } from '../../apps/progression-bot/main.js'
-import { inventoryGoals } from '../../apps/progression-bot/goals.js'
+import { inventoryGoals } from '../../src/stages/goal-observation.js'
 import type { MobBehaviour } from '../../src/domain/entities/mob-frame.js'
 import { GoalStageId } from '../../src/domain/goal-catalog.js'
 import { makeInMemoryWorld } from '../../src/domain/in-memory-world.js'

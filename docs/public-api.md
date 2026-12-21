@@ -23,6 +23,8 @@ item-use の失敗は、対応する結果の型付き union からも参照で�
 
 `observeBlockState` は状態付き `BlockStateWorldPort` と座標を受け、作物の年齢または End 枠の eye を返す。対象外のブロックと不正な作物の状態も区別する。`observeEndPortalEyes` は指定した stronghold 中心の12枠を読み、すべて読み取れたときだけ eye の数を返す。枠の位置に枠ブロックが無い場合も eye なしとして数える。中心の指定は呼び出し側の責任である。未ロード、ワールド外、状態取得非対応、無効な座標は結果の `kind` で区別する。座標は各関数の入口で検証する。
 
+`getGoalProgressView` は目標 ID を検証し、gameplay stage が記録した達成済みステージを返す。進捗は実行中に単調に増える。保存は行わず、再開時は持ち物に基づく達成を再計算し、イベントの履歴は失われる。
+
 `index.ts` はほかの要素も export する。`makeProjectileRuntime` は、mc-sim の `ProjectileServiceApi` を使う gameplay の呼び出し側に、`launch` と `step` だけを型付きで提供する。projectile の状態、物理計算、commit、event は mc-sim が所有する。この adapter は domain 間の連携向けに見える export で、ホスト連携の契約には含めない。ほかの export の分類は §5 に記す。
 
 ## 2. 契約（plan.md §4.1 逐語）
@@ -261,7 +263,7 @@ plan.md §4.2 を素直に読むと `input` の後ろでもあり、`redstone` �
 
 `GaveUp` の `NoVisibleLog`、`NoVisibleStone`、`NoVisibleOre`、`NoVisibleAnimal`、`NoVisibleFluid`、`NoVisibleGravel`、`NoVisibleMob`、`NoVisibleFortress`、`NoVisibleStronghold` は対象が観測範囲内で見つからないことを示す。`NoFuel`、`NoPlacementSpace`、`NoWalkableFloor` はそれぞれ燃料、設置場所、歩行先の床がないことを示す。`UnsupportedObjective` は未対応の目標や、食事後に消費が確認できない場合に使い、実行失敗は `ActionFailed` と元の outcome を返す。
 
-`UseBlock { target }` は、手に持った物で対象のセルに働きかける右クリックを表す。headless の実行器は、対象がベッドなら `runtime.bed.sleep(target)` を呼び、選択中の物がバケツなら `requestBucketUse` で汲む・注ぐ操作を 1 tick 進めて結果を返す。バケツの届く範囲は目の位置から `DEFAULT_BLOCK_REACH` までで、外は `OutOfReach` になる。選択中の物が点火に使える品なら、届く範囲を確かめて `requestItemUse` を 1 tick 進め、成功を `Completed`、拒否を `Blocked` に写す。どちらにも当たらないとき、対象が空気・水・溶岩なら `MissingItems`、ほかのブロックなら `Unavailable` を返す。バケツが拒んだ結果は `Blocked`（`cause` に元の結果）、持ち物が満杯なら `NoRoom` に写す。`sleep` はベッドでないセルに `NotABed`、目の位置から届かないセルに `OutOfReach` を返す。判定は `resolveBedSleep` が行い、昼や敵が 8 ブロック以内にいる場合は `SleepRejected` を返す。受理後は runtime の tick を 1 回ずつ進めて 2 秒（40 tick）待ち、待つあいだに敵が近づけば `Interrupted` を返して時刻を変えない。待ちを終えたときだけ時刻を夜明けへ進めて `SleepAccepted` を返す。実行器は `SleepAccepted` を `Completed` に、`OutOfReach` を同名の失敗に、それ以外を `Blocked`（`cause` に元の結果）に写す。
+`UseBlock { target }` は、手に持った物で対象のセルに働きかける右クリックを表す。headless の実行器は、対象がベッドなら `runtime.bed.sleep(target)` を呼び、選択中の物がバケツなら `requestBucketUse` で汲む・注ぐ操作を 1 tick 進めて結果を返す。バケツの届く範囲は目の位置から `DEFAULT_BLOCK_REACH` までで、外は `OutOfReach` になる。選択中の物が点火に使える品なら、届く範囲を確かめて `requestItemUse` を 1 tick 進め、成功を `Completed`、拒否を `Blocked` に写す。どちらにも当たらないとき、対象が空気・水・溶岩なら `MissingItems`、ほかのブロックなら `Unavailable` を返す。バケツが拒んだ結果は `Blocked`（`cause` に元の結果）、持ち物が満杯なら `NoRoom` に写す。`sleep` はベッドでないセルに `NotABed` を返す。判定は `resolveBedSleep` が行い、距離、障害物、別次元、昼、8 ブロック以内の敵を `SleepRejected` の理由として区別する。受理後は runtime の tick を 1 回ずつ進めて 2 秒（40 tick）待ち、待つあいだに敵が近づけば `Interrupted` を返して時刻を変えない。待ちを終えたときだけ時刻を夜明けへ進めて `SleepAccepted` を返す。実行器は `SleepAccepted` を `Completed` に、距離による拒否を `OutOfReach` に、それ以外を `Blocked`（`cause` に元の結果）に写す。
 
 目標 4 の段階 `torch`、`shelter-or-bed`、`morning` は、石炭鉱石、羊 3 頭の羊毛、ベッドの経路で解く。`shelter-or-bed` はベッドを所持するか、置いたベッドが観測に見えたときに終わる。`morning` は、ベッドを置き、昼のあいだ待ち、夜に入ったら眠り、初日の夜明け（`NIGHT_END_FRACTION`）に達したときに終わる。夜の屋外では待たない。眠れないときは `ActionFailed` で止まる。壁と屋根で囲う経路はこの段階では作らない。
 
@@ -329,6 +331,7 @@ headless runtime の `tick` はネザーの門を通過した後、到着先の�
 | `getHeldToolView` | **契約** | ホストが同一 tick の snapshot と地図・初期地点の取得手段を port に渡し、選択中の道具の表示状態を取得する |
 | `getMiningView` | **契約** | 採掘進捗と同一 tick の選択 item から必要な道具、採取可能か、残り秒を取得する。採掘中でなければ `null`、破壊不能なら残り秒は `null` |
 | `getAnimalsView` | **契約** | 同じ revision のプレイヤーと動物を読み、同じ次元の指定半径内にいる生存中の牛・豚・羊・鶏・ハチの種類、年齢、恋と繁殖待ちの残り tick を返す。羊には毛刈り状態も返す。半径は非負の有限値として検証する。旧データの動物状態が無い場合は成体で残り tick は 0 とする |
+| `getGoalProgressView` / `GoalProgressView` / `GoalProgressViewSchema` / `GoalProgressViewEncoded` | **契約** | 目標 ID を検証し、その目標の達成済みステージを返す |
 | `requestAnimalItemUse` | **契約** | 指定した対象への給餌または毛刈りを要求し、結果を `drainItemUseResults` で取得する。実行時に 3 ブロックを超える対象と別次元の対象は `InvalidTarget` で拒否する |
 | `requestTargetedAnimalItemUse` | **契約** | 照準の最初のエンティティに対して給餌または毛刈りを要求する。対象が動物でなければ拒否される。ブロックが手前にある場合や対象が無い場合は要求しない。結果は `drainItemUseResults` で取得する |
 | `getFishingView` | **契約** | coordinator の釣り owner から actor の浮き ID と `cast` / `bite` を読む。釣りをしていなければ `null`。owner の読取失敗は Effect のエラーとして返す |

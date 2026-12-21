@@ -65,6 +65,7 @@
  *     reads, and it is the one the whole `EntityManager` design exists for.
  */
 import { describe, expect, it } from '@effect/vitest'
+import { getGoalProgressView } from '../src/stages/goal-observation.js'
 import fc from 'fast-check'
 import {
   durability as makeDurability,
@@ -3122,6 +3123,8 @@ describe('the ignition slice: an item use reaches the world', () => {
 
       yield* requestItemUse(state, 'portal-use', origin, 'flint_and_steel')
       yield* runFrame(stages.filter((stage) => stage.id === GAMEPLAY_STAGE_IDS.interactions))
+      yield* runFrame(stages.filter((stage) => stage.id === GAMEPLAY_STAGE_IDS.goalProgress))
+      expect((yield* getGoalProgressView(state, 'goal.7')).completed).toContain('portal-frame')
 
       expect(yield* commit.coordinator.revision).toBe(revisionBefore + 1)
       expect(yield* store.blockAt(origin)).toBe(NETHER_PORTAL)

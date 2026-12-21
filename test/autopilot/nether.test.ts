@@ -3,7 +3,7 @@ import { EntityHealthPoints, RandomSeed, StackCount, blockIdOf, type BlockId, ty
 import { EntityKind, itemStack, PlayerStorageSnapshotSchema } from '@nerima-games/mc-sim'
 import { Effect, Option, Result } from 'effect'
 import { runProgressionBot } from '../../apps/progression-bot/main.js'
-import { inventoryGoals } from '../../apps/progression-bot/goals.js'
+import { getGoalProgressView, inventoryGoals } from '../../src/stages/goal-observation.js'
 import { hostileMobSnapshot, type MobBehaviour } from '../../src/domain/entities/mob-frame.js'
 import { GoalStageId } from '../../src/domain/goal-catalog.js'
 import { makeInMemoryWorld } from '../../src/domain/in-memory-world.js'
@@ -35,6 +35,7 @@ describe('Nether progression', () => {
     const runtime = yield* makeHeadlessRuntime(world, RandomSeed(80), stores)
     const result = yield* runProgressionBot(runtime, stores, { start: GoalStageId('defeat-blaze'), end: GoalStageId('defeat-blaze') }, RandomSeed(80))
     expect(result, JSON.stringify(result)).toMatchObject({ _tag: 'Finished' })
+    expect((yield* getGoalProgressView(runtime.state, 'goal.8')).completed).toContain('defeat-blaze')
     const roster = (yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)).state
     expect(roster.entities.some((entity) => entity.id === first.id || entity.id === second.id)).toBe(false)
     const storage = (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)).state

@@ -3,7 +3,7 @@ import { EntityHealthPoints, RandomSeed, blockIdOf, type BlockId } from '@nerima
 import { EntityKind, PlayerStorageSnapshotSchema } from '@nerima-games/mc-sim'
 import { Effect, Option, Ref } from 'effect'
 import { runProgressionBot } from '../../apps/progression-bot/main.js'
-import { inventoryGoals } from '../../apps/progression-bot/goals.js'
+import { inventoryGoals } from '../../src/stages/goal-observation.js'
 import { NIGHT_END_FRACTION, NIGHT_START_FRACTION } from '../../src/domain/day-night.js'
 import { hostileMobSnapshot, type MobBehaviour } from '../../src/domain/entities/mob-frame.js'
 import { GoalStageId } from '../../src/domain/goal-catalog.js'

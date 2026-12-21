@@ -168,6 +168,8 @@ export {
 export * from './domain/interactions/use-block.js'
 export * from './domain/interactions/use-eye-of-ender.js'
 export * from './stages/registration.js'
+export { getGoalProgressView, GoalProgressViewSchema } from './stages/goal-observation.js'
+export type { GoalProgressView, GoalProgressViewEncoded } from './stages/goal-observation.js'
 export { GameplayBlockStateWorld } from './stages/gameplay-block-state-world.js'
 export type { GameplayBlockStateWorldApi } from './stages/gameplay-block-state-world.js'
 export * from './stages/gameplay-owner-registrations.js'

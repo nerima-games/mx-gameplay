@@ -87,6 +87,8 @@ describe('public API surface', () => {
         'bowDrawView',
         'getMiningView',
         'getAnimalsView',
+        'getGoalProgressView',
+        'GoalProgressViewSchema',
         'getFishingView',
         'getRidingView',
         'getShieldView',
@@ -139,6 +141,7 @@ describe('public API surface', () => {
   )
 
   it('exports autopilot and headless types', () => {
+    expectTypeOf<gameplay.GoalProgressViewEncoded>().toEqualTypeOf<import('../src/stages/goal-observation').GoalProgressViewEncoded>()
     expectTypeOf<gameplay.AutopilotObservation>().toEqualTypeOf<import('../src/autopilot/observation').AutopilotObservation>()
     expectTypeOf<gameplay.AutopilotIntent>().toEqualTypeOf<import('../src/autopilot/intent').AutopilotIntent>()
     expectTypeOf<gameplay.AutopilotOutcome>().toEqualTypeOf<import('../src/autopilot/intent').AutopilotOutcome>()

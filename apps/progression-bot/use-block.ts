@@ -60,11 +60,12 @@ const sleepOn = (runtime: HeadlessRuntime, intent: Extract<AutopilotIntent, { re
   const slept = yield* runtime.bed.sleep(intent.target)
   switch (slept._tag) {
     case 'SleepAccepted': return { _tag: 'Completed' } as const
-    case 'OutOfReach': return { _tag: 'Failed', reason: 'OutOfReach' } as const
     case 'NotABed':
-    case 'SleepRejected':
     case 'Interrupted':
     case 'Failed': return { _tag: 'Failed', reason: 'Blocked', cause: slept } as const
+    case 'SleepRejected': return slept.reason === 'too-far'
+      ? { _tag: 'Failed', reason: 'OutOfReach' } as const
+      : { _tag: 'Failed', reason: 'Blocked', cause: slept } as const
     default: return slept satisfies never
   }
 })

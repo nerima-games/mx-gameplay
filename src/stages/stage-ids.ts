@@ -39,6 +39,7 @@ export const GAMEPLAY_STAGE_IDS: {
   readonly survivalHunger: StageId
   readonly entities: StageId
   readonly enderDragon: StageId
+  readonly goalProgress: StageId
   readonly fluids: StageId
   readonly timeWeather: StageId
 } = {
@@ -61,6 +62,7 @@ export const GAMEPLAY_STAGE_IDS: {
   entities: StageId('gameplay:entities'),
   /** Ender Dragon encounter progression while the player is in the End. */
   enderDragon: StageId('gameplay:ender-dragon'),
+  goalProgress: StageId('gameplay:goal-progress'),
   /** Budgeted fluid propagation. */
   fluids: StageId('gameplay:fluids'),
   /** Day/night advance and weather transitions. */
