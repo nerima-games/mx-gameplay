@@ -23,7 +23,11 @@ item-use の失敗は、対応する結果の型付き union からも参照で�
 
 `observeBlockState` は状態付き `BlockStateWorldPort` と座標を受け、作物の年齢または End 枠の eye を返す。対象外のブロックと不正な作物の状態も区別する。`observeEndPortalEyes` は指定した stronghold 中心の12枠を読み、すべて読み取れたときだけ eye の数を返す。枠の位置に枠ブロックが無い場合も eye なしとして数える。中心の指定は呼び出し側の責任である。未ロード、ワールド外、状態取得非対応、無効な座標は結果の `kind` で区別する。座標は各関数の入口で検証する。
 
-`getGoalProgressView` は `GOAL_CATALOG` にある目標 ID を検証し、それ以外を `SchemaError` で拒否する。gameplay stage が記録した達成済みステージを返し、進捗は実行中に単調に増える。保存は行わず、再開時は持ち物に基づく達成を再計算し、イベントの履歴は失われる。
+`getGoalProgressView` は `GOAL_CATALOG` にある目標 ID を検証し、それ以外を `SchemaError` で拒否する。gameplay stage が記録した達成済みステージを返し、進捗は実行中に単調に増える。
+
+`goalProgressSaveRegistration(state)` は目標進行を保存する slice を返す。ID は `goal-progress`、保存形式の版は 1 である。達成済み stage の ID を目標ごとに保持し、catalog にない目標や stage、重複、不正な構造を拒否する。復元が失敗した場合、進行は変わらない。旧データに slice がない場合は `{ goals: [] }` を復元する。
+
+ホストは stage と同じ `GameplayFrameState` を保持し、他の保存状態と同じ frame 外のロック内で snapshot を呼ぶ。snapshot は進行の Ref を一度読む。ホストは保存 schema に結果を格納し、最初の frame と保存の開始前に検証・復元する。復元は進行全体を一度に置き換える。host の保存経路への接続は別途必要である。
 
 木材と板材は `oak_log` と `oak_planks` だけを数え、ほかの樹種では goal.1 の `logs` と `planks` は達成されない。
 
@@ -840,6 +844,12 @@ gameplay stage の各経路は、採掘とアイテム使用の overflow、近�
 | export | 分類 | 意味 |
 | --- | --- | --- |
 | `getGoalProgressView` / `GoalProgressView` / `GoalProgressViewSchema` / `GoalProgressViewEncoded` | **契約** | カタログにある目標 ID を検証し、その目標の達成済みステージを返す |
+
+### stages/goal-progress-save.ts
+
+| export | 分類 | 意味 |
+| --- | --- | --- |
+| `goalProgressSaveRegistration` / `GoalProgressSave` / `GoalProgressSaveSchema` | **契約** | 目標進行の版 1 の保存と検証済み復元 |
 
 ### domain/goal-catalog.ts
 
