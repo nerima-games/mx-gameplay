@@ -25,6 +25,8 @@ item-use の失敗は、対応する結果の型付き union からも参照で�
 
 `getGoalProgressView` は `GOAL_CATALOG` にある目標 ID を検証し、それ以外を `SchemaError` で拒否する。gameplay stage が記録した達成済みステージを返し、進捗は実行中に単調に増える。保存は行わず、再開時は持ち物に基づく達成を再計算し、イベントの履歴は失われる。
 
+木材と板材は `oak_log` と `oak_planks` だけを数え、ほかの樹種では goal.1 の `logs` と `planks` は達成されない。
+
 `resolveBedSleep` の拒否理由は、別次元、昼（雷雨を除く）、距離、障害物、近くの敵の順に判定する。`withinReach` は目の位置からクリックしたブロックの AABB までの最短距離が `DEFAULT_BLOCK_REACH`（5）以内であることを示す。`obstructed` はクリックしたセルの真上が `passable` でないことを示す。もう半分のベッドは調べず、スラブや絨毯のように `passable` でないブロックも障害物として扱う。
 
 `index.ts` はほかの要素も export する。`makeProjectileRuntime` は、mc-sim の `ProjectileServiceApi` を使う gameplay の呼び出し側に、`launch` と `step` だけを型付きで提供する。projectile の状態、物理計算、commit、event は mc-sim が所有する。この adapter は domain 間の連携向けに見える export で、ホスト連携の契約には含めない。ほかの export の分類は §5 に記す。
