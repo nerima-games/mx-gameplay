@@ -1,14 +1,15 @@
 import { describe, expect, it } from '@effect/vitest'
-import { BlockAxis, EntityId, EntityKind, PositionAxis, RandomSeed, StackCount, WorldPositionSchema, blockIdOf, blockPosition, type BlockId, type ItemType } from '@nerima-games/mc-kernel'
+import { BlockAxis, EntityHealthPoints, EntityId, EntityKind, PositionAxis, RandomSeed, StackCount, WorldPositionSchema, blockIdOf, blockPosition, type BlockId, type ItemType } from '@nerima-games/mc-kernel'
 import { itemStack, PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, storageFromInventory } from '@nerima-games/mc-sim'
 import { END_PORTAL_BLOCK, END_PORTAL_FRAME_OFFSETS, NoiseSeed, endPortalCenterForStronghold, nearestStrongholdSite } from '@nerima-games/mc-worldgen'
 import { Effect, Option, Result, Schema } from 'effect'
 import { inventoryGoals } from '../../apps/progression-bot/goals.js'
+import { executeHeadless } from '../../apps/progression-bot/headless-executor.js'
 import { runProgressionBot } from '../../apps/progression-bot/main.js'
 import { decideAutopilot, startAutopilot, type AutopilotMemory } from '../../src/autopilot/decide.js'
 import { observeForAutopilot, type AutopilotObservation } from '../../src/autopilot/observation.js'
 import { STRONGHOLD_SEARCH_LIMIT, decideGroupD } from '../../src/autopilot/stages/d.js'
-import type { MobBehaviour } from '../../src/domain/entities/mob-frame.js'
+import { hostileMobSnapshot, type MobBehaviour } from '../../src/domain/entities/mob-frame.js'
 import { GoalStageId } from '../../src/domain/goal-catalog.js'
 import { makeInMemoryWorld } from '../../src/domain/in-memory-world.js'
 import { makeHeadlessRuntime } from '../../src/headless/runtime.js'
@@ -59,6 +60,45 @@ const strongholdSetupWith = (inventory: ReadonlyArray<readonly [ItemType, number
 const strongholdSetup = strongholdSetupWith([['eye_of_ender', 13]])
 
 describe('End progression', () => {
+  it.effect('defeats the dragon on the End platform and returns through the portal', () => Effect.gen(function* () {
+    const obsidian = Option.getOrThrow(blockIdOf('obsidian'))
+    const blocks = new Map<string, BlockId>()
+    for (let x = -2; x <= 2; x += 1) for (let z = -2; z <= 2; z += 1) blocks.set(`${x},60,${z}`, obsidian)
+    const slots = [...emptySlots()]
+    slots[0] = Result.getOrThrow(itemStack('diamond_sword', StackCount(1)))
+    const end = yield* makeInMemoryWorld<MobBehaviour>({ dimension: 'end', world: { blocks, loaded: ['-1,-1', '-1,0', '0,-1', '0,0'] }, inventory: slots, spawnPose: { feetPosition: position(0, 61, 0), yawRadians: 0, pitchRadians: 0 } })
+    const overworld = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks: new Map([['0,63,0', obsidian]]), loaded: ['0,0'] } })
+    const stores = { forDimension: (dimension: string) => dimension === 'end' ? end.chunkStore : overworld.chunkStore }
+    const runtime = yield* makeHeadlessRuntime(end, RandomSeed(1), stores)
+    const result = yield* runProgressionBot(runtime, stores, { start: GoalStageId('return-portal'), end: GoalStageId('return-portal') }, RandomSeed(1), (observation) => observation.tick >= 20_000)
+    expect(result._tag, 'dragon fight reached the 20,000 tick limit').not.toBe('Stopped')
+    expect(result, JSON.stringify({ result, encounter: yield* runtime.state.enderDragonEncounter.snapshot, player: yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema) })).toMatchObject({ _tag: 'Finished', memory: { end: { dragonDefeated: true } } })
+    expect((yield* runtime.state.enderDragonEncounter.snapshot).phase).toBe('dead')
+    expect((yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)).state.pose.feetPosition.dimension).toBe('overworld')
+    expect(yield* end.chunkStore.getBlock(blockPosition(BlockAxis(0), BlockAxis(60), BlockAxis(0)))).toMatchObject({ _tag: 'Block', block: END_PORTAL_BLOCK.PORTAL })
+  }))
+  it.effect('waits after a dragon leaves during aiming and rejects unseen dragons', () => Effect.gen(function* () {
+    const world = yield* makeInMemoryWorld<MobBehaviour>({ dimension: 'end', spawnPose: { feetPosition: position(0, 61, 0), yawRadians: 0, pitchRadians: 0 } })
+    const stores = { forDimension: () => world.chunkStore }
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
+    const intent = { _tag: 'Attack' as const, target: EntityId('ender-dragon') }
+    expect(yield* executeHeadless(runtime, stores, intent)).toEqual({ _tag: 'Failed', reason: 'Unavailable' })
+    yield* runtime.state.enderDragonEncounter.restore({ phase: 'perching', phaseTimerSecs: 3.99, health: 200, rewardEmitted: false })
+    const before = (yield* runtime.observe).tick
+    const result = yield* executeHeadless(runtime, stores, intent)
+    expect(result).toEqual({ _tag: 'Completed' })
+    expect((yield* runtime.observe).tick - before).toBeGreaterThanOrEqual(20)
+    expect((yield* runtime.state.enderDragonEncounter.snapshot)).toMatchObject({ phase: 'charging', health: 200 })
+    const base = inDimension(yield* baseObservation, 'end')
+    expect(decideAutopilot(memory('defeat-dragon'), { ...base, blocks: [], entities: [] }, result)).toMatchObject({ _tag: 'Continue' })
+  }))
+  it.effect('keeps out-of-reach attacks against other mobs as failures', () => Effect.gen(function* () {
+    const world = yield* makeInMemoryWorld<MobBehaviour>({ spawnPose: { feetPosition: position(0, 64, 0), yawRadians: 0, pitchRadians: 0 } })
+    const mob = yield* world.entities.spawn({ kind: EntityKind('enderman'), feetPosition: position(0, 64, 6), healthPoints: EntityHealthPoints(40), behaviour: hostileMobSnapshot(undefined) })
+    const stores = { forDimension: () => world.chunkStore }
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
+    expect(yield* executeHeadless(runtime, stores, { _tag: 'Attack', target: mob.id })).toEqual({ _tag: 'Failed', reason: 'OutOfReach' })
+  }))
   it.effect('throws one eye, follows its bearing and enters the End from 13 eyes', () => Effect.gen(function* () {
     const { center, world, stores, runtime } = yield* strongholdSetup
     const result = yield* runProgressionBot(runtime, stores, { start: GoalStageId('logs'), end: GoalStageId('enter-end') }, RandomSeed(1))
@@ -257,13 +297,16 @@ describe('group D stage decisions', () => {
     expect(decideAutopilot(withBearing, { ...base, blocks: [] }, undefined)).toMatchObject({ intent: { _tag: 'Walk', destination: { x: 2.5, y: 64, z: -17.5 } } })
   }))
 
-  it.effect('enters the End only in the End dimension and leaves the dragon stages unsupported', () => Effect.gen(function* () {
+  it.effect('enters the End only in the End dimension and requires the dragon defeat before returning', () => Effect.gen(function* () {
     const base = yield* baseObservation
     const portal = block('end_portal', 2, 64, 5)
     expect(decideAutopilot(memory('enter-end'), { ...base, blocks: [portal] }, undefined)).toMatchObject({ intent: { _tag: 'UseBlock', target: portal.position } })
     expect(decideAutopilot(memory('enter-end'), inDimension(base, 'end'), undefined)).toMatchObject({ _tag: 'Finished' })
     expect(decideAutopilot(memory('enter-end'), { ...base, blocks: [] }, undefined)).toMatchObject({ _tag: 'GaveUp', reason: 'NoVisibleMob' })
-    expect(decideAutopilot(memory('defeat-dragon'), base, undefined)).toMatchObject({ _tag: 'GaveUp', reason: 'UnsupportedObjective' })
-    expect(decideAutopilot(memory('return-portal'), base, undefined)).toMatchObject({ _tag: 'GaveUp', reason: 'UnsupportedObjective' })
+    expect(decideAutopilot(memory('return-portal'), { ...base, blocks: [portal] }, undefined)).toMatchObject({ _tag: 'Continue', intent: { _tag: 'UseBlock', target: portal.position } })
+    expect(decideAutopilot(memory('return-portal', { end: { dragonDefeated: true } }), base, undefined)).toMatchObject({ _tag: 'Finished' })
+    const end = inDimension(base, 'end')
+    expect(decideAutopilot(memory('defeat-dragon'), { ...end, blocks: [] }, undefined)).toMatchObject({ _tag: 'Continue', intent: { _tag: 'Walk' } })
+    expect(decideAutopilot(memory('defeat-dragon'), { ...end, blocks: [portal] }, undefined)).toMatchObject({ _tag: 'Finished', memory: { end: { dragonDefeated: true } } })
   }))
 })

@@ -271,6 +271,8 @@ plan.md §4.2 を素直に読むと `input` の後ろでもあり、`redstone` �
 
 headless 実行器は、選んだ物が `eye_of_ender` なら `runtime.end.throwEye` を呼んで 1 tick 進め、`UseBlock` の対象が `end_portal_frame` なら `runtime.end.insertEye`、`end_portal` なら `runtime.end.usePortal` を呼ぶ。
 
+`defeat-dragon` は End で帰りの `end_portal` が見えると撃破を記憶して終わる。竜が見えれば強い武器を選んで攻撃し、見えなければ足場の中央で待つ。`return-portal` は撃破の記憶がある状態で地上へ戻ると終わる。記憶が無ければ `defeat-dragon` に戻り、End の帰りの門を使う。
+
 headless の `Place` は対象に接する支えを下、左右、前後、上の順に試す。どの面にも照準できなければ `OutOfReach` を返す。
 
 `makeHeadlessRuntime` の第 4 引数に `{ worldSeed }` を渡すと、`runtime.end` でエンダーアイの投擲とフレームへの装着を行える。種を省略すると両操作は `Unavailable` を返す。`selected` は選択した `StorageLocation` で、各操作は `{ kind: 'Completed' }` または `{ kind: 'Failed', reason }` を返す。`usePortal` は End への移動と帰還を行い、`attackDragon` は距離と視線を判定する。`HeadlessEndPort` の結果型 `HeadlessEndResult` の失敗理由 `HeadlessEndFailureReason` は `Unavailable`、`MissingItems`、`OutOfReach`、`Blocked` である。`HeadlessEndSnapshot` は飛行中の目の ID と位置、および End にいる生存中の竜の ID と位置を返す。`tick` は目の飛行と竜の事象を進める。

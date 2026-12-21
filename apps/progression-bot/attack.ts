@@ -13,8 +13,28 @@ const idle = { movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, s
 
 export const attackHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, intent: Extract<AutopilotIntent, { readonly _tag: 'Attack' }>, selected: StorageLocation | undefined): Effect.Effect<AutopilotOutcome> => Effect.gen(function* () {
   const player = yield* Effect.result(runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema))
-  const roster = yield* Effect.result(runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema))
   if (Result.isFailure(player)) return { _tag: 'Failed', reason: 'Unavailable', cause: player.failure }
+  if (intent.target === 'ender-dragon') {
+    const dragon = (yield* runtime.end.snapshot).dragon
+    if (dragon === undefined) return { _tag: 'Failed', reason: 'Unavailable' }
+    const before = yield* runtime.state.enderDragonEncounter.snapshot
+    const feet = player.success.state.pose.feetPosition
+    const dx = dragon.position.x - feet.x, dy = dragon.position.y - feet.y - EYE_LEVEL_OFFSET, dz = dragon.position.z - feet.z
+    if (Math.hypot(dx, dy, dz) > 5) return { _tag: 'Failed', reason: 'Unavailable' }
+    const aimed = yield* Effect.result(runtime.tick({ ...idle, viewpoint: { yawRadians: Math.atan2(-dx, -dz), pitchRadians: Math.atan2(dy, Math.hypot(dx, dz)) } }))
+    if (Result.isFailure(aimed)) return { _tag: 'Failed', reason: 'Blocked', cause: aimed.failure }
+    const attacked = yield* runtime.end.attackDragon(selected)
+    if (attacked.kind === 'Failed') {
+      const after = yield* runtime.state.enderDragonEncounter.snapshot
+      if (attacked.reason !== 'OutOfReach' || before.phase !== 'perching' || after.phase === 'perching') return { _tag: 'Failed', reason: attacked.reason }
+    }
+    for (let tick = 0; tick < 20; tick += 1) {
+      const waited = yield* Effect.result(runtime.tick(idle))
+      if (Result.isFailure(waited)) return { _tag: 'Failed', reason: 'Blocked', cause: waited.failure }
+    }
+    return { _tag: 'Completed' }
+  }
+  const roster = yield* Effect.result(runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema))
   if (Result.isFailure(roster)) return { _tag: 'Failed', reason: 'Unavailable', cause: roster.failure }
   const target = roster.success.state.entities.find((entity) => entity.id === intent.target && entity.dimension === player.success.state.pose.feetPosition.dimension)
   if (target === undefined) return { _tag: 'Failed', reason: 'Unavailable' }
