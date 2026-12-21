@@ -442,6 +442,48 @@ describe('getCompassView', () => {
     }),
   )
 
+  it.effect('spins without a bearing when the player and the spawn share the same horizontal position', () =>
+    Effect.gen(function* () {
+      const at = pos(3.25, 64, -7.5)
+      for (const spawn of [at, pos(3.25, 80, -7.5)]) {
+        for (const yawRadians of [0, 0.75]) {
+          const view = getCompassView(player({ position: at, yawRadians }), {
+            dimension: 'overworld',
+            position: spawn,
+          })
+          expect(Result.isSuccess(view) && view.success).toStrictEqual({ kind: 'spinning' })
+        }
+      }
+    }),
+  )
+
+  it.effect('spins just inside half a block and returns a target at half a block and beyond', () =>
+    Effect.gen(function* () {
+      const origin = pos(0, 64, 0)
+      for (const target of [pos(0.499, 64, 0), pos(0.35, 64, 0.35)]) {
+        const view = getCompassView(player({ position: origin }), {
+          dimension: 'overworld',
+          position: target,
+        })
+        expect(Result.isSuccess(view) && view.success).toStrictEqual({ kind: 'spinning' })
+      }
+      for (const testCase of [
+        { target: pos(0, 64, -0.5), expected: 0 },
+        { target: pos(0.5, 64, 0), expected: -Math.PI / 2 },
+        { target: pos(0, 64, -0.501), expected: 0 },
+      ]) {
+        const view = getCompassView(player({ position: origin }), {
+          dimension: 'overworld',
+          position: testCase.target,
+        })
+        expectTargetMatchesDirection(view, origin, testCase.target, 0)
+        if (Result.isSuccess(view) && view.success.kind === 'target') {
+          expect(view.success.bearingRadians).toBeCloseTo(testCase.expected, 10)
+        }
+      }
+    }),
+  )
+
   it.effect('spins outside the overworld and rejects an unknown or foreign spawn', () =>
     Effect.gen(function* () {
       for (const dimension of ['nether', 'end'] as const) {

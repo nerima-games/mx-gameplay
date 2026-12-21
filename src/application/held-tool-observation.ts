@@ -67,6 +67,9 @@ export type HeldToolObservationPort = Readonly<{
   getWorldSpawn: () => Effect.Effect<WorldSpawn, SpawnUnavailable>
 }>
 
+// Below half a block, the player and the spawn share a block column and there is no horizontal bearing.
+const COMPASS_MIN_HORIZONTAL_DISTANCE = 0.5
+
 /**
  * Resolve the compass needle for one captured player snapshot.
  *
@@ -79,7 +82,7 @@ export type HeldToolObservationPort = Readonly<{
  *
  * The needle spins outside the overworld and needs no spawn there. A missing
  * spawn, or one recorded in another dimension, leaves the direction unknown
- * rather than inventing a target.
+ * rather than inventing a target. A target within half a block also spins.
  */
 export const getCompassView = (
   player: HeldToolPlayerSnapshot,
@@ -91,6 +94,7 @@ export const getCompassView = (
   }
   const dx = worldSpawn.position.x - player.position.x
   const dz = worldSpawn.position.z - player.position.z
+  if (Math.hypot(dx, dz) < COMPASS_MIN_HORIZONTAL_DISTANCE) return Result.succeed({ kind: 'spinning' })
   const targetYawRadians = Math.atan2(-dx, -dz)
   const relative = targetYawRadians - player.yawRadians
   return Result.succeed({
