@@ -149,6 +149,7 @@ it.effect('decodes every kind returned by the observation functions', () => Effe
   blocks.push(yield* observeBlockState(world.port, position))
   blocks.push(yield* observeBlockState(world.port, null))
   const eyes = [yield* observeEndPortalEyes(world.port, position), yield* observeEndPortalEyes(world.port, null)]
+  expect(eyes[0]).toEqual({ kind: 'complete', eyes: 0 })
   for (const read of [
     { _tag: 'Unsupported', operation: 'readState' },
     { _tag: 'Unavailable', reason: 'ChunkNotLoaded' },
