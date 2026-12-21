@@ -139,6 +139,7 @@ import {
   FishingApproachTicksSchema,
   FishingBiteWindowTicksSchema,
   type BrewingServiceApi,
+  type MapServiceApi,
   PotionDrinkSlotIndexSchema,
   PotionDrinkOutcomeSchema,
   PotionDrinkFailureSchema,
@@ -1872,6 +1873,7 @@ export type AnimalItemUseResult = Readonly<{
 }>
 
 export type ItemUseRequest =
+  | MapItemUseRequest
   | AnimalItemUseRequest
   | DropSelectedItemRequest
   | PickBlockRequest
@@ -1885,6 +1887,20 @@ export type ItemUseRequest =
 
 /** Host-provided correlation key for one item-use request. */
 export type ItemUseRequestId = string
+
+export type MapItemUseRequest = Readonly<{
+  action: 'UseEmptyMap'
+  requestId: ItemUseRequestId
+  slotIndex: HotbarInventoryContext['slotIndex']
+  attempts: 0 | 1 | 2 | 3
+}>
+
+export type MapItemUseResult = Readonly<{
+  action: 'UseEmptyMap'
+  requestId: ItemUseRequestId
+  success: boolean
+  outcome: 'Created' | 'MissingItem' | 'InventoryFull' | 'Unavailable' | 'CommitFailed' | 'PlayerDead'
+}>
 
 /** The complete, drainable answer for one item-use request. */
 export type IgnitionItemUseResult = {
@@ -2139,6 +2155,7 @@ export type PlayerDeadItemUseResult = {
 }
 
 export type ItemUseResult =
+  | MapItemUseResult
   | AnimalItemUseResult
   | HotbarItemUseResult
   | IgnitionItemUseResult
@@ -2344,6 +2361,8 @@ export type ExperienceOrbAbsorptionExecution = Readonly<{
 }>
 
 export type GameplayUnsupportedAction =
+  | 'UseEmptyMap'
+  | 'ExploreMap'
   | 'DropSelectedItem'
   | 'PickBlock'
   | 'MineBlock'
@@ -2450,6 +2469,7 @@ export type GameplayStageOperationFailure = Readonly<{
     | FirePlayerDamagePreparationFailure
     | FishingServiceError
     | BrewingServiceError
+    | Readonly<{ _tag: 'MapServiceFailure'; error: import('@nerima-games/mc-sim').MapError }>
     | EnchantmentTableFailure
     | EnchantmentTableBookshelfFailure
     | VehicleOperationError
@@ -3688,6 +3708,14 @@ export const requestFurnaceAdvance = (
 export const drainItemUseResults = (
   state: GameplayFrameState,
 ): Effect.Effect<ReadonlyArray<ItemUseResult>> => Ref.getAndSet(state.itemUseResults, [])
+
+export const requestUseEmptyMap = (
+  state: GameplayFrameState,
+  requestId: ItemUseRequestId,
+  slotIndex: HotbarInventoryContext['slotIndex'],
+): Effect.Effect<void> => Ref.update(state.pendingItemUses, (pending) => [
+  ...pending, { action: 'UseEmptyMap' as const, requestId, slotIndex, attempts: 0 },
+])
 
 /** Replace one destination dimension's known-portal snapshot for subsequent crossings. */
 export const setPortalCandidates = (
@@ -5307,6 +5335,7 @@ export type GameplayStageCommitServices = Readonly<{
   readonly experienceOrbsOwnerId?: ReplicatedOwnerId
   readonly villagerTradesOwnerId?: ReplicatedOwnerId
   readonly brewingOwnerId?: ReplicatedOwnerId
+  readonly mapsOwnerId?: ReplicatedOwnerId
   readonly fishingOwnerId?: ReplicatedOwnerId
   readonly fishingEnchantmentsOwnerId?: ReplicatedOwnerId
   readonly entitiesOwnerId?: ReplicatedOwnerId
@@ -5314,6 +5343,7 @@ export type GameplayStageCommitServices = Readonly<{
   readonly tntOwnerId?: ReplicatedOwnerId
   readonly tntSourcesOwnerId?: ReplicatedOwnerId
   readonly brewingService?: BrewingServiceApi
+  readonly mapService?: MapServiceApi
   readonly fishingService?: FishingServiceApi
   readonly projectileService?: ProjectileServiceApi
   readonly tntService?: TntServiceApi

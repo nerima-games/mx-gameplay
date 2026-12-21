@@ -104,6 +104,7 @@ import type {
   BrewingItemUseResult,
   IgnitionItemType,
   ItemUseRequest,
+  MapItemUseRequest,
   ItemUseResult,
   HotbarItemUseResult,
   PickBlockResult,
@@ -144,6 +145,7 @@ import {
 } from '@nerima-games/mc-kernel'
 import {
   PlayerStorageSnapshotSchema,
+  MapLedgerSchema,
   TntServiceSnapshotSchema,
   BrewingServiceStateSchema,
   BrewingBottleIndexSchema,
@@ -2084,21 +2086,166 @@ const recordBrewingItemUseResult = (
 ): Effect.Effect<void> =>
   Ref.update(state.itemUseResults, (results) => [...results, result])
 
+const nextMapAttempt = (attempt: MapItemUseRequest['attempts']): 1 | 2 | 3 | undefined =>
+  attempt === 0 ? 1 : attempt === 1 ? 2 : attempt === 2 ? 3 : undefined
+
+const processEmptyMapUse = (
+  state: GameplayFrameState,
+  mapContext: Readonly<{ context: NonNullable<GameplayStageContext['commit']>; player: Schema.Schema.Type<typeof PlayerServiceSnapshotSchema> }> | undefined,
+  request: MapItemUseRequest,
+): Effect.Effect<void> => Effect.gen(function* () {
+  const finish = (success: boolean, outcome: import('./registration-core.js').MapItemUseResult['outcome']) =>
+    Ref.update(state.itemUseResults, (results) => [...results, { action: 'UseEmptyMap' as const, requestId: request.requestId, success, outcome }])
+  if (mapContext === undefined) {
+    yield* recordGameplayUnsupportedOperation(state, { _tag: 'Unsupported', action: 'UseEmptyMap', requestId: request.requestId,
+      reason: 'WorldCommitCoordinatorUnavailable' })
+    yield* finish(false, 'Unavailable')
+    return
+  }
+  const { context, player } = mapContext
+  if (context.mapService === undefined || context.mapsOwnerId === undefined) {
+    yield* recordGameplayUnsupportedOperation(state, { _tag: 'Unsupported', action: 'UseEmptyMap', requestId: request.requestId,
+      reason: 'OwnerRegistrationUnavailable' })
+    yield* finish(false, 'Unavailable')
+    return
+  }
+  const storage = yield* Effect.result(context.coordinator.snapshot(context.playerStorageOwnerId, PlayerStorageSnapshotSchema))
+  if (Result.isFailure(storage)) {
+    yield* recordGameplayStageFailure(state, { _tag: 'Failed', operation: 'OwnerSnapshot', subject: 'ItemUse', error: storage.failure, requestId: request.requestId })
+    yield* finish(false, 'Unavailable')
+    return
+  }
+  const held = storage.success.state.inventory.slots[request.slotIndex]
+  if (held?.item !== 'map') {
+    yield* finish(false, 'MissingItem')
+    return
+  }
+  const ledger = yield* Effect.result(context.coordinator.snapshot(context.mapsOwnerId, MapLedgerSchema))
+  if (Result.isFailure(ledger)) {
+    if (ledger.failure._tag === 'ReplicatedOwnerUnknown') {
+      yield* recordGameplayUnsupportedOperation(state, { _tag: 'Unsupported', action: 'UseEmptyMap', requestId: request.requestId,
+        reason: 'OwnerRegistrationUnavailable' })
+    } else yield* recordGameplayStageFailure(state, { _tag: 'Failed', operation: 'OwnerSnapshot', subject: 'ItemUse', error: ledger.failure, requestId: request.requestId })
+    yield* finish(false, 'Unavailable')
+    return
+  }
+  if (ledger.success.revision !== storage.success.revision) {
+    const error = new WorldRevisionConflict({ expected: storage.success.revision, actual: ledger.success.revision })
+    yield* recordGameplayStageFailure(state, { _tag: 'Failed', operation: 'OwnerSnapshot', subject: 'ItemUse', error, requestId: request.requestId })
+    const nextAttempt = nextMapAttempt(request.attempts)
+    if (nextAttempt !== undefined) {
+      yield* Ref.update(state.pendingItemUses, (pending) => [{ ...request, attempts: nextAttempt }, ...pending])
+    } else yield* finish(false, 'CommitFailed')
+    return
+  }
+  const position = player.pose.feetPosition
+  const mapPlan = yield* Effect.result(context.mapService.planCreate({ world: ledger.success.world,
+    expectedRevision: ledger.success.revision, expectedDimensions: [], state: ledger.success.state },
+  { dimension: position.dimension, position }))
+  if (Result.isFailure(mapPlan)) {
+    yield* recordGameplayStageFailure(state, { _tag: 'Failed', operation: 'PlanBuild', subject: 'ItemUse', error: { _tag: 'MapServiceFailure', error: mapPlan.failure }, requestId: request.requestId })
+    yield* finish(false, 'Unavailable')
+    return
+  }
+  const removed = Result.getOrThrow(removeItemAt(storage.success.state.inventory, request.slotIndex, 'map', 1))
+  const candidate = Result.getOrThrow(withInventory(storage.success.state, removed.inventory))
+  const emptyMap = Result.getOrThrow(makeHotbarStack('filled_map', 1))
+  const inserted = addStoredStack(candidate, { ...emptyMap, components: { ...emptyMap.components, mapId: mapPlan.success.result }, durability: null })
+  if (inserted.result._tag !== 'Added' || inserted.result.added !== 1) {
+    yield* finish(false, 'InventoryFull')
+    return
+  }
+  const storagePlan: WorldCommitPlanFragment<void> = { world: storage.success.world, expectedRevision: storage.success.revision,
+    expectedDimensions: [], changes: [{ ownerId: context.playerStorageOwnerId, state: inserted.storage }], result: undefined, postCommitEvents: [] }
+  const merged = mergeWorldCommitPlans([storagePlan, mapPlan.success])
+  if (Result.isFailure(merged)) {
+    yield* recordGameplayStageFailure(state, { _tag: 'Failed', operation: 'PlanBuild', subject: 'ItemUse', error: merged.failure, requestId: request.requestId })
+    yield* finish(false, 'CommitFailed')
+    return
+  }
+  const committed = yield* Effect.result(context.coordinator.commit(merged.success))
+  if (Result.isFailure(committed)) {
+    yield* recordGameplayStageFailure(state, { _tag: 'Failed', operation: 'WorldCommit', subject: 'ItemUse', error: committed.failure, requestId: request.requestId })
+    const nextAttempt = nextMapAttempt(request.attempts)
+    if (nextAttempt !== undefined && isRetryableWorldCommitFailure(committed.failure)) {
+      yield* Ref.update(state.pendingItemUses, (pending) => [{ ...request, attempts: nextAttempt }, ...pending])
+    } else yield* finish(false, 'CommitFailed')
+    return
+  }
+  yield* finish(true, 'Created')
+})
+
+const exploreHeldMap = (
+  state: GameplayFrameState,
+  context: GameplayStageContext['commit'],
+  player: Schema.Schema.Type<typeof PlayerServiceSnapshotSchema> | undefined,
+  missingOwner: () => Effect.Effect<void>,
+): Effect.Effect<void> => Effect.gen(function* () {
+  const slot = yield* Ref.get(state.selectedHotbarSlot)
+  if (slot === undefined || context === undefined || player === undefined) return
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const storage = yield* Effect.result(context.coordinator.snapshot(context.playerStorageOwnerId, PlayerStorageSnapshotSchema))
+    if (Result.isFailure(storage)) {
+      yield* recordGameplayStageFailure(state, { _tag: 'Failed', operation: 'OwnerSnapshot', subject: 'ItemUse', error: storage.failure })
+      return
+    }
+    const held = storage.success.state.inventory.slots[slot]
+    const id = held?.item === 'filled_map' ? held.components.mapId : undefined
+    if (id === undefined) return
+    if (context.mapService === undefined || context.mapsOwnerId === undefined) {
+      yield* missingOwner()
+      return
+    }
+    const ledger = yield* Effect.result(context.coordinator.snapshot(context.mapsOwnerId, MapLedgerSchema))
+    if (Result.isFailure(ledger)) {
+      if (ledger.failure._tag === 'ReplicatedOwnerUnknown') yield* missingOwner()
+      else yield* recordGameplayStageFailure(state, { _tag: 'Failed', operation: 'OwnerSnapshot', subject: 'ItemUse', error: ledger.failure })
+      return
+    }
+    if (storage.success.revision !== ledger.success.revision) {
+      yield* recordGameplayStageFailure(state, { _tag: 'Failed', operation: 'OwnerSnapshot', subject: 'ItemUse',
+        error: new WorldRevisionConflict({ expected: storage.success.revision, actual: ledger.success.revision }) })
+      continue
+    }
+    const map = ledger.success.state.maps.find((entry) => entry.id === id)
+    if (map === undefined) {
+      yield* recordGameplayStageFailure(state, { _tag: 'Failed', operation: 'PlanBuild', subject: 'ItemUse', error: { _tag: 'MapServiceFailure', error: { kind: 'not-found' } } })
+      return
+    }
+    if (map.dimension !== player.pose.feetPosition.dimension) return
+    const location = player.pose.feetPosition
+    const planned = yield* Effect.result(context.mapService.planExplore({ world: ledger.success.world,
+      expectedRevision: ledger.success.revision, expectedDimensions: [], state: ledger.success.state }, id,
+    { dimension: location.dimension, position: location }))
+    if (Result.isFailure(planned)) {
+      yield* recordGameplayStageFailure(state, { _tag: 'Failed', operation: 'PlanBuild', subject: 'ItemUse', error: { _tag: 'MapServiceFailure', error: planned.failure } })
+      return
+    }
+    if (planned.success.changes.length === 0) return
+    const committed = yield* Effect.result(context.coordinator.commit(planned.success))
+    if (Result.isSuccess(committed)) return
+    yield* recordGameplayStageFailure(state, { _tag: 'Failed', operation: 'WorldCommit', subject: 'ItemUse', error: committed.failure })
+    if (!isRetryableWorldCommitFailure(committed.failure)) return
+  }
+})
+
 const processSpyglassUse = (
   state: GameplayFrameState,
   commit: GameplayStageContext['commit'],
   playerDead: boolean,
   inputs: ReadonlyArray<boolean>,
-): Effect.Effect<void> => Effect.gen(function* () {
+): Effect.Effect<boolean> => Effect.gen(function* () {
   let use = yield* Ref.get(state.spyglassUse)
   let activeSlot = yield* Ref.get(state.spyglassSlot)
   const slot = yield* Ref.get(state.selectedHotbarSlot)
   let holdingSpyglass = false
+  let storageFailed = false
   if (!playerDead && slot !== undefined && commit !== undefined && (use.active || inputs.includes(true))) {
     const storage = yield* Effect.result(commit.coordinator.snapshot(commit.playerStorageOwnerId, PlayerStorageSnapshotSchema))
     if (Result.isSuccess(storage)) {
       holdingSpyglass = storage.success.state.inventory.slots[slot]?.item === 'spyglass'
     } else {
+      storageFailed = true
       yield* recordGameplayStageFailure(state, {
         _tag: 'Failed', operation: 'OwnerSnapshot', subject: 'ItemUse', error: storage.failure,
       })
@@ -2117,6 +2264,7 @@ const processSpyglassUse = (
   }
   yield* Ref.set(state.spyglassUse, use)
   yield* Ref.set(state.spyglassSlot, use.active ? activeSlot : undefined)
+  return storageFailed
 })
 
 const processBrewingItemUse = (
@@ -3876,6 +4024,12 @@ export const makeInteractionsStage = (context: GameplayStageContext): StageRegis
   const enchantmentTableMailbox = enchantmentTableMailboxFor(state)
   const enchantmentTableService = enchantmentTableServices.get(state)
   const runSaplingGrowthTick = makeSaplingGrowthTick(state, store, context.blockStateWorld)
+  let reportedMissingMapOwner = false
+  const missingMapOwner = () => Effect.gen(function* () {
+    if (reportedMissingMapOwner) return
+    reportedMissingMapOwner = true
+    yield* recordGameplayUnsupportedOperation(state, { _tag: 'Unsupported', action: 'ExploreMap', reason: 'OwnerRegistrationUnavailable' })
+  })
   return {
     id: GAMEPLAY_STAGE_IDS.interactions,
     after: [UPSTREAM_STAGE_IDS.simPhysics],
@@ -3900,7 +4054,7 @@ export const makeInteractionsStage = (context: GameplayStageContext): StageRegis
           return
         }
         const playerDead = vitalsSnapshot.success.vitals.healthPoints <= 0
-        yield* processSpyglassUse(state, commit, playerDead, useInputs)
+        const spyglassStorageFailed = yield* processSpyglassUse(state, commit, playerDead, useInputs)
         yield* processEnchantmentTableRequests(
           state,
           enchantmentTableMailbox,
@@ -3910,6 +4064,7 @@ export const makeInteractionsStage = (context: GameplayStageContext): StageRegis
           playerDead,
         )
         const playerState = yield* gameplayPlayerStateForStage(state, commit)
+        if (!playerDead && !spyglassStorageFailed) yield* exploreHeldMap(state, commit, playerState, missingMapOwner)
         const portalTravel = commit !== undefined && playerState !== undefined
           ? { commit, playerState }
           : undefined
@@ -4471,6 +4626,11 @@ export const makeInteractionsStage = (context: GameplayStageContext): StageRegis
               success: false,
               outcome: 'PlayerDead',
             })
+            continue
+          }
+          if ('action' in request && request.action === 'UseEmptyMap') {
+            const mapContext = commit === undefined ? undefined : { context: commit, player: Option.getOrThrow(Option.fromNullishOr(playerState)) }
+            yield* processEmptyMapUse(state, mapContext, request)
             continue
           }
           if ('action' in request && (request.action === 'FeedAnimal' || request.action === 'ShearAnimal')) {

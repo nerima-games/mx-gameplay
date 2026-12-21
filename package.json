@@ -65,7 +65,7 @@
     "@nerima-games/mc-audio": "0.7.0",
     "@nerima-games/mc-kernel": "0.18.0",
     "@nerima-games/mc-physics": "0.6.0",
-    "@nerima-games/mc-sim": "0.17.0",
+    "@nerima-games/mc-sim": "0.18.0",
     "@nerima-games/mc-worldgen": "0.10.0",
     "effect": "4.0.5"
   },
