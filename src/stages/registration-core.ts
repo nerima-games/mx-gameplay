@@ -298,6 +298,7 @@ import {
   ENDERMITE_KIND,
   ENDERMITE_MAX_HEALTH,
   PRIMED_TNT_KIND,
+  isHostileMobSnapshot,
   type BowHit,
   type MobDropEvent,
   type MobCasualty,
@@ -3412,6 +3413,57 @@ const readGameplayTargetingSnapshots = (
     return { player, entities }
   })
 
+export type AnimalObservationRadius = number & Brand.Brand<'AnimalObservationRadius'>
+export type AnimalObservationRadiusEncoded = number
+export const AnimalObservationRadiusSchema: Schema.Codec<AnimalObservationRadius, AnimalObservationRadiusEncoded> =
+  Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)).pipe(Schema.brand('AnimalObservationRadius'))
+const AnimalObservationTickSchema = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 24000 })).pipe(Schema.brand('NonNegativeTickCount'))
+export type AnimalObservation = Readonly<{
+  kind: 'cow' | 'pig' | 'sheep' | 'chicken' | 'bee'
+  age: 'baby' | 'adult'
+  loveTicks: ReturnType<typeof NonNegativeTickCount>
+  breedCooldownTicks: ReturnType<typeof NonNegativeTickCount>
+  sheared?: boolean
+}>
+export type AnimalObservationEncoded = Readonly<{
+  kind: AnimalObservation['kind']
+  age: AnimalObservation['age']
+  loveTicks: number
+  breedCooldownTicks: number
+  sheared?: boolean
+}>
+export const AnimalObservationSchema: Schema.Codec<AnimalObservation, AnimalObservationEncoded> = Schema.Struct({
+  kind: Schema.Literals(['cow', 'pig', 'sheep', 'chicken', 'bee']),
+  age: Schema.Literals(['baby', 'adult']),
+  loveTicks: AnimalObservationTickSchema,
+  breedCooldownTicks: AnimalObservationTickSchema,
+  sheared: Schema.optionalKey(Schema.Boolean),
+})
+
+export const getAnimalsView = (
+  context: GameplayTargetingSnapshotContext,
+  input: unknown,
+): Effect.Effect<ReadonlyArray<AnimalObservation>, WorldCommitCoordinatorError | Schema.SchemaError> =>
+  Effect.gen(function* () {
+    const radius = yield* Schema.decodeUnknownEffect(AnimalObservationRadiusSchema)(input)
+    const snapshots = yield* readGameplayTargetingSnapshots(context)
+    const player = snapshots.player.state.pose.feetPosition
+    const animals: AnimalObservation[] = []
+    for (const entity of snapshots.entities.state.entities) {
+      if (entity.dimension !== player.dimension || entity.healthPoints <= 0 ||
+        Math.hypot(entity.feetPosition.x - player.x, entity.feetPosition.y - player.y, entity.feetPosition.z - player.z) > radius) continue
+      if (entity.kind !== 'cow' && entity.kind !== 'pig' && entity.kind !== 'sheep' && entity.kind !== 'chicken' && entity.kind !== 'bee') continue
+      const behaviour = isHostileMobSnapshot(entity.behaviour) ? entity.behaviour.behaviour : entity.behaviour
+      const animal = behaviour?._tag === 'EcosystemMob' ? behaviour.animal : undefined
+      animals.push(yield* Schema.decodeUnknownEffect(AnimalObservationSchema)({
+        kind: entity.kind, age: (animal?.growthTicks ?? 0) > 0 ? 'baby' : 'adult',
+        loveTicks: animal?.loveTicks ?? 0, breedCooldownTicks: animal?.breedingCooldownTicks ?? 0,
+        ...(entity.kind === 'sheep' ? { sheared: animal?.sheared ?? false } : {}),
+      }))
+    }
+    return animals
+  })
+
 export const requestTargetedBlockBreak = (
   state: GameplayFrameState,
   store: ChunkStoreApi,
@@ -3968,6 +4020,22 @@ export const resolveTargetedPrimaryAttack = (
     resolveTargetedPrimaryAttackWithSnapshots(store, context, options),
     ({ resolution }) => resolution,
   )
+
+export const requestTargetedAnimalItemUse = (
+  state: GameplayFrameState,
+  store: ChunkStoreApi,
+  context: GameplayTargetingSnapshotContext,
+  input: unknown,
+): Effect.Effect<void, CameraPoseError | RangeError | BlockTargetInputError | MeleeTargetInputFailure | WorldCommitCoordinatorError | Schema.SchemaError> =>
+  Effect.gen(function* () {
+    const request = yield* Schema.decodeUnknownEffect(Schema.Struct({
+      action: Schema.Literals(['FeedAnimal', 'ShearAnimal']), requestId: Schema.String,
+      inventory: HotbarInventoryContextSchema,
+    }))(input)
+    const { resolution } = yield* resolveTargetedPrimaryAttackWithSnapshots(store, context, {})
+    if (resolution._tag !== 'Melee') return
+    yield* requestAnimalItemUse(state, request.action, request.requestId, resolution.target.id, request.inventory)
+  })
 
 /** Resolve one primary click and enqueue exactly one kind of interaction, if any. */
 export const requestTargetedPrimaryAttack = (

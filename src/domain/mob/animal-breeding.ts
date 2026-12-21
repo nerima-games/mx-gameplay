@@ -1,4 +1,4 @@
-import { NonNegativeTickCount } from '@nerima-games/mc-kernel'
+import { NonNegativeTickCount, type ItemType, type Position } from '@nerima-games/mc-kernel'
 import { spawnEntity, type EntitySerialExhausted } from '@nerima-games/mc-sim'
 import { Result } from 'effect'
 import {
@@ -10,8 +10,9 @@ import {
 } from '../entities/mob-frame.js'
 import { initialAnimalState, initialEcosystemMobState, type EcosystemMobState } from './mob-ecosystem.js'
 import { stepAnimalCourtship, type Courtship } from './animal-courtship.js'
+import { isAnimalFood } from './animal-interaction.js'
 
-const BREEDABLE = new Set(['cow', 'pig', 'sheep', 'chicken', 'bee'])
+const BREEDABLE = new Set(['cow', 'pig', 'sheep', 'chicken'])
 
 const ecosystemOf = (entity: MobEntity): EcosystemMobState | undefined => {
   const behaviour = isHostileMobSnapshot(entity.behaviour) ? entity.behaviour.behaviour : entity.behaviour
@@ -23,6 +24,16 @@ const withEcosystem = (entity: MobEntity, ecosystem: EcosystemMobState): MobEnti
   behaviour: isHostileMobSnapshot(entity.behaviour)
     ? { ...entity.behaviour, behaviour: ecosystem }
     : ecosystem,
+})
+
+export const applyAnimalFollowing = (roster: MobRoster, player: Position, held: ItemType | undefined): MobRoster => ({
+  ...roster,
+  entities: roster.entities.map((entity) => {
+    const ecosystem = ecosystemOf(entity)
+    if (entity.healthPoints <= 0 || ecosystem === undefined || !isAnimalFood(entity.kind, held) ||
+      Math.hypot(entity.feetPosition.x - player.x, entity.feetPosition.y - player.y, entity.feetPosition.z - player.z) > 10) return entity
+    return withEcosystem(entity, { ...ecosystem, movementGoal: player })
+  }),
 })
 
 export const planAnimalCourtship = (roster: MobRoster, previous: ReadonlyArray<Courtship>, advance = true): ReturnType<typeof stepAnimalCourtship> => {

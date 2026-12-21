@@ -1,11 +1,15 @@
 import { NonNegativeTickCount, type ItemType } from '@nerima-games/mc-kernel'
+import type { EntityKind } from '@nerima-games/mc-sim'
 import { isHostileMobSnapshot, type MobEntity } from '../entities/mob-frame.js'
 import { initialAnimalState, type EcosystemMobState } from './mob-ecosystem.js'
 
 const foodByKind: Readonly<Record<string, ReadonlyArray<ItemType>>> = {
-  cow: ['wheat'], sheep: ['wheat'], pig: ['carrot', 'potato', 'beetroot'],
-  chicken: ['wheat_seeds'], bee: ['dandelion', 'poppy'],
+  cow: ['wheat'], sheep: ['wheat'], pig: ['carrot', 'potato'],
+  chicken: ['wheat_seeds'],
 }
+
+export const isAnimalFood = (kind: EntityKind, item: ItemType | undefined): boolean =>
+  item !== undefined && (foodByKind[kind]?.includes(item) ?? false)
 
 export const planAnimalInteraction = (
   entity: MobEntity,

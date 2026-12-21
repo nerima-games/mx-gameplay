@@ -1,5 +1,6 @@
 import { Brand } from 'effect'
 import { EYE_LEVEL_OFFSET, forwardVector, hotbarSlotIndex, HOTBAR_SIZE, HOTBAR_START, itemStack as makeHotbarStack } from '@nerima-games/mc-sim'
+import { entityMovementDimensionsOf } from '../domain/entities/entity-dimensions.js'
 import { itemStackEqualsIgnoringCount } from '@nerima-games/mc-kernel'
 import { itemForPickedBlock } from '../domain/interactions/pick-block-item.js'
 import { planAnimalInteraction } from '../domain/mob/animal-interaction.js'
@@ -265,6 +266,7 @@ import {
 } from '../domain/interactions/fishing-open-water.js'
 import {
   MeleeCooldownTicksSchema,
+  DEFAULT_MELEE_REACH,
   meleeCriticalMotion,
   prepareMeleeAttack,
   type MeleeTargetInputFailure,
@@ -280,6 +282,7 @@ import {
 import {
   ENDERMITE_KIND,
   ENDERMITE_MAX_HEALTH,
+  isHostileMobSnapshot,
   initialBehaviourOfKind,
   planMobDamageRoster,
   rollCasualtyDrops,
@@ -3978,15 +3981,31 @@ const processAnimalItemUse = (
     return
   }
   const attempted = yield* Effect.result(Effect.gen(function* () {
-    const [entities, storage] = yield* Effect.all([
+    const [entities, storage, player] = yield* Effect.all([
       commit.coordinator.snapshot(commit.entitiesOwnerId!, GameplayEntityRosterSchema),
       commit.coordinator.snapshot(commit.playerStorageOwnerId!, PlayerStorageSnapshotSchema),
+      commit.coordinator.snapshot(commit.playerOwnerId, PlayerServiceSnapshotSchema),
     ])
     if (entities.revision !== storage.revision) {
       return yield* Effect.fail(new WorldRevisionConflict({ expected: entities.revision, actual: storage.revision }))
     }
+    if (entities.revision !== player.revision) {
+      return yield* Effect.fail(new WorldRevisionConflict({ expected: entities.revision, actual: player.revision }))
+    }
     const target = entities.state.entities.find(({ id }) => id === request.target)
     if (target === undefined) return { outcome: 'InvalidTarget' as const }
+    const pose = player.state.pose.feetPosition
+    const snapshot = isHostileMobSnapshot(target.behaviour) ? target.behaviour.behaviour : target.behaviour
+    const scale = snapshot?._tag === 'EcosystemMob' && (snapshot.animal?.growthTicks ?? 0) > 0 ? 0.5 : 1
+    const dimensions = entityMovementDimensionsOf(target.kind)
+    const halfWidth = dimensions.width * scale / 2
+    const x = Math.max(0, Math.abs(pose.x - target.feetPosition.x) - halfWidth)
+    const z = Math.max(0, Math.abs(pose.z - target.feetPosition.z) - halfWidth)
+    const eye = pose.y + EYE_LEVEL_OFFSET
+    const y = Math.max(target.feetPosition.y - eye, 0, eye - target.feetPosition.y - dimensions.height * scale)
+    if (target.dimension !== pose.dimension || Math.hypot(x, y, z) > DEFAULT_MELEE_REACH) {
+      return { outcome: 'InvalidTarget' as const }
+    }
     const slot = request.inventory.slotIndex
     const item = storage.state.inventory.slots[slot]?.item
     const interaction = planAnimalInteraction(target, request.action, item)

@@ -22,7 +22,7 @@ import {
   takeBatch,
   drawRolls,
 } from './registration-core.js'
-import { applyCourtshipGoals, completeAnimalBreeding, planAnimalCourtship } from '../domain/mob/animal-breeding.js'
+import { applyAnimalFollowing, applyCourtshipGoals, completeAnimalBreeding, planAnimalCourtship } from '../domain/mob/animal-breeding.js'
 import type { FrameRollFailure } from '../domain/frame-rolls.js'
 import { absorbStatusEffectDamage, applyStatusEffectToValidatedState, emptyStatusEffectState, persistentStatusEffectApplicationFromValidatedFields, statusEffectModifiers, validateStatusEffectApplication, ValidatedStatusEffectStateSchema, type ValidatedStatusEffectState } from '../domain/status-effect.js'
 import { Brand, Equal, Option, Result, Schema } from 'effect'
@@ -46,11 +46,13 @@ import {
   SimulationTickSchema,
   WorldPositionSchema,
   WorldWriteBatchSchema,
+  blockIdOf,
   blockPosition,
   blockPositionKeyOf,
   position,
   resistsExplosion,
   type BlockPosition,
+  type BlockId,
   type BlockType,
   type InterpolationFraction as InterpolationFractionValue,
   type BlockPositionKey,
@@ -2076,7 +2078,16 @@ const runMobSimulation = (
   }
   const previousCourtship = yield* Ref.get(state.animalCourtship)
   const courtship = planAnimalCourtship(teleportRoster, previousCourtship.pairs, previousCourtship.tick !== currentTick)
-  const courtshipRoster = applyCourtshipGoals(teleportRoster, courtship.ongoing)
+  const selectedSlot = yield* Ref.get(state.selectedHotbarSlot)
+  const heldStorage = selectedSlot === undefined ? undefined : yield* commit.coordinator.snapshot(
+    commit.playerStorageOwnerId, PlayerStorageSnapshotSchema,
+  )
+  if (heldStorage !== undefined && heldStorage.revision !== expectedRevision) {
+    return yield* Effect.fail(new WorldRevisionConflict({ expected: expectedRevision, actual: heldStorage.revision }))
+  }
+  const followingRoster = applyAnimalFollowing(teleportRoster, playerPosition,
+    selectedSlot === undefined ? undefined : heldStorage?.state.inventory.slots[selectedSlot]?.item)
+  const courtshipRoster = applyCourtshipGoals(followingRoster, courtship.ongoing)
   const movement = movementWorld === undefined
     ? { roster: courtshipRoster, faults: [] as ReadonlyArray<MobMovementRosterFault> }
     : Result.getOrThrow(planMobMovementRoster(courtshipRoster, playerPosition, movementWorld, stageTick, dimension,
@@ -2587,7 +2598,7 @@ const runMobSimulation = (
     if (!Equal.equals(candidate, droppedSnapshot.state)) droppedCandidate = candidate
   }
 
-  const blockEdits = new Map<string, { readonly position: ReturnType<typeof blockPosition>; readonly block: typeof AIR_BLOCK_ID }>()
+  const blockEdits = new Map<string, { readonly position: ReturnType<typeof blockPosition>; readonly block: BlockId }>()
   const disturbedKeys: BlockPositionKey[] = []
   for (const blastEvent of activeBlastEvents) {
     // Only validated, in-dimension creepers reach this sweep; their cell and fixed blast power are valid.
@@ -2622,12 +2633,58 @@ const runMobSimulation = (
       disturbedKeys.push(key)
     }
   }
+  const grass = Option.getOrThrow(blockIdOf('grass_block'))
+  const dirt = Option.getOrThrow(blockIdOf('dirt'))
+  const grazed = new Map<MobRoster['entities'][number]['id'], MobRoster['entities'][number]>()
+  for (const entity of thornsRetaliations.roster.entities) {
+    const snapshot = isHostileMobSnapshot(entity.behaviour) ? entity.behaviour : undefined
+    const behaviour = snapshot?.behaviour ?? entity.behaviour
+    if (entity.kind !== 'sheep' || entity.healthPoints <= 0 || behaviour?._tag !== 'EcosystemMob' || !behaviour.animal?.sheared) continue
+    const cell = blockPosition(
+      Result.getOrThrow(BlockAxis.result(Math.floor(entity.feetPosition.x))),
+      Result.getOrThrow(BlockAxis.result(Math.floor(entity.feetPosition.y - 0.001))),
+      Result.getOrThrow(BlockAxis.result(Math.floor(entity.feetPosition.z))),
+    )
+    const key = blockPositionKeyOf(cell)
+    if (blockEdits.has(key)) continue
+    const reading = yield* store.getBlock(cell)
+    if (reading._tag !== 'Block' || reading.block !== grass) continue
+    blockEdits.set(key, { position: cell, block: dirt })
+    const next = { ...behaviour, animal: { ...behaviour.animal, sheared: false } }
+    grazed.set(entity.id, { ...entity, behaviour: snapshot === undefined ? next : { ...snapshot, behaviour: next } })
+  }
   const edits = [...blockEdits.values()]
   const dimensionRevision = yield* commit.coordinator.dimensionRevision(dimension)
   const expectedDimensions = edits.length === 0
     ? []
     : [{ dimension, expectedRevision: dimensionRevision }]
-  const breedingRoster = yield* Effect.fromResult(completeAnimalBreeding(thornsRetaliations.roster, courtship.completed))
+  const grazedRoster = { ...thornsRetaliations.roster, entities: thornsRetaliations.roster.entities.map((entity) => grazed.get(entity.id) ?? entity) }
+  const breedingUnavailable = courtship.completed.length > 0 && commit.experienceOrbsOwnerId === undefined
+  if (breedingUnavailable) yield* unsupportedMobSimulation(state, 'OwnerRegistrationUnavailable')
+  const breedingRoster = yield* Effect.fromResult(completeAnimalBreeding(grazedRoster, breedingUnavailable ? [] : courtship.completed))
+  const previousEntityIds = new Set(grazedRoster.entities.map(({ id }) => id))
+  const newborns = breedingRoster.entities.filter(({ id }) => !previousEntityIds.has(id))
+  let breedingOrbs: ReadonlyArray<ExperienceOrbRecord> | undefined
+  if (newborns.length > 0) {
+    const orbOwnerId = Option.getOrThrow(Option.fromNullishOr(commit.experienceOrbsOwnerId))
+    const orbs = yield* commit.coordinator.snapshot(orbOwnerId, ExperienceOrbOwnerSnapshotSchema)
+    if (orbs.revision !== expectedRevision) {
+      return yield* Effect.fail(new WorldRevisionConflict({ expected: expectedRevision, actual: orbs.revision }))
+    }
+    let nextBreedingOrbs: ReadonlyArray<ExperienceOrbRecord> = orbs.state.orbs
+    for (const [index, newborn] of newborns.entries()) {
+      const draw = yield* Effect.fromResult(drawRolls(nextRollSeed, 1))
+      nextRollSeed = draw.seed
+      const roll = yield* Effect.fromResult(rollAt(draw, 0))
+      const values = yield* Effect.fromResult(splitExperienceOrbReward(1 + Math.floor(roll * 7)))
+      const at = yield* Schema.decodeUnknownEffect(WorldPositionSchema)({ ...newborn.feetPosition, dimension })
+      const result: Readonly<{ records: ReadonlyArray<ExperienceOrbRecord>; changed: boolean }> = yield* Effect.fromResult(
+        experienceOrbRecordsForReward(nextBreedingOrbs, newborn.id, index, values, at, stageTick),
+      )
+      nextBreedingOrbs = result.records
+    }
+    breedingOrbs = nextBreedingOrbs
+  }
   const entityCandidate = Result.getOrThrow(restoreGameplayEntityMetadata(
     {
       ...breedingRoster,
@@ -2650,6 +2707,9 @@ const runMobSimulation = (
     playerSnapshot.state.pose.feetPosition.dimension,
   ))
   const changes: ReplicatedOwnerCandidate[] = []
+  if (breedingOrbs !== undefined) {
+    changes.push({ ownerId: Option.getOrThrow(Option.fromNullishOr(commit.experienceOrbsOwnerId)), state: { orbs: breedingOrbs } })
+  }
   if (ghastImpacts.length > 0) {
     const projectileOwnerId = commit.projectileOwnerId!
     const projectiles = yield* commit.coordinator.snapshot(projectileOwnerId, ProjectileServiceSnapshotSchema)
@@ -2706,7 +2766,9 @@ const runMobSimulation = (
     }
     yield* commit.coordinator.commit(request)
   }
-  yield* Ref.set(state.animalCourtship, { tick: stageTick, pairs: courtship.ongoing })
+  yield* Ref.set(state.animalCourtship, { tick: stageTick, pairs: breedingUnavailable
+    ? [...courtship.ongoing, ...courtship.completed.map((pair) => ({ ...pair, ticks: NonNegativeTickCount(59) }))]
+    : courtship.ongoing })
   if (statusCandidate !== undefined) {
     yield* Ref.set(state.playerStatusEffectModifiers, statusEffectModifiers(statusCandidate))
   }

@@ -759,6 +759,69 @@ const spiderAtUnsafeMovementX = (movement?: Schema.Schema.Type<typeof MobMovemen
 })
 
 describe('entities stage owner-backed MobSimulation', () => {
+  it('uses the selected hotbar item to lead a nearby animal', async () => {
+    const cow: MobEntity = {
+      id: EntityId('test:following-cow'), kind: COW_KIND,
+      feetPosition: position(PositionAxis(4), PositionAxis(64), PositionAxis(4)), healthPoints: EntityHealthPoints(10),
+      behaviour: hostileMobSnapshot(initialEcosystemMobState()),
+    }
+    const storage = emptyPlayerStorage()
+    const slots = [...storage.inventory.slots]
+    slots[27] = Result.getOrThrow(itemStack('wheat', StackCount(1)))
+    const harness = await Effect.runPromise(makeHarness({ entity: cow,
+      playerStorage: { ...storage, inventory: { ...storage.inventory, slots } },
+    }))
+    await Effect.runPromise(Ref.set(harness.state.selectedHotbarSlot, 27))
+    await harness.run(makeDeltaTimeSecs(0.05))
+    const after = await Effect.runPromise(strictRoster(harness.coordinator))
+    expect(after.state.entities[0]?.behaviour).toMatchObject({ behaviour: {
+      movementGoal: position(PositionAxis(0), PositionAxis(64), PositionAxis(0)),
+    } })
+  })
+  it('does not commit following when the selected item snapshot has a stale revision', async () => {
+    const harness = await Effect.runPromise(makeHarness())
+    await Effect.runPromise(Ref.set(harness.state.selectedHotbarSlot, 27))
+    harness.mismatchNextSnapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID)
+    await harness.run(makeDeltaTimeSecs(0.05))
+    await expectEntityStageExecutionFailure(harness.state, 'WorldRevisionConflict')
+    expect(harness.commits()).toBe(0)
+  })
+  it.each([[Option.getOrThrow(blockIdOf('grass_block')), false], [STONE, true]] as const)(
+    'regrows a sheared sheep only when it consumes grass on floor %s', async (floor, expectedSheared) => {
+    const dirt = Option.getOrThrow(blockIdOf('dirt'))
+    const cell = blockPosition(BlockAxis(4), BlockAxis(63), BlockAxis(4))
+    const sheep: MobEntity = {
+      id: EntityId('test:sheep'), kind: EntityKind('sheep'),
+      feetPosition: position(PositionAxis(4), PositionAxis(64), PositionAxis(4)), healthPoints: EntityHealthPoints(10),
+      behaviour: hostileMobSnapshot({ ...initialEcosystemMobState(), animal: {
+        growthTicks: NonNegativeTickCount(0), loveTicks: NonNegativeTickCount(0),
+        breedingCooldownTicks: NonNegativeTickCount(0), sheared: true,
+      } }),
+    }
+    const harness = await Effect.runPromise(makeHarness({ entity: sheep, block: { position: cell, id: floor } }))
+    await harness.run(makeDeltaTimeSecs(0))
+    const after = await Effect.runPromise(strictRoster(harness.coordinator))
+    expect(after.state.entities[0]?.behaviour).toMatchObject({ behaviour: { animal: { sheared: expectedSheared } } })
+    const reading = await Effect.runPromise(harness.store.api.getBlock(cell))
+    expect(reading).toMatchObject({ _tag: 'Block', block: expectedSheared ? floor : dirt })
+  })
+  it('lets only one sheep consume the same grass block', async () => {
+    const cell = blockPosition(BlockAxis(4), BlockAxis(63), BlockAxis(4))
+    const sheep = (id: string): MobEntity => ({
+      id: EntityId(id), kind: EntityKind('sheep'),
+      feetPosition: position(PositionAxis(4), PositionAxis(64), PositionAxis(4)), healthPoints: EntityHealthPoints(10),
+      behaviour: { ...initialEcosystemMobState(), animal: {
+        growthTicks: NonNegativeTickCount(0), loveTicks: NonNegativeTickCount(0),
+        breedingCooldownTicks: NonNegativeTickCount(0), sheared: true,
+      } },
+    })
+    const harness = await Effect.runPromise(makeHarness({ entities: [sheep('first'), sheep('second')],
+      block: { position: cell, id: Option.getOrThrow(blockIdOf('grass_block')) } }))
+    await harness.run(makeDeltaTimeSecs(0))
+    const after = await Effect.runPromise(strictRoster(harness.coordinator))
+    expect(after.state.entities[0]?.behaviour).toMatchObject({ animal: { sheared: false } })
+    expect(after.state.entities[1]?.behaviour).toMatchObject({ animal: { sheared: true } })
+  })
   it('sets each courting animal goal to its distant partner', async () => {
     const parent = (id: string, x: number): MobEntity => ({
       id: EntityId(id), kind: COW_KIND, feetPosition: position(PositionAxis(x), PositionAxis(64), PositionAxis(4)),
@@ -798,9 +861,51 @@ describe('entities stage owner-backed MobSimulation', () => {
     expect(after.state.entities).toHaveLength(3)
     expect(Schema.decodeUnknownSync(GameplayEntityRosterSchema)(JSON.parse(JSON.stringify(after.state)))).toEqual(after.state)
     expect(after.state.entities[2]?.behaviour).toMatchObject({ behaviour: { animal: { growthTicks: 24000 } } })
+    const orbs = await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_EXPERIENCE_ORBS_OWNER_ID, ExperienceOrbOwnerSnapshotSchema))
+    expect(orbs.state.orbs.length).toBeGreaterThan(0)
+    expect(orbs.state.orbs.reduce((total, orb) => total + orb.value * (orb.count ?? 1), 0)).toBeGreaterThanOrEqual(1)
+    expect(orbs.state.orbs.reduce((total, orb) => total + orb.value * (orb.count ?? 1), 0)).toBeLessThanOrEqual(7)
     for (const entity of after.state.entities.slice(0, 2)) {
       expect(entity.behaviour).toMatchObject({ behaviour: { animal: { loveTicks: 0, breedingCooldownTicks: 6000 } } })
     }
+  })
+  it('keeps other simulation updates when the breeding experience owner is unavailable', async () => {
+    const parent = (id: string, growth: number): MobEntity => ({
+      id: EntityId(id), kind: COW_KIND, feetPosition: position(PositionAxis(4), PositionAxis(64), PositionAxis(4)),
+      healthPoints: EntityHealthPoints(10), behaviour: hostileMobSnapshot({ ...initialEcosystemMobState(), animal: {
+        growthTicks: NonNegativeTickCount(growth), loveTicks: NonNegativeTickCount(growth === 0 ? 600 : 0),
+        breedingCooldownTicks: NonNegativeTickCount(0), sheared: false,
+      } }),
+    })
+    const harness = await Effect.runPromise(makeHarness({ entities: [parent('a', 0), parent('b', 0), parent('baby', 100)] }))
+    await Effect.runPromise(Ref.set(harness.state.animalCourtship, { tick: null,
+      pairs: [{ first: EntityId('a'), second: EntityId('b'), ticks: NonNegativeTickCount(59) }] }))
+    const registeredCommit = harness.context.commit
+    if (registeredCommit === undefined) throw new Error('expected commit context')
+    const { experienceOrbsOwnerId: _unused, ...commit } = registeredCommit
+    const stage = makeEntitiesStage({ ...harness.context, commit })
+    await Effect.runPromise(stage.run(makeDeltaTimeSecs(0.05)).pipe(Effect.provide(FrameServicesLayer)))
+    const after = await Effect.runPromise(strictRoster(harness.coordinator))
+    expect(after.state.entities).toHaveLength(3)
+    expect(after.state.entities[2]?.behaviour).toMatchObject({ behaviour: { animal: { growthTicks: 99 } } })
+    expect((await Effect.runPromise(Ref.get(harness.state.animalCourtship))).pairs[0]?.ticks).toBe(59)
+  })
+  it('does not commit breeding when the experience snapshot has a stale revision', async () => {
+    const parent = (id: string): MobEntity => ({
+      id: EntityId(id), kind: COW_KIND, feetPosition: position(PositionAxis(4), PositionAxis(64), PositionAxis(4)),
+      healthPoints: EntityHealthPoints(10), behaviour: hostileMobSnapshot({ ...initialEcosystemMobState(), animal: {
+        growthTicks: NonNegativeTickCount(0), loveTicks: NonNegativeTickCount(600),
+        breedingCooldownTicks: NonNegativeTickCount(0), sheared: false,
+      } }),
+    })
+    const harness = await Effect.runPromise(makeHarness({ entities: [parent('a'), parent('b')] }))
+    await Effect.runPromise(Ref.set(harness.state.animalCourtship, { tick: null,
+      pairs: [{ first: EntityId('a'), second: EntityId('b'), ticks: NonNegativeTickCount(59) }] }))
+    harness.mismatchNextSnapshot(GAMEPLAY_EXPERIENCE_ORBS_OWNER_ID, 1, 1)
+    await harness.run(makeDeltaTimeSecs(0.05))
+    await expectEntityStageExecutionFailure(harness.state, 'WorldRevisionConflict')
+    expect(harness.commits()).toBe(0)
+    expect((await Effect.runPromise(strictRoster(harness.coordinator))).state.entities).toHaveLength(2)
   })
   it('commits enderman hostility after five visible gaze ticks, freezes while watched, and pursues the same player afterward', async () => {
     const enderman: MobEntity = {
