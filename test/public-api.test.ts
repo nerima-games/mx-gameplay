@@ -37,6 +37,10 @@ const publicMobMovementWorldBuilder: (
 }> = gameplay.mobMovementWorldFromChunkWindow
 
 describe('public API surface', () => {
+  it('exports the map item use result type', () => {
+    expectTypeOf<gameplay.MapItemUseResult>().toEqualTypeOf<import('../src/stages/registration-core').MapItemUseResult>()
+  })
+
   it.effect('re-exports the stage registration contract — the part mc-compose actually consumes', () =>
     Effect.sync(() => {
       const contract = [
@@ -60,6 +64,7 @@ describe('public API surface', () => {
         'GAMEPLAY_ENTITIES_OWNER_ID',
         'GAMEPLAY_FISHING_OWNER_ID',
         'GAMEPLAY_BREWING_OWNER_ID',
+        'GAMEPLAY_MAPS_OWNER_ID',
         'GAMEPLAY_STATUS_EFFECTS_OWNER_ID',
         'GAMEPLAY_OWNER_REGISTRATIONS',
         'GameplayEntityRosterSchema',
@@ -74,6 +79,7 @@ describe('public API surface', () => {
         'setUseHeld',
         'getSpyglassUse',
         'getHeldToolView',
+        'requestUseEmptyMap',
         'setPortalCandidates',
         'drainPortalTravels',
         'drainFluidUpdates',

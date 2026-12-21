@@ -17,6 +17,7 @@ import {
   emptyPlayerStorage,
   fishingOwnerRegistration,
   makeReplicatedOwnerId,
+  makeMapLedgerRegistration,
   playerStorageOwnerRegistration,
   SPAWN_VITALS,
   type CropSnapshot,
@@ -89,6 +90,7 @@ export const GAMEPLAY_DROPPED_ITEMS_OWNER_ID: ReplicatedOwnerId = makeReplicated
 export const GAMEPLAY_VITALS_OWNER_ID: ReplicatedOwnerId = makeReplicatedOwnerId('mx-gameplay-vitals')
 export const GAMEPLAY_EXPERIENCE_ORBS_OWNER_ID: ReplicatedOwnerId = makeReplicatedOwnerId('mx-gameplay-experience-orbs')
 export const GAMEPLAY_BREWING_OWNER_ID: ReplicatedOwnerId = makeReplicatedOwnerId('mx-gameplay-brewing')
+export const GAMEPLAY_MAPS_OWNER_ID: ReplicatedOwnerId = makeReplicatedOwnerId('mx-gameplay-maps')
 export const GAMEPLAY_VILLAGER_TRADES_OWNER_ID: ReplicatedOwnerId = makeReplicatedOwnerId('mx-gameplay-villager-trades')
 export const GAMEPLAY_FISHING_OWNER_ID: ReplicatedOwnerId = makeReplicatedOwnerId('mx-gameplay-fishing')
 export const GAMEPLAY_FISHING_ENCHANTMENTS_OWNER_ID: ReplicatedOwnerId =
@@ -400,6 +402,7 @@ export type GameplayOwnerInitialState = Readonly<{
   vitals?: Vitals
   experienceOrbs?: ExperienceOrbOwnerSnapshot
   brewing?: BrewingState
+  maps?: unknown
   villagerTrades?: VillagerTradeState
   fishing?: FishingState
   fishingEnchantments?: GameplayFishingEnchantmentsSnapshot
@@ -543,11 +546,11 @@ export function gameplayOwnerRegistrations(
 > {
   const emptyEntities: GameplayEntityRoster = { entities: [], nextSerial: EntitySerial(0) }
   if (arguments.length === 0) {
-    return gameplayOwnerRegistrationValues(
+    return [...gameplayOwnerRegistrationValues(
       {},
       playerOwnerState(INITIAL_PLAYER_POSE, INITIAL_DIMENSION),
       emptyEntities,
-    )
+    ), Result.getOrThrow(makeMapLedgerRegistration(GAMEPLAY_MAPS_OWNER_ID))]
   }
   if (initial === undefined) {
     return Result.fail({ _tag: 'ExplicitUndefinedGameplayOwnerInitialState', field: 'initial' })
@@ -557,7 +560,7 @@ export function gameplayOwnerRegistrations(
   }
   const fields: ReadonlyArray<keyof GameplayOwnerInitialState> = [
     'playerPose', 'dimension', 'playerStorage', 'crops', 'droppedItems', 'vitals',
-    'experienceOrbs', 'brewing', 'villagerTrades', 'fishing', 'fishingEnchantments', 'entities', 'tntSources',
+    'experienceOrbs', 'brewing', 'maps', 'villagerTrades', 'fishing', 'fishingEnchantments', 'entities', 'tntSources',
     'statusEffects', 'endDragon', 'projectiles', 'tnt',
   ]
   if (!hasOnlyKeys(initial, fields)) {
@@ -596,7 +599,9 @@ export function gameplayOwnerRegistrations(
   )
   if (Result.isFailure(entityState)) return Result.fail(entityState.failure)
 
-  const registrations = gameplayOwnerRegistrationValues(initial, playerState.success, entityState.success)
+  const maps = makeMapLedgerRegistration(GAMEPLAY_MAPS_OWNER_ID, initial.maps)
+  if (Result.isFailure(maps)) return Result.fail({ _tag: 'InvalidGameplayOwnerInitialState', field: 'maps' })
+  const registrations = [...gameplayOwnerRegistrationValues(initial, playerState.success, entityState.success), maps.success]
   for (const registration of registrations) {
     const decoded = Schema.decodeUnknownResult(registration.schema)(registration.initialState)
     if (Result.isFailure(decoded)) {
