@@ -3417,7 +3417,8 @@ export type AnimalObservationRadius = number & Brand.Brand<'AnimalObservationRad
 export type AnimalObservationRadiusEncoded = number
 export const AnimalObservationRadiusSchema: Schema.Codec<AnimalObservationRadius, AnimalObservationRadiusEncoded> =
   Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)).pipe(Schema.brand('AnimalObservationRadius'))
-const AnimalObservationTickSchema = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 24000 })).pipe(Schema.brand('NonNegativeTickCount'))
+const AnimalObservationTickSchema: Schema.Codec<ReturnType<typeof NonNegativeTickCount>, number> =
+  Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 24000 })).pipe(Schema.brand('NonNegativeTickCount'))
 export type AnimalObservation = Readonly<{
   kind: 'cow' | 'pig' | 'sheep' | 'chicken' | 'bee'
   age: 'baby' | 'adult'
@@ -3428,8 +3429,8 @@ export type AnimalObservation = Readonly<{
 export type AnimalObservationEncoded = Readonly<{
   kind: AnimalObservation['kind']
   age: AnimalObservation['age']
-  loveTicks: number
-  breedCooldownTicks: number
+  loveTicks: Schema.Codec.Encoded<typeof AnimalObservationTickSchema>
+  breedCooldownTicks: Schema.Codec.Encoded<typeof AnimalObservationTickSchema>
   sheared?: boolean
 }>
 export const AnimalObservationSchema: Schema.Codec<AnimalObservation, AnimalObservationEncoded> = Schema.Struct({
