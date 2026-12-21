@@ -1,5 +1,78 @@
 # @nerima-games/mx-gameplay
 
+## 0.17.0
+
+### Minor Changes
+
+- Update mc-sim to 0.15.0 to match the host and expose a headless gameplay runtime.
+
+- Apply Depth Strider to water movement and reduce the unenchanted swimming speed.
+
+- Add End crystal registration, destruction, dragon healing and breath with backward-compatible dragon owner snapshots.
+
+- Allow headless input to set the player viewpoint and mine the targeted block. `makeHeadlessRuntime` now requires a dimension-specific chunk store registry, a breaking TypeScript API change.
+
+- Add visible entity kinds and distinct exploration failure reasons to autopilot observations and decisions, and implement the first progression stages, including crafting, mining, animal hunting, cooking, and eating.
+
+- Add bounded autopilot observations and headless crafting and furnace operations. HeadlessRuntime exposes furnace operations and furnace states through observe().
+
+- Add the first-night autopilot stages (torch, bed, morning), a headless `bed` port on the runtime that sleeps through the night, and the `NoVisibleOre` give-up reason.
+
+- Add the iron, bucket, diamond and obsidian autopilot stages, `UseBlock` with a selected bucket, the `NoVisibleFluid` give-up reason, and a 400-tick mining limit in the progression bot.
+
+- Add portal construction, ignition and Nether entry autopilot stages and the `NoVisibleGravel` decision reason.
+
+- Add a headless End port for eyes, portals, and the dragon encounter.
+  Use `VANILLA_CRAFTING_RECIPES` for headless crafting in place of the starter recipe table.
+
+- Add autopilot stages for making eyes of ender, reading the direction of a thrown eye, finding a stronghold, filling End portal frames and entering the End. Add `AutopilotMemory.end` and the `NoVisibleStronghold` decision reason, and raise the bot's ender pearl and blaze rod goals to 13 and 7.
+
+- Materialize Nether portal arrivals in the headless runtime and report arrival failures from tick.
+
+- Add atomic empty-map use and held-map exploration to the interactions stage.
+
+- Export held tool observations, connect spyglass input, and apply instant healing when drinking potions.
+
+- Add Nether progression decisions and failure reasons for unseen mobs and fortresses.
+
+- Add animal feeding, breeding, growth, and sheep shearing with backward-compatible animal state snapshots.
+
+- Track shulker bullets and apply levitation, preserving legacy projectile saves.
+
+### Patch Changes
+
+- Cancel mining when portal travel changes the player's dimension.
+
+- Measure progression with headless gameplay observations and validate policy-specific seed shards.
+
+- Add regression tests for progression death attribution, seed deadlines, and incomplete shelter observations.
+
+- Add the pure held-tool observation for held maps, compasses, clocks and spyglasses. Update mc-sim to 0.17.0 and mc-worldgen to 0.10.0.
+
+- Add squid, bat, and drowned behavior and spawning, and bee flight and spawning.
+  Squid drop ink sacs, and drowned burn in exposed daylight.
+
+- Add ghast fireball explosions and bee stings with poison and delayed death.
+  Restrict drowned spawning to water and separate bat and squid population limits.
+  Accept ghast pending impacts while preserving compatibility with existing saves.
+  Ghast spawn candidates require a clear 4×4×4 body space.
+
+- Add witch and zombie villager spawning and combat behavior.
+
+- Apply gravity to newly spawned drops with a known dimension.
+
+- Add progression measurement aggregation and status output.
+
+- Persist shulker shell and attack cooldown state while retaining compatibility with existing saves.
+
+- Resume shulker bullet tracking after tick resets and expire bullets after 60 seconds.
+
+- Simplify shulker projectile tracking tick initialization.
+
+- Add temporary spyglass use state.
+
+- Update the Vite development dependency to patched version 8.3.8.
+
 ## 0.16.0
 
 ### Minor Changes
