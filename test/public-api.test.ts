@@ -89,6 +89,8 @@ describe('public API surface', () => {
         'getAnimalsView',
         'getGoalProgressView',
         'GoalProgressViewSchema',
+        'goalProgressSaveRegistration',
+        'GoalProgressSaveSchema',
         'getFishingView',
         'getRidingView',
         'getShieldView',

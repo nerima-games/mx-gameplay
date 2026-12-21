@@ -55,6 +55,32 @@ describe('animal breeding', () => {
     }
     expect(bred.entities[2]?.behaviour).toMatchObject({ behaviour: { animal: { growthTicks: 24000 } } })
   })
+  it('round trips animal owner state and rejects invalid animal values', () => {
+    const entity = { ...cow('saved', 0), dimension: 'overworld' as const, behaviour: hostileMobSnapshot({
+      ...initialEcosystemMobState(), animal: { growthTicks: NonNegativeTickCount(24000), loveTicks: NonNegativeTickCount(600), breedingCooldownTicks: NonNegativeTickCount(6000), sheared: true },
+    }) }
+    const registrations = Result.getOrThrow(gameplayOwnerRegistrations({ entities: { entities: [entity], nextSerial: EntitySerial(1) } }))
+    const owner = registrations.find(({ ownerId }) => ownerId === 'mx-gameplay-entities')
+    if (owner === undefined) throw new Error('animal owner registration missing')
+    const encoded = Schema.encodeUnknownSync(owner.schema)(owner.initialState)
+    const loaded = JSON.parse(JSON.stringify(encoded))
+    const decoded = Schema.decodeUnknownSync(GameplayEntityRosterSchema)(loaded)
+    expect(decoded.entities[0]?.behaviour).toMatchObject({ behaviour: { animal: { growthTicks: 24000, loveTicks: 600, breedingCooldownTicks: 6000, sheared: true } } })
+    expect(Result.isSuccess(gameplayOwnerRegistrations({ entities: decoded }))).toBe(true)
+    delete loaded.entities[0].behaviour.behaviour.animal
+    expect(Result.isSuccess(Schema.decodeUnknownResult(GameplayEntityRosterSchema)(loaded))).toBe(true)
+    const validAnimal = { growthTicks: 0, loveTicks: 0, breedingCooldownTicks: 0, sheared: false }
+    for (const animal of [
+      { ...validAnimal, growthTicks: -1 },
+      { ...validAnimal, loveTicks: -1 },
+      { ...validAnimal, breedingCooldownTicks: -1 },
+      { ...validAnimal, sheared: 'yes' },
+      { ...validAnimal, extra: true },
+    ]) {
+      loaded.entities[0].behaviour.behaviour.animal = animal
+      expect(Result.isFailure(Schema.decodeUnknownResult(GameplayEntityRosterSchema)(loaded))).toBe(true)
+    }
+  })
   it.each(['cow', 'pig', 'sheep', 'chicken'])('pairs adult %s only after cooldown and growth end', (kind) => {
     const parent = (id: string, growthTicks: number, breedingCooldownTicks: number) => ({
       ...cow(id, id === 'a' ? 0 : 1), kind: EntityKind(kind), behaviour: hostileMobSnapshot({
