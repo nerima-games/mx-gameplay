@@ -25,7 +25,7 @@ item-use の失敗は、対応する結果の型付き union からも参照で�
 
 `getGoalProgressView` は `GOAL_CATALOG` にある目標 ID を検証し、それ以外を `SchemaError` で拒否する。gameplay stage が記録した達成済みステージを返し、進捗は実行中に単調に増える。
 
-`goalProgressSaveRegistration(state)` は目標進行を保存する slice を返す。ID は `goal-progress`、保存形式の版は 1 である。達成済み stage の ID を目標ごとに保持し、catalog にない目標や stage、重複、不正な構造を拒否する。復元が失敗した場合、進行は変わらない。旧データに slice がない場合は `{ goals: [] }` を復元する。
+`goalProgressSaveRegistration(state)` は目標進行を保存する slice を返す。ID は `goal-progress`、保存形式の版は 1 である。達成済み stage の ID を目標ごとに保持し、catalog にない目標や stage、重複、不正な構造を拒否する。復元が失敗した場合、進行は変わらない。slice がない旧データは、ホストが `{ version: 1, data: { goals: [] } }` を渡して復元する。
 
 ホストは stage と同じ `GameplayFrameState` を保持し、他の保存状態と同じ frame 外のロック内で snapshot を呼ぶ。snapshot は進行の Ref を一度読む。ホストは保存 schema に結果を格納し、最初の frame と保存の開始前に検証・復元する。復元は進行全体を一度に置き換える。host の保存経路への接続は別途必要である。
 
