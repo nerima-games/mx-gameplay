@@ -5,6 +5,7 @@ import { Result } from 'effect'
 import { GoalStageId } from '../../domain/goal-catalog.js'
 import type { AutopilotDecision, AutopilotMemory } from '../decide.js'
 import type { AutopilotObservation } from '../observation.js'
+import { betterWeapon } from './a.js'
 import { decideGroupC } from './c.js'
 
 const eyeOfEnder = Result.getOrThrow(craftGrid(2, 1, ['ender_pearl', 'blaze_powder']))
@@ -68,6 +69,26 @@ export const decideGroupD = (memory: AutopilotMemory, observation: AutopilotObse
   const nearest = (name: string) => observation.blocks.filter((block) => type(block) === name).sort((a, b) => distance(a) - distance(b))[0]
   const walkTo = (x: number, y: number, z: number): AutopilotDecision => action({ _tag: 'Walk', destination: position(PositionAxis(x), PositionAxis(y), PositionAxis(z)) })
   const end = memory.objective.end
+
+  if (end === 'return-portal') {
+    if (feet.dimension === 'overworld' && memory.end?.dragonDefeated === true) return finished()
+    if (memory.end?.dragonDefeated !== true) {
+      const result = prerequisite('defeat-dragon')
+      return result._tag === 'Finished' ? { _tag: 'Continue', memory: result.memory, intent: { _tag: 'Wait', ticks: NonNegativeTickCount(1) } } : result
+    }
+    const portal = nearest('end_portal')
+    return portal === undefined ? prerequisite('defeat-dragon') : action({ _tag: 'UseBlock', target: portal.position })
+  }
+  if (end === 'defeat-dragon') {
+    if (feet.dimension !== 'end') return prerequisite('enter-end')
+    if (nearest('end_portal') !== undefined) return { _tag: 'Finished', memory: { ...memory, end: { ...memory.end, dragonDefeated: true } } }
+    const dragon = observation.entities.find((entity) => entity.kind === 'ender_dragon')
+    if (dragon !== undefined) {
+      const weapon = betterWeapon(memory, observation)
+      return weapon === undefined ? action({ _tag: 'Attack', target: dragon.id }) : action({ _tag: 'Select', location: weapon })
+    }
+    return Math.hypot(feet.x, feet.z) > 0.35 ? walkTo(0, feet.y, 0) : action({ _tag: 'Wait', ticks: NonNegativeTickCount(20) })
+  }
 
   if ((end === 'throw-eye' || end === 'stronghold' || end === 'insert-eye' || end === 'enter-end') && feet.dimension === 'nether') {
     const returned = prerequisite('ender-eyes')
