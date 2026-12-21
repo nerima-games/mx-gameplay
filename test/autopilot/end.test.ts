@@ -308,5 +308,7 @@ describe('group D stage decisions', () => {
     const end = inDimension(base, 'end')
     expect(decideAutopilot(memory('defeat-dragon'), { ...end, blocks: [] }, undefined)).toMatchObject({ _tag: 'Continue', intent: { _tag: 'Walk' } })
     expect(decideAutopilot(memory('defeat-dragon'), { ...end, blocks: [portal] }, undefined)).toMatchObject({ _tag: 'Finished', memory: { end: { dragonDefeated: true } } })
+    expect(decideAutopilot(memory('return-portal', { end: { dragonDefeated: true } }), { ...end, blocks: [] }, undefined)).toMatchObject({ _tag: 'Continue', intent: { _tag: 'Walk' } })
+    expect(decideGroupD(memory('destroy-crystal'), base)).toMatchObject({ _tag: 'GaveUp', reason: 'UnsupportedObjective' })
   }))
 })
