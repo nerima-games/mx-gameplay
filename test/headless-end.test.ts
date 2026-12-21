@@ -14,6 +14,8 @@ import { makeHeadlessRuntime } from '../src/headless/runtime.js'
 import { EYE_LEVEL_OFFSET } from '../src/domain/in-memory-player.js'
 import * as chunkWindow from '../src/domain/chunk-window.js'
 import * as worldgen from '@nerima-games/mc-worldgen'
+import { runtimeBlockStateWorld } from '../src/headless/world.js'
+import { observeBlockState, observeEndPortalEyes } from '../src/domain/interactions/block-state-rules.js'
 import { vi } from 'vitest'
 
 vi.mock('@nerima-games/mc-worldgen', async (importOriginal) => {
@@ -97,9 +99,12 @@ it.effect('opens the portal only when the twelfth empty frame is filled', () => 
   const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: [] }, inventory: slots, spawnPose: { feetPosition: position(center.x, center.y, center.z), yawRadians: 0, pitchRadians: 0 } })
   const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), { forDimension: () => world.chunkStore }, { worldSeed: NoiseSeed(42) })
   for (const frame of frames) yield* world.chunkStore.load(chunkCoordOfBlock(frame))
+  const port = runtimeBlockStateWorld({ forDimension: () => world.chunkStore }, runtime.coordinator).forDimension('overworld')
   for (let index = 0; index < 11; index += 1) {
     expect(yield* world.chunkStore.getBlock(frames[index]!)).toMatchObject({ _tag: 'Block', block: END_PORTAL_BLOCK.FRAME_EMPTY })
     expect(yield* runtime.end.insertEye(frames[index]!, selected)).toEqual({ kind: 'Completed' })
+    expect(yield* observeBlockState(port, frames[index])).toEqual({ kind: 'end-frame', eye: true })
+    expect(yield* observeEndPortalEyes(port, center)).toEqual({ kind: 'complete', eyes: index + 1 })
   }
   expect(yield* runtime.end.insertEye(frames[0]!, selected)).toEqual({ kind: 'Failed', reason: 'Blocked' })
   expect(yield* world.chunkStore.getBlock(center)).toMatchObject({ _tag: 'Block', block: 0 })

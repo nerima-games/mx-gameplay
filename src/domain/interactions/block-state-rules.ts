@@ -1,6 +1,7 @@
 import { Brand, Effect, Option, Result, Schema } from 'effect'
 import {
   BlockStateAgeSchema,
+  BlockPositionSchema,
   BlockStateStageSchema,
   adjacentBlockPosition,
   blockIdOf,
@@ -19,6 +20,7 @@ import {
   type BlockType,
 } from '@nerima-games/mc-kernel'
 import type { ChunkStoreApi } from '@nerima-games/mc-worldgen'
+import { END_PORTAL_BLOCK, END_PORTAL_FRAME_OFFSETS } from '@nerima-games/mc-worldgen'
 import type { ReplicatedOwnerCandidate } from '@nerima-games/mc-sim'
 
 export type BlockStateCell = Readonly<{
@@ -48,6 +50,66 @@ export type BlockStateWorldPort = Readonly<{
     ownerChanges?: ReadonlyArray<ReplicatedOwnerCandidate>,
   ) => Effect.Effect<BlockStateWrite>
 }>
+
+export type EndPortalEyeCount = number & Brand.Brand<'EndPortalEyeCount'>
+export type EndPortalEyeCountEncoded = number
+export const EndPortalEyeCountSchema: Schema.Codec<EndPortalEyeCount, EndPortalEyeCountEncoded> = Schema.Int
+  .check(Schema.isBetween({ minimum: 0, maximum: 12 }))
+  .pipe(Schema.brand('EndPortalEyeCount'))
+export type BlockObservation =
+  | Readonly<{ kind: 'crop'; age: BlockStateAge }>
+  | Readonly<{ kind: 'end-frame'; eye: boolean }>
+  | Readonly<{ kind: 'other' | 'invalid-state' | 'invalid-input' | 'unloaded' | 'out-of-world' | 'unsupported' }>
+export type BlockObservationEncoded =
+  | Readonly<{ kind: 'crop'; age: typeof BlockStateAgeSchema.Encoded }>
+  | Exclude<BlockObservation, Readonly<{ kind: 'crop' }>>
+export const BlockObservationSchema: Schema.Codec<BlockObservation, BlockObservationEncoded> = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal('crop'), age: BlockStateAgeSchema }),
+  Schema.Struct({ kind: Schema.Literal('end-frame'), eye: Schema.Boolean }),
+  Schema.Struct({ kind: Schema.Literals(['other', 'invalid-state', 'invalid-input', 'unloaded', 'out-of-world', 'unsupported']) }),
+])
+export type EndPortalEyesObservation =
+  | Readonly<{ kind: 'complete'; eyes: EndPortalEyeCount }>
+  | Readonly<{ kind: 'invalid-input' | 'unloaded' | 'out-of-world' | 'unsupported' }>
+export type EndPortalEyesObservationEncoded =
+  | Readonly<{ kind: 'complete'; eyes: EndPortalEyeCountEncoded }>
+  | Exclude<EndPortalEyesObservation, Readonly<{ kind: 'complete' }>>
+export const EndPortalEyesObservationSchema: Schema.Codec<EndPortalEyesObservation, EndPortalEyesObservationEncoded> = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal('complete'), eyes: EndPortalEyeCountSchema }),
+  Schema.Struct({ kind: Schema.Literals(['invalid-input', 'unloaded', 'out-of-world', 'unsupported']) }),
+])
+
+export const observeBlockState = (port: BlockStateWorldPort, input: unknown): Effect.Effect<BlockObservation> =>
+  Effect.gen(function* () {
+    const position = Schema.decodeUnknownResult(BlockPositionSchema)(input)
+    if (Result.isFailure(position)) return { kind: 'invalid-input' }
+    const read = yield* port.read(position.success)
+    if (read._tag === 'Unsupported') return { kind: 'unsupported' }
+    if (read._tag === 'Unavailable') return { kind: read.reason === 'ChunkNotLoaded' ? 'unloaded' : 'out-of-world' }
+    if (read.cell.block === END_PORTAL_BLOCK.FRAME_EMPTY) return { kind: 'end-frame', eye: false }
+    if (read.cell.block === END_PORTAL_BLOCK.FRAME_FILLED) return { kind: 'end-frame', eye: true }
+    const type = Result.getOrUndefined(blockTypeOfId(read.cell.block))
+    if (type !== 'wheat_crop' && type !== 'potato_crop' && type !== 'nether_wart_crop') return { kind: 'other' }
+    const age = read.cell.state.age
+    if (age === undefined || age > (type === 'nether_wart_crop' ? 3 : 7)) return { kind: 'invalid-state' }
+    return { kind: 'crop', age }
+  })
+
+export const observeEndPortalEyes = (port: BlockStateWorldPort, input: unknown): Effect.Effect<EndPortalEyesObservation> =>
+  Effect.gen(function* () {
+    const center = Schema.decodeUnknownResult(BlockPositionSchema)(input)
+    if (Result.isFailure(center)) return { kind: 'invalid-input' }
+    let eyes = 0
+    for (const offset of END_PORTAL_FRAME_OFFSETS) {
+      const position = Schema.decodeUnknownResult(BlockPositionSchema)({ x: center.success.x + offset.dx, y: center.success.y, z: center.success.z + offset.dz })
+      if (Result.isFailure(position)) return { kind: 'out-of-world' }
+      const read = yield* port.read(position.success)
+      if (read._tag === 'Unsupported') return { kind: 'unsupported' }
+      if (read._tag === 'Unavailable') return { kind: read.reason === 'ChunkNotLoaded' ? 'unloaded' : 'out-of-world' }
+      if (read.cell.block === END_PORTAL_BLOCK.FRAME_FILLED) eyes += 1
+    }
+    return { kind: 'complete', eyes: Schema.decodeUnknownSync(EndPortalEyeCountSchema)(eyes) }
+  })
 
 // ChunkStoreApi stores block IDs only, so this adapter cannot return a stateful cell.
 type ChunkStoreBlockStateRead = Exclude<BlockStateRead, Readonly<{ _tag: 'Found' }>>

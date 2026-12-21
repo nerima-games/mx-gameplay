@@ -16,7 +16,7 @@ import {
   type BlockStateValues,
   type BlockType,
 } from '@nerima-games/mc-kernel'
-import type { ChunkStoreApi } from '@nerima-games/mc-worldgen'
+import { END_PORTAL_FRAME_OFFSETS, type ChunkStoreApi } from '@nerima-games/mc-worldgen'
 import {
   BlockStateRandomRollSchema,
   BoneMealCropStagesSchema,
@@ -30,6 +30,8 @@ import {
   doorOpenAfterToggle,
   doorPlacementState,
   netherWartAgeAfterRandomTick,
+  observeBlockState,
+  observeEndPortalEyes,
   saplingStageAfterBoneMeal,
   saplingStageAfterGrowthAttempt,
   stairPlacementState,
@@ -83,6 +85,46 @@ const memoryWorld = (initial: ReadonlyArray<readonly [BlockPosition, BlockStateC
   }
   return { port, cells, writes }
 }
+
+it.effect('observes grown crops and inserted eyes from the current world state', () => Effect.gen(function* () {
+  const center = fixtureBlockPosition(20, 64, 20)
+  const frames = END_PORTAL_FRAME_OFFSETS.map(({ dx, dz }) => fixtureBlockPosition(center.x + dx, center.y, center.z + dz))
+  const world = memoryWorld([
+    [position, { block: blockId('wheat_crop'), state: { age: ageOf(0) } }],
+    ...frames.map((frame) => [frame, { block: blockId('end_portal_frame'), state: {} }] as const),
+  ])
+  yield* applyBlockStateRule(world.port, { requestId: 'grow', position, operation: { _tag: 'CropRandomTick', speedLevel: speedOf(10), roll: rollOf(0) } })
+  expect(yield* observeBlockState(world.port, position)).toEqual({ kind: 'crop', age: 1 })
+  yield* world.port.write([{ position: frames[0]!, block: blockId('end_portal_frame_filled'), state: {} }])
+  expect(yield* observeBlockState(world.port, frames[0])).toEqual({ kind: 'end-frame', eye: true })
+  expect(yield* observeEndPortalEyes(world.port, center)).toEqual({ kind: 'complete', eyes: 1 })
+  const incomplete: BlockStateWorldPort = { ...world.port, read: (at) => keyOf(at) === keyOf(frames[11]!) ? Effect.succeed({ _tag: 'Unavailable', reason: 'ChunkNotLoaded' }) : world.port.read(at) }
+  expect(yield* observeEndPortalEyes(incomplete, center)).toEqual({ kind: 'unloaded' })
+}))
+
+it.effect('distinguishes invalid input, unavailable state and non-observable blocks', () => Effect.gen(function* () {
+  const world = memoryWorld([[position, { block: blockId('end_portal_frame'), state: {} }]])
+  expect(yield* observeBlockState(world.port, null)).toEqual({ kind: 'invalid-input' })
+  expect(yield* observeEndPortalEyes(world.port, null)).toEqual({ kind: 'invalid-input' })
+  expect(yield* observeEndPortalEyes(world.port, { x: Number.MAX_SAFE_INTEGER, y: 64, z: 0 })).toEqual({ kind: 'out-of-world' })
+  expect(yield* observeBlockState(world.port, position)).toEqual({ kind: 'end-frame', eye: false })
+  expect(yield* observeBlockState(world.port, fixtureBlockPosition(0, 64, 0))).toEqual({ kind: 'other' })
+  world.cells.set(keyOf(position), { block: blockId('wheat_crop'), state: {} })
+  expect(yield* observeBlockState(world.port, position)).toEqual({ kind: 'invalid-state' })
+  world.cells.set(keyOf(position), { block: blockId('nether_wart_crop'), state: { age: ageOf(3) } })
+  expect(yield* observeBlockState(world.port, position)).toEqual({ kind: 'crop', age: 3 })
+  world.cells.set(keyOf(position), { block: blockId('nether_wart_crop'), state: { age: ageOf(4) } })
+  expect(yield* observeBlockState(world.port, position)).toEqual({ kind: 'invalid-state' })
+  for (const [read, expected] of [
+    [{ _tag: 'Unsupported', operation: 'readState' }, 'unsupported'],
+    [{ _tag: 'Unavailable', reason: 'ChunkNotLoaded' }, 'unloaded'],
+    [{ _tag: 'Unavailable', reason: 'OutOfWorld' }, 'out-of-world'],
+  ] as const) {
+    const port: BlockStateWorldPort = { ...world.port, read: () => Effect.succeed(read) }
+    expect(yield* observeBlockState(port, position)).toEqual({ kind: expected })
+    expect(yield* observeEndPortalEyes(port, position)).toEqual({ kind: expected })
+  }
+}))
 
 const scriptedWorld = (
   readings: ReadonlyArray<BlockStateRead>,

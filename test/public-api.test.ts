@@ -56,6 +56,11 @@ describe('public API surface', () => {
         // `stages/registration.ts` on why the array was the obstacle.
         'gameplayModule',
         'GameplayBlockStateWorld',
+        'BlockObservationSchema',
+        'EndPortalEyeCountSchema',
+        'EndPortalEyesObservationSchema',
+        'observeBlockState',
+        'observeEndPortalEyes',
         'makeProjectileRuntime',
         'GAMEPLAY_PLAYER_STORAGE_OWNER_ID',
         'GAMEPLAY_DROPPED_ITEMS_OWNER_ID',
