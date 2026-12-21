@@ -23,6 +23,7 @@ import {
   requestBlockBreak,
   requestBlockStateRule,
   candidateForPlayerStorageItemUse,
+  applyStatusEffectInstantEffects,
   EnderPearlOutcomeSchema,
   disturb,
   drawRolls,
@@ -2179,6 +2180,45 @@ const processBrewingItemUse = (
           observedEffects.success.state,
           validatedApplication,
         )
+        const healing = applied.instantEffects.filter((effect) => effect.type === 'instant_health')
+        if (healing.length > 0) {
+          if (context.vitalsOwnerId === undefined) {
+            yield* recordGameplayUnsupportedOperation(state, {
+              _tag: 'Unsupported', action: 'Brewing', requestId: request.requestId,
+              reason: 'OwnerRegistrationUnavailable',
+            })
+            return
+          }
+          const observedVitals = yield* Effect.result(context.coordinator.observe(
+            context.vitalsOwnerId, ExperienceOrbVitalsOwnerSnapshotSchema, [],
+          ))
+          if (Result.isFailure(observedVitals)) {
+            yield* recordGameplayStageFailure(state, {
+              _tag: 'Failed', operation: 'OwnerSnapshot', subject: 'Vitals',
+              error: observedVitals.failure, requestId: request.requestId,
+            })
+            return
+          }
+          if (observedVitals.success.revision !== storage.success.revision) {
+            yield* recordGameplayStageFailure(state, {
+              _tag: 'Failed', operation: 'OwnerSnapshot', subject: 'Vitals', requestId: request.requestId,
+              error: new WorldRevisionConflict({
+                expected: storage.success.revision, actual: observedVitals.success.revision,
+              }),
+            })
+            yield* retry()
+            return
+          }
+          const vitals = Result.getOrThrow(applyStatusEffectInstantEffects(observedVitals.success.state.vitals, healing))
+          plans.push({
+            world: observedVitals.success.world,
+            expectedRevision: observedVitals.success.revision,
+            expectedDimensions: [],
+            changes: [{ ownerId: context.vitalsOwnerId, state: { vitals } }],
+            result: undefined,
+            postCommitEvents: [],
+          })
+        }
         const nextEffects = applied.state
         const effectSnapshot = {
           world: observedEffects.success.world,
