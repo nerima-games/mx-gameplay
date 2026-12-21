@@ -23,6 +23,7 @@ import {
   drawRolls,
 } from './registration-core.js'
 import { applyAnimalFollowing, applyCourtshipGoals, completeAnimalBreeding, planAnimalCourtship } from '../domain/mob/animal-breeding.js'
+import { SHEEP_GRAZING_ODDS } from '../domain/mob/animal-interaction.js'
 import type { FrameRollFailure } from '../domain/frame-rolls.js'
 import { absorbStatusEffectDamage, applyStatusEffectToValidatedState, emptyStatusEffectState, persistentStatusEffectApplicationFromValidatedFields, statusEffectModifiers, validateStatusEffectApplication, ValidatedStatusEffectStateSchema, type ValidatedStatusEffectState } from '../domain/status-effect.js'
 import { Brand, Equal, Option, Result, Schema } from 'effect'
@@ -2636,7 +2637,7 @@ const runMobSimulation = (
   const grass = Option.getOrThrow(blockIdOf('grass_block'))
   const dirt = Option.getOrThrow(blockIdOf('dirt'))
   const grazed = new Map<MobRoster['entities'][number]['id'], MobRoster['entities'][number]>()
-  for (const entity of thornsRetaliations.roster.entities) {
+  for (const entity of previousCourtship.tick === currentTick ? [] : thornsRetaliations.roster.entities) {
     const snapshot = isHostileMobSnapshot(entity.behaviour) ? entity.behaviour : undefined
     const behaviour = snapshot?.behaviour ?? entity.behaviour
     if (entity.kind !== 'sheep' || entity.healthPoints <= 0 || behaviour?._tag !== 'EcosystemMob' || !behaviour.animal?.sheared) continue
@@ -2649,6 +2650,11 @@ const runMobSimulation = (
     if (blockEdits.has(key)) continue
     const reading = yield* store.getBlock(cell)
     if (reading._tag !== 'Block' || reading.block !== grass) continue
+    const draw = yield* Effect.fromResult(drawRolls(nextRollSeed, 1))
+    nextRollSeed = draw.seed
+    const roll = yield* Effect.fromResult(rollAt(draw, 0))
+    const odds = behaviour.animal.growthTicks > 0 ? SHEEP_GRAZING_ODDS.baby : SHEEP_GRAZING_ODDS.adult
+    if (roll >= 1 / odds) continue
     blockEdits.set(key, { position: cell, block: dirt })
     const next = { ...behaviour, animal: { ...behaviour.animal, sheared: false } }
     grazed.set(entity.id, { ...entity, behaviour: snapshot === undefined ? next : { ...snapshot, behaviour: next } })
@@ -2766,6 +2772,7 @@ const runMobSimulation = (
     }
     yield* commit.coordinator.commit(request)
   }
+  yield* Ref.set(state.rollSeed, nextRollSeed)
   yield* Ref.set(state.animalCourtship, { tick: stageTick, pairs: breedingUnavailable
     ? [...courtship.ongoing, ...courtship.completed.map((pair) => ({ ...pair, ticks: NonNegativeTickCount(59) }))]
     : courtship.ongoing })

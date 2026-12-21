@@ -94,6 +94,7 @@ import {
   type ExperienceOrbOwnerSnapshot,
 } from '../src/domain/entities/xp-orb.js'
 import { entityStageFaultForMobMovement, makeEntitiesStage } from '../src/stages/entities-stage.js'
+import { SHEEP_GRAZING_ODDS } from '../src/domain/mob/animal-interaction.js'
 import { StatusEffectStateSchema } from '../src/domain/status-effect.js'
 import { nextRoll as nextRollResult } from '../src/domain/frame-rolls.js'
 import {
@@ -786,19 +787,27 @@ describe('entities stage owner-backed MobSimulation', () => {
     await expectEntityStageExecutionFailure(harness.state, 'WorldRevisionConflict')
     expect(harness.commits()).toBe(0)
   })
-  it.each([[Option.getOrThrow(blockIdOf('grass_block')), false], [STONE, true]] as const)(
-    'regrows a sheared sheep only when it consumes grass on floor %s', async (floor, expectedSheared) => {
+  it.each([
+    { floor: Option.getOrThrow(blockIdOf('grass_block')), seed: 1, growthTicks: 0, expectedSheared: false },
+    { floor: Option.getOrThrow(blockIdOf('grass_block')), seed: 1000, growthTicks: 0, expectedSheared: true },
+    { floor: Option.getOrThrow(blockIdOf('grass_block')), seed: 1000, growthTicks: 100, expectedSheared: false },
+    { floor: Option.getOrThrow(blockIdOf('grass_block')), seed: 100000, growthTicks: 100, expectedSheared: true },
+    { floor: STONE, seed: 1, growthTicks: 0, expectedSheared: true },
+  ])('grazes only on grass and a successful roll: $seed / $growthTicks', async ({ floor, seed, growthTicks, expectedSheared }) => {
     const dirt = Option.getOrThrow(blockIdOf('dirt'))
     const cell = blockPosition(BlockAxis(4), BlockAxis(63), BlockAxis(4))
     const sheep: MobEntity = {
       id: EntityId('test:sheep'), kind: EntityKind('sheep'),
       feetPosition: position(PositionAxis(4), PositionAxis(64), PositionAxis(4)), healthPoints: EntityHealthPoints(10),
       behaviour: hostileMobSnapshot({ ...initialEcosystemMobState(), animal: {
-        growthTicks: NonNegativeTickCount(0), loveTicks: NonNegativeTickCount(0),
+        growthTicks: NonNegativeTickCount(growthTicks), loveTicks: NonNegativeTickCount(0),
         breedingCooldownTicks: NonNegativeTickCount(0), sheared: true,
       } }),
     }
     const harness = await Effect.runPromise(makeHarness({ entity: sheep, block: { position: cell, id: floor } }))
+    const odds = growthTicks > 0 ? SHEEP_GRAZING_ODDS.baby : SHEEP_GRAZING_ODDS.adult
+    if (floor !== STONE) expect(nextRoll(seed).roll < 1 / odds).toBe(!expectedSheared)
+    await Effect.runPromise(Ref.set(harness.state.rollSeed, seed))
     await harness.run(makeDeltaTimeSecs(0))
     const after = await Effect.runPromise(strictRoster(harness.coordinator))
     expect(after.state.entities[0]?.behaviour).toMatchObject({ behaviour: { animal: { sheared: expectedSheared } } })
@@ -817,10 +826,51 @@ describe('entities stage owner-backed MobSimulation', () => {
     })
     const harness = await Effect.runPromise(makeHarness({ entities: [sheep('first'), sheep('second')],
       block: { position: cell, id: Option.getOrThrow(blockIdOf('grass_block')) } }))
+    await Effect.runPromise(Ref.set(harness.state.rollSeed, 1))
     await harness.run(makeDeltaTimeSecs(0))
     const after = await Effect.runPromise(strictRoster(harness.coordinator))
     expect(after.state.entities[0]?.behaviour).toMatchObject({ animal: { sheared: false } })
     expect(after.state.entities[1]?.behaviour).toMatchObject({ animal: { sheared: true } })
+  })
+  it('draws grazing at most once per tick', async () => {
+    const cell = blockPosition(BlockAxis(4), BlockAxis(63), BlockAxis(4))
+    const sheep: MobEntity = {
+      id: EntityId('test:sheep-once'), kind: EntityKind('sheep'),
+      feetPosition: position(PositionAxis(4), PositionAxis(64), PositionAxis(4)), healthPoints: EntityHealthPoints(10),
+      behaviour: { ...initialEcosystemMobState(), animal: {
+        growthTicks: NonNegativeTickCount(0), loveTicks: NonNegativeTickCount(0),
+        breedingCooldownTicks: NonNegativeTickCount(0), sheared: true,
+      } },
+    }
+    const harness = await Effect.runPromise(makeHarness({ entity: sheep,
+      block: { position: cell, id: Option.getOrThrow(blockIdOf('grass_block')) } }))
+    await Effect.runPromise(Ref.set(harness.state.rollSeed, 100000))
+    await harness.run(makeDeltaTimeSecs(0))
+    const afterFirst = await Effect.runPromise(Ref.get(harness.state.rollSeed))
+    expect(afterFirst).toBe(nextRoll(100000).seed)
+    await harness.run(makeDeltaTimeSecs(0))
+    expect(await Effect.runPromise(Ref.get(harness.state.rollSeed))).toBe(afterFirst)
+  })
+  it('keeps the grazing seed after a later projectile failure', async () => {
+    const cell = blockPosition(BlockAxis(4), BlockAxis(63), BlockAxis(4))
+    const sheep: MobEntity = {
+      id: EntityId('test:sheep-projectile-failure'), kind: EntityKind('sheep'),
+      feetPosition: position(PositionAxis(4), PositionAxis(64), PositionAxis(4)), healthPoints: EntityHealthPoints(10),
+      behaviour: { ...initialEcosystemMobState(), animal: {
+        growthTicks: NonNegativeTickCount(0), loveTicks: NonNegativeTickCount(0),
+        breedingCooldownTicks: NonNegativeTickCount(0), sheared: true,
+      } },
+    }
+    const harness = await Effect.runPromise(makeHarness({ entity: sheep,
+      block: { position: cell, id: Option.getOrThrow(blockIdOf('grass_block')) } }))
+    await Effect.runPromise(Ref.set(harness.state.rollSeed, 1))
+    const context: GameplayStageContext = { ...harness.context,
+      commit: { ...harness.context.commit!, projectileOwnerId: GAMEPLAY_VITALS_OWNER_ID } }
+    await Effect.runPromise(makeEntitiesStage(context).run(makeDeltaTimeSecs(0)).pipe(Effect.provide(FrameServicesLayer)))
+    await expectEntityStageExecutionFailure(harness.state, 'SchemaError')
+    expect((await Effect.runPromise(strictRoster(harness.coordinator))).state.entities[0]?.behaviour)
+      .toMatchObject({ animal: { sheared: false } })
+    expect(await Effect.runPromise(Ref.get(harness.state.rollSeed))).toBe(nextRoll(1).seed)
   })
   it('sets each courting animal goal to its distant partner', async () => {
     const parent = (id: string, x: number): MobEntity => ({

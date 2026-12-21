@@ -4,9 +4,11 @@ import { isHostileMobSnapshot, type MobEntity } from '../entities/mob-frame.js'
 import { initialAnimalState, type EcosystemMobState } from './mob-ecosystem.js'
 
 const foodByKind: Readonly<Record<string, ReadonlyArray<ItemType>>> = {
-  cow: ['wheat'], sheep: ['wheat'], pig: ['carrot', 'potato'],
+  cow: ['wheat'], sheep: ['wheat'], pig: ['carrot', 'potato', 'beetroot'],
   chicken: ['wheat_seeds'],
 }
+
+export const SHEEP_GRAZING_ODDS = { adult: 1000, baby: 50 } as const
 
 export const isAnimalFood = (kind: EntityKind, item: ItemType | undefined): boolean =>
   item !== undefined && (foodByKind[kind]?.includes(item) ?? false)

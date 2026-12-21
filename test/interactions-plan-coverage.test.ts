@@ -733,6 +733,29 @@ describe('animal item uses', () => {
   const nearbyPlayer = Schema.decodeUnknownSync(PlayerServiceSnapshotSchema)({ pose: {
     feetPosition: { dimension: DIMENSION, x: 0, y: 64, z: 0 }, yawRadians: 0, pitchRadians: 0,
   } }).pose
+  it('observes a sheep still sheared after interactions and entities run on grass', async () => {
+    const empty = emptyPlayerStorage()
+    const stack = Result.getOrThrow(makeItemStack('shears', StackCount(1)))
+    const playerStorage = { ...empty, inventory: { ...empty.inventory, slots: empty.inventory.slots.map((slot, i) => i === 27 ? stack : slot) },
+      inventoryDurability: empty.inventoryDurability.map((value, i) => i === 27 ? durabilityForItem('shears') : value) }
+    const id = EntityId('test:observed-sheep')
+    const kind = EntityKind('sheep')
+    const entities = { nextSerial: EntitySerial(1), entities: [{ id, kind,
+      feetPosition: position(PositionAxis(0), PositionAxis(64), PositionAxis(0)),
+      healthPoints: EntityHealthPoints(10), behaviour: initialBehaviourOfKind(kind) }] }
+    const cell = blockPosition(BlockAxis(0), BlockAxis(63), BlockAxis(0))
+    const grass = Option.getOrThrow(blockIdOf('grass_block'))
+    const harness = await Effect.runPromise(makeHarness({ playerStorage, entities, playerPose: nearbyPlayer, blocks: [[cell, grass]] }))
+    await Effect.runPromise(Ref.set(harness.state.rollSeed, 100000))
+    await Effect.runPromise(requestAnimalItemUse(harness.state, 'ShearAnimal', 'shear-observe', id, { mode: 'survival', slotIndex: 27 }))
+    await harness.run()
+    expect(await Effect.runPromise(drainItemUseResults(harness.state))).toMatchObject([{ success: true, outcome: 'Sheared' }])
+    const entitiesStage = harness.stages.find(({ id: stageId }) => stageId === GAMEPLAY_STAGE_IDS.entities)!
+    await Effect.runPromise(entitiesStage.run(DeltaTimeSecs(0)).pipe(Effect.provide(FrameServicesLayer)))
+    expect(await Effect.runPromise(getAnimalsView({ coordinator: harness.coordinator, playerOwnerId: GAMEPLAY_PLAYER_OWNER_ID,
+      entitiesOwnerId: GAMEPLAY_ENTITIES_OWNER_ID }, 10))).toMatchObject([{ kind: 'sheep', sheared: true }])
+    expect(await Effect.runPromise(harness.store.api.getBlock(cell))).toMatchObject({ _tag: 'Block', block: grass })
+  })
   it.each([[1, 1], [50000, 2], [100000, 3]])('shears %i seed into %i wool', async (seed, count) => {
     const empty = emptyPlayerStorage()
     const stack = Result.getOrThrow(makeItemStack('shears', StackCount(1)))

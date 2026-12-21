@@ -14,7 +14,7 @@ const mob = (kind: string, growth = 0) => ({
 })
 
 describe('animal interaction', () => {
-  it.each([['cow', 'wheat'], ['sheep', 'wheat'], ['pig', 'carrot'], ['pig', 'potato'], ['chicken', 'wheat_seeds']] as const)(
+  it.each([['cow', 'wheat'], ['sheep', 'wheat'], ['pig', 'carrot'], ['pig', 'potato'], ['pig', 'beetroot'], ['chicken', 'wheat_seeds']] as const)(
     'feeds %s with %s', (kind, food) => {
       expect(planAnimalInteraction(mob(kind), 'FeedAnimal', food)).toMatchObject({
         outcome: 'Fed', entity: { behaviour: { behaviour: { animal: { loveTicks: 600 } } } },
@@ -25,7 +25,7 @@ describe('animal interaction', () => {
       expect(planAnimalInteraction(mob(kind), 'FeedAnimal', undefined)).toEqual({ outcome: 'InvalidItem' })
     },
   )
-  it.each([['cow', 'carrot'], ['sheep', 'carrot'], ['pig', 'wheat'], ['pig', 'beetroot'], ['chicken', 'wheat']] as const)(
+  it.each([['cow', 'carrot'], ['sheep', 'carrot'], ['pig', 'wheat'], ['chicken', 'wheat']] as const)(
     'rejects %s food %s without changing the target', (kind, food) => {
       const animal = mob(kind)
       const before = structuredClone(animal)
