@@ -102,12 +102,17 @@ export type ValidatedPersistentStatusEffectApplication = PersistentStatusEffectA
   Brand.Brand<'ValidatedPersistentStatusEffectApplication'> &
   Brand.Brand<'ValidatedStatusEffectApplication'>
 
-/** Fields already validated by a kernel quantity constructor and the persistent effect union. */
-export type ValidatedPersistentStatusEffectApplicationFields = Readonly<{
-  type: PersistentStatusEffectType
+/** Fields already validated by a kernel or simulation quantity constructor. */
+export type ValidatedStatusEffectApplicationFields = Readonly<{
+  type: StatusEffectType
   durationSecs: EffectDurationSecs | (number & Brand.Brand<'FixedDurationSecs'>) | 0
   amplifier?: EffectAmplifier | (number & Brand.Brand<'PotionEffectAmplifier'>)
 }>
+
+/** Fields already validated by a kernel quantity constructor and the persistent effect union. */
+export type ValidatedPersistentStatusEffectApplicationFields =
+  & Omit<ValidatedStatusEffectApplicationFields, 'type'>
+  & Readonly<{ type: PersistentStatusEffectType }>
 
 export type HiddenStatusEffect = Readonly<{
   remainingSecs: DeltaTimeSecsValue
@@ -290,14 +295,24 @@ export const ValidatedStatusEffectApplicationSchema: Schema.Codec<
 
 const brandValidatedPersistentStatusEffectApplication =
   Brand.nominal<ValidatedPersistentStatusEffectApplication>()
+const brandValidatedStatusEffectApplication =
+  Brand.nominal<ValidatedStatusEffectApplication>()
 
-export const persistentStatusEffectApplicationFromValidatedFields = (
+export function persistentStatusEffectApplicationFromValidatedFields(
   fields: ValidatedPersistentStatusEffectApplicationFields,
-): ValidatedPersistentStatusEffectApplication => brandValidatedPersistentStatusEffectApplication({
-  type: fields.type,
-  durationSecs: fields.durationSecs,
-  ...(fields.amplifier === undefined ? {} : { amplifier: fields.amplifier }),
-})
+): ValidatedPersistentStatusEffectApplication
+export function persistentStatusEffectApplicationFromValidatedFields(
+  fields: ValidatedStatusEffectApplicationFields,
+): ValidatedStatusEffectApplication
+export function persistentStatusEffectApplicationFromValidatedFields(
+  fields: ValidatedStatusEffectApplicationFields,
+): ValidatedStatusEffectApplication {
+  return brandValidatedStatusEffectApplication({
+    type: fields.type,
+    durationSecs: fields.durationSecs,
+    ...(fields.amplifier === undefined ? {} : { amplifier: fields.amplifier }),
+  })
+}
 
 export const ValidatedStatusEffectStateSchema: Schema.Codec<
   ValidatedStatusEffectState,

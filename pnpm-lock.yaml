@@ -196,11 +196,11 @@ importers:
         specifier: 0.6.0
         version: 0.6.0
       '@nerima-games/mc-sim':
-        specifier: 0.15.0
-        version: 0.15.0
+        specifier: 0.17.0
+        version: 0.17.0
       '@nerima-games/mc-worldgen':
-        specifier: 0.9.2
-        version: 0.9.2
+        specifier: 0.10.0
+        version: 0.10.0
       effect:
         specifier: 4.0.5
         version: 4.0.5
@@ -925,12 +925,12 @@ packages:
     resolution: {integrity: sha512-z15WOznf2T/kJnOiws7ANThVoJEv8Ps9L1M9dDahlk+PBRgAgY5JC7jKMwyApKPX9KOWuP8Jgflu5P7L+8owzg==, tarball: https://npm.pkg.github.com/download/@nerima-games/mc-save/0.8.0/e281e006eac7c117a4e06a33136629da958f2625}
     engines: {node: '>=24.0.0', pnpm: '>=11.24.0'}
 
-  '@nerima-games/mc-sim@0.15.0':
-    resolution: {integrity: sha512-nKEpDceyobqMY9skzAz/IiAQwMxPQARHoj0Mv/ybam7tYOvO4idyghgg1S+LHzWzCaZAq8CNU0eMuqQBBlZO9w==, tarball: https://npm.pkg.github.com/download/@nerima-games/mc-sim/0.15.0/4a11021adb752c0225c4814df15eee309c69ae49}
+  '@nerima-games/mc-sim@0.17.0':
+    resolution: {integrity: sha512-zYhlMCyLsOMmhe2U1tIqyEHoGt92VjW2xjijnPO2H5Xxqt+SapEt59Xtk2Ki4WbcMarrKYxmGgpGZjyQQTR/9A==, tarball: https://npm.pkg.github.com/download/@nerima-games/mc-sim/0.17.0/11f54376ec386206dd831c5002ee8ca0e35d8d35}
     engines: {node: '>=24.0.0', pnpm: '>=11.24.0'}
 
-  '@nerima-games/mc-worldgen@0.9.2':
-    resolution: {integrity: sha512-vnTUUJJwPIr21+jdBuzZPT2JThWy7mdJ1VmEGLnHYFsYcyMrU/f4ZHx4Kymx/nlNZ0KzbiJxTqMzf4qLYyMjRw==, tarball: https://npm.pkg.github.com/download/@nerima-games/mc-worldgen/0.9.2/726a135fef9fdb059096aa3be7cce9344fec5ca2}
+  '@nerima-games/mc-worldgen@0.10.0':
+    resolution: {integrity: sha512-N4LkBZSIAsm2op4LCjf8V0M3ymNegQZhrnff1cXPCiwEiC+Q1VAW8jBX+DbVVxDMjU0rscNlj+dMR9czxsDa/g==, tarball: https://npm.pkg.github.com/download/@nerima-games/mc-worldgen/0.10.0/26fd9aef534b77bb2cf1eb0cc965cec8a36ef2fc}
     engines: {node: '>=24.0.0', pnpm: '>=11.24.0'}
 
   '@oxc-parser/binding-android-arm-eabi@0.154.0':
@@ -2934,15 +2934,15 @@ snapshots:
       '@nerima-games/mc-kernel': 0.18.0
       effect: 4.0.5
 
-  '@nerima-games/mc-sim@0.15.0':
+  '@nerima-games/mc-sim@0.17.0':
     dependencies:
       '@nerima-games/mc-kernel': 0.18.0
       '@nerima-games/mc-physics': 0.6.0
       '@nerima-games/mc-save': 0.8.0
-      '@nerima-games/mc-worldgen': 0.9.2
+      '@nerima-games/mc-worldgen': 0.10.0
       effect: 4.0.5
 
-  '@nerima-games/mc-worldgen@0.9.2':
+  '@nerima-games/mc-worldgen@0.10.0':
     dependencies:
       '@nerima-games/mc-kernel': 0.18.0
       '@nerima-games/mc-noise': 0.7.0

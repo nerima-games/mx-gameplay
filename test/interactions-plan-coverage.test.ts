@@ -2259,21 +2259,18 @@ describe('registered Brewing item plans in the interactions stage', () => {
     }))
   })
 
-  it('rejects drinking speed_ii, speed_long, healing, and healing_ii without consuming or committing', async () => {
-    const potions = ['speed_ii', 'speed_long', 'healing', 'healing_ii'] as const
+  it('drinks speed_ii, speed_long, healing, and healing_ii as mc-sim 0.17 defines them', async () => {
+    const potions = [
+      ['speed_ii', { type: 'speed', durationSecs: 90, amplifier: 1 }],
+      ['speed_long', { type: 'speed', durationSecs: 480, amplifier: 0 }],
+      ['healing', { type: 'instant_health', durationSecs: 0, amplifier: 0 }],
+      ['healing_ii', { type: 'instant_health', durationSecs: 0, amplifier: 1 }],
+    ] as const
 
-    await Promise.all(potions.map(async (potion) => {
+    await Promise.all(potions.map(async ([potion, effect]) => {
       const harness = await Effect.runPromise(makeHarness({
         playerStorage: playerStorageWithItem(potionItem[potion], 1),
       }))
-      const storageBefore = await Effect.runPromise(harness.coordinator.snapshot(
-        GAMEPLAY_PLAYER_STORAGE_OWNER_ID,
-        PlayerStorageSnapshotSchema,
-      ))
-      const statusBefore = await Effect.runPromise(harness.coordinator.snapshot(
-        GAMEPLAY_STATUS_EFFECTS_OWNER_ID,
-        StatusEffectStateSchema,
-      ))
       const revisionBefore = await Effect.runPromise(harness.coordinator.revision)
       const requestId = `drink-${potion}`
       await Effect.runPromise(useBrewingPotion(harness.state, {
@@ -2285,25 +2282,28 @@ describe('registered Brewing item plans in the interactions stage', () => {
 
       await harness.run()
 
-      expect(await Effect.runPromise(drainItemUseResults(harness.state))).toStrictEqual([{
+      const results = await Effect.runPromise(drainItemUseResults(harness.state))
+      expect(results).toHaveLength(1)
+      expect(results[0]).toMatchObject({
         action: 'DrinkPotion',
         requestId,
-        success: false,
-        failure: { _tag: 'PotionDrinkNotDrinkable', slotIndex: 0, item: potionItem[potion] },
-      }])
-      expect(storageBefore.state.inventory.slots[0]).toMatchObject({ item: potionItem[potion], count: 1 })
-      expect(await Effect.runPromise(harness.coordinator.snapshot(
+        success: true,
+        outcome: { _tag: 'Consumed', item: potionItem[potion], effect },
+      })
+      const storage = await Effect.runPromise(harness.coordinator.snapshot(
         GAMEPLAY_PLAYER_STORAGE_OWNER_ID,
         PlayerStorageSnapshotSchema,
-      ))).toStrictEqual(storageBefore)
-      expect(await Effect.runPromise(harness.coordinator.snapshot(
-        GAMEPLAY_STATUS_EFFECTS_OWNER_ID,
-        StatusEffectStateSchema,
-      ))).toStrictEqual(statusBefore)
-      expect(harness.commitCalls()).toBe(0)
-      expect(await Effect.runPromise(harness.coordinator.revision)).toBe(revisionBefore)
+      ))
+      expect(storage.state.inventory.slots[0]).toMatchObject({ item: 'glass_bottle', count: 1 })
+      expect(harness.commitCalls()).toBe(1)
+      expect(await Effect.runPromise(harness.coordinator.revision)).toBe(revisionBefore + 1)
       expect(await Effect.runPromise(Ref.get(harness.state.pendingItemUses))).toStrictEqual([])
-      expect(await Effect.runPromise(Ref.get(harness.publishedEvents))).toStrictEqual([])
+      expect(await Effect.runPromise(Ref.get(harness.publishedEvents))).toMatchObject([{
+        _tag: 'ItemConsumed',
+        actor: FISHER,
+        tick: 6,
+        use: 'potion',
+      }])
     }))
   })
 
