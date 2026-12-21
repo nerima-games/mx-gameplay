@@ -23,6 +23,7 @@ import {
   drawRolls,
 } from './registration-core.js'
 import { applyAnimalFollowing, applyCourtshipGoals, completeAnimalBreeding, planAnimalCourtship } from '../domain/mob/animal-breeding.js'
+import { GOAL_CATALOG, updateGoalProgress } from '../domain/goal-catalog.js'
 import { SHEEP_GRAZING_ODDS } from '../domain/mob/animal-interaction.js'
 import type { FrameRollFailure } from '../domain/frame-rolls.js'
 import { absorbStatusEffectDamage, applyStatusEffectToValidatedState, emptyStatusEffectState, persistentStatusEffectApplicationFromValidatedFields, statusEffectModifiers, validateStatusEffectApplication, ValidatedStatusEffectStateSchema, type ValidatedStatusEffectState } from '../domain/status-effect.js'
@@ -2989,6 +2990,9 @@ const spawnQueuedExperienceOrbs = (context: GameplayStageContext): Effect.Effect
   Effect.gen(function* () {
     const { state, commit } = context
     const experiences = yield* Ref.get(state.mobExperience)
+    if (experiences.some(({ kind }) => kind === 'blaze')) {
+      yield* Ref.update(state.goalProgress, (progress) => updateGoalProgress(GOAL_CATALOG, progress, { blazeDefeated: 1 }))
+    }
     if (experiences.length === 0) return
     if (commit === undefined || commit.experienceOrbsOwnerId === undefined) {
       yield* recordGameplayUnsupportedOperation(state, {

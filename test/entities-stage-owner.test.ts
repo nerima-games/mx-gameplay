@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { getGoalProgressView } from '../src/stages/goal-observation.js'
 import * as fc from 'fast-check'
 import { Brand, Effect, Option, Ref, Result, Schema, Stream } from 'effect'
 import { EntityWorldQueryFailureSchema } from '../src/domain/entities/entity-world-cell.js'
@@ -918,6 +919,19 @@ describe('entities stage owner-backed MobSimulation', () => {
     for (const entity of after.state.entities.slice(0, 2)) {
       expect(entity.behaviour).toMatchObject({ behaviour: { animal: { loveTicks: 0, breedingCooldownTicks: 6000 } } })
     }
+  })
+  it('records a blaze defeat before the experience owner consumes its reward', async () => {
+    const harness = await Effect.runPromise(makeHarness({}))
+    await Effect.runPromise(Ref.set(harness.state.mobExperience, [{
+      source: EntityId('test:blaze'), kind: EntityKind('blaze'),
+      at: position(PositionAxis(4), PositionAxis(64), PositionAxis(4)), amount: 10,
+    }]))
+    await harness.run(makeDeltaTimeSecs(0.05))
+    expect(await Effect.runPromise(Ref.get(harness.state.mobExperience))).toStrictEqual([])
+    const progress = await Effect.runPromise(getGoalProgressView(harness.state, 'goal.8'))
+    expect(progress.completed).toContain('defeat-blaze')
+    const orbs = await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_EXPERIENCE_ORBS_OWNER_ID, ExperienceOrbOwnerSnapshotSchema))
+    expect(orbs.state.orbs.length).toBeGreaterThan(0)
   })
   it('keeps other simulation updates when the breeding experience owner is unavailable', async () => {
     const parent = (id: string, growth: number): MobEntity => ({

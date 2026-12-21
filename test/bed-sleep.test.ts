@@ -46,6 +46,8 @@ describe('bed sleep', () => {
   it('accepts night and returns the safe respawn location above the bed', () => {
     expect(resolveBedSleep({
       bedPosition,
+      withinReach: true,
+      obstructed: false,
       dangerNearby: false,
       dimension: 'overworld',
       timeOfDay: 0.9,
@@ -63,6 +65,8 @@ describe('bed sleep', () => {
   it('accepts thunder during daytime but rejects ordinary daytime weather', () => {
     const common = {
       bedPosition,
+      withinReach: true,
+      obstructed: false,
       dangerNearby: false,
       dimension: 'overworld' as const,
       timeOfDay: 0.5,
@@ -82,6 +86,8 @@ describe('bed sleep', () => {
   it('rejects danger before considering otherwise valid sleep conditions', () => {
     expect(resolveBedSleep({
       bedPosition,
+      withinReach: true,
+      obstructed: false,
       dangerNearby: true,
       dimension: 'overworld',
       timeOfDay: 0,
@@ -89,10 +95,27 @@ describe('bed sleep', () => {
     })).toStrictEqual(Result.succeed({ _tag: 'SleepRejected', reason: 'danger-nearby' }))
   })
 
+  it('rejects unreachable and obstructed beds from their direct inputs', () => {
+    const valid = { bedPosition, withinReach: true, obstructed: false, dangerNearby: false, dimension: 'overworld' as const, timeOfDay: 0.9, weather: 'clear' as const }
+    expect(resolveBedSleep({ ...valid, withinReach: false })).toStrictEqual(Result.succeed({ _tag: 'SleepRejected', reason: 'too-far' }))
+    expect(resolveBedSleep({ ...valid, obstructed: true })).toStrictEqual(Result.succeed({ _tag: 'SleepRejected', reason: 'obstructed' }))
+  })
+
+  it('uses dimension, time, reach, obstruction, then danger as rejection precedence', () => {
+    const all = { bedPosition, withinReach: false, obstructed: true, dangerNearby: true, dimension: 'overworld' as const, timeOfDay: 0.5, weather: 'clear' as const }
+    expect(resolveBedSleep({ ...all, dimension: 'nether' })).toStrictEqual(Result.succeed({ _tag: 'SleepRejected', reason: 'wrong-dimension' }))
+    expect(resolveBedSleep(all)).toStrictEqual(Result.succeed({ _tag: 'SleepRejected', reason: 'not-night-or-thunder' }))
+    expect(resolveBedSleep({ ...all, timeOfDay: 0.9 })).toStrictEqual(Result.succeed({ _tag: 'SleepRejected', reason: 'too-far' }))
+    expect(resolveBedSleep({ ...all, timeOfDay: 0.9, withinReach: true })).toStrictEqual(Result.succeed({ _tag: 'SleepRejected', reason: 'obstructed' }))
+    expect(resolveBedSleep({ ...all, timeOfDay: 0.9, withinReach: true, obstructed: false })).toStrictEqual(Result.succeed({ _tag: 'SleepRejected', reason: 'danger-nearby' }))
+  })
+
   it('rejects every non-overworld dimension before any other condition', () => {
     for (const dimension of ['nether', 'end'] as const) {
       expect(resolveBedSleep({
         bedPosition,
+        withinReach: true,
+        obstructed: false,
         dangerNearby: true,
         dimension,
         timeOfDay: 0,
@@ -106,6 +129,8 @@ describe('bed sleep', () => {
       const { setTimeOfDay, time } = makeTime(0.9)
       const decision = yield* attemptBedSleep(makePlayer('overworld'), time, {
         bedPosition,
+        withinReach: true,
+        obstructed: false,
         dangerNearby: false,
         weather: 'clear',
       })
@@ -120,6 +145,8 @@ describe('bed sleep', () => {
       const { setTimeOfDay, time } = makeTime(0.5)
       const decision = yield* attemptBedSleep(makePlayer('overworld'), time, {
         bedPosition,
+        withinReach: true,
+        obstructed: false,
         dangerNearby: false,
         weather: 'clear',
       })

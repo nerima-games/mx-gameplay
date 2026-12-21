@@ -8,7 +8,7 @@ import { observeForAutopilot, type AutopilotObservation } from '../../src/autopi
 import type { HeadlessRuntime } from '../../src/headless/runtime.js'
 import { GAMEPLAY_ENTITIES_OWNER_ID, GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID, GameplayEntityRosterSchema } from '../../src/stages/gameplay-owner-registrations.js'
 import { executeHeadless, makeExecutorState } from './headless-executor.js'
-import { inventoryGoals } from './goals.js'
+import { inventoryGoals } from '../../src/stages/goal-observation.js'
 
 const endStages: ReadonlyArray<string> = ['ender-eyes', 'throw-eye', 'stronghold', 'insert-eye', 'enter-end', 'defeat-dragon', 'return-portal']
 

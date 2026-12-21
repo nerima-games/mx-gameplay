@@ -591,6 +591,8 @@ export const playerSystemScenarios: ReadonlyArray<ScenarioDefinition> = [
             perform: (site) => {
               const decision = runBrowserDebugEffect(attemptBedSleep(previewSleepPlayer, site.time, {
                 bedPosition: BED_POSITION,
+                withinReach: true,
+                obstructed: false,
                 dangerNearby: false,
                 weather: site.weather.weather,
               }))

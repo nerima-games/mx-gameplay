@@ -42,7 +42,7 @@ import { runtimeBlockStateWorld } from '../src/headless/world.js'
 import { makeInMemoryWorld } from '../src/domain/in-memory-world.js'
 import { hostileMobSnapshot, type MobBehaviour } from '../src/domain/entities/mob-frame.js'
 import { ZOMBIE_KIND } from '../src/domain/mob/hostile-combat.js'
-import { makeHeadlessRuntime, requestBlockMining, requestEnderPearlThrow, requestTargetedBlockBreak } from '../src/index.js'
+import { getGoalProgressView, makeHeadlessRuntime, requestBlockMining, requestEnderPearlThrow, requestTargetedBlockBreak } from '../src/index.js'
 import { position as fixturePosition } from './support/coordinate-fixtures.js'
 import { FrameServicesLayer } from './support/frame-services.js'
 import { injectRawBlockId } from './support/transactional-stage-doubles.js'
@@ -102,7 +102,7 @@ describe('headless runtime', () => {
     const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
     expect([...(headlessStageRosters.get(runtime.sim) ?? []), ...(headlessStageRosters.get(runtime.state) ?? [])].map((stage) => stage.id)).toEqual([
       'sim:physics', 'gameplay:vehicles', 'gameplay:interactions', 'gameplay:block-state-rules',
-      'gameplay:fire', 'gameplay:survival-hunger', 'gameplay:entities', 'gameplay:ender-dragon',
+      'gameplay:fire', 'gameplay:survival-hunger', 'gameplay:entities', 'gameplay:ender-dragon', 'gameplay:goal-progress',
       'gameplay:fluids', 'gameplay:time-weather',
     ])
   }))
@@ -495,11 +495,12 @@ describe('headless runtime', () => {
     yield* requestBlockMining(runtime.state, { position: target, dimension: 'overworld' })
     yield* runtime.tick({ ...input, movement: { forward: 0, strafe: 0 } })
     expect(yield* makeOwnerPlayer(runtime.coordinator).dimension).toBe('nether')
+    expect((yield* getGoalProgressView(runtime.state, 'goal.7')).completed).toContain('enter-nether')
     expect(headlessStageRuns.get(runtime.state)?.map(({ id, store }) => [id, store === overworld.chunkStore ? 'overworld' : 'nether'])).toEqual([
       ['gameplay:vehicles', 'overworld'], ['gameplay:interactions', 'overworld'],
       ['gameplay:block-state-rules', 'nether'], ['gameplay:fire', 'nether'],
       ['gameplay:survival-hunger', 'nether'], ['gameplay:entities', 'nether'],
-      ['gameplay:ender-dragon', 'nether'], ['gameplay:fluids', 'nether'],
+      ['gameplay:ender-dragon', 'nether'], ['gameplay:goal-progress', 'nether'], ['gameplay:fluids', 'nether'],
       ['gameplay:time-weather', 'nether'],
     ])
     expect(yield* Ref.get(runtime.state.miningProgress)).toBeNull()

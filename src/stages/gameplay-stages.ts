@@ -5,6 +5,7 @@ import { makeFireStage } from './fire-stage.js'
 import { makeSurvivalHungerStage } from './survival-hunger-stage.js'
 import { makeEntitiesStage } from './entities-stage.js'
 import { makeEnderDragonStage } from './ender-dragon-stage.js'
+import { makeGoalProgressStage } from './goal-progress-stage.js'
 import { makeFluidsStage } from './fluids-stage.js'
 import { makeTimeWeatherStage } from './time-weather-stage.js'
 import { makeBlockStateRulesStage } from './block-state-rules-stage.js'
@@ -52,6 +53,7 @@ export const gameplayStages = (
     makeSurvivalHungerStage(context),
     makeEntitiesStage(context),
     makeEnderDragonStage(context),
+    makeGoalProgressStage(context),
     makeFluidsStage(context),
     makeTimeWeatherStage(context),
   ]

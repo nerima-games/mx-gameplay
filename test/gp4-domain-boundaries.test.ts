@@ -40,6 +40,8 @@ describe('persisted gameplay input boundaries', () => {
   it('rejects an unreadable sleep clock rather than accepting or refusing as daytime', () => {
     expect(resolveBedSleep({
       bedPosition: blockPosition(BlockAxis(0), BlockAxis(64), BlockAxis(0)),
+      withinReach: true,
+      obstructed: false,
       dangerNearby: false,
       dimension: 'overworld',
       timeOfDay: Number.NaN,

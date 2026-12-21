@@ -7,6 +7,7 @@
  * violated with STRINGS rather than with imports.
  */
 import { describe, expect, it } from '@effect/vitest'
+import { getGoalProgressView } from '../src/stages/goal-observation.js'
 import { SkyLightLevel } from '../src/domain/mob/hostile-spawn'
 import * as FastCheck from 'fast-check'
 import { Brand, Cause, Effect, Exit, Layer, Option, Ref, Result, Schema, Stream } from 'effect'
@@ -630,6 +631,7 @@ describe('§2.3-3 the total order belongs to mc-compose', () => {
         GAMEPLAY_STAGE_IDS.survivalHunger,
         GAMEPLAY_STAGE_IDS.entities,
         GAMEPLAY_STAGE_IDS.enderDragon,
+        GAMEPLAY_STAGE_IDS.goalProgress,
         GAMEPLAY_STAGE_IDS.fluids,
         GAMEPLAY_STAGE_IDS.timeWeather,
         BREWING_ADVANCE_STAGE_ID,
@@ -658,6 +660,10 @@ describe('§2.3-3 the total order belongs to mc-compose', () => {
       ])
       expect(byId.get(GAMEPLAY_STAGE_IDS.enderDragon)?.after).toStrictEqual([
         GAMEPLAY_STAGE_IDS.entities,
+      ])
+      expect(byId.get(GAMEPLAY_STAGE_IDS.goalProgress)?.after).toStrictEqual([
+        GAMEPLAY_STAGE_IDS.enderDragon,
+        GAMEPLAY_STAGE_IDS.interactions,
       ])
       expect(byId.get(GAMEPLAY_STAGE_IDS.fluids)?.after).toStrictEqual([
         GAMEPLAY_STAGE_IDS.enderDragon,
@@ -1661,6 +1667,7 @@ describe('stage behaviour', () => {
         'fireLifecycle',
         'fluidFrontier',
         'fluidUpdates',
+        'goalProgress',
         'handledBowShotRequestIds',
         'heldTool',
         'hostileContactCooldowns',
@@ -2659,7 +2666,7 @@ describe('the module contract has caught up with this file’s shape', () => {
 
   // Player pose, inventory and vitals are read from registered WCC owners; the
   // registration effect must not acquire local mirrors of those fields.
-  it.effect('acquires six host services to register ten stages', () =>
+  it.effect('acquires six host services to register eleven stages', () =>
     Effect.gen(function* () {
       const registration: Effect.Effect<
         ReadonlyArray<StageRegistration>,
@@ -2677,7 +2684,7 @@ describe('the module contract has caught up with this file’s shape', () => {
       const satisfied: Effect.Effect<ReadonlyArray<StageRegistration>, never, never> =
         Effect.provide(registration, Layer.orDie(emptyWorld))
 
-      expect(yield* satisfied).toHaveLength(10)
+      expect(yield* satisfied).toHaveLength(11)
     }),
   )
 
@@ -2856,7 +2863,7 @@ describe('the module contract has caught up with this file’s shape', () => {
       })
 
       const stages = yield* makeGameplayStagesWithState(state)
-      expect(stages).toHaveLength(10)
+      expect(stages).toHaveLength(11)
       yield* requestFoodUse(state, 'production-eat-pufferfish', 'pufferfish', {
         healthPoints: lowVitals.healthPoints,
         hungerPoints: lowVitals.hungerPoints,
@@ -6660,6 +6667,9 @@ describe('End portal travel commits the player owner from either source dimensio
           toDimension: scenario.destination,
           sourcePosition: cell,
         }])
+        const goal = scenario.destination === 'end' ? 'goal.10' : 'goal.11'
+        const stage = scenario.destination === 'end' ? 'enter-end' : 'return-portal'
+        expect((yield* getGoalProgressView(harness.state, goal)).completed).toContain(stage)
       }
     }),
   )

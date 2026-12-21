@@ -3,7 +3,7 @@ import { BlockAxis, EntityId, RandomSeed, WorldPositionSchema, blockIdOf, blockP
 import { EntityKind, PlayerStorageSnapshotSchema } from '@nerima-games/mc-sim'
 import { Effect, Option, Schema } from 'effect'
 import { runProgressionBot } from '../../apps/progression-bot/main.js'
-import { inventoryGoals } from '../../apps/progression-bot/goals.js'
+import { inventoryGoals } from '../../src/stages/goal-observation.js'
 import { decideAutopilot, startAutopilot } from '../../src/autopilot/decide.js'
 import { observeForAutopilot } from '../../src/autopilot/observation.js'
 import { PlayerServiceSnapshotSchema } from '@nerima-games/mc-sim'

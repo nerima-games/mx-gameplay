@@ -1321,6 +1321,7 @@ type GameplayEntityStageFaultKey = string & Brand.Brand<'GameplayEntityStageFaul
 const gameplayEntityStageFaultKey = Brand.nominal<GameplayEntityStageFaultKey>()
 
 export type GameplayFrameState = {
+  readonly goalProgress: Ref.Ref<import('../domain/goal-catalog.js').GoalProgress>
   readonly enderDragonEncounter: EnderDragonEncounterStageApi
   readonly survivalHunger: SurvivalHungerRuntimeApi
   readonly operationFailures: Ref.Ref<ReadonlyArray<GameplayStageOperationFailure>>
@@ -2907,7 +2908,9 @@ const makeGameplayFrameStateWithOptions = (
   // crossing of a session.
   const portalDwell = yield* Ref.make<PortalDwell>(OUTSIDE_PORTAL)
 
+  const goalProgress = yield* Ref.make<import('../domain/goal-catalog.js').GoalProgress>({})
   const state: GameplayFrameState = {
+    goalProgress,
     enderDragonEncounter,
     survivalHunger,
     operationFailures,

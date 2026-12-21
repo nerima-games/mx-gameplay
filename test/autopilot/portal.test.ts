@@ -4,7 +4,7 @@ import { itemStack, PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema } f
 import { Effect, Option, Result } from 'effect'
 import { runProgressionBot } from '../../apps/progression-bot/main.js'
 import { executeHeadless, makeExecutorState } from '../../apps/progression-bot/headless-executor.js'
-import { inventoryGoals } from '../../apps/progression-bot/goals.js'
+import { inventoryGoals } from '../../src/stages/goal-observation.js'
 import { decideAutopilot, startAutopilot } from '../../src/autopilot/decide.js'
 import { observeForAutopilot } from '../../src/autopilot/observation.js'
 import type { MobBehaviour } from '../../src/domain/entities/mob-frame.js'
