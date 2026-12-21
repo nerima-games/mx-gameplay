@@ -132,6 +132,8 @@ describe('bow draw observation', () => {
   it('follows the host draw and release without retaining the previous charge', () => {
     expect(bowDrawView(null)).toEqual({ drawing: false, charge: 0, canFire: false })
     expect(bowDrawView({ chargeSecs: FixedDurationSecs(0) })).toEqual({ drawing: true, charge: 0, canFire: false })
+    expect(bowDrawView({ chargeSecs: FixedDurationSecs(0.099) }).canFire).toBe(false)
+    expect(bowDrawView({ chargeSecs: FixedDurationSecs(0.1) }).canFire).toBe(true)
     expect(bowDrawView({ chargeSecs: FixedDurationSecs(0.5) })).toEqual({ drawing: true, charge: 0.5, canFire: true })
     expect(bowDrawView({ chargeSecs: FixedDurationSecs(2) })).toEqual({ drawing: true, charge: 1, canFire: true })
     expect(bowDrawView(null)).toEqual({ drawing: false, charge: 0, canFire: false })

@@ -439,7 +439,7 @@ describe(`C2 shield blocking (${SHIELD_FIXTURE.source}, ${SHIELD_FIXTURE.edition
     damageState: null,
   }
 
-  it('disables a blocked shield for five seconds and expires at tick 100', () => {
+  it('disables a blocked shield for five seconds and expires at tick 115', () => {
     const first = Result.getOrThrow(prepareHostileAttackWithShieldCooldown(intent, hostileAttackInput, null, true))
     expect(first.attack.shield.blocked).toBe(true)
     expect(first.disabledUntil).toBe(115)

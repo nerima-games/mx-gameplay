@@ -467,7 +467,7 @@ describe('production interactions-stage coverage', () => {
         yield* requestBlockMining(state, { position, dimension, toolLocation: emptySlot })
         yield* runFrame(stages, DeltaTimeSecs(1 / 20))
         expect(yield* getMiningProgressFraction(state)).toBeGreaterThan(0)
-        expect(yield* getMiningView(state, null)).toMatchObject({ canHarvest: true, remainingSecs: expect.any(Number) })
+        expect(yield* getMiningView(state, null)).toMatchObject({ canHarvest: true, remainingSecs: 0.7 })
 
         yield* requestBlockMining(state, {
           position,
