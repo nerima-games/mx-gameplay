@@ -15,6 +15,7 @@ import {
   HOSTILE_CONTACT_INTERVAL_TICKS,
   HostileAttackPreparationSchema,
   prepareHostileAttack,
+  prepareHostileAttackWithShieldCooldown,
   prepareShieldBlocking,
   pursueHorizontally as pursueHorizontallyResult,
   resolveDamageWithInvulnerability,
@@ -437,6 +438,23 @@ describe(`C2 shield blocking (${SHIELD_FIXTURE.source}, ${SHIELD_FIXTURE.edition
     difficulty: 'normal' as const,
     damageState: null,
   }
+
+  it('disables a blocked shield for five seconds and expires at tick 100', () => {
+    const first = Result.getOrThrow(prepareHostileAttackWithShieldCooldown(intent, hostileAttackInput, null, true))
+    expect(first.attack.shield.blocked).toBe(true)
+    expect(first.disabledUntil).toBe(115)
+    const disabled = Result.getOrThrow(prepareHostileAttackWithShieldCooldown(intent, { ...hostileAttackInput, tick: tick(114) }, first.disabledUntil, false))
+    expect(disabled.attack.shield.blocked).toBe(false)
+    expect(disabled.attack.appliedAmount).toBeGreaterThan(first.attack.appliedAmount)
+    const expired = Result.getOrThrow(prepareHostileAttackWithShieldCooldown(intent, { ...hostileAttackInput, tick: tick(115) }, disabled.disabledUntil, false))
+    expect(expired.attack.shield.blocked).toBe(true)
+    expect(expired.disabledUntil).toBeNull()
+    expect(Result.isFailure(prepareHostileAttackWithShieldCooldown(intent, hostileAttackInput, -1 as never, true))).toBe(true)
+    expect(Result.isFailure(prepareHostileAttackWithShieldCooldown(intent, hostileAttackInput, Number.NaN as never, true))).toBe(true)
+    expect(Result.isFailure(prepareHostileAttackWithShieldCooldown(intent, hostileAttackInput, null, 'yes' as never))).toBe(true)
+    expect(Result.isFailure(prepareHostileAttackWithShieldCooldown(intent, { ...hostileAttackInput, tick: tick(Number.MAX_SAFE_INTEGER) }, null, true))).toBe(true)
+    expect(Result.isFailure(prepareHostileAttackWithShieldCooldown(intent, { ...hostileAttackInput, hasShield: false }, null, true))).toBe(true)
+  })
 
   it('strictly prepares a front block at tick 5 and its 3 HP durability candidate', () => {
     expect(Result.isSuccess(Schema.decodeUnknownResult(IntentPayloadSchema)(intent))).toBe(true)

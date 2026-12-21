@@ -7,6 +7,7 @@ import {
   EntityIdSchema,
   PositionAxis,
   SimulationTickSchema,
+  SimulationTick as simulationTick,
   WorldPositionSchema,
   position,
   type Dimension,
@@ -34,6 +35,7 @@ export { DifficultyDamageResultSchema, scaleDifficultyDamage as scaleHostileDama
 
 /** Java Edition startup delay; the default horizontal blocking angle is 90 degrees per side. */
 export const SHIELD_BLOCKING_DELAY_TICKS = 5
+export const SHIELD_DISABLE_TICKS = 100
 export const SHIELD_HORIZONTAL_BLOCKING_HALF_ANGLE_DEGREES = 90
 /** Attacks at or above this damage cause item durability loss in Java Edition. */
 export const SHIELD_DURABILITY_DAMAGE_THRESHOLD = 3
@@ -403,6 +405,40 @@ export const prepareHostileAttack = (
     damageState: resolvedDamage.state,
   })
   return Result.succeed(Result.getOrThrow(result))
+}
+
+export const prepareHostileAttackWithShieldCooldown = (
+  intent: unknown,
+  input: unknown,
+  disabledUntil: SimulationTick | null,
+  disablesShield = false,
+): Result.Result<Readonly<{ attack: HostileAttackPreparation; disabledUntil: SimulationTick | null }>, HostileAttackPreparationError> => {
+  if ((disabledUntil !== null && (!Number.isSafeInteger(disabledUntil) || disabledUntil < 0)) || typeof disablesShield !== 'boolean') {
+    return Result.fail('invalid-input')
+  }
+  const normal = prepareHostileAttack(intent, input)
+  if (Result.isFailure(normal)) return Result.fail(normal.failure)
+  const decodedInput = Result.getOrThrow(Schema.decodeUnknownResult(HostileAttackInputSchema)(input))
+  const decodedIntent = Result.getOrThrow(Schema.decodeUnknownResult(IntentPayloadSchema)(intent)) as ShieldBlockingIntent
+  const activeUntil = disabledUntil !== null && decodedInput.tick < disabledUntil ? disabledUntil : null
+  if (activeUntil !== null) {
+    const unblocked = Result.getOrThrow(prepareHostileAttack({ ...decodedIntent, blocking: false }, { ...decodedInput, currentShield: null }))
+    return Result.succeed({
+      attack: {
+        ...unblocked,
+        shield: { ...normal.success.shield, blocked: false, blockedAmount: 0, durabilityDamage: 0, event: null },
+      },
+      disabledUntil: activeUntil,
+    })
+  }
+  const nextUntil = disablesShield && normal.success.shield.blocked
+    ? simulationTick.result(decodedInput.tick + SHIELD_DISABLE_TICKS)
+    : Result.succeed(null)
+  if (Result.isFailure(nextUntil)) return Result.fail('invalid-input')
+  return Result.succeed({
+    attack: normal.success,
+    disabledUntil: nextUntil.success,
+  })
 }
 
 export const ZOMBIE_KIND: EntityKind = EntityKind('zombie')

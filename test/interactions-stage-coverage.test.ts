@@ -56,6 +56,7 @@ import {
   drainItemUseResults,
   drainMeleeAttackResults,
   getMiningProgressFraction,
+  getMiningView,
   makeGameplayFrameStateForOwner,
   requestBlockMining,
   requestEnchantmentTableApply,
@@ -466,6 +467,7 @@ describe('production interactions-stage coverage', () => {
         yield* requestBlockMining(state, { position, dimension, toolLocation: emptySlot })
         yield* runFrame(stages, DeltaTimeSecs(1 / 20))
         expect(yield* getMiningProgressFraction(state)).toBeGreaterThan(0)
+        expect(yield* getMiningView(state, null)).toMatchObject({ canHarvest: true, remainingSecs: expect.any(Number) })
 
         yield* requestBlockMining(state, {
           position,
@@ -477,6 +479,7 @@ describe('production interactions-stage coverage', () => {
         yield* runFrame(stages, DeltaTimeSecs((handMiningTicks(dirt) - 1) / 20))
 
         expect(yield* store.getBlock(position)).toStrictEqual({ _tag: 'Block', block: AIR_BLOCK_ID })
+        expect(yield* getMiningView(state, null)).toBeNull()
 
         const after = yield* coordinator.snapshot(
           GAMEPLAY_PLAYER_STORAGE_OWNER_ID,

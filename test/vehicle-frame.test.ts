@@ -2,13 +2,25 @@ import { describe, expect, it } from '@effect/vitest'
 import { Effect, Exit, Option } from 'effect'
 import * as FastCheck from 'fast-check'
 import { BlockId, blockIdOf } from '@nerima-games/mc-kernel'
-import { VehicleId, type VehicleServiceApi } from '@nerima-games/mc-sim'
+import { OccupantId, VehicleId, makeVehicleService, type VehicleServiceApi } from '@nerima-games/mc-sim'
+import { getRidingView } from '../src/stages/registration'
+import { position as vehiclePosition } from './support/coordinate-fixtures'
 import type { ChunkStoreApi } from '@nerima-games/mc-worldgen'
 import { advanceVehicles, type VehicleControlInput } from '../src/domain/vehicle/vehicle-frame'
 
 const AIR = Option.getOrThrow(blockIdOf('air'))
 
 describe('vehicle frame', () => {
+  it('observes mounting and dismounting through the vehicle service', async () => {
+    const service = await Effect.runPromise(makeVehicleService())
+    const player = OccupantId('player')
+    const vehicle = await Effect.runPromise(service.spawn('boat', 'overworld', vehiclePosition(0, 64, 0)))
+    expect(await Effect.runPromise(getRidingView(service, player))).toBeNull()
+    await Effect.runPromise(service.mount(vehicle.id, player))
+    expect(await Effect.runPromise(getRidingView(service, player))).toMatchObject({ id: vehicle.id, type: 'boat' })
+    await Effect.runPromise(service.dismount(vehicle.id, player))
+    expect(await Effect.runPromise(getRidingView(service, player))).toBeNull()
+  })
   it('integrates active vehicles and writes the result atomically', async () => {
     const vehicle = {
       id: VehicleId('v:frame'),

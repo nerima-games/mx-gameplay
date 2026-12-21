@@ -20,6 +20,7 @@ import { Effect, Result, Schema } from 'effect'
 import * as FastCheck from 'fast-check'
 import {
   bowCharge,
+  bowDrawView,
   bowDamage,
   bowPowerMultiplier,
   canFireBow,
@@ -32,6 +33,7 @@ import {
   BowChargePreparationSchema,
   prepareBowAction,
 } from '../src/domain/interactions/draw-bow'
+
 import {
   arrowHitProjection,
   shotBlockedByTerrain,
@@ -71,6 +73,7 @@ import {
 } from '../src/stages/registration'
 import {
   DimensionIdSchema,
+  FixedDurationSecs,
   EntityHealthPoints,
   PositionAxis,
   SimulationTickSchema,
@@ -124,6 +127,16 @@ const NOTHING_BLOCKS: IsArrowBlockedAt = () => false
 // ---------------------------------------------------------------------------
 // The reference's oracle, transcribed
 // ---------------------------------------------------------------------------
+
+describe('bow draw observation', () => {
+  it('follows the host draw and release without retaining the previous charge', () => {
+    expect(bowDrawView(null)).toEqual({ drawing: false, charge: 0, canFire: false })
+    expect(bowDrawView({ chargeSecs: FixedDurationSecs(0) })).toEqual({ drawing: true, charge: 0, canFire: false })
+    expect(bowDrawView({ chargeSecs: FixedDurationSecs(0.5) })).toEqual({ drawing: true, charge: 0.5, canFire: true })
+    expect(bowDrawView({ chargeSecs: FixedDurationSecs(2) })).toEqual({ drawing: true, charge: 1, canFire: true })
+    expect(bowDrawView(null)).toEqual({ drawing: false, charge: 0, canFire: false })
+  })
+})
 
 describe('bowCharge — <reference-impl>/packages/entity/test/bow-resolution.test.ts', () => {
   it('returns 0 for zero time held (:16-18)', () => {

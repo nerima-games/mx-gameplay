@@ -1,5 +1,6 @@
 import {
   blockPositionKeyOf,
+  FixedDurationSecs,
   satisfiesHarvestTier,
   type BlockId,
   propertyOfBlockId,
@@ -206,6 +207,25 @@ const canHarvestWithTool = (
 ): boolean => requirement.minTier === 'none' || (
   tool.category === requirement.category && satisfiesHarvestTier(requirement, tool.tier)
 )
+
+export const miningView = (
+  progress: MiningProgressState | null,
+  selectedItem: ItemType | null,
+): Readonly<{
+  remainingSecs: FixedDurationSecs | null
+  requirement: HarvestToolRequirement
+  canHarvest: boolean
+}> | null => {
+  if (progress === null || progress.completed) return null
+  const requirement = harvestToolRequirementOfBlockId(progress.blockId)
+  return {
+    remainingSecs: Number.isFinite(progress.requiredSecs)
+      ? FixedDurationSecs(Math.max(0, progress.requiredSecs - progress.elapsedSecs))
+      : null,
+    requirement,
+    canHarvest: canHarvestWithTool(miningToolForItem(selectedItem), requirement),
+  }
+}
 
 export const miningDurationSecsForBlock = (
   blockId: BlockId,
