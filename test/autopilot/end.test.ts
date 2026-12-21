@@ -225,6 +225,7 @@ describe('group D stage decisions', () => {
     const blaze = { id: EntityId('blaze-1'), kind: EntityKind('blaze'), position: worldPosition(2.5, 64, 2.5, 'nether') }
     expect(decideAutopilot(memory('ender-eyes'), { ...nether, blocks: standing, storage: pearly, entities: [blaze] }, undefined)).toMatchObject({ intent: { _tag: 'Walk' } })
     expect(decideAutopilot(memory('ender-eyes'), { ...nether, blocks: standing, storage: stock([['ender_pearl', 13], ['blaze_rod', 1]]) }, undefined)).toMatchObject({ intent: { _tag: 'Craft' } })
+    expect(decideAutopilot(memory('ender-eyes'), { ...nether, blocks: [], storage: stock([['eye_of_ender', 13]]) }, undefined)).toMatchObject({ _tag: 'Finished' })
   }))
 
   it.effect('inserts an eye into the nearest visible empty frame', () => Effect.gen(function* () {
