@@ -5,8 +5,8 @@ import type { AutopilotIntent, AutopilotOutcome } from '../../src/autopilot/inte
 import { DroppedItemOwnerSnapshotSchema } from '../../src/domain/entities/dropped-item.js'
 import { EYE_LEVEL_OFFSET } from '../../src/domain/in-memory-player.js'
 import type { HeadlessRuntime } from '../../src/headless/runtime.js'
-import { GAMEPLAY_DROPPED_ITEMS_OWNER_ID, GAMEPLAY_ENTITIES_OWNER_ID, GAMEPLAY_PLAYER_OWNER_ID } from '../../src/stages/gameplay-owner-registrations.js'
-import { PlayerServiceSnapshotSchema, type StorageLocation } from '@nerima-games/mc-sim'
+import { GAMEPLAY_DROPPED_ITEMS_OWNER_ID, GAMEPLAY_ENTITIES_OWNER_ID, GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../../src/stages/gameplay-owner-registrations.js'
+import { PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, type StorageLocation } from '@nerima-games/mc-sim'
 import { selectHeadless } from '../../src/headless/inventory-move.js'
 import { requestBlockMining, requestDroppedItemPickup, resolveTargetedBlock } from '../../src/stages/registration-core.js'
 import { executeCraftSmelt } from './craft-smelt.js'
@@ -37,7 +37,18 @@ export const executeHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegi
   if (intent._tag === 'Craft' || intent._tag === 'Smelt') return yield* executeCraftSmelt(runtime, stores, intent)
   if (intent._tag === 'Place') return yield* placeHeadless(runtime, stores, intent, state.selected())
   if (intent._tag === 'Attack') return yield* attackHeadless(runtime, stores, intent, state.selected())
-  if (intent._tag === 'UseItem') return yield* eatHeadless(runtime, state.selected())
+  if (intent._tag === 'UseItem') {
+    const selected = state.selected()
+    const storage = yield* Effect.result(runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema))
+    if (Result.isFailure(storage)) return { _tag: 'Failed', reason: 'Unavailable', cause: storage.failure } as const
+    const item = selected?._tag === 'Inventory' ? storage.success.state.inventory.slots[selected.slotIndex]?.item : undefined
+    if (item !== 'eye_of_ender') return yield* eatHeadless(runtime, selected)
+    const thrown = yield* runtime.end.throwEye(selected)
+    if (thrown.kind === 'Failed') return { _tag: 'Failed', reason: thrown.reason } as const
+    const ticked = yield* Effect.result(runtime.tick(idle))
+    if (Result.isFailure(ticked)) return { _tag: 'Failed', reason: 'Blocked', cause: ticked.failure } as const
+    return { _tag: 'Completed' } as const
+  }
   if (intent._tag === 'Walk') return yield* walkHeadless(runtime, intent)
   if (intent._tag === 'UseBlock') return yield* useBlockHeadless(runtime, stores, intent, state.selected())
   if (intent._tag === 'Wait') {

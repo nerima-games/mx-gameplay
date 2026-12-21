@@ -38,7 +38,7 @@ describe('Nether decision boundaries', () => {
     const base = yield* setup
     const pose = { ...base.pose, feetPosition: Schema.decodeUnknownSync(WorldPositionSchema)({ ...base.pose.feetPosition, dimension: 'nether' }) }
     const nether = { ...base, pose, blocks: [], entities: [] }
-    for (const [end, item, amount] of [['defeat-blaze', 'blaze_rod', 1], ['blaze-rods', 'blaze_rod', 6], ['blaze-powder', 'blaze_powder', 1], ['ender-pearls', 'ender_pearl', 12]] as const) {
+    for (const [end, item, amount] of [['defeat-blaze', 'blaze_rod', 1], ['blaze-rods', 'blaze_rod', 7], ['blaze-powder', 'blaze_powder', 1], ['ender-pearls', 'ender_pearl', 13]] as const) {
       expect(decideAutopilot(memory(end), { ...nether, storage: stock([[item, amount]]) }, undefined)).toMatchObject({ _tag: 'Finished' })
       expect(decideAutopilot(memory(end), { ...nether, storage: stock(amount === 1 ? [] : [[item, amount - 1]]) }, undefined)).toMatchObject({ _tag: 'GaveUp', reason: 'NoVisibleMob' })
     }

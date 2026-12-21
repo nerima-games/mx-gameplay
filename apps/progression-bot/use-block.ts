@@ -30,6 +30,10 @@ export const useBlockHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreReg
   const type = reading._tag === 'Block' ? Result.getOrUndefined(blockTypeOfId(reading.block)) : undefined
   const held = selected?._tag === 'Inventory' ? storage.success.state.inventory.slots[selected.slotIndex]?.item : undefined
   if (type === 'bed') return yield* sleepOn(runtime, intent)
+  if (type === 'end_portal_frame' || type === 'end_portal') {
+    const result = type === 'end_portal_frame' ? yield* runtime.end.insertEye(target, selected) : yield* runtime.end.usePortal(target)
+    return result.kind === 'Completed' ? { _tag: 'Completed' } as const : { _tag: 'Failed', reason: result.reason } as const
+  }
   if (held !== undefined && isIgnitionItem(held)) {
     if (!withinBlockReach(feet, target)) return { _tag: 'Failed', reason: 'OutOfReach' } as const
     const requestId = `autopilot-ignite-${yield* Ref.get(runtime.state.tickCount)}`

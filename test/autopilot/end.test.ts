@@ -1,0 +1,269 @@
+import { describe, expect, it } from '@effect/vitest'
+import { BlockAxis, EntityId, EntityKind, PositionAxis, RandomSeed, StackCount, WorldPositionSchema, blockIdOf, blockPosition, type BlockId, type ItemType } from '@nerima-games/mc-kernel'
+import { itemStack, PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, storageFromInventory } from '@nerima-games/mc-sim'
+import { END_PORTAL_BLOCK, END_PORTAL_FRAME_OFFSETS, NoiseSeed, endPortalCenterForStronghold, nearestStrongholdSite } from '@nerima-games/mc-worldgen'
+import { Effect, Option, Result, Schema } from 'effect'
+import { inventoryGoals } from '../../apps/progression-bot/goals.js'
+import { runProgressionBot } from '../../apps/progression-bot/main.js'
+import { decideAutopilot, startAutopilot, type AutopilotMemory } from '../../src/autopilot/decide.js'
+import { observeForAutopilot, type AutopilotObservation } from '../../src/autopilot/observation.js'
+import { STRONGHOLD_SEARCH_LIMIT, decideGroupD } from '../../src/autopilot/stages/d.js'
+import type { MobBehaviour } from '../../src/domain/entities/mob-frame.js'
+import { GoalStageId } from '../../src/domain/goal-catalog.js'
+import { makeInMemoryWorld } from '../../src/domain/in-memory-world.js'
+import { makeHeadlessRuntime } from '../../src/headless/runtime.js'
+import { GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../../src/stages/gameplay-owner-registrations.js'
+import { position } from '../support/coordinate-fixtures.js'
+import { emptySlots } from '../support/inventory-service-double.js'
+
+const block = (name: Parameters<typeof blockIdOf>[0], x: number, y: number, z: number) => ({ position: blockPosition(BlockAxis(x), BlockAxis(y), BlockAxis(z)), block: Option.getOrThrow(blockIdOf(name)) })
+const worldPosition = (x: number, y: number, z: number, dimension: 'overworld' | 'nether' | 'end' = 'overworld') => Schema.decodeUnknownSync(WorldPositionSchema)({ x, y, z, dimension })
+const memory = (end: string, extra: Partial<AutopilotMemory> = {}): AutopilotMemory => ({ ...startAutopilot({ start: GoalStageId(end), end: GoalStageId(end) }, RandomSeed(1)), ...extra })
+const stock = (items: ReadonlyArray<readonly [ItemType, number]>) => {
+  const slots = [...emptySlots()]
+  items.forEach(([item, count], index) => { slots[index] = Result.getOrThrow(itemStack(item, StackCount(count))) })
+  return storageFromInventory({ slots })
+}
+const baseObservation = Effect.gen(function* () {
+  const world = yield* makeInMemoryWorld<MobBehaviour>({ spawnPose: { feetPosition: position(2.5, 64, 6.5), yawRadians: 0, pitchRadians: 0 } })
+  const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), { forDimension: () => world.chunkStore })
+  const frame = yield* runtime.observe
+  const player = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)
+  const storage = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)
+  const vitals = (yield* runtime.state.survivalHunger.snapshot).vitals
+  return yield* observeForAutopilot({ tick: frame.tick, pose: player.state.pose, storage: storage.state, vitals, time: frame.time, goals: {}, entities: [], getBlock: world.chunkStore.getBlock })
+})
+const inDimension = (observation: AutopilotObservation, dimension: 'overworld' | 'nether' | 'end'): AutopilotObservation => ({
+  ...observation,
+  pose: { ...observation.pose, feetPosition: worldPosition(observation.pose.feetPosition.x, observation.pose.feetPosition.y, observation.pose.feetPosition.z, dimension) },
+})
+
+const SEED = 42
+const strongholdSetupWith = (inventory: ReadonlyArray<readonly [ItemType, number]>) => Effect.gen(function* () {
+  const site = Option.getOrThrow(nearestStrongholdSite(NoiseSeed(SEED), BlockAxis(0), BlockAxis(0)))
+  const center = endPortalCenterForStronghold(site)
+  const blocks = new Map<string, BlockId>()
+  for (let x = center.x - 40; x <= center.x + 40; x += 1) for (let z = center.z - 12; z <= center.z + 40; z += 1) blocks.set(`${x},5,${z}`, Option.getOrThrow(blockIdOf('stone')))
+  for (const offset of END_PORTAL_FRAME_OFFSETS) blocks.set(`${center.x + offset.dx},${center.y},${center.z + offset.dz}`, END_PORTAL_BLOCK.FRAME_EMPTY)
+  const loaded: string[] = []
+  for (let cx = Math.floor((center.x - 40) / 16); cx <= Math.floor((center.x + 40) / 16); cx += 1) for (let cz = Math.floor((center.z - 12) / 16); cz <= Math.floor((center.z + 40) / 16); cz += 1) loaded.push(`${cx},${cz}`)
+  const slots = [...emptySlots()]
+  inventory.forEach(([item, count], index) => { slots[index] = Result.getOrThrow(itemStack(item, StackCount(count))) })
+  const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded }, inventory: slots, spawnPose: { feetPosition: position(center.x + 0.5, 6, center.z + 30.5), yawRadians: 0, pitchRadians: 0 } })
+  const end = yield* makeInMemoryWorld<MobBehaviour>({ dimension: 'end' })
+  const stores = { forDimension: (dimension: string) => dimension === 'end' ? end.chunkStore : world.chunkStore }
+  const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), stores, { worldSeed: NoiseSeed(SEED) })
+  return { center, world, end, stores, runtime }
+})
+
+const strongholdSetup = strongholdSetupWith([['eye_of_ender', 13]])
+
+describe('End progression', () => {
+  it.effect('throws one eye, follows its bearing and enters the End from 13 eyes', () => Effect.gen(function* () {
+    const { center, world, stores, runtime } = yield* strongholdSetup
+    const result = yield* runProgressionBot(runtime, stores, { start: GoalStageId('logs'), end: GoalStageId('enter-end') }, RandomSeed(1))
+    expect(result, JSON.stringify(result)).toMatchObject({ _tag: 'Finished' })
+    const player = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)
+    expect(player.state.pose.feetPosition.dimension).toBe('end')
+    const storage = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)
+    expect(inventoryGoals(storage.state).enderEyes).toBe(0)
+    const frames = yield* Effect.forEach(END_PORTAL_FRAME_OFFSETS, (offset) => world.chunkStore.getBlock(blockPosition(BlockAxis(center.x + offset.dx), BlockAxis(center.y), BlockAxis(center.z + offset.dz))))
+    expect(frames.every((reading) => reading._tag === 'Block' && reading.block === END_PORTAL_BLOCK.FRAME_FILLED)).toBe(true)
+  }))
+
+  it.effect('crafts all 13 eyes from pearls and powder before throwing and enters the End', () => Effect.gen(function* () {
+    const { center, world, stores, runtime } = yield* strongholdSetupWith([['ender_pearl', 13], ['blaze_powder', 13]])
+    const result = yield* runProgressionBot(runtime, stores, { start: GoalStageId('logs'), end: GoalStageId('enter-end') }, RandomSeed(1))
+    expect(result, JSON.stringify(result)).toMatchObject({ _tag: 'Finished' })
+    const player = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)
+    expect(player.state.pose.feetPosition.dimension).toBe('end')
+    const storage = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)
+    expect(inventoryGoals(storage.state).enderEyes).toBe(0)
+    const frames = yield* Effect.forEach(END_PORTAL_FRAME_OFFSETS, (offset) => world.chunkStore.getBlock(blockPosition(BlockAxis(center.x + offset.dx), BlockAxis(center.y), BlockAxis(center.z + offset.dz))))
+    expect(frames.every((reading) => reading._tag === 'Block' && reading.block === END_PORTAL_BLOCK.FRAME_FILLED)).toBe(true)
+  }))
+
+  it.effect('crafts one missing eye before throwing when the journey starts with 12 eyes', () => Effect.gen(function* () {
+    const { center, world, stores, runtime } = yield* strongholdSetupWith([['eye_of_ender', 12], ['ender_pearl', 1], ['blaze_powder', 1]])
+    const result = yield* runProgressionBot(runtime, stores, { start: GoalStageId('logs'), end: GoalStageId('enter-end') }, RandomSeed(1))
+    expect(result, JSON.stringify(result)).toMatchObject({ _tag: 'Finished' })
+    const player = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)
+    expect(player.state.pose.feetPosition.dimension).toBe('end')
+    const storage = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)
+    expect(inventoryGoals(storage.state).enderEyes).toBe(0)
+    const frames = yield* Effect.forEach(END_PORTAL_FRAME_OFFSETS, (offset) => world.chunkStore.getBlock(blockPosition(BlockAxis(center.x + offset.dx), BlockAxis(center.y), BlockAxis(center.z + offset.dz))))
+    expect(frames.every((reading) => reading._tag === 'Block' && reading.block === END_PORTAL_BLOCK.FRAME_FILLED)).toBe(true)
+  }))
+
+  it.effect('leaves the Nether before throwing an eye for enter-end', () => Effect.gen(function* () {
+    const portal = Option.getOrThrow(blockIdOf('nether_portal'))
+    const stone = Option.getOrThrow(blockIdOf('stone'))
+    const slots = [...emptySlots()]
+    slots[0] = Result.getOrThrow(itemStack('eye_of_ender', StackCount(13)))
+    const nether = yield* makeInMemoryWorld<MobBehaviour>({ dimension: 'nether', world: { blocks: new Map([['1,64,1', portal], ['1,65,1', portal], ['1,63,1', stone]]), loaded: ['0,0'] }, inventory: slots, spawnPose: { feetPosition: position(1.5, 64, 1.5), yawRadians: 0, pitchRadians: 0 } })
+    const overworld = yield* makeInMemoryWorld<MobBehaviour>()
+    const stores = { forDimension: (dimension: string) => dimension === 'nether' ? nether.chunkStore : overworld.chunkStore }
+    const runtime = yield* makeHeadlessRuntime(nether, RandomSeed(1), stores)
+    const result = yield* runProgressionBot(runtime, stores, { start: GoalStageId('logs'), end: GoalStageId('enter-end') }, RandomSeed(1), (observation) => observation.pose.feetPosition.dimension === 'overworld')
+    expect(result).toMatchObject({ _tag: 'Stopped' })
+    const player = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)
+    expect(player.state.pose.feetPosition.dimension).toBe('overworld')
+    const storage = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)
+    expect(inventoryGoals(storage.state).enderEyes).toBe(13)
+  }))
+
+  it.effect('crafts eyes of ender from ender pearls and blaze powder', () => Effect.gen(function* () {
+    const slots = [...emptySlots()]
+    slots[0] = Result.getOrThrow(itemStack('ender_pearl', StackCount(13)))
+    slots[1] = Result.getOrThrow(itemStack('blaze_powder', StackCount(13)))
+    const world = yield* makeInMemoryWorld<MobBehaviour>({ inventory: slots })
+    const stores = { forDimension: () => world.chunkStore }
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
+    const result = yield* runProgressionBot(runtime, stores, { start: GoalStageId('ender-eyes'), end: GoalStageId('ender-eyes') }, RandomSeed(1))
+    expect(result, JSON.stringify(result)).toMatchObject({ _tag: 'Finished' })
+    const storage = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)
+    expect(inventoryGoals(storage.state).enderEyes).toBe(13)
+    expect(inventoryGoals(storage.state).enderPearls).toBe(0)
+    expect(inventoryGoals(storage.state).blazePowder).toBe(0)
+  }))
+
+  it.effect('returns to the overworld from a Nether portal before making eyes', () => Effect.gen(function* () {
+    const portal = Option.getOrThrow(blockIdOf('nether_portal'))
+    const stone = Option.getOrThrow(blockIdOf('stone'))
+    const slots = [...emptySlots()]
+    slots[0] = Result.getOrThrow(itemStack('ender_pearl', StackCount(13)))
+    slots[1] = Result.getOrThrow(itemStack('blaze_powder', StackCount(13)))
+    const nether = yield* makeInMemoryWorld<MobBehaviour>({ dimension: 'nether', world: { blocks: new Map([['1,64,1', portal], ['1,65,1', portal], ['1,63,1', stone]]), loaded: ['0,0'] }, inventory: slots, spawnPose: { feetPosition: position(1.5, 64, 1.5), yawRadians: 0, pitchRadians: 0 } })
+    const overworld = yield* makeInMemoryWorld<MobBehaviour>()
+    const stores = { forDimension: (dimension: string) => dimension === 'nether' ? nether.chunkStore : overworld.chunkStore }
+    const runtime = yield* makeHeadlessRuntime(nether, RandomSeed(1), stores)
+    const result = yield* runProgressionBot(runtime, stores, { start: GoalStageId('logs'), end: GoalStageId('ender-eyes') }, RandomSeed(1))
+    expect(result, JSON.stringify(result)).toMatchObject({ _tag: 'Finished' })
+    const player = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)
+    expect(player.state.pose.feetPosition.dimension).toBe('overworld')
+    const storage = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)
+    expect(inventoryGoals(storage.state).enderEyes).toBe(13)
+  }))
+})
+
+describe('group D stage decisions', () => {
+  it.effect('needs 13 eyes and falls back to pearls and blaze powder', () => Effect.gen(function* () {
+    const base = yield* baseObservation
+    expect(decideAutopilot(memory('ender-eyes'), { ...base, storage: stock([['eye_of_ender', 13]]) }, undefined)).toMatchObject({ _tag: 'Finished' })
+    const twelve = decideAutopilot(memory('ender-eyes'), { ...base, storage: stock([['eye_of_ender', 12]]) }, undefined)
+    expect(twelve).not.toMatchObject({ _tag: 'Finished' })
+    expect(decideAutopilot(memory('ender-eyes'), { ...base, storage: stock([]) }, undefined)).toMatchObject({ _tag: 'GaveUp', reason: 'NoVisibleMob' })
+    expect(decideAutopilot(memory('ender-eyes'), { ...base, storage: stock([['ender_pearl', 1], ['blaze_rod', 1]]) }, undefined)).toMatchObject({ _tag: 'Continue', intent: { _tag: 'Craft' } })
+    expect(decideAutopilot(memory('ender-eyes'), { ...base, storage: stock([['ender_pearl', 1], ['blaze_powder', 1]]) }, undefined)).toMatchObject({ _tag: 'Continue', intent: { _tag: 'Craft' } })
+    expect(inventoryGoals(stock([['eye_of_ender', 3]]))).toMatchObject({ enderEyes: 3 })
+  }))
+
+  it.effect('remembers the bearing from the feet to a flying eye', () => Effect.gen(function* () {
+    const base = yield* baseObservation
+    const other = { id: EntityId('blaze-1'), kind: EntityKind('blaze'), position: worldPosition(2.5, 64, 6.5) }
+    const overhead = { id: EntityId('eye-1'), kind: EntityKind('eye_of_ender'), position: worldPosition(2.5, 65, 6.5) }
+    const close = { id: EntityId('eye-2'), kind: EntityKind('eye_of_ender'), position: worldPosition(2.5, 64, 8.5) }
+    const far = { id: EntityId('eye-3'), kind: EntityKind('eye_of_ender'), position: worldPosition(5.5, 64, 10.5) }
+    const recorded = decideAutopilot(memory('throw-eye'), { ...base, entities: [other, overhead, far, close] }, undefined)
+    expect(recorded).toMatchObject({ _tag: 'Continue', intent: { _tag: 'Wait', ticks: 1 }, memory: { end: { bearing: { x: 0, z: 1 }, origin: { x: 2.5, z: 6.5 } } } })
+    expect(decideAutopilot(memory('throw-eye', { end: { bearing: { x: PositionAxis(0), z: PositionAxis(1) } } }), base, undefined)).toMatchObject({ _tag: 'Finished' })
+  }))
+
+  it.effect('selects an eye and throws it only when 13 eyes are ready', () => Effect.gen(function* () {
+    const base = yield* baseObservation
+    const thirteen = stock([['eye_of_ender', 13]])
+    expect(decideAutopilot(memory('throw-eye'), { ...base, storage: thirteen }, undefined)).toMatchObject({ intent: { _tag: 'Select', location: { _tag: 'Inventory', slotIndex: 0 } } })
+    expect(decideAutopilot(memory('throw-eye', { selected: { _tag: 'Inventory', slotIndex: 0 } }), { ...base, storage: thirteen }, undefined)).toMatchObject({ intent: { _tag: 'UseItem' } })
+    expect(decideAutopilot(memory('throw-eye', { selected: { _tag: 'Inventory', slotIndex: 1 } }), { ...base, storage: stock([['eye_of_ender', 13], ['stone', 1]]) }, undefined)).toMatchObject({ intent: { _tag: 'Select', location: { _tag: 'Inventory', slotIndex: 0 } } })
+    expect(decideAutopilot(memory('throw-eye'), { ...base, storage: stock([]) }, undefined)).toMatchObject({ _tag: 'GaveUp', reason: 'NoVisibleMob' })
+    expect(decideAutopilot(memory('throw-eye'), { ...base, storage: stock([['eye_of_ender', 12], ['ender_pearl', 1], ['blaze_powder', 1]]) }, undefined)).toMatchObject({ _tag: 'Continue', intent: { _tag: 'Craft' } })
+  }))
+
+  it.effect('walks along the remembered bearing and gives up at the search limit', () => Effect.gen(function* () {
+    const base = yield* baseObservation
+    const bearing = { x: PositionAxis(0), z: PositionAxis(-1) }
+    const withBearing = memory('stronghold', { end: { bearing, origin: { x: PositionAxis(2.5), z: PositionAxis(6.5) } } })
+    expect(decideAutopilot(withBearing, { ...base, blocks: [block('stone', 2, 63, 5)] }, undefined)).toMatchObject({ _tag: 'Continue', intent: { _tag: 'Walk', destination: { x: 2.5, y: 64, z: -17.5 } } })
+    expect(decideAutopilot(withBearing, { ...base, blocks: [block('end_portal_frame', 2, 64, 4)] }, undefined)).toMatchObject({ _tag: 'Finished' })
+    expect(decideAutopilot(withBearing, { ...base, blocks: [block('end_portal_frame_filled', 2, 64, 4)] }, undefined)).toMatchObject({ _tag: 'Finished' })
+    expect(decideAutopilot(memory('stronghold'), { ...base, storage: stock([['eye_of_ender', 13]]) }, undefined)).toMatchObject({ intent: { _tag: 'Select' } })
+    const originless = decideAutopilot(memory('stronghold', { end: { bearing } }), base, undefined)
+    expect(originless).toMatchObject({ _tag: 'Continue', intent: { _tag: 'Walk' } })
+    expect(originless.memory.end?.origin).toEqual({ x: 2.5, z: 6.5 })
+    const far = { ...base, pose: { ...base.pose, feetPosition: worldPosition(2.5, 64, 6.5 - 48) } }
+    expect(decideGroupD(withBearing, { ...far, blocks: [] }, PositionAxis(48))).toMatchObject({ _tag: 'GaveUp', reason: 'NoVisibleStronghold' })
+    const near = { ...base, pose: { ...base.pose, feetPosition: worldPosition(2.5, 64, 6.5 - 47) } }
+    expect(decideGroupD(withBearing, { ...near, blocks: [] }, PositionAxis(48))).toMatchObject({ intent: { _tag: 'Walk' } })
+    expect(STRONGHOLD_SEARCH_LIMIT).toBe(1152)
+  }))
+
+  it.effect('waits in or walks to a visible Nether portal before preparing eyes', () => Effect.gen(function* () {
+    const base = yield* baseObservation
+    const nether = inDimension(base, 'nether')
+    const standing = [block('nether_portal', 2, 64, 6), block('nether_portal', 2, 65, 6)]
+    expect(decideAutopilot(memory('ender-eyes'), { ...nether, blocks: standing, storage: stock([['ender_pearl', 1], ['blaze_powder', 1]]) }, undefined)).toMatchObject({ intent: { _tag: 'Wait', ticks: 20 } })
+    const nearby = [block('nether_portal', 2, 64, 4), block('nether_portal', 2, 65, 4)]
+    expect(decideAutopilot(memory('ender-eyes'), { ...nether, blocks: nearby, storage: stock([['ender_pearl', 1], ['blaze_powder', 1]]) }, undefined)).toMatchObject({ intent: { _tag: 'Walk', destination: { x: 2.5, y: 64, z: 4.5 } } })
+    expect(decideAutopilot(memory('ender-eyes'), { ...nether, blocks: [], storage: stock([]) }, undefined)).toMatchObject({ _tag: 'GaveUp', reason: 'NoVisibleMob' })
+  }))
+
+  it.effect('leaves the Nether before throwing, searching or using the End portal, whatever the eye count', () => Effect.gen(function* () {
+    const base = yield* baseObservation
+    const nether = inDimension(base, 'nether')
+    const standing = [block('nether_portal', 2, 64, 6), block('nether_portal', 2, 65, 6)]
+    for (const end of ['throw-eye', 'stronghold', 'insert-eye', 'enter-end']) {
+      expect(decideAutopilot(memory(end), { ...nether, blocks: standing, storage: stock([['eye_of_ender', 13]]) }, undefined)).toMatchObject({ intent: { _tag: 'Wait', ticks: 20 } })
+    }
+  }))
+
+  it.effect('gives up instead of finishing when the Nether has no visible portal for the next four stages', () => Effect.gen(function* () {
+    const base = yield* baseObservation
+    const nether = inDimension(base, 'nether')
+    for (const end of ['throw-eye', 'stronghold', 'insert-eye', 'enter-end']) {
+      expect(decideAutopilot(memory(end), { ...nether, blocks: [], storage: stock([['eye_of_ender', 13]]) }, undefined)).toMatchObject({ _tag: 'GaveUp', reason: 'NoVisibleMob' })
+    }
+  }))
+
+  it.effect('gathers blaze powder in the Nether instead of returning with a missing powder', () => Effect.gen(function* () {
+    const base = yield* baseObservation
+    const nether = inDimension(base, 'nether')
+    const standing = [block('nether_portal', 2, 64, 6), block('nether_portal', 2, 65, 6)]
+    const pearly = stock([['ender_pearl', 13]])
+    expect(decideAutopilot(memory('ender-eyes'), { ...nether, blocks: standing, storage: pearly }, undefined)).toMatchObject({ _tag: 'GaveUp', reason: 'NoVisibleMob' })
+    const blaze = { id: EntityId('blaze-1'), kind: EntityKind('blaze'), position: worldPosition(2.5, 64, 2.5, 'nether') }
+    expect(decideAutopilot(memory('ender-eyes'), { ...nether, blocks: standing, storage: pearly, entities: [blaze] }, undefined)).toMatchObject({ intent: { _tag: 'Walk' } })
+    expect(decideAutopilot(memory('ender-eyes'), { ...nether, blocks: standing, storage: stock([['ender_pearl', 13], ['blaze_rod', 1]]) }, undefined)).toMatchObject({ intent: { _tag: 'Craft' } })
+    expect(decideAutopilot(memory('ender-eyes'), { ...nether, blocks: [], storage: stock([['eye_of_ender', 13]]) }, undefined)).toMatchObject({ _tag: 'Finished' })
+  }))
+
+  it.effect('inserts an eye into the nearest visible empty frame', () => Effect.gen(function* () {
+    const base = yield* baseObservation
+    const far = block('end_portal_frame', 2, 64, 4)
+    const near = block('end_portal_frame', 2, 64, 5)
+    const blocks = [far, near]
+    expect(decideAutopilot(memory('insert-eye'), { ...base, blocks, storage: stock([['eye_of_ender', 3]]) }, undefined)).toMatchObject({ intent: { _tag: 'Select', location: { _tag: 'Inventory', slotIndex: 0 } } })
+    expect(decideAutopilot(memory('insert-eye', { selected: { _tag: 'Inventory', slotIndex: 0 } }), { ...base, blocks, storage: stock([['eye_of_ender', 3]]) }, undefined)).toMatchObject({ intent: { _tag: 'UseBlock', target: near.position } })
+    expect(decideAutopilot(memory('insert-eye'), { ...base, blocks, storage: stock([]) }, undefined)).toMatchObject({ _tag: 'GaveUp', reason: 'NoVisibleMob' })
+    expect(decideAutopilot(memory('insert-eye'), { ...base, blocks: [block('end_portal', 2, 64, 5)] }, undefined)).toMatchObject({ _tag: 'Finished' })
+  }))
+
+  it.effect('circles a filled ring and returns to the stronghold walk without frames', () => Effect.gen(function* () {
+    const base = yield* baseObservation
+    const ring = END_PORTAL_FRAME_OFFSETS.map((offset) => block('end_portal_frame_filled', 2 + offset.dx, 64, 6 + offset.dz))
+    const walking = decideAutopilot(memory('insert-eye'), { ...base, blocks: ring }, undefined)
+    expect(walking).toMatchObject({ _tag: 'Continue', intent: { _tag: 'Walk' } })
+    expect(walking).toMatchObject({ intent: { destination: { x: 2.5 + Math.cos(Math.PI / 4) * 4, z: 6.5 + Math.sin(Math.PI / 4) * 4 } } })
+    const withBearing = memory('insert-eye', { end: { bearing: { x: PositionAxis(0), z: PositionAxis(-1) }, origin: { x: PositionAxis(2.5), z: PositionAxis(6.5) } } })
+    expect(decideAutopilot(withBearing, { ...base, blocks: [] }, undefined)).toMatchObject({ intent: { _tag: 'Walk', destination: { x: 2.5, y: 64, z: -17.5 } } })
+  }))
+
+  it.effect('enters the End only in the End dimension and leaves the dragon stages unsupported', () => Effect.gen(function* () {
+    const base = yield* baseObservation
+    const portal = block('end_portal', 2, 64, 5)
+    expect(decideAutopilot(memory('enter-end'), { ...base, blocks: [portal] }, undefined)).toMatchObject({ intent: { _tag: 'UseBlock', target: portal.position } })
+    expect(decideAutopilot(memory('enter-end'), inDimension(base, 'end'), undefined)).toMatchObject({ _tag: 'Finished' })
+    expect(decideAutopilot(memory('enter-end'), { ...base, blocks: [] }, undefined)).toMatchObject({ _tag: 'GaveUp', reason: 'NoVisibleMob' })
+    expect(decideAutopilot(memory('defeat-dragon'), base, undefined)).toMatchObject({ _tag: 'GaveUp', reason: 'UnsupportedObjective' })
+    expect(decideAutopilot(memory('return-portal'), base, undefined)).toMatchObject({ _tag: 'GaveUp', reason: 'UnsupportedObjective' })
+  }))
+})
