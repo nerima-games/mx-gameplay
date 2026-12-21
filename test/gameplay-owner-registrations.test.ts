@@ -40,10 +40,20 @@ describe('gameplay replicated owner registrations', () => {
     const decode = Schema.decodeUnknownSync(GameplayEntityRosterSchema)
     const legacy = decode({ entities: [entity], nextSerial: 1 })
     expect(legacy.entities[0]?.behaviour).not.toHaveProperty('animal')
+    expect(Result.isSuccess(gameplayOwnerRegistrations({ entities: legacy }))).toBe(true)
+    expect(Result.getOrThrow(restoreGameplayEntityMetadata(legacy, legacy, 'overworld'))).toEqual(legacy)
     const animal = { growthTicks: 12000, loveTicks: 30, breedingCooldownTicks: 400, sheared: false }
     const saved = decode({ entities: [{ ...entity, behaviour: { ...behaviour, animal } }], nextSerial: 1 })
-    expect(decode(JSON.parse(JSON.stringify(saved))).entities[0]?.behaviour).toMatchObject({ animal })
-    expect(() => decode({ entities: [{ ...entity, behaviour: { ...behaviour, animal: { ...animal, growthTicks: -1 } } }], nextSerial: 1 })).toThrow()
+    const restored = decode(JSON.parse(JSON.stringify(saved)))
+    expect(Result.getOrThrow(restoreGameplayEntityMetadata(restored, restored, 'overworld')).entities[0]?.behaviour).toMatchObject({ animal })
+    expect(Result.isSuccess(gameplayOwnerRegistrations({ entities: restored }))).toBe(true)
+    for (const invalid of [
+      { ...animal, growthTicks: -1 }, { ...animal, growthTicks: 24001 },
+      { ...animal, loveTicks: 601 }, { ...animal, breedingCooldownTicks: 6001 },
+      { ...animal, sheared: 'yes' },
+    ]) {
+      expect(() => decode({ entities: [{ ...entity, behaviour: { ...behaviour, animal: invalid } }], nextSerial: 1 })).toThrow()
+    }
   })
   it('restores shulker bullet tracking and rejects invalid tracking entries', () => {
     const decode = Schema.decodeUnknownSync(GameplayEntityRosterSchema)

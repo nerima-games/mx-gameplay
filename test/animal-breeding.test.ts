@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { EntityHealthPoints, EntitySerial, NonNegativeTickCount } from '@nerima-games/mc-kernel'
 import { EntityId, EntityKind } from '@nerima-games/mc-sim'
-import { Result } from 'effect'
+import { Result, Schema } from 'effect'
 import { position } from './support/coordinate-fixtures'
 import { hostileMobSnapshot, type MobRoster } from '../src/domain/entities/mob-frame'
 import { initialAnimalState, initialEcosystemMobState } from '../src/domain/mob/mob-ecosystem'
-import { applyCourtshipGoals, completeAnimalBreeding, planAnimalCourtship } from '../src/domain/mob/animal-breeding'
+import { applyAnimalFollowing, applyCourtshipGoals, completeAnimalBreeding, planAnimalCourtship } from '../src/domain/mob/animal-breeding'
 import type { Courtship } from '../src/domain/mob/animal-courtship'
+import { GameplayEntityRosterSchema, gameplayOwnerRegistrations, restoreGameplayEntityMetadata } from '../src/stages/gameplay-owner-registrations'
 
 const cow = (id: string, x: number) => ({
   id: EntityId(id), kind: EntityKind('cow'), feetPosition: position(x, 64, 0), healthPoints: EntityHealthPoints(10),
@@ -16,7 +17,45 @@ const cow = (id: string, x: number) => ({
 })
 
 describe('animal breeding', () => {
-  it.each(['cow', 'pig', 'sheep', 'chicken', 'bee'])('pairs adult %s only after cooldown and growth end', (kind) => {
+  it('follows the favourite food within ten blocks', () => {
+    const roster: MobRoster = { entities: [cow('near', 10), cow('far', 10.01)], nextSerial: EntitySerial(0) }
+    const player = position(0, 64, 0)
+    const following = applyAnimalFollowing(roster, player, 'wheat')
+    expect(following.entities[0]?.behaviour).toMatchObject({ behaviour: { movementGoal: player } })
+    expect(following.entities[1]).toEqual(roster.entities[1])
+    expect(applyAnimalFollowing(roster, player, 'potato')).toEqual(roster)
+    expect(applyAnimalFollowing(roster, player, undefined)).toEqual(roster)
+    const bee = { ...roster, entities: [{ ...cow('bee', 1), kind: EntityKind('bee') }] }
+    expect(applyAnimalFollowing(bee, player, 'poppy')).toEqual(bee)
+  })
+  it('restarts courtship after restoring a roster saved at tick 59', () => {
+    const initial = Schema.decodeUnknownSync(GameplayEntityRosterSchema)({
+      entities: [cow('a', 0), cow('b', 1)].map((entity) => ({ ...entity, dimension: 'overworld' })), nextSerial: 0,
+    })
+    let pairs: ReadonlyArray<Courtship> = []
+    for (let tick = 0; tick < 59; tick++) pairs = planAnimalCourtship(initial, pairs).ongoing
+    expect(pairs[0]?.ticks).toBe(59)
+    const decoded = Schema.decodeUnknownSync(GameplayEntityRosterSchema)(JSON.parse(JSON.stringify(initial)))
+    const restored = Result.getOrThrow(restoreGameplayEntityMetadata(decoded, decoded, 'overworld'))
+    expect(Result.isSuccess(gameplayOwnerRegistrations({ entities: restored }))).toBe(true)
+    pairs = []
+    const restarted = planAnimalCourtship(restored, pairs, false)
+    expect(restarted.ongoing[0]?.ticks).toBe(0)
+    pairs = restarted.ongoing
+    for (let tick = 0; tick < 59; tick++) {
+      const plan = planAnimalCourtship(restored, pairs)
+      expect(plan.completed).toEqual([])
+      pairs = plan.ongoing
+    }
+    const completed = planAnimalCourtship(restored, pairs).completed
+    const bred = Result.getOrThrow(completeAnimalBreeding(restored, completed))
+    expect(bred.entities).toHaveLength(3)
+    for (const parent of bred.entities.slice(0, 2)) {
+      expect(parent.behaviour).toMatchObject({ behaviour: { animal: { loveTicks: 0, breedingCooldownTicks: 6000 } } })
+    }
+    expect(bred.entities[2]?.behaviour).toMatchObject({ behaviour: { animal: { growthTicks: 24000 } } })
+  })
+  it.each(['cow', 'pig', 'sheep', 'chicken'])('pairs adult %s only after cooldown and growth end', (kind) => {
     const parent = (id: string, growthTicks: number, breedingCooldownTicks: number) => ({
       ...cow(id, id === 'a' ? 0 : 1), kind: EntityKind(kind), behaviour: hostileMobSnapshot({
         ...initialEcosystemMobState(), animal: { ...initialAnimalState(), loveTicks: NonNegativeTickCount(10),
