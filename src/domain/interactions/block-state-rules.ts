@@ -91,7 +91,7 @@ export const observeBlockState = (port: BlockStateWorldPort, input: unknown): Ef
     const type = Result.getOrUndefined(blockTypeOfId(read.cell.block))
     if (type !== 'wheat_crop' && type !== 'potato_crop' && type !== 'nether_wart_crop') return { kind: 'other' }
     const age = read.cell.state.age
-    if (age === undefined || age > (type === 'nether_wart_crop' ? 3 : 7)) return { kind: 'invalid-state' }
+    if (age === undefined || age > (type === 'nether_wart_crop' ? NETHER_WART_MAX_AGE : CROP_MAX_AGE[type]!)) return { kind: 'invalid-state' }
     return { kind: 'crop', age }
   })
 

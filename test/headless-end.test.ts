@@ -109,6 +109,8 @@ it.effect('opens the portal only when the twelfth empty frame is filled', () => 
   expect(yield* runtime.end.insertEye(frames[0]!, selected)).toEqual({ kind: 'Failed', reason: 'Blocked' })
   expect(yield* world.chunkStore.getBlock(center)).toMatchObject({ _tag: 'Block', block: 0 })
   expect(yield* runtime.end.insertEye(frames[11]!, selected)).toEqual({ kind: 'Completed' })
+  expect(yield* observeBlockState(port, frames[11])).toEqual({ kind: 'end-frame', eye: true })
+  expect(yield* observeEndPortalEyes(port, center)).toEqual({ kind: 'complete', eyes: 12 })
   for (let x = -1; x <= 1; x += 1) for (let z = -1; z <= 1; z += 1) expect(yield* world.chunkStore.getBlock(cell(center.x + x, center.y, center.z + z))).toMatchObject({ _tag: 'Block', block: END_PORTAL_BLOCK.PORTAL })
 }))
 
@@ -129,6 +131,8 @@ it.effect('does not complete a portal when a frame chunk is not loaded', () => E
   yield* world.chunkStore.load(chunkCoordOfBlock(target))
   expect((yield* Effect.all(frames.map((p) => world.chunkStore.getBlock(p)))).some((reading) => reading._tag !== 'Block')).toBe(true)
   const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), { forDimension: () => world.chunkStore }, { worldSeed: NoiseSeed(seed) })
+  const port = runtimeBlockStateWorld({ forDimension: () => world.chunkStore }, runtime.coordinator).forDimension('overworld')
+  expect(yield* observeEndPortalEyes(port, center)).toEqual({ kind: 'unloaded' })
   expect(yield* runtime.end.insertEye(target, selected)).toEqual({ kind: 'Completed' })
   yield* world.chunkStore.load(chunkCoordOfBlock(center))
   expect(yield* world.chunkStore.getBlock(center)).toMatchObject({ _tag: 'Block', block: 0 })

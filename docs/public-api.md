@@ -16,13 +16,12 @@ import { makeGameplayStages } from '@nerima-games/mx-gameplay'
 ```
 
 stage が記録した異常は `GameplayFrameState.entityStageFaults` に保持し、`drainGameplayEntityStageFaults(state)` で `EntityStageFault` の配列として取り出す。
-
 回収するホストは `makeGameplayFrameStateForOwner({ coordinator, vitalsOwnerId, statusEffectsOwnerId })` で作った state を保持し、同じ state と既存のサービス、commit を `gameplayStages(state, …, commit)` に渡す。`statusEffectsOwnerId` は任意で、渡すと survival-hunger の starvation と `damage` にも Absorption が効く。
 標準の `makeGameplayStages` と `gameplayModule` は state を内部で生成し、その handle を公開しない。
 `WorldDataFailure` は source、operation、座標、型付きの理由ごとに一度だけ記録し、drain 後も重複除去の履歴を保持する。
 item-use の失敗は、対応する結果の型付き union からも参照できる。
 
-`observeBlockState` は状態付き `BlockStateWorldPort` と座標を受け、作物の年齢または End 枠の eye を返す。対象外のブロックと不正な作物の状態も区別する。`observeEndPortalEyes` は指定した stronghold 中心の12枠を読み、すべて読み取れたときだけ eye の数を返す。未ロード、ワールド外、状態取得非対応、無効な座標は結果の `kind` で区別する。座標は各関数の入口で検証する。
+`observeBlockState` は状態付き `BlockStateWorldPort` と座標を受け、作物の年齢または End 枠の eye を返す。対象外のブロックと不正な作物の状態も区別する。`observeEndPortalEyes` は指定した stronghold 中心の12枠を読み、すべて読み取れたときだけ eye の数を返す。枠の位置に枠ブロックが無い場合も eye なしとして数える。中心の指定は呼び出し側の責任である。未ロード、ワールド外、状態取得非対応、無効な座標は結果の `kind` で区別する。座標は各関数の入口で検証する。
 
 `index.ts` はほかの要素も export する。`makeProjectileRuntime` は、mc-sim の `ProjectileServiceApi` を使う gameplay の呼び出し側に、`launch` と `step` だけを型付きで提供する。projectile の状態、物理計算、commit、event は mc-sim が所有する。この adapter は domain 間の連携向けに見える export で、ホスト連携の契約には含めない。ほかの export の分類は §5 に記す。
 
@@ -637,6 +636,8 @@ legacy overload の `BreakOutcome` は `BlockWriteOutcome` と同じく全域で
 | export | 種別 | 備考 |
 | --- | --- | --- |
 | `BlockStateWorldPort` / `BlockStateRead` / `BlockStateWrite` / `BlockStateEdit` / `BlockStateCell` | **契約** | `GameplayBlockStateWorldApi.forDimension` が返す port と、その read/write が扱う型。`BlockId`、`BlockPosition`、`BlockStateValues` は mc-kernel の語彙を使う |
+| `observeBlockState` / `BlockObservation` / `BlockObservationSchema` / `BlockObservationEncoded` | **契約** | 状態付き port から作物の年齢または End 枠の eye を観測する |
+| `observeEndPortalEyes` / `EndPortalEyeCount` / `EndPortalEyeCountSchema` / `EndPortalEyeCountEncoded` / `EndPortalEyesObservation` / `EndPortalEyesObservationSchema` / `EndPortalEyesObservationEncoded` | **契約** | stronghold 中心の 12 枠を観測し、すべて読めた場合の eye 数または読めなかった理由を返す |
 | `BlockStateRuleRequestId` / `BlockStateRuleRequest` / `BlockStateRuleResult` / `BlockStateRuleOutcome` / `BlockStateRuleFailure` / `BlockIdDecodeFailure` / `HorizontalBlockStateFacing` / `SaplingTreeSpaceStatus` / `SaplingTreeSpaceResult` | **契約** | `requestBlockStateRule` に渡す要求と、`drainBlockStateRuleResults` で受け取る結果の型 |
 | `BlockStateRandomRoll` / `BlockStateRandomRollSchema` | **契約** | [0, 1) の有限数。作物の random tick、苗木の成長、骨粉の苗木判定に使う乱数 |
 | `CropGrowthSpeedLevel` / `CropGrowthSpeedLevelSchema` | **契約** | 1 以上 10 以下の有限数。成長確率は `1 / (floor(25 / speedLevel) + 1)` |

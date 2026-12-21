@@ -18,6 +18,8 @@ import {
 } from '@nerima-games/mc-kernel'
 import { END_PORTAL_FRAME_OFFSETS, type ChunkStoreApi } from '@nerima-games/mc-worldgen'
 import {
+  BlockObservationSchema,
+  EndPortalEyesObservationSchema,
   BlockStateRandomRollSchema,
   BoneMealCropStagesSchema,
   CropGrowthSpeedLevelSchema,
@@ -124,6 +126,42 @@ it.effect('distinguishes invalid input, unavailable state and non-observable blo
     expect(yield* observeBlockState(port, position)).toEqual({ kind: expected })
     expect(yield* observeEndPortalEyes(port, position)).toEqual({ kind: expected })
   }
+}))
+
+it.effect('observes the mature and invalid age boundaries for wheat and potatoes', () => Effect.gen(function* () {
+  const world = memoryWorld([])
+  for (const type of ['wheat_crop', 'potato_crop'] as const) {
+    world.cells.set(keyOf(position), { block: blockId(type), state: { age: ageOf(7) } })
+    expect(yield* observeBlockState(world.port, position)).toEqual({ kind: 'crop', age: 7 })
+    world.cells.set(keyOf(position), { block: blockId(type), state: { age: ageOf(8) } })
+    expect(yield* observeBlockState(world.port, position)).toEqual({ kind: 'invalid-state' })
+  }
+}))
+
+it.effect('decodes every kind returned by the observation functions', () => Effect.gen(function* () {
+  const world = memoryWorld([[position, { block: blockId('wheat_crop'), state: { age: ageOf(7) } }]])
+  const blocks = [yield* observeBlockState(world.port, position)]
+  world.cells.set(keyOf(position), { block: blockId('end_portal_frame'), state: {} })
+  blocks.push(yield* observeBlockState(world.port, position))
+  world.cells.set(keyOf(position), { block: blockId('air'), state: {} })
+  blocks.push(yield* observeBlockState(world.port, position))
+  world.cells.set(keyOf(position), { block: blockId('wheat_crop'), state: {} })
+  blocks.push(yield* observeBlockState(world.port, position))
+  blocks.push(yield* observeBlockState(world.port, null))
+  const eyes = [yield* observeEndPortalEyes(world.port, position), yield* observeEndPortalEyes(world.port, null)]
+  for (const read of [
+    { _tag: 'Unsupported', operation: 'readState' },
+    { _tag: 'Unavailable', reason: 'ChunkNotLoaded' },
+    { _tag: 'Unavailable', reason: 'OutOfWorld' },
+  ] as const) {
+    const port: BlockStateWorldPort = { ...world.port, read: () => Effect.succeed(read) }
+    blocks.push(yield* observeBlockState(port, position))
+    eyes.push(yield* observeEndPortalEyes(port, position))
+  }
+  expect(blocks.map(({ kind }) => kind)).toEqual(['crop', 'end-frame', 'other', 'invalid-state', 'invalid-input', 'unsupported', 'unloaded', 'out-of-world'])
+  expect(eyes.map(({ kind }) => kind)).toEqual(['complete', 'invalid-input', 'unsupported', 'unloaded', 'out-of-world'])
+  for (const observation of blocks) expect(Result.isSuccess(Schema.decodeUnknownResult(BlockObservationSchema)(observation))).toBe(true)
+  for (const observation of eyes) expect(Result.isSuccess(Schema.decodeUnknownResult(EndPortalEyesObservationSchema)(observation))).toBe(true)
 }))
 
 const scriptedWorld = (
