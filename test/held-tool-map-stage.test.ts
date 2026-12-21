@@ -7,6 +7,7 @@ import { GAMEPLAY_MAPS_OWNER_ID, gameplayOwnerRegistrations } from '../src/stage
 import { requestUseEmptyMap } from '../src/index.js'
 import { drainItemUseResults, makeGameplayFrameStateForOwner } from '../src/stages/registration-core.js'
 import { gameplayStages } from '../src/stages/registration.js'
+import { setPlayerDead } from '../src/stages/registration.js'
 import { GAMEPLAY_STAGE_IDS } from '../src/stages/stage-ids.js'
 import { world } from './support/chunk-store-double.js'
 import { makeEntityManagerDouble } from './support/entity-manager-double.js'
@@ -16,7 +17,7 @@ import { SPAWN_POSE } from './support/player-service-double.js'
 import { makeGameplayCommitServices, makeTransactionalChunkStoreDouble } from './support/transactional-stage-doubles.js'
 
 type Fault = 'no-commit' | 'missing-service' | 'missing-owner' | 'invalid-plan' | 'terminal-commit' | 'storage-fail' | 'stale' | 'ledger-schema' | 'merge-conflict'
-  | 'explore-service' | 'explore-owner' | 'explore-plan' | 'explore-terminal' | 'explore-conflict' | 'explore-stale' | 'explore-schema' | 'explore-storage' | 'explore-notfound'
+  | 'explore-service' | 'explore-owner' | 'explore-plan' | 'explore-terminal' | 'explore-conflict' | 'explore-stale' | 'explore-schema' | 'explore-storage' | 'explore-notfound' | 'explore-seed'
 const harness = (failCommits = false, fullCount?: 1 | 2, fault?: Fault) => Effect.gen(function* () {
   const slots = [...emptySlots()]
   if (fullCount !== undefined) slots.fill(Result.getOrThrow(itemStack('stone', 64)))
@@ -27,6 +28,7 @@ const harness = (failCommits = false, fullCount?: 1 | 2, fault?: Fault) => Effec
   const time = yield* makeTimeService()
   const commit = yield* makeGameplayCommitServices(store.api, inventory.api, { playerPose: SPAWN_POSE })
   const calls = yield* Ref.make(0)
+  const metrics = { columns: 0, plans: 0, commits: 0 }
   const coordinator: WorldCommitCoordinatorApi = failCommits || fault === 'terminal-commit' || fault === 'explore-terminal' || fault === 'explore-conflict' ? {
     ...commit.coordinator,
     commit: (request) => Effect.gen(function* () {
@@ -53,9 +55,9 @@ const harness = (failCommits = false, fullCount?: 1 | 2, fault?: Fault) => Effec
     },
   } : commit.coordinator
   const mapService = yield* makeMapService(GAMEPLAY_MAPS_OWNER_ID, {
-    readColumn: (_dimension, x, z) => Effect.succeed((x === 0 && z === 0) || (x === 63 && z === 16)
+    readColumn: (_dimension, x, z) => Effect.sync(() => { metrics.columns++; return (x === 0 && z === 0) || (x === 63 && z === 16)
       ? { kind: 'surface' as const, y: BlockAxis(64), block: AIR_BLOCK_ID }
-      : { kind: 'unloaded' as const }),
+      : { kind: 'unloaded' as const } }),
   }, () => 5)
   if (fault?.startsWith('explore-')) {
     const ledger = yield* commit.coordinator.snapshot(GAMEPLAY_MAPS_OWNER_ID, MapLedgerSchema)
@@ -78,19 +80,103 @@ const harness = (failCommits = false, fullCount?: 1 | 2, fault?: Fault) => Effec
       : fault === 'explore-plan'
         ? { ...mapService, planExplore: () => Effect.fail({ kind: 'unavailable' as const }) }
         : mapService
-  const state = yield* makeGameplayFrameStateForOwner({ coordinator, vitalsOwnerId: commit.vitalsOwnerId! })
+  const stageCoordinator: WorldCommitCoordinatorApi = { ...coordinator, commit: (request) => Effect.gen(function* () {
+    metrics.commits++
+    return yield* coordinator.commit(request)
+  }) }
+  const observedMapService = { ...stageMapService, planExplore: (...args: Parameters<typeof stageMapService.planExplore>) => {
+    metrics.plans++
+    return stageMapService.planExplore(...args)
+  } }
+  const state = yield* makeGameplayFrameStateForOwner({ coordinator: stageCoordinator, vitalsOwnerId: commit.vitalsOwnerId! })
   const stage = gameplayStages(state, store.api, roster.api, inventory.api, undefined, time, undefined, {},
-    fault === 'no-commit' ? undefined : { ...commit, coordinator,
+    fault === 'no-commit' ? undefined : { ...commit, coordinator: stageCoordinator,
       mapsOwnerId: fault === 'missing-owner' || fault === 'explore-owner' ? makeReplicatedOwnerId('missing-map-owner') : GAMEPLAY_MAPS_OWNER_ID,
-      ...(fault === 'missing-service' || fault === 'explore-service' ? {} : { mapService: stageMapService }) })
+      ...(fault === 'missing-service' || fault === 'explore-service' ? {} : { mapService: observedMapService }) })
     .find((entry) => entry.id === GAMEPLAY_STAGE_IDS.interactions)!
   const frame = () => stage.run(DeltaTimeSecs(0)).pipe(Effect.provide(FrameServicesLayer))
   const ledger = () => commit.coordinator.snapshot(GAMEPLAY_MAPS_OWNER_ID, MapLedgerSchema)
   const storage = () => commit.coordinator.snapshot(commit.playerStorageOwnerId, PlayerStorageSnapshotSchema)
-  return { state, commit, frame, ledger, storage, calls }
+  return { state, commit, frame, ledger, storage, calls, metrics }
 })
 
 describe('held map stage', () => {
+  it.effect('explores once per map pixel while stationary and after movement', () => Effect.gen(function* () {
+    const { state, commit, frame, metrics } = yield* harness(false, undefined, 'explore-seed')
+    yield* Ref.set(state.selectedHotbarSlot, 27)
+    yield* frame()
+    const columns = metrics.columns
+    expect(columns).toBeGreaterThan(0)
+    for (let index = 0; index < 4; index++) yield* frame()
+    expect(metrics.columns).toBe(columns)
+    expect(metrics.plans).toBe(1)
+    const player = yield* commit.coordinator.snapshot(commit.playerOwnerId, PlayerServiceSnapshotSchema)
+    yield* commit.coordinator.commit({ expectedRevision: player.revision, expectedDimensions: [], changes: [{
+      ownerId: commit.playerOwnerId, state: { ...player.state, pose: { ...player.state.pose,
+        feetPosition: { ...player.state.pose.feetPosition, x: PositionAxis(1) } } },
+    }] })
+    yield* frame()
+    expect(metrics.plans).toBe(2)
+    expect(metrics.columns).toBeGreaterThan(columns)
+  }))
+
+  it.effect('does not explore or record failure in a different dimension', () => Effect.gen(function* () {
+    const { state, commit, frame, metrics } = yield* harness(false, undefined, 'explore-seed')
+    yield* Ref.set(state.selectedHotbarSlot, 27)
+    const player = yield* commit.coordinator.snapshot(commit.playerOwnerId, PlayerServiceSnapshotSchema)
+    yield* commit.coordinator.commit({ expectedRevision: player.revision, expectedDimensions: [], changes: [{
+      ownerId: commit.playerOwnerId, state: { ...player.state, pose: { ...player.state.pose,
+        feetPosition: { ...player.state.pose.feetPosition, dimension: 'nether' } } },
+    }] })
+    yield* frame()
+    expect(metrics.plans).toBe(0)
+    expect(metrics.commits).toBe(0)
+    expect(yield* Ref.get(state.operationFailures)).toEqual([])
+  }))
+
+  it.effect('does not explore a map outside the selected slot', () => Effect.gen(function* () {
+    const { state, frame, metrics } = yield* harness(false, undefined, 'explore-seed')
+    yield* Ref.set(state.selectedHotbarSlot, 28)
+    yield* frame()
+    expect(metrics.plans).toBe(0)
+    expect(metrics.commits).toBe(0)
+  }))
+
+  it.effect('does not explore or use maps while dead', () => Effect.gen(function* () {
+    const { state, commit, frame, ledger, storage, metrics } = yield* harness(false, undefined, 'explore-seed')
+    const inventory = yield* storage()
+    const slots = [...inventory.state.inventory.slots]
+    slots[28] = Result.getOrThrow(itemStack('map', 1))
+    yield* commit.coordinator.commit({ expectedRevision: inventory.revision, expectedDimensions: [], changes: [{
+      ownerId: commit.playerStorageOwnerId, state: { ...inventory.state, inventory: { slots } },
+    }] })
+    yield* Ref.set(state.selectedHotbarSlot, 27)
+    yield* setPlayerDead(state, true)
+    const beforeLedger = (yield* ledger()).state
+    const beforeStorage = (yield* storage()).state
+    const commits = metrics.commits
+    yield* requestUseEmptyMap(state, 'dead', 28)
+    yield* frame()
+    expect(metrics.plans).toBe(0)
+    expect(metrics.commits).toBe(commits)
+    expect((yield* ledger()).state).toEqual(beforeLedger)
+    expect((yield* storage()).state).toEqual(beforeStorage)
+  }))
+
+  it.effect('does not commit an exploration plan with no changes', () => Effect.gen(function* () {
+    const { state, commit, frame, metrics } = yield* harness(false, undefined, 'explore-seed')
+    yield* Ref.set(state.selectedHotbarSlot, 27)
+    yield* frame()
+    const commits = metrics.commits
+    const player = yield* commit.coordinator.snapshot(commit.playerOwnerId, PlayerServiceSnapshotSchema)
+    yield* commit.coordinator.commit({ expectedRevision: player.revision, expectedDimensions: [], changes: [{
+      ownerId: commit.playerOwnerId, state: { ...player.state, pose: { ...player.state.pose,
+        feetPosition: { ...player.state.pose.feetPosition, x: PositionAxis(-1) } } },
+    }] })
+    yield* frame()
+    expect(metrics.plans).toBe(2)
+    expect(metrics.commits).toBe(commits)
+  }))
   it('rejects an invalid saved map ledger', () => {
     expect(gameplayOwnerRegistrations({ maps: null })).toEqual(Result.fail({ _tag: 'InvalidGameplayOwnerInitialState', field: 'maps' }))
   })

@@ -2175,11 +2175,14 @@ const processEmptyMapUse = (
   yield* finish(true, 'Created')
 })
 
+type ExploredMapPixel = { id: number; dimension: string; x: number; z: number }
+
 const exploreHeldMap = (
   state: GameplayFrameState,
   context: GameplayStageContext['commit'],
   player: Schema.Schema.Type<typeof PlayerServiceSnapshotSchema> | undefined,
   missingOwner: () => Effect.Effect<void>,
+  lastExplored: { value: ExploredMapPixel | undefined },
 ): Effect.Effect<void> => Effect.gen(function* () {
   const slot = yield* Ref.get(state.selectedHotbarSlot)
   if (slot === undefined || context === undefined || player === undefined) return
@@ -2214,6 +2217,11 @@ const exploreHeldMap = (
     }
     if (map.dimension !== player.pose.feetPosition.dimension) return
     const location = player.pose.feetPosition
+    const width = 2 ** map.scale
+    const pixel = { id, dimension: location.dimension, x: Math.floor((location.x - map.center.x) / width) + 64,
+      z: Math.floor((location.z - map.center.z) / width) + 64 }
+    const previous = lastExplored.value
+    if (previous?.id === pixel.id && previous.dimension === pixel.dimension && previous.x === pixel.x && previous.z === pixel.z) return
     const planned = yield* Effect.result(context.mapService.planExplore({ world: ledger.success.world,
       expectedRevision: ledger.success.revision, expectedDimensions: [], state: ledger.success.state }, id,
     { dimension: location.dimension, position: location }))
@@ -2221,9 +2229,15 @@ const exploreHeldMap = (
       yield* recordGameplayStageFailure(state, { _tag: 'Failed', operation: 'PlanBuild', subject: 'ItemUse', error: { _tag: 'MapServiceFailure', error: planned.failure } })
       return
     }
-    if (planned.success.changes.length === 0) return
+    if (planned.success.changes.length === 0) {
+      lastExplored.value = pixel
+      return
+    }
     const committed = yield* Effect.result(context.coordinator.commit(planned.success))
-    if (Result.isSuccess(committed)) return
+    if (Result.isSuccess(committed)) {
+      lastExplored.value = pixel
+      return
+    }
     yield* recordGameplayStageFailure(state, { _tag: 'Failed', operation: 'WorldCommit', subject: 'ItemUse', error: committed.failure })
     if (!isRetryableWorldCommitFailure(committed.failure)) return
   }
@@ -4025,6 +4039,7 @@ export const makeInteractionsStage = (context: GameplayStageContext): StageRegis
   const enchantmentTableService = enchantmentTableServices.get(state)
   const runSaplingGrowthTick = makeSaplingGrowthTick(state, store, context.blockStateWorld)
   let reportedMissingMapOwner = false
+  const lastExplored: { value: ExploredMapPixel | undefined } = { value: undefined }
   const missingMapOwner = () => Effect.gen(function* () {
     if (reportedMissingMapOwner) return
     reportedMissingMapOwner = true
@@ -4064,7 +4079,7 @@ export const makeInteractionsStage = (context: GameplayStageContext): StageRegis
           playerDead,
         )
         const playerState = yield* gameplayPlayerStateForStage(state, commit)
-        if (!playerDead && !spyglassStorageFailed) yield* exploreHeldMap(state, commit, playerState, missingMapOwner)
+        if (!playerDead && !spyglassStorageFailed) yield* exploreHeldMap(state, commit, playerState, missingMapOwner, lastExplored)
         const portalTravel = commit !== undefined && playerState !== undefined
           ? { commit, playerState }
           : undefined
