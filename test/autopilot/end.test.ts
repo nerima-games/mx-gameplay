@@ -216,6 +216,14 @@ describe('group D stage decisions', () => {
     }
   }))
 
+  it.effect('gives up instead of finishing when the Nether has no visible portal for the next four stages', () => Effect.gen(function* () {
+    const base = yield* baseObservation
+    const nether = inDimension(base, 'nether')
+    for (const end of ['throw-eye', 'stronghold', 'insert-eye', 'enter-end']) {
+      expect(decideAutopilot(memory(end), { ...nether, blocks: [], storage: stock([['eye_of_ender', 13]]) }, undefined)).toMatchObject({ _tag: 'GaveUp', reason: 'NoVisibleMob' })
+    }
+  }))
+
   it.effect('gathers blaze powder in the Nether instead of returning with a missing powder', () => Effect.gen(function* () {
     const base = yield* baseObservation
     const nether = inDimension(base, 'nether')

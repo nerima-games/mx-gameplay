@@ -69,7 +69,10 @@ export const decideGroupD = (memory: AutopilotMemory, observation: AutopilotObse
   const walkTo = (x: number, y: number, z: number): AutopilotDecision => action({ _tag: 'Walk', destination: position(PositionAxis(x), PositionAxis(y), PositionAxis(z)) })
   const end = memory.objective.end
 
-  if ((end === 'throw-eye' || end === 'stronghold' || end === 'insert-eye' || end === 'enter-end') && feet.dimension === 'nether') return prerequisite('ender-eyes')
+  if ((end === 'throw-eye' || end === 'stronghold' || end === 'insert-eye' || end === 'enter-end') && feet.dimension === 'nether') {
+    const returned = prerequisite('ender-eyes')
+    return returned._tag === 'Finished' ? { _tag: 'GaveUp', memory, reason: 'NoVisibleMob' } : returned
+  }
 
   if (end === 'enter-end') {
     if (feet.dimension === 'end') return finished()
