@@ -271,7 +271,7 @@ plan.md §4.2 を素直に読むと `input` の後ろでもあり、`redstone` �
 
 headless 実行器は、選んだ物が `eye_of_ender` なら `runtime.end.throwEye` を呼んで 1 tick 進め、`UseBlock` の対象が `end_portal_frame` なら `runtime.end.insertEye`、`end_portal` なら `runtime.end.usePortal` を呼ぶ。
 
-`defeat-dragon` は End で帰りの `end_portal` が見えると撃破を記憶して終わる。竜が見えれば強い武器を選んで攻撃し、見えなければ足場の中央で待つ。`return-portal` は撃破の記憶がある状態で地上へ戻ると終わる。記憶が無ければ `defeat-dragon` に戻り、End の帰りの門を使う。
+`defeat-dragon` は End で帰りの `end_portal` が見えると撃破を記憶して終わる。竜が見えれば強い武器を選んで攻撃し、見えなければ足場の中央で待つ。headless 実行器は竜への `Attack` の照準 tick 中に竜が perching を離れて `OutOfReach` になったときだけ、空振りとして 20 tick 待って `Completed` を返し、他の失敗は `Failed` のまま返す。竜の段階の終了は呼び出し側が `until` で渡す停止条件に依存する。`return-portal` は撃破の記憶がある状態で地上へ戻ると終わる。記憶が無ければ `defeat-dragon` に戻り、End の帰りの門を使う。
 
 headless の `Place` は対象に接する支えを下、左右、前後、上の順に試す。どの面にも照準できなければ `OutOfReach` を返す。
 
