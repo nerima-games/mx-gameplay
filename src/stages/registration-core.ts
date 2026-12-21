@@ -3714,7 +3714,7 @@ export const requestUseEmptyMap = (
   requestId: ItemUseRequestId,
   slotIndex: HotbarInventoryContext['slotIndex'],
 ): Effect.Effect<void> => Ref.update(state.pendingItemUses, (pending) => [
-  ...pending, { action: 'UseEmptyMap' as const, requestId, slotIndex, attempts: 0 },
+  ...pending, { action: 'UseEmptyMap', requestId, slotIndex, attempts: 0 } satisfies MapItemUseRequest,
 ])
 
 /** Replace one destination dimension's known-portal snapshot for subsequent crossings. */
