@@ -301,6 +301,8 @@ headless runtime の `tick` はネザーの門を通過した後、到着先の�
 | `makeGameplayFrameStateForOwner` | **契約（state handle の生成用途）** | `{ coordinator, vitalsOwnerId, statusEffectsOwnerId? }` から state を作る。`statusEffectsOwnerId` を渡すと survival-hunger の starvation と `damage` にも Absorption を適用し、省略すると吸収しない。ホストはこの handle を stage 構築と fault 回収に保持する |
 | `makeGameplayFrameState` | 内部(可視) | 再入可能な初期化。テストが 2 つ作って独立性を検査する（DN-GP-6） |
 | `GameplayFrameState` | **契約（handle 型のみ）** | stage 構築と fault 回収に渡す handle。内部は一時状態でありセーブ対象ではない。文書化された受信箱以外の内部Refへの直接書き込みは契約に含めない |
+| `setUseHeld` / `getSpyglassUse` | **契約** | ホストは `selectedHotbarSlot` に選択中の inventory slot（27〜35）または `undefined` を毎 frame 設定し、`setUseHeld` で使用ボタンの押下・解放を積む。`getSpyglassUse` は望遠鏡の使用状態を返す |
+| `getHeldToolView` | **契約** | ホストが同一 tick の snapshot と地図・初期地点の取得手段を port に渡し、選択中の道具の表示状態を取得する |
 | `requestShieldBlocking` | 内部(可視) | `SetShieldBlocking` を次の entities tick に積む。盾の装備状態と構え時間は stage が検証する |
 | `setPortalCandidates` | **契約** | ホストが宛先次元ごとの既知ポータル snapshot を渡す。未設定の次元は空候補として扱い、新規ポータル設計になる |
 | `drainPortalTravels` | **契約** | 成立した移動を FIFO で 1 回だけ取り出す。2 回目の drain は空になる |

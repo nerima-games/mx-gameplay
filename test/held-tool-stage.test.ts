@@ -93,6 +93,14 @@ describe('held tool stage', () => {
     expect(yield* getSpyglassUse(state)).toStrictEqual({ active: false })
   }))
 
+  it.effect('press with an empty selected slot does not activate', () => Effect.gen(function* () {
+    const { state, frame } = yield* spyglassHarness
+    yield* Ref.set(state.selectedHotbarSlot, 29)
+    yield* setUseHeld(state, true)
+    yield* frame()
+    expect(yield* getSpyglassUse(state)).toStrictEqual({ active: false })
+  }))
+
   it.effect('storage read failure stops an active spyglass', () => Effect.gen(function* () {
     const slots = [...emptySlots()]
     slots[27] = Result.getOrThrow(itemStack('spyglass', 1))
