@@ -69,6 +69,8 @@ export const decideGroupD = (memory: AutopilotMemory, observation: AutopilotObse
   const walkTo = (x: number, y: number, z: number): AutopilotDecision => action({ _tag: 'Walk', destination: position(PositionAxis(x), PositionAxis(y), PositionAxis(z)) })
   const end = memory.objective.end
 
+  if ((end === 'throw-eye' || end === 'stronghold' || end === 'insert-eye' || end === 'enter-end') && feet.dimension === 'nether') return prerequisite('ender-eyes')
+
   if (end === 'enter-end') {
     if (feet.dimension === 'end') return finished()
     const portal = nearest('end_portal')
@@ -107,12 +109,12 @@ export const decideGroupD = (memory: AutopilotMemory, observation: AutopilotObse
       const updated: AutopilotMemory = { ...memory, end: { ...memory.end, bearing: { x: PositionAxis(eye.x / length), z: PositionAxis(eye.z / length) }, origin: { x: feet.x, z: feet.z } } }
       return { _tag: 'Continue', memory: updated, intent: { _tag: 'Wait', ticks: NonNegativeTickCount(1) } }
     }
-    if (count('eye_of_ender') === 0) return prerequisite('ender-eyes')
+    if (count('eye_of_ender') < ENDER_EYE_GOAL) return prerequisite('ender-eyes')
     return hold('eye_of_ender') ?? action({ _tag: 'UseItem' })
   }
   if (end === 'ender-eyes') {
-    if (count('eye_of_ender') >= ENDER_EYE_GOAL) return finished()
     if (feet.dimension === 'nether') {
+      if (count('eye_of_ender') < ENDER_EYE_GOAL && count('blaze_powder') === 0) return prerequisite('blaze-powder', decideGroupC)
       const portal = nearest('nether_portal')
       if (portal !== undefined) {
         if (observation.blocks.some((block) => type(block) === 'nether_portal' && block.position.x === Math.floor(feet.x) && block.position.z === Math.floor(feet.z) && (block.position.y === Math.floor(feet.y) || block.position.y === Math.floor(feet.y) + 1))) return action({ _tag: 'Wait', ticks: NonNegativeTickCount(20) })
@@ -120,6 +122,7 @@ export const decideGroupD = (memory: AutopilotMemory, observation: AutopilotObse
         return walkTo(portal.position.x + 0.5, lowest, portal.position.z + 0.5)
       }
     }
+    if (count('eye_of_ender') >= ENDER_EYE_GOAL) return finished()
     if (count('ender_pearl') === 0) return prerequisite('ender-pearls', decideGroupC)
     if (count('blaze_powder') === 0) return prerequisite('blaze-powder', decideGroupC)
     return action({ _tag: 'Craft', grid: eyeOfEnder })
