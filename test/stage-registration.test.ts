@@ -661,6 +661,10 @@ describe('§2.3-3 the total order belongs to mc-compose', () => {
       expect(byId.get(GAMEPLAY_STAGE_IDS.enderDragon)?.after).toStrictEqual([
         GAMEPLAY_STAGE_IDS.entities,
       ])
+      expect(byId.get(GAMEPLAY_STAGE_IDS.goalProgress)?.after).toStrictEqual([
+        GAMEPLAY_STAGE_IDS.enderDragon,
+        GAMEPLAY_STAGE_IDS.interactions,
+      ])
       expect(byId.get(GAMEPLAY_STAGE_IDS.fluids)?.after).toStrictEqual([
         GAMEPLAY_STAGE_IDS.enderDragon,
       ])

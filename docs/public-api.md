@@ -23,7 +23,9 @@ item-use の失敗は、対応する結果の型付き union からも参照で�
 
 `observeBlockState` は状態付き `BlockStateWorldPort` と座標を受け、作物の年齢または End 枠の eye を返す。対象外のブロックと不正な作物の状態も区別する。`observeEndPortalEyes` は指定した stronghold 中心の12枠を読み、すべて読み取れたときだけ eye の数を返す。枠の位置に枠ブロックが無い場合も eye なしとして数える。中心の指定は呼び出し側の責任である。未ロード、ワールド外、状態取得非対応、無効な座標は結果の `kind` で区別する。座標は各関数の入口で検証する。
 
-`getGoalProgressView` は目標 ID を検証し、gameplay stage が記録した達成済みステージを返す。進捗は実行中に単調に増える。保存は行わず、再開時は持ち物に基づく達成を再計算し、イベントの履歴は失われる。
+`getGoalProgressView` は `GOAL_CATALOG` にある目標 ID を検証し、それ以外を `SchemaError` で拒否する。gameplay stage が記録した達成済みステージを返し、進捗は実行中に単調に増える。保存は行わず、再開時は持ち物に基づく達成を再計算し、イベントの履歴は失われる。
+
+`resolveBedSleep` の拒否理由は、別次元、昼（雷雨を除く）、距離、障害物、近くの敵の順に判定する。`withinReach` は目の位置からクリックしたブロックの AABB までの最短距離が `DEFAULT_BLOCK_REACH`（5）以内であることを示す。`obstructed` はクリックしたセルの真上が `passable` でないことを示す。もう半分のベッドは調べず、スラブや絨毯のように `passable` でないブロックも障害物として扱う。
 
 `index.ts` はほかの要素も export する。`makeProjectileRuntime` は、mc-sim の `ProjectileServiceApi` を使う gameplay の呼び出し側に、`launch` と `step` だけを型付きで提供する。projectile の状態、物理計算、commit、event は mc-sim が所有する。この adapter は domain 間の連携向けに見える export で、ホスト連携の契約には含めない。ほかの export の分類は §5 に記す。
 
@@ -331,7 +333,6 @@ headless runtime の `tick` はネザーの門を通過した後、到着先の�
 | `getHeldToolView` | **契約** | ホストが同一 tick の snapshot と地図・初期地点の取得手段を port に渡し、選択中の道具の表示状態を取得する |
 | `getMiningView` | **契約** | 採掘進捗と同一 tick の選択 item から必要な道具、採取可能か、残り秒を取得する。採掘中でなければ `null`、破壊不能なら残り秒は `null` |
 | `getAnimalsView` | **契約** | 同じ revision のプレイヤーと動物を読み、同じ次元の指定半径内にいる生存中の牛・豚・羊・鶏・ハチの種類、年齢、恋と繁殖待ちの残り tick を返す。羊には毛刈り状態も返す。半径は非負の有限値として検証する。旧データの動物状態が無い場合は成体で残り tick は 0 とする |
-| `getGoalProgressView` / `GoalProgressView` / `GoalProgressViewSchema` / `GoalProgressViewEncoded` | **契約** | 目標 ID を検証し、その目標の達成済みステージを返す |
 | `requestAnimalItemUse` | **契約** | 指定した対象への給餌または毛刈りを要求し、結果を `drainItemUseResults` で取得する。実行時に 3 ブロックを超える対象と別次元の対象は `InvalidTarget` で拒否する |
 | `requestTargetedAnimalItemUse` | **契約** | 照準の最初のエンティティに対して給餌または毛刈りを要求する。対象が動物でなければ拒否される。ブロックが手前にある場合や対象が無い場合は要求しない。結果は `drainItemUseResults` で取得する |
 | `getFishingView` | **契約** | coordinator の釣り owner から actor の浮き ID と `cast` / `bite` を読む。釣りをしていなければ `null`。owner の読取失敗は Effect のエラーとして返す |
@@ -831,6 +832,12 @@ gameplay stage の各経路は、採掘とアイテム使用の overflow、近�
 | --- | --- | --- |
 | `ExperienceOrbValue` / `ExperienceOrbAbsorption` / `ExperienceOrbVitalsOwnerSnapshot` / `ExperienceOrbAbsorptionFailure` / `ExperienceOrbAbsorptionCommitResultInvalid` と各 `Schema` / `ExperienceOrbOwnerSnapshotSchema` | 内部(可視) | XP 値、owner snapshot、吸収結果の shape を検査する |
 | `vitalsOwnerRegistration` / `experienceOrbOwnerRegistration` / `createExperienceOrbValue` / `absorbExperienceOrb` | 内部(可視) | XP orb と vitals の候補を `WorldCommitCoordinator` の 1 回の commit で確定し、commit 後の state から event を作る |
+
+### stages/goal-observation.ts
+
+| export | 分類 | 意味 |
+| --- | --- | --- |
+| `getGoalProgressView` / `GoalProgressView` / `GoalProgressViewSchema` / `GoalProgressViewEncoded` | **契約** | カタログにある目標 ID を検証し、その目標の達成済みステージを返す |
 
 ### domain/goal-catalog.ts
 

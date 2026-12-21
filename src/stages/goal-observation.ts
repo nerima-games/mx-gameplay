@@ -1,11 +1,14 @@
 import type { PlayerStorageSnapshotSchema } from '@nerima-games/mc-sim'
 import { Effect, Ref, Schema } from 'effect'
 import type { GoalId, GoalObservation, GoalSignal, GoalStageId } from '../domain/goal-catalog.js'
+import { GOAL_CATALOG } from '../domain/goal-catalog.js'
 import type { GameplayFrameState } from './registration-core.js'
 
 type GoalIdEncoded = typeof Schema.String.Encoded
 type GoalStageIdEncoded = typeof Schema.String.Encoded
-const GoalProgressGoalIdSchema: Schema.Codec<GoalId, GoalIdEncoded> = Schema.String.pipe(Schema.brand('GoalId'))
+const GoalProgressGoalIdSchema: Schema.Codec<GoalId, GoalIdEncoded> = Schema.String
+  .check(Schema.makeFilter((id) => GOAL_CATALOG.some((goal) => goal.id === id)))
+  .pipe(Schema.brand('GoalId'))
 const GoalProgressStageIdSchema: Schema.Codec<GoalStageId, GoalStageIdEncoded> = Schema.String.pipe(Schema.brand('GoalStageId'))
 export type GoalProgressView = Readonly<{ goal: GoalId; completed: ReadonlyArray<GoalStageId> }>
 export type GoalProgressViewEncoded = Readonly<{ goal: GoalIdEncoded; completed: ReadonlyArray<GoalStageIdEncoded> }>
@@ -18,7 +21,8 @@ export const getGoalProgressView = (state: GameplayFrameState, input: unknown): 
   Effect.gen(function* () {
     const goal = yield* Schema.decodeUnknownEffect(GoalProgressGoalIdSchema)(input)
     const progress = yield* Ref.get(state.goalProgress)
-    return yield* Schema.decodeUnknownEffect(GoalProgressViewSchema)({ goal, completed: [...(progress[goal] ?? [])] })
+    const completed = Object.hasOwn(progress, goal) ? progress[goal] : undefined
+    return yield* Schema.decodeUnknownEffect(GoalProgressViewSchema)({ goal, completed: [...(completed ?? [])] })
   })
 
 const itemSignals = {

@@ -26,7 +26,7 @@ export const makeGoalProgressStage = ({ state, commit }: GameplayStageContext): 
       }
       const encounter = yield* Effect.result(commit.coordinator.snapshot(GAMEPLAY_END_DRAGON_OWNER_ID, EndDragonOwnerSnapshotSchema))
       if (Result.isFailure(encounter)) {
-        yield* recordGameplayStageFailure(state, { _tag: 'Failed', operation: 'OwnerSnapshot', subject: 'Player', error: encounter.failure })
+        yield* recordGameplayStageFailure(state, { _tag: 'Failed', operation: 'OwnerSnapshot', subject: 'Player', requestId: 'goal-progress-dragon', error: encounter.failure })
       } else {
         endCrystalDestroyed = encounter.success.state.crystals.some(({ destroyed }) => destroyed) ? 1 : 0
       }

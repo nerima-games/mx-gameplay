@@ -101,9 +101,10 @@ describe('UseBlock executor', () => {
   it.effect('maps each sleep result to an outcome', () => Effect.gen(function* () {
     const { runtime, stores, world } = yield* makeBedroom(0.3)
     expect(yield* executeHeadless(runtime, stores, { _tag: 'UseBlock', target: near })).toMatchObject({ _tag: 'Failed', reason: 'Blocked', cause: { _tag: 'SleepRejected', reason: 'not-night-or-thunder' } })
-    expect(yield* executeHeadless(runtime, stores, { _tag: 'UseBlock', target: far })).toEqual({ _tag: 'Failed', reason: 'OutOfReach' })
+    expect(yield* executeHeadless(runtime, stores, { _tag: 'UseBlock', target: far })).toMatchObject({ _tag: 'Failed', reason: 'Blocked', cause: { _tag: 'SleepRejected', reason: 'not-night-or-thunder' } })
     expect(yield* executeHeadless(runtime, stores, { _tag: 'UseBlock', target: blockPosition(BlockAxis(4), BlockAxis(63), BlockAxis(4)) })).toEqual({ _tag: 'Failed', reason: 'Unavailable' })
     yield* world.time.setTimeOfDay(InterpolationFraction(NIGHT))
+    expect(yield* executeHeadless(runtime, stores, { _tag: 'UseBlock', target: far })).toEqual({ _tag: 'Failed', reason: 'OutOfReach' })
     expect(yield* executeHeadless(runtime, stores, { _tag: 'UseBlock', target: near })).toEqual({ _tag: 'Completed' })
   }))
 

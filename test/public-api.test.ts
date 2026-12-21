@@ -141,6 +141,7 @@ describe('public API surface', () => {
   )
 
   it('exports autopilot and headless types', () => {
+    expectTypeOf<gameplay.GoalProgressView>().toEqualTypeOf<import('../src/stages/goal-observation').GoalProgressView>()
     expectTypeOf<gameplay.GoalProgressViewEncoded>().toEqualTypeOf<import('../src/stages/goal-observation').GoalProgressViewEncoded>()
     expectTypeOf<gameplay.AutopilotObservation>().toEqualTypeOf<import('../src/autopilot/observation').AutopilotObservation>()
     expectTypeOf<gameplay.AutopilotIntent>().toEqualTypeOf<import('../src/autopilot/intent').AutopilotIntent>()

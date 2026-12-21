@@ -52,6 +52,11 @@ export const resolveBedSleep = (
   if (input.dimension !== 'overworld') {
     return Result.succeed({ _tag: 'SleepRejected', reason: 'wrong-dimension' })
   }
+  const night = isNight(input.timeOfDay)
+  if (Result.isFailure(night)) return Result.fail(night.failure)
+  if (!night.success && input.weather !== 'thunder') {
+    return Result.succeed({ _tag: 'SleepRejected', reason: 'not-night-or-thunder' })
+  }
   if (!input.withinReach) {
     return Result.succeed({ _tag: 'SleepRejected', reason: 'too-far' })
   }
@@ -61,12 +66,6 @@ export const resolveBedSleep = (
   if (input.dangerNearby) {
     return Result.succeed({ _tag: 'SleepRejected', reason: 'danger-nearby' })
   }
-  const night = isNight(input.timeOfDay)
-  if (Result.isFailure(night)) return Result.fail(night.failure)
-  if (!night.success && input.weather !== 'thunder') {
-    return Result.succeed({ _tag: 'SleepRejected', reason: 'not-night-or-thunder' })
-  }
-
   return Result.succeed({
     _tag: 'SleepAccepted',
     morningTimeOfDay: DAWN_FRACTION,
