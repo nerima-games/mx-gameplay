@@ -14,6 +14,8 @@ import { makeHeadlessRuntime } from '../src/headless/runtime.js'
 import { EYE_LEVEL_OFFSET } from '../src/domain/in-memory-player.js'
 import * as chunkWindow from '../src/domain/chunk-window.js'
 import * as worldgen from '@nerima-games/mc-worldgen'
+import { runtimeBlockStateWorld } from '../src/headless/world.js'
+import { observeBlockState, observeEndPortalEyes } from '../src/domain/interactions/block-state-rules.js'
 import { vi } from 'vitest'
 
 vi.mock('@nerima-games/mc-worldgen', async (importOriginal) => {
@@ -97,13 +99,18 @@ it.effect('opens the portal only when the twelfth empty frame is filled', () => 
   const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: [] }, inventory: slots, spawnPose: { feetPosition: position(center.x, center.y, center.z), yawRadians: 0, pitchRadians: 0 } })
   const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), { forDimension: () => world.chunkStore }, { worldSeed: NoiseSeed(42) })
   for (const frame of frames) yield* world.chunkStore.load(chunkCoordOfBlock(frame))
+  const port = runtimeBlockStateWorld({ forDimension: () => world.chunkStore }, runtime.coordinator).forDimension('overworld')
   for (let index = 0; index < 11; index += 1) {
     expect(yield* world.chunkStore.getBlock(frames[index]!)).toMatchObject({ _tag: 'Block', block: END_PORTAL_BLOCK.FRAME_EMPTY })
     expect(yield* runtime.end.insertEye(frames[index]!, selected)).toEqual({ kind: 'Completed' })
+    expect(yield* observeBlockState(port, frames[index])).toEqual({ kind: 'end-frame', eye: true })
+    expect(yield* observeEndPortalEyes(port, center)).toEqual({ kind: 'complete', eyes: index + 1 })
   }
   expect(yield* runtime.end.insertEye(frames[0]!, selected)).toEqual({ kind: 'Failed', reason: 'Blocked' })
   expect(yield* world.chunkStore.getBlock(center)).toMatchObject({ _tag: 'Block', block: 0 })
   expect(yield* runtime.end.insertEye(frames[11]!, selected)).toEqual({ kind: 'Completed' })
+  expect(yield* observeBlockState(port, frames[11])).toEqual({ kind: 'end-frame', eye: true })
+  expect(yield* observeEndPortalEyes(port, center)).toEqual({ kind: 'complete', eyes: 12 })
   for (let x = -1; x <= 1; x += 1) for (let z = -1; z <= 1; z += 1) expect(yield* world.chunkStore.getBlock(cell(center.x + x, center.y, center.z + z))).toMatchObject({ _tag: 'Block', block: END_PORTAL_BLOCK.PORTAL })
 }))
 
@@ -124,6 +131,8 @@ it.effect('does not complete a portal when a frame chunk is not loaded', () => E
   yield* world.chunkStore.load(chunkCoordOfBlock(target))
   expect((yield* Effect.all(frames.map((p) => world.chunkStore.getBlock(p)))).some((reading) => reading._tag !== 'Block')).toBe(true)
   const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), { forDimension: () => world.chunkStore }, { worldSeed: NoiseSeed(seed) })
+  const port = runtimeBlockStateWorld({ forDimension: () => world.chunkStore }, runtime.coordinator).forDimension('overworld')
+  expect(yield* observeEndPortalEyes(port, center)).toEqual({ kind: 'unloaded' })
   expect(yield* runtime.end.insertEye(target, selected)).toEqual({ kind: 'Completed' })
   yield* world.chunkStore.load(chunkCoordOfBlock(center))
   expect(yield* world.chunkStore.getBlock(center)).toMatchObject({ _tag: 'Block', block: 0 })
