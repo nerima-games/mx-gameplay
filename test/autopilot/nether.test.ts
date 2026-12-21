@@ -40,28 +40,28 @@ describe('Nether progression', () => {
     const storage = (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)).state
     expect(inventoryGoals(storage).blazeRods).toBeGreaterThanOrEqual(1)
   }))
-  it.effect('approaches blazes and collects six rods', () => Effect.gen(function* () {
-    const { world, stores } = yield* setup([['stone_sword', 1], ['blaze_rod', 3]])
+  it.effect('approaches blazes and collects seven rods', () => Effect.gen(function* () {
+    const { world, stores } = yield* setup([['stone_sword', 1], ['blaze_rod', 4]])
     for (const [x, z] of [[2, 4], [5, 3], [8, 4], [2, 7], [8, 7], [3, 9], [7, 9]] as const) yield* spawn(world, 'blaze', x + 0.5, z + 0.5)
     const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
     const result = yield* runProgressionBot(runtime, stores, { start: GoalStageId('blaze-rods'), end: GoalStageId('blaze-rods') }, RandomSeed(1))
     expect(result, JSON.stringify(result)).toMatchObject({ _tag: 'Finished' })
     const storage = (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)).state
-    expect(inventoryGoals(storage).blazeRods).toBeGreaterThanOrEqual(6)
+    expect(inventoryGoals(storage).blazeRods).toBeGreaterThanOrEqual(7)
     const roster = (yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)).state
     expect(roster.entities.length).toBeLessThanOrEqual(4)
   }))
   it.effect('collects pearls without attacking a blaze', () => Effect.gen(function* () {
     const { world, stores } = yield* setup([['stone_sword', 1], ['ender_pearl', 9]])
     const blaze = yield* spawn(world, 'blaze', 5.5, 3.5)
-    for (const [x, z] of [[2, 4], [8, 4], [2, 7], [8, 7], [3, 9], [7, 9]] as const) yield* spawn(world, 'enderman', x + 0.5, z + 0.5)
+    for (const [x, z] of [[2, 4], [8, 4], [2, 7], [8, 7], [3, 9], [7, 9], [1, 2], [5, 2], [9, 2], [1, 5], [5, 9], [9, 5]] as const) yield* spawn(world, 'enderman', x + 0.5, z + 0.5)
     const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
     const result = yield* runProgressionBot(runtime, stores, { start: GoalStageId('ender-pearls'), end: GoalStageId('ender-pearls') }, RandomSeed(1))
     const roster = (yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)).state
     expect(roster.entities.some((entity) => entity.id === blaze.id)).toBe(true)
     expect(result, JSON.stringify(result)).toMatchObject({ _tag: 'Finished' })
     const storage = (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)).state
-    expect(inventoryGoals(storage).enderPearls).toBeGreaterThanOrEqual(12)
+    expect(inventoryGoals(storage).enderPearls).toBeGreaterThanOrEqual(13)
   }))
   it.effect('finds a fortress and crafts blaze powder', () => Effect.gen(function* () {
     const { world, stores } = yield* setup([['blaze_rod', 1]])
