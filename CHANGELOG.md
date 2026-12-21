@@ -1,5 +1,23 @@
 # @nerima-games/mx-gameplay
 
+## 0.18.0
+
+### Minor Changes
+
+- Expose crop age and End portal frame observations from stateful world ports.
+
+- Expose goal progress and distinguish sleep refusals for distance and obstruction.
+  
+  This adds required `withinReach` and `obstructed` fields to `BedSleepInput`, a breaking change for hosts.
+
+- Add animal following, breeding rewards, sheep regrowth, targeted animal use, and animal observations.
+
+### Patch Changes
+
+- Add dragon combat and return portal progression to the autopilot.
+
+- Expose gameplay interaction state for screen presentation.
+
 ## 0.17.0
 
 ### Minor Changes
