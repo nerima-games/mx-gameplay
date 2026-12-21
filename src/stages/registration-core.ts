@@ -174,6 +174,7 @@ import {
 } from '@nerima-games/mc-sim'
 import { Brand, Effect, Equal, Option, Ref, Result, Schema, SchemaParser, Semaphore } from 'effect'
 import { GameplayPickBlockTargetSchema } from '../domain/interactions/pick-block-item.js'
+import { initialSpyglassUse, type SpyglassUseState } from '../domain/interactions/spyglass-use.js'
 import {
   type GameplayStageBlockTypeDecodeFailure,
   type GameplayStageWorldFaultReason,
@@ -1368,6 +1369,10 @@ export type GameplayFrameState = {
   readonly targetPosition: Ref.Ref<Position | undefined>
   readonly timeOfDay: Ref.Ref<number>
   readonly heldTool: Ref.Ref<BlockLootContext>
+  readonly selectedHotbarSlot: Ref.Ref<HotbarInventoryContext['slotIndex'] | undefined>
+  readonly pendingUseHeld: Ref.Ref<ReadonlyArray<boolean>>
+  readonly spyglassUse: Ref.Ref<SpyglassUseState>
+  readonly spyglassSlot: Ref.Ref<HotbarInventoryContext['slotIndex'] | undefined>
   readonly weather: Ref.Ref<WeatherState>
   readonly weatherAdvanced: Ref.Ref<WeatherState | undefined>
   readonly weatherGameplayInput: Ref.Ref<WeatherGameplayInput>
@@ -2804,6 +2809,10 @@ const makeGameplayFrameStateWithOptions = (
   const timeOfDay = yield* Ref.make(0)
   // Bare hands. The RESTRICTIVE default, unlike the hour's — see the header.
   const heldTool = yield* Ref.make<BlockLootContext>(NO_TOOL)
+  const selectedHotbarSlot = yield* Ref.make<HotbarInventoryContext['slotIndex'] | undefined>(undefined)
+  const pendingUseHeld = yield* Ref.make<ReadonlyArray<boolean>>([])
+  const spyglassUse = yield* Ref.make(initialSpyglassUse())
+  const spyglassSlot = yield* Ref.make<HotbarInventoryContext['slotIndex'] | undefined>(undefined)
   // Clear, for the shortest legal stretch, from a LITERAL roll. The reference
   // seeds this with `Math.random()` (`weather-service.ts:13`), so two runs of
   // one scenario disagree about when the first rain arrives.
@@ -2902,6 +2911,10 @@ const makeGameplayFrameStateWithOptions = (
     targetPosition,
     timeOfDay,
     heldTool,
+    selectedHotbarSlot,
+    pendingUseHeld,
+    spyglassUse,
+    spyglassSlot,
     weather,
     weatherAdvanced,
     weatherGameplayInput,
@@ -2934,6 +2947,12 @@ export const makeGameplayFrameState: Effect.Effect<GameplayFrameState> = makeGam
 export const makeGameplayFrameStateForOwner = (
   options: GameplayFrameStateOptions,
 ): Effect.Effect<GameplayFrameState> => makeGameplayFrameStateWithOptions(options)
+
+export const setUseHeld = (state: GameplayFrameState, pressed: boolean): Effect.Effect<void> =>
+  Ref.update(state.pendingUseHeld, (pending) => [...pending, pressed])
+
+export const getSpyglassUse = (state: GameplayFrameState): Effect.Effect<SpyglassUseState> =>
+  Ref.get(state.spyglassUse)
 
 /** Set death by changing authoritative vitals, without a second frame-owned flag. */
 export const setPlayerDead = (

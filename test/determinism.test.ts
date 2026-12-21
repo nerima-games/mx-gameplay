@@ -11,6 +11,7 @@ import {
   makeTimeService,
   makeTntService,
   makeVehicleService,
+  itemStack,
   type DomainEventBusApi,
 } from '@nerima-games/mc-sim'
 import type { StageRegistration } from '@nerima-games/mc-kernel'
@@ -31,6 +32,7 @@ import {
   fluidRuntimeStateFor,
   makeGameplayFrameStateForOwner,
   requestBlockBreak,
+  setUseHeld,
   snapshotFireLifecycle,
   snapshotWeatherGameplay,
 } from '../src/stages/registration-core'
@@ -104,7 +106,9 @@ const replay = (seed: number, frames = REPLAY_FRAMES, reorder = false) =>
       ['0,0'],
     )
     const roster = yield* makeEntityManagerDouble<MobBehaviour>()
-    const inventory = yield* makeInventoryDouble(emptySlots())
+    const slots = [...emptySlots()]
+    slots[27] = Result.getOrThrow(itemStack('spyglass', 1))
+    const inventory = yield* makeInventoryDouble(slots)
     const player = yield* makePlayerServiceDouble()
     const time = yield* makeTimeService()
     const vehicles = yield* makeVehicleService()
@@ -140,6 +144,8 @@ const replay = (seed: number, frames = REPLAY_FRAMES, reorder = false) =>
       vitalsOwnerId: GAMEPLAY_VITALS_OWNER_ID,
     })
     yield* Ref.set(state.rollSeed, seed)
+    yield* Ref.set(state.selectedHotbarSlot, 27)
+    yield* setUseHeld(state, true)
     const registered = gameplayStages(
       state,
       store.api,
@@ -157,6 +163,7 @@ const replay = (seed: number, frames = REPLAY_FRAMES, reorder = false) =>
     yield* requestBlockBreak(state, GRAVEL_CELL)
     yield* requestBlockBreak(state, SUPPORT)
     yield* runFrames(stages, frames)
+    yield* setUseHeld(state, false)
 
     const chunkCoords = [...(yield* store.api.loadedCoords)].sort(
       (left, right) => left.cx - right.cx || left.cz - right.cz,
@@ -222,6 +229,10 @@ const replay = (seed: number, frames = REPLAY_FRAMES, reorder = false) =>
       targetPosition: Ref.get(state.targetPosition),
       timeOfDay: Ref.get(state.timeOfDay),
       heldTool: Ref.get(state.heldTool),
+      selectedHotbarSlot: Ref.get(state.selectedHotbarSlot),
+      pendingUseHeld: Ref.get(state.pendingUseHeld),
+      spyglassUse: Ref.get(state.spyglassUse),
+      spyglassSlot: Ref.get(state.spyglassSlot),
       weather: Ref.get(state.weather),
       weatherAdvanced: Ref.get(state.weatherAdvanced),
       weatherGameplayInput: Ref.get(state.weatherGameplayInput),
@@ -265,6 +276,12 @@ const replay = (seed: number, frames = REPLAY_FRAMES, reorder = false) =>
       resultHash: hashGameplayState(resultSnapshot),
       playerStorage: playerStorageSnapshot,
       scheduledStageIds,
+      spyglass: {
+        selectedHotbarSlot: frameValues.selectedHotbarSlot,
+        pendingUseHeld: frameValues.pendingUseHeld,
+        spyglassUse: frameValues.spyglassUse,
+        spyglassSlot: frameValues.spyglassSlot,
+      },
     }
   })
 
@@ -275,6 +292,13 @@ describe('deterministic gameplay replay', () => {
       const second = yield* replay(0x1a2b3c4d)
       expect(second.hash).toBe(first.hash)
       expect(second.resultHash).toBe(first.resultHash)
+      expect(first.spyglass).toStrictEqual({
+        selectedHotbarSlot: 27,
+        pendingUseHeld: [false],
+        spyglassUse: { active: true },
+        spyglassSlot: 27,
+      })
+      expect(second.spyglass).toStrictEqual(first.spyglass)
     }),
   )
 
