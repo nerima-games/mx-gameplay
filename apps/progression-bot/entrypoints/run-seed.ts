@@ -45,8 +45,13 @@ const untimed = stages
 type Write = (record: Readonly<Record<string, unknown>>) => void
 
 class RunCut {
-  constructor(readonly outcome: 'Died' | 'TickLimit') {}
+  readonly outcome: 'Died' | 'TickLimit'
+  constructor(outcome: 'Died' | 'TickLimit') {
+    this.outcome = outcome
+  }
 }
+
+export type RunOutcome = RunCut['outcome'] | Effect.Success<ReturnType<typeof runProgressionBot>>['_tag']
 
 /** Run the bot from logs to the objective, running no tick past the limit, and report each stage as the game completes it. */
 export const reportRun = (
@@ -55,13 +60,13 @@ export const reportRun = (
   time: TimeServiceApi,
   { seed, objective, maxTicks }: RunSeedOptions,
   write: Write,
-) => Effect.gen(function* () {
+): Effect.Effect<RunOutcome, Effect.Error<ReturnType<typeof runProgressionBot>>> => Effect.gen(function* () {
   const reached = new Set<GoalStageId>()
   const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
     if ((yield* runtime.observe).tick >= maxTicks) return yield* Effect.die(new RunCut('TickLimit'))
     yield* runtime.tick(input)
     const { tick: now } = yield* runtime.observe
-    for (const stage of Object.values(yield* Ref.get(runtime.state.goalProgress)).flatMap((done) => [...done])) {
+    for (const stage of Object.values(yield* Ref.get(runtime.state.goalProgress)).flatMap((done) => [...(done ?? [])])) {
       if (reached.has(stage)) continue
       reached.add(stage)
       write({ type: 'stage', stage, tick: now })

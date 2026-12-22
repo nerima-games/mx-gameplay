@@ -7,7 +7,7 @@ import type { MobBehaviour } from '../src/domain/entities/mob-frame.js'
 import { GOAL_CATALOG, GoalStageId, updateGoalProgress } from '../src/domain/goal-catalog.js'
 import { makeInMemoryWorld } from '../src/domain/in-memory-world.js'
 import { makeHeadlessRuntime, type HeadlessRuntime } from '../src/headless/runtime.js'
-import { ChunkRadius, withTerrainStreaming } from '../src/headless/streaming.js'
+import { ChunkRadius, loadTerrainAround, withTerrainStreaming } from '../src/headless/streaming.js'
 import { position } from './support/coordinate-fixtures.js'
 
 const idle = { movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, sprint: false }
@@ -66,11 +66,13 @@ describe('terrain streaming', () => {
   }))
 })
 
-const lone = (blocks: ReadonlyArray<readonly [string, string]>) => Effect.gen(function* () {
+const lone = (blocks: ReadonlyArray<readonly [string, Parameters<typeof blockIdOf>[0]]>) => Effect.gen(function* () {
   const all = new Map(floor())
   for (const [key, name] of blocks) all.set(key, Option.getOrThrow(blockIdOf(name)))
   const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks: all, loaded: [] }, spawnPose: { feetPosition: position(8.5, 64, 8.5), yawRadians: 0, pitchRadians: 0 } })
   const stores = { forDimension: () => world.chunkStore }
+  // The bot observes before its first tick, so the terrain has to be resident already.
+  yield* loadTerrainAround(world.chunkStore, position(8.5, 64, 8.5), ChunkRadius(3))
   const runtime = withTerrainStreaming(yield* makeHeadlessRuntime(world, RandomSeed(42), stores), stores, { radius: ChunkRadius(3) })
   return { world, stores, runtime }
 })
