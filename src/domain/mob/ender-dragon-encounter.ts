@@ -1,5 +1,6 @@
 import { Brand, Result, Schema } from 'effect'
 import type { DamageAmount, EntityHealthPoints } from '@nerima-games/mc-kernel'
+import type { Position3 } from '../interactions/use-eye-of-ender.js'
 
 export const ENDER_DRAGON_MAX_HEALTH = 200
 export const ENDER_DRAGON_DEATH_XP = 12_000
@@ -124,7 +125,21 @@ const nextPhase = (phase: Exclude<EnderDragonPhase, 'dead'>): Exclude<EnderDrago
   return 'circling'
 }
 
-export type DragonBreathHitCount = number & Brand.Brand<'DragonBreathHitCount'>
+/** Where the dragon flies in `snapshot`'s phase, around `origin`. A dead dragon follows the circling radius. */
+export const enderDragonPositionAt = (
+  { phase, phaseTimerSecs }: EnderDragonEncounterSnapshot,
+  origin: Position3,
+): Position3 => {
+  const angle = phaseTimerSecs * (phase === 'charging' ? 1.4 : 0.35)
+  const radius = phase === 'perching' ? 4 : phase === 'charging' ? 8 : 20
+  return {
+    x: origin.x + Math.cos(angle) * radius,
+    y: origin.y + (phase === 'perching' ? 4 : 12),
+    z: origin.z + Math.sin(angle) * radius,
+  }
+}
+
+export type DragonBreathHitCount =number & Brand.Brand<'DragonBreathHitCount'>
 const dragonBreathHitCount = Brand.nominal<DragonBreathHitCount>()
 
 export const enderDragonBreathHits = (state: EnderDragonEncounterSnapshot, deltaSecs: unknown): DragonBreathHitCount => {

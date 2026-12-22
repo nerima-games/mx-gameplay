@@ -840,6 +840,22 @@ gameplay stage の各経路は、採掘とアイテム使用の overflow、近�
 | `ExperienceOrbValue` / `ExperienceOrbAbsorption` / `ExperienceOrbVitalsOwnerSnapshot` / `ExperienceOrbAbsorptionFailure` / `ExperienceOrbAbsorptionCommitResultInvalid` と各 `Schema` / `ExperienceOrbOwnerSnapshotSchema` | 内部(可視) | XP 値、owner snapshot、吸収結果の shape を検査する |
 | `vitalsOwnerRegistration` / `experienceOrbOwnerRegistration` / `createExperienceOrbValue` / `absorbExperienceOrb` | 内部(可視) | XP orb と vitals の候補を `WorldCommitCoordinator` の 1 回の commit で確定し、commit 後の state から event を作る |
 
+### domain/mob/end-crystals.ts
+
+| export | 分類 | 意味 |
+| --- | --- | --- |
+| `endCrystalsForSeed` | **契約** | seed の End の柱 10 本に 1 個ずつ結晶を返す。戻り値は `registerEndCrystals` にそのまま渡せる |
+
+`position` は結晶の底面の中心 `(centerX + 0.5, height + 1, centerZ + 0.5)` で、次元は `end` である。`id` は `end-crystal:<centerX>:<centerZ>` で、柱の並び順が変わっても同じ柱を指す。`caged` は 10 個とも `false` である。kernel に鉄格子の block が無く、`caged: true` の結晶は壊せないためである。登録は既知の id を無視するので、繰り返し登録しても壊した結晶は戻らない。
+
+### domain/mob/ender-dragon-encounter.ts
+
+| export | 分類 | 意味 |
+| --- | --- | --- |
+| `enderDragonPositionAt` | **契約** | encounter の位相と経過秒から、`origin` を中心にした竜の位置を返す |
+
+水平の半径は `circling` が 20、`perching` が 4、`charging` が 8 である。高さは `perching` が `origin.y + 4`、ほかは `origin.y + 12` である。撃破後（`dead`）は `circling` と同じ半径になる。戻り値に次元は無いので、`setDragonPosition` に渡すときは呼び出し側が `dimension: 'end'` を足す。
+
 ### stages/goal-observation.ts
 
 | export | 分類 | 意味 |
