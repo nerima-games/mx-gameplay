@@ -5,7 +5,7 @@ import { arch, availableParallelism, loadavg, platform, release, totalmem } from
 import { join, resolve } from 'node:path'
 import { parseArgs, promisify } from 'node:util'
 import { Effect } from 'effect'
-import { aggregateCampaign, openCampaign, runCampaign, saveRun, type CodeIdentity, type Job, type Policy } from './campaign.js'
+import { aggregateCampaign, assertCampaignCode, openCampaign, runCampaign, saveRun, type CodeIdentity, type Job, type Policy } from './campaign.js'
 import { measurePolicySeed } from './policy-run.js'
 
 const usage = `Usage:
@@ -55,6 +55,8 @@ const readCodeIdentity = async (root: string): Promise<CodeIdentity> => {
 const measure = async (root: string, out: string, { policy, seed }: Job, jobs: number): Promise<void> => {
   // Read right after this process loaded the sources, so it describes the code that measures.
   const code = await readCodeIdentity(root)
+  // saveRun checks again; this one avoids measuring a run that would be refused.
+  await assertCampaignCode(out, code, `not measuring ${policy} seed ${seed}`)
   const startedAt = new Date().toISOString()
   const loadStart = loadavg()
   const started = performance.now()

@@ -90,7 +90,7 @@ export const readCampaign = async (directory: string): Promise<CampaignMetadata 
   return text === undefined ? undefined : JSON.parse(text)
 }
 
-const assertCampaignCode = async (directory: string, code: CodeIdentity, subject: string): Promise<void> => {
+export const assertCampaignCode = async (directory: string, code: CodeIdentity, subject: string): Promise<void> => {
   const campaign = await readCampaign(directory)
   if (campaign === undefined) throw new Error('no campaign.json in the output directory')
   const changed = differences(codeKeys, campaign, code)
