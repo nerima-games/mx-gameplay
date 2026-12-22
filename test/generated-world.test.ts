@@ -7,6 +7,7 @@ import {
   ChunkCapacity,
   NoiseSeed,
   SEA_LEVEL,
+  blockIndex,
   surfaceHeightAt,
   type ChunkSource,
 } from '@nerima-games/mc-worldgen'
@@ -289,6 +290,54 @@ describe('generated world composition', () => {
         Effect.succeed({ coord, blocks: emptyBlocks(), biomes: [] })
       const world = yield* makeGeneratedWorld<MobBehaviour>({ seed, chunkSource })
       const surfaceY = surfaceHeightAt(seed, BlockAxis(0), BlockAxis(0))
+
+      expect((yield* world.player.pose).feetPosition).toStrictEqual({
+        x: 0.5,
+        y: surfaceY + 1,
+        z: 0.5,
+      })
+    }),
+  )
+
+  it.effect('skips columns whose feet or head cells are not air while searching', () =>
+    Effect.gen(function* () {
+      const blocksAt = new Map<string, ReadonlyArray<readonly [number, number, number, BlockId]>>([
+        ['0,0', [[0, 64, 0, BLOCK.STONE], [0, 65, 0, BLOCK.LEAVES]]],
+        ['-1,0', [[15, 64, 0, BLOCK.STONE], [15, 66, 0, BLOCK.LEAVES]]],
+        ['0,-1', [[0, 64, 15, BLOCK.STONE]]],
+      ])
+      const chunkSource: ChunkSource = (coord) =>
+        Effect.sync(() => {
+          const blocks = emptyBlocks()
+          for (const [x, y, z, block] of blocksAt.get(`${coord.cx},${coord.cz}`) ?? []) {
+            blocks[blockIndex(x, y, z)] = block
+          }
+          return { coord, blocks, biomes: [] }
+        })
+      const world = yield* makeGeneratedWorld<MobBehaviour>({ seed: 7, chunkSource })
+
+      expect((yield* world.player.pose).feetPosition).toStrictEqual({ x: 0.5, y: 65, z: -0.5 })
+    }),
+  )
+
+  it.effect('searches when dimension is explicitly overworld and keeps a supplied inventory', () =>
+    Effect.gen(function* () {
+      const world = yield* makeGeneratedWorld<MobBehaviour>({
+        seed: 206,
+        dimension: 'overworld',
+        inventory: [],
+      })
+
+      expect((yield* world.player.pose).feetPosition).toStrictEqual({ x: 0.5, y: 82, z: 0.5 })
+      expect(yield* world.inventory.countOf('oak_log')).toBe(0)
+    }),
+  )
+
+  it.effect('keeps the legacy spawn in non-overworld dimensions', () =>
+    Effect.gen(function* () {
+      const seed = 7
+      const world = yield* makeGeneratedWorld<MobBehaviour>({ seed, dimension: 'nether' })
+      const surfaceY = surfaceHeightAt(NoiseSeed(seed), BlockAxis(0), BlockAxis(0))
 
       expect((yield* world.player.pose).feetPosition).toStrictEqual({
         x: 0.5,
