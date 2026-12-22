@@ -3,14 +3,14 @@ import { BlockAxis, EntityHealthPoints, InterpolationFraction, RandomSeed, block
 import { EntityKind } from '@nerima-games/mc-sim'
 import { Effect, Option, Ref } from 'effect'
 import { executeHeadless } from '../../apps/progression-bot/headless-executor.js'
-import { DAWN_FRACTION } from '../../src/domain/day-night.js'
+import { DAWN_FRACTION, DUSK_FRACTION } from '../../src/domain/day-night.js'
 import { hostileMobSnapshot, type MobBehaviour } from '../../src/domain/entities/mob-frame.js'
 import { makeInMemoryWorld } from '../../src/domain/in-memory-world.js'
 import { makeHeadlessBedPort } from '../../src/headless/bed.js'
 import { makeHeadlessRuntime } from '../../src/headless/runtime.js'
 import { position } from '../support/coordinate-fixtures.js'
 
-const NIGHT = 0.6
+const NIGHT = 0.8
 const near = blockPosition(BlockAxis(3), BlockAxis(64), BlockAxis(4))
 const far = blockPosition(BlockAxis(14), BlockAxis(64), BlockAxis(14))
 
@@ -73,7 +73,7 @@ describe('headless bed port', () => {
     const before = yield* Ref.get(runtime.state.tickCount)
     expect(yield* runtime.bed.sleep(near)).toEqual({ _tag: 'Interrupted' })
     expect((yield* Ref.get(runtime.state.tickCount)) - before).toBeLessThan(40)
-    expect(yield* world.time.timeOfDay).toBeLessThan(DAWN_FRACTION)
+    expect(yield* world.time.timeOfDay).toBeGreaterThan(DUSK_FRACTION)
   }))
 
   it.effect('reports NotABed for any other cell and OutOfReach for a bed too far away', () => Effect.gen(function* () {

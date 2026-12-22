@@ -5248,6 +5248,7 @@ export const requestTargetedBlockUse = (
     )
     switch (outcome._tag) {
       case 'ToggleLever':
+      case 'OpenCraftingTable':
         yield* requestBlockUse(state, requestId, targetPosition)
         break
       case 'ToggleDoor':
@@ -5269,7 +5270,7 @@ export const requestTargetedBlockUse = (
       case 'ChunkNotLoaded':
       case 'OutOfWorld':
         break
-      // exhaustiveness arm over BlockUseOutcome, a closed five-tag union.
+      // exhaustiveness arm over BlockUseOutcome, a closed six-tag union.
       /* v8 ignore start */
       default: {
         const exhaustive: never = outcome

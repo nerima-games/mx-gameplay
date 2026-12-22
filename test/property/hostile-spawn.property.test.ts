@@ -95,7 +95,7 @@ const candidateArbitrary = fc.record({
   blockLight: fc.integer({ min: 0, max: 15 }),
   skyLight: fc.integer({ min: 0, max: 15 }),
   timeOfDay: fc.oneof(
-    fc.constantFrom(0.54, 0.55, 0.95, 0.96),
+    fc.constantFrom(0.24, 0.25, 0.75, 0.76),
     fc.double({ min: 0, max: 0.999999, noNaN: true, noDefaultInfinity: true }),
   ),
   biome: fc.constantFrom(...generatedBiomes),
@@ -125,7 +125,7 @@ const independentlyAllowsCreeper = (attempt: ReturnType<typeof makeAttempt>): bo
     feetPosition.x - playerPosition.x,
     feetPosition.z - playerPosition.z,
   )
-  const night = candidate.timeOfDay >= 0.55 && candidate.timeOfDay <= 0.95
+  const night = candidate.timeOfDay > 0.75 || candidate.timeOfDay < 0.25
   return creeperSpawnBiomes.has(candidate.biome) &&
     distance >= 24 && distance <= 40 &&
     (night || candidate.skyLight <= 7) && candidate.blockLight === 0

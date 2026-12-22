@@ -318,7 +318,7 @@ const firstHostileSpawnTick = (initialTimeState: TimeState): number => {
   return high
 }
 
-// The returned end is exclusive because NIGHT_END_FRACTION is inclusive.
+// The returned end is exclusive: it is the first tick that no longer allows spawns.
 const firstHostileSpawnEndTick = (initialTimeState: TimeState, startTick: number): number => {
   const ticksPerDay = Math.ceil(dayLengthSecs(initialTimeState) * BALANCE_HARNESS_TICKS_PER_SECOND)
   const allowedAt = (ticks: number): boolean => hostileSpawnsAllowed(timeOfDay(stateAfterTicks(initialTimeState, ticks)))

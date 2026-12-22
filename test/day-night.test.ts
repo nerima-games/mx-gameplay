@@ -110,29 +110,25 @@ describe('when night is', () => {
     }),
   )
 
-  it.effect('uses the inclusive 0.55–0.95 hostile spawn window', () =>
+  it.effect('spawns hostiles from after dusk until before dawn', () =>
     Effect.sync(() => {
-      expect(NIGHT_START_FRACTION).toBe(0.55)
-      expect(NIGHT_END_FRACTION).toBe(0.95)
-      expect(isNight(0)).toBe(false)
-      expect(isNight(0.1)).toBe(false)
+      expect(NIGHT_START_FRACTION).toBe(0.75)
+      expect(NIGHT_END_FRACTION).toBe(0.25)
+      expect(isNight(0)).toBe(true)
       expect(isNight(0.9)).toBe(true)
-      expect(isNight(NIGHT_START_FRACTION)).toBe(true)
-      expect(isNight(NIGHT_END_FRACTION)).toBe(true)
-      expect(isNight(NIGHT_START_FRACTION - Number.EPSILON * 4)).toBe(false)
-      expect(isNight(NIGHT_END_FRACTION + Number.EPSILON * 4)).toBe(false)
+      expect(isNight(NIGHT_START_FRACTION)).toBe(false)
+      expect(isNight(NIGHT_END_FRACTION)).toBe(false)
+      expect(isNight(NIGHT_START_FRACTION + Number.EPSILON * 4)).toBe(true)
+      expect(isNight(NIGHT_END_FRACTION - Number.EPSILON * 4)).toBe(true)
       expect(isNight(NOON_FRACTION)).toBe(false)
     }),
   )
 
-  it.effect('keeps hostile spawning separate from mc-sim clock night', () =>
+  it.effect('agrees with mc-sim clock night on every tick of a day', () =>
     Effect.sync(() => {
-      const simulationTime = (ticks: number) => ({ ticks, dayLengthTicks: 24_000 })
-
-      expect(isNight(0.6)).toBe(true)
-      expect(isSimulationNight(simulationTime(14_400))).toBe(false)
-      expect(isSimulationNight(simulationTime(18_000))).toBe(false)
-      expect(isSimulationNight(simulationTime(18_001))).toBe(true)
+      for (let ticks = 0; ticks < 24_000; ticks += 1) {
+        expect(isNight(ticks / 24_000), String(ticks)).toBe(isSimulationNight({ ticks, dayLengthTicks: 24_000 }))
+      }
     }),
   )
 
@@ -165,12 +161,13 @@ describe('when night is', () => {
 describe('the four phases', () => {
   it.effect('names dawn, day, dusk and night at the hours they belong to', () =>
     Effect.sync(() => {
-      expect(dayPhase(0)).toBe('dawn')
+      expect(dayPhase(0)).toBe('night')
       expect(dayPhase(DAWN_FRACTION + TWILIGHT_BAND / 2)).toBe('dawn')
       expect(dayPhase(NOON_FRACTION)).toBe('day')
       expect(dayPhase(DUSK_FRACTION - TWILIGHT_BAND / 2)).toBe('dusk')
-      expect(dayPhase(DUSK_FRACTION)).toBe('night')
-      expect(dayPhase(0.99)).toBe('dawn')
+      expect(dayPhase(DUSK_FRACTION)).toBe('dusk')
+      expect(dayPhase(DAWN_FRACTION)).toBe('dawn')
+      expect(dayPhase(0.99)).toBe('night')
     }),
   )
 

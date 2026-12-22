@@ -32,28 +32,27 @@
  * `timeOfDay` is a fraction in [0, 1) supplied by mc-sim's
  * `TimeService.timeOfDay`. Finite values outside that range still denote the
  * same phase on an adjacent day, so this rule canonicalises them before
- * deciding the phase. Hostile spawning uses the balance window 0.55 through
- * 0.95; the daytime span wraps through zero.
+ * deciding the phase. The convention is mc-sim's: 0 is midnight, 0.25 dawn,
+ * 0.5 noon, 0.75 dusk, and night wraps through zero.
  *
  * `isNight` below is mx-gameplay's hostile-spawn window after canonicalising
- * its finite input. mc-sim's `TimeService.isNight` has a separate clock
- * predicate; callers must not assume the spawn and simulation-night windows
- * are coupled.
+ * its finite input. It answers as mc-sim's `TimeService.isNight` does;
+ * `test/day-night.test.ts` pins the two together.
  */
 import { Result } from 'effect'
 
 
-/** Start of the hostile-spawn night window. */
-export const NIGHT_START_FRACTION = 0.55
+/** Night starts after this fraction. */
+export const NIGHT_START_FRACTION = 0.75
 
-/** End of the hostile-spawn night window. */
-export const NIGHT_END_FRACTION = 0.95
+/** Night ends at this fraction of the following day. */
+export const NIGHT_END_FRACTION = 0.25
 
 /** Dawn: the sun clears the horizon. */
 export const DAWN_FRACTION: number = NIGHT_END_FRACTION
 
 /** Noon: the sun is highest. */
-export const NOON_FRACTION = 0.25
+export const NOON_FRACTION = 0.5
 
 /** Dusk: the sun touches the horizon. */
 export const DUSK_FRACTION: number = NIGHT_START_FRACTION
@@ -97,12 +96,12 @@ const canonicalTimeOfDay = (
 /**
  * Is it in the hostile-spawn night window?
  *
- * The inclusive bounds are balance values. This keeps a rewound or manually
- * advanced clock from changing the phase merely because it crossed a day
+ * Both bounds are exclusive, so dawn and dusk themselves are day. Canonicalising
+ * first keeps a rewound or manually advanced clock from changing the phase merely because it crossed a day
  * boundary.
  */
 const isNightFraction = (fraction: number): boolean =>
-  fraction >= NIGHT_START_FRACTION && fraction <= NIGHT_END_FRACTION
+  fraction > NIGHT_START_FRACTION || fraction < NIGHT_END_FRACTION
 
 export const isNight = (timeOfDay: number): Result.Result<boolean, DayNightInputFailure> => {
   const fraction = canonicalTimeOfDay(timeOfDay)
@@ -124,7 +123,7 @@ export const dayPhase = (timeOfDay: number): Result.Result<DayPhase, DayNightInp
   if (isNightFraction(fraction)) {
     return Result.succeed('night')
   }
-  if (fraction > NIGHT_END_FRACTION || fraction < TWILIGHT_BAND) {
+  if (fraction < DAWN_FRACTION + TWILIGHT_BAND) {
     return Result.succeed('dawn')
   }
   if (fraction > DUSK_FRACTION - TWILIGHT_BAND) {

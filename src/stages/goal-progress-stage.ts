@@ -11,9 +11,9 @@ export const makeGoalProgressStage = ({ state, commit }: GameplayStageContext): 
   id: GAMEPLAY_STAGE_IDS.goalProgress,
   after: [GAMEPLAY_STAGE_IDS.enderDragon, GAMEPLAY_STAGE_IDS.interactions],
   run: () => Effect.gen(function* () {
-    const [portalTravels, endTravels, dragon, itemResults] = yield* Effect.all([
+    const [portalTravels, endTravels, dragon, itemResults, blockResults] = yield* Effect.all([
       Ref.get(state.portalTravels), Ref.get(state.endPortalTravels), state.enderDragonEncounter.snapshot,
-      Ref.get(state.itemUseResults),
+      Ref.get(state.itemUseResults), Ref.get(state.blockUseResults),
     ])
     let items = {}
     let endCrystalDestroyed = 0
@@ -38,6 +38,8 @@ export const makeGoalProgressStage = ({ state, commit }: GameplayStageContext): 
       returnedFromEnd: endTravels.some(({ sourceDimension, toDimension }) => sourceDimension === 'end' && toDimension === 'overworld') ? 1 : 0,
       dragonDefeated: dragon.phase === 'dead' ? 1 : 0,
       endCrystalDestroyed,
+      placedCraftingTableOpened: blockResults.some((result) => result.success && typeof result.outcome !== 'string' &&
+        result.outcome._tag === 'OpenCraftingTable') ? 1 : 0,
       cookedMeatEaten: itemResults.some((result) => 'action' in result && result.action === 'EatFood' && result.success &&
         ['cooked_beef', 'cooked_porkchop', 'cooked_chicken', 'cooked_mutton'].includes(result.heldItem)) ? 1 : 0,
       netherPortalLit: itemResults.some((result) => !('action' in result) && result.success && 'outcome' in result &&

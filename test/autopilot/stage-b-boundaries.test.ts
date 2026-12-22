@@ -61,16 +61,17 @@ describe('group B decisions at observation boundaries', () => {
     expect(decideGroupB(memory('shelter-or-bed'), observation([...stocked, 'oak_planks', 'oak_planks', 'oak_planks'], [block('crafting_table', 3, 64, 3)]))).toMatchObject({ _tag: 'Continue', intent: { _tag: 'Craft', grid: { width: 3, height: 2 }, station: { x: 3, y: 64, z: 3 } } })
 
     const bed = block('bed', 3, 64, 3)
-    expect(decideGroupB(memory('morning'), observation([], [], 22800))).toMatchObject({ _tag: 'Finished' })
+    expect(decideGroupB(memory('morning'), observation([], [], 30000))).toMatchObject({ _tag: 'Finished' })
+    expect(decideGroupB({ ...memory('morning'), nightSeen: true }, observation([], [bed], 6000))).toMatchObject({ _tag: 'Finished' })
     expect(decideGroupB(memory('morning'), observation([]))).toMatchObject({ _tag: 'GaveUp', reason: 'NoVisibleLog', memory: { objective: { end: 'morning' } } })
     expect(decideGroupB(memory('morning'), observation(['bed']))).toMatchObject({ _tag: 'Continue', intent: { _tag: 'Select' } })
     expect(decideGroupB({ ...memory('morning'), selected }, observation(['bed']))).toMatchObject({ _tag: 'GaveUp', reason: 'NoPlacementSpace' })
     const floor = [block('stone', 2, 63, 4), block('stone', 3, 63, 4), block('stone', 3, 64, 4), block('stone', 1, 63, 4)]
     expect(decideGroupB({ ...memory('morning'), selected }, observation(['bed'], floor))).toMatchObject({ _tag: 'Continue', intent: { _tag: 'Place', target: { x: 1, y: 64, z: 4 } } })
     expect(decideGroupB(memory('morning'), observation([], [bed]))).toMatchObject({ _tag: 'Continue', intent: { _tag: 'Wait', ticks: 200 } })
-    expect(decideGroupB(memory('morning'), observation([], [bed], 13100))).toMatchObject({ _tag: 'Continue', intent: { _tag: 'Wait', ticks: 100 } })
-    expect(decideGroupB(memory('morning'), observation([], [bed], 13200))).toMatchObject({ _tag: 'Continue', intent: { _tag: 'UseBlock', target: bed.position } })
-    expect(decideGroupB(memory('morning'), observation([], [bed], 22799))).toMatchObject({ _tag: 'Continue', intent: { _tag: 'UseBlock' } })
+    expect(decideGroupB(memory('morning'), observation([], [bed], 17900))).toMatchObject({ _tag: 'Continue', intent: { _tag: 'Wait', ticks: 101 } })
+    expect(decideGroupB(memory('morning'), observation([], [bed], 18001))).toMatchObject({ _tag: 'Continue', intent: { _tag: 'UseBlock', target: bed.position }, memory: { nightSeen: true } })
+    expect(decideGroupB(memory('morning'), observation([], [bed], 29999))).toMatchObject({ _tag: 'Continue', intent: { _tag: 'UseBlock' } })
 
     const sheep = (id: string, x: number, z: number) => ({ id: EntityId(id), kind: EntityKind('sheep'), position: Schema.decodeUnknownSync(WorldPositionSchema)({ x, y: 64, z, dimension: 'overworld' }) })
     const flock = { ...observation([...stocked.slice(0, 1), 'stone_sword', 'stone_sword', 'wooden_sword']), entities: [sheep('far', 2.5, 0.5), sheep('near', 2.5, 3.5)] }

@@ -636,13 +636,13 @@ describe('fixed-seed one-night spawn distribution', () => {
     let firstNightSearchTick = intervalTicks
     while (
       firstNightSearchTick <= TEST_TICKS_PER_DAY &&
-      !isNight(firstNightSearchTick / TEST_TICKS_PER_DAY)
+      !(firstNightSearchTick > TEST_TICKS_PER_DAY / 2 && isNight(firstNightSearchTick / TEST_TICKS_PER_DAY))
     ) {
       firstNightSearchTick += intervalTicks
     }
     const skippedDaySearches = firstNightSearchTick / intervalTicks - 1
     seed = drawRolls(seed, skippedDaySearches * SPAWN_SEARCH_ROLLS).seed
-    for (let tick = firstNightSearchTick; tick <= TEST_TICKS_PER_DAY; tick += intervalTicks) {
+    for (let tick = firstNightSearchTick; isNight(tick / TEST_TICKS_PER_DAY); tick += intervalTicks) {
       // This harness never despawns; after the cap, later night ticks cannot change the count under test.
       if (roster.entities.length >= HOSTILE_SPAWN_SETTINGS.normal.maxPopulation) break
       const due = Result.getOrThrow(hostileSpawnSearchDue(
@@ -652,7 +652,7 @@ describe('fixed-seed one-night spawn distribution', () => {
       ))
       if (!due) continue
       lastSearchTick = tick
-      const timeOfDay = tick / TEST_TICKS_PER_DAY
+      const timeOfDay = (tick % TEST_TICKS_PER_DAY) / TEST_TICKS_PER_DAY
 
       const found = yield* searchSpawnCandidates(
         store.api,

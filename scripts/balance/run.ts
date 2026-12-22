@@ -98,8 +98,7 @@ type GoalDefinition = Readonly<{
   goal: AchievementGoal
 }>
 
-const initialDayBoundaries = balanceDayBoundaries(INITIAL_TIME_STATE)
-const firstHostileSpawnEndSeconds = initialDayBoundaries.firstHostileSpawnEndTick / BALANCE_HARNESS_TICKS_PER_SECOND
+const BED_DEADLINE_SECS = 780.05
 
 const goalDefinitions: ReadonlyArray<GoalDefinition> = [
   { key: 'firstLog', label: 'First log', target: '≤ 30 s', timeBasis: 'estimated straight-line movement', goal: { kind: 'max', threshold: 30 } },
@@ -110,10 +109,10 @@ const goalDefinitions: ReadonlyArray<GoalDefinition> = [
   { key: 'iron', label: 'First iron', target: '≤ 900 s', timeBasis: 'estimated straight-line movement', goal: { kind: 'max', threshold: 900 } },
   {
     key: 'bedByNight1',
-    label: 'Bed by end of hostile-spawn window',
-    target: `≤ ${firstHostileSpawnEndSeconds} s`,
+    label: 'Bed by night 1',
+    target: `≤ ${BED_DEADLINE_SECS} s`,
     timeBasis: 'unavailable',
-    goal: { kind: 'max', threshold: firstHostileSpawnEndSeconds },
+    goal: { kind: 'max', threshold: BED_DEADLINE_SECS },
   },
 ]
 
@@ -228,7 +227,7 @@ const goalReport = (results: ReadonlyArray<SeedSimulationResult>, definition: Go
       return ['actual path not exercised: the route does not search animals or crops']
     }
     if (definition.key === 'bedByNight1') {
-      return ['deadline is the end of the first hostile-spawn window; actual path not exercised: the route does not search sheep']
+      return ['deadline is a fixed tick count; actual path not exercised: the route does not search sheep']
     }
     return [result.metricPaths[definition.key]]
   }))
