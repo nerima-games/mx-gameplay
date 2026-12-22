@@ -4,7 +4,7 @@ import { Array as Arr, Option, Result } from 'effect'
 import { betterWeapon, decideGroupA } from './a.js'
 import type { AutopilotDecision, AutopilotMemory } from '../decide.js'
 import type { AutopilotObservation } from '../observation.js'
-import { NIGHT_START_FRACTION, NIGHT_END_FRACTION, isNight } from '../../domain/day-night.js'
+import { NIGHT_START_FRACTION, DAWN_FRACTION, isNight } from '../../domain/day-night.js'
 import { GoalStageId } from '../../domain/goal-catalog.js'
 
 const planksGrid = Result.getOrThrow(craftGrid(1, 1, ['oak_log']))
@@ -188,11 +188,14 @@ export const decideGroupB = (memory: AutopilotMemory, observation: AutopilotObse
 
   const ticks = observation.time.ticks, dayLength = observation.time.dayLengthTicks
   if (end === 'morning') {
-    if (ticks >= Math.round(NIGHT_END_FRACTION * dayLength)) return { _tag: 'Finished', memory }
+    const night = Result.getOrThrow(isNight(ticks / dayLength))
+    if (night && memory.nightSeen !== true) return decideGroupB({ ...memory, nightSeen: true }, observation)
+    // Sleeping rewinds the clock to dawn, so the tick count alone cannot tell that the night has passed.
+    if (!night && (memory.nightSeen === true || ticks >= Math.round((1 + DAWN_FRACTION) * dayLength))) return { _tag: 'Finished', memory }
     const bed = nearest('bed')
     if (bed === undefined) return count('bed') === 0 ? prerequisite('shelter-or-bed') : placement('bed')
-    if (Result.getOrThrow(isNight(ticks / dayLength))) return continueWith({ _tag: 'UseBlock', target: bed.position })
-    return continueWith({ _tag: 'Wait', ticks: NonNegativeTickCount(Math.min(WAIT_CHUNK_TICKS, Math.max(1, Math.round(NIGHT_START_FRACTION * dayLength - ticks)))) })
+    if (night) return continueWith({ _tag: 'UseBlock', target: bed.position })
+    return continueWith({ _tag: 'Wait', ticks: NonNegativeTickCount(Math.min(WAIT_CHUNK_TICKS, Math.max(1, Math.round(NIGHT_START_FRACTION * dayLength - ticks) + 1))) })
   }
 
   return decideOre()

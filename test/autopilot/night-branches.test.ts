@@ -16,8 +16,8 @@ describe('night branch prefix', () => {
     expect((yield* world.runtime.observe).tick).toBe(0)
     if (result._tag !== 'Stopped') return
     const at = (ticks: number) => ({ ...result.observation, time: { ...result.observation.time, ticks } })
-    expect(forkCondition(at(12000))).toBe(false)
-    expect(forkCondition(at(12001))).toBe(true)
+    expect(forkCondition(at(16800))).toBe(false)
+    expect(forkCondition(at(16801))).toBe(true)
     expect(isNight(at(18000).time)).toBe(false)
     expect(isNight(at(18001).time)).toBe(true)
     const stop = makeForkStop(3)

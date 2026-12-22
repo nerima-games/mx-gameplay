@@ -1,10 +1,10 @@
 import { describe, expect, it } from '@effect/vitest'
 import { EntityHealthPoints, RandomSeed, blockIdOf, type BlockId } from '@nerima-games/mc-kernel'
 import { EntityKind, PlayerStorageSnapshotSchema } from '@nerima-games/mc-sim'
-import { Effect, Option, Ref } from 'effect'
+import { Effect, Option, Ref, Result } from 'effect'
 import { runProgressionBot } from '../../apps/progression-bot/main.js'
 import { inventoryGoals } from '../../src/stages/goal-observation.js'
-import { NIGHT_END_FRACTION, NIGHT_START_FRACTION } from '../../src/domain/day-night.js'
+import { isNight, NIGHT_START_FRACTION } from '../../src/domain/day-night.js'
 import { hostileMobSnapshot, type MobBehaviour } from '../../src/domain/entities/mob-frame.js'
 import { GoalStageId } from '../../src/domain/goal-catalog.js'
 import { makeInMemoryWorld } from '../../src/domain/in-memory-world.js'
@@ -55,17 +55,19 @@ describe('first night, bed route', () => {
   }))
 
   it.effect('sleeps through the first night and reaches dawn without waiting out the dark', () => Effect.gen(function* () {
-    const { runtime, stores } = yield* makeNight()
+    const { runtime, stores, world } = yield* makeNight()
+    // Keeps the simulated wait for dusk within the default test timeout.
+    yield* world.time.restore({ ticks: 12_000, dayLengthTicks: 24_000 })
     const start = (yield* runtime.observe).pose.feetPosition
     const dayLength = (yield* runtime.observe).time.dayLengthTicks
     let nightEnteredAt: number | undefined
     const watched = { ...runtime, tick: (input: Parameters<typeof runtime.tick>[0]) => Effect.tap(runtime.tick(input), () => Effect.gen(function* () {
-      if (nightEnteredAt === undefined && (yield* runtime.observe).time.ticks >= Math.round(NIGHT_START_FRACTION * dayLength)) nightEnteredAt = yield* Ref.get(runtime.state.tickCount)
+      if (nightEnteredAt === undefined && (yield* runtime.observe).time.ticks > Math.round(NIGHT_START_FRACTION * dayLength)) nightEnteredAt = yield* Ref.get(runtime.state.tickCount)
     })) }
     const result = yield* runProgressionBot(watched, stores, { start: GoalStageId('logs'), end: GoalStageId('morning') }, RandomSeed(42))
     expect(result, JSON.stringify(result)).toMatchObject({ _tag: 'Finished' })
     expect((yield* runtime.observe).pose.feetPosition).toEqual(start)
-    expect((yield* runtime.observe).time.ticks).toBeGreaterThanOrEqual(Math.round(NIGHT_END_FRACTION * dayLength))
+    expect(Result.getOrThrow(isNight((yield* runtime.observe).time.ticks / dayLength))).toBe(false)
     expect(nightEnteredAt).toBeDefined()
     expect((yield* Ref.get(runtime.state.tickCount)) - (nightEnteredAt ?? 0)).toBeLessThan(1000)
   }))

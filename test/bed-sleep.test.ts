@@ -54,7 +54,7 @@ describe('bed sleep', () => {
       weather: 'clear',
     })).toStrictEqual(Result.succeed({
       _tag: 'SleepAccepted',
-      morningTimeOfDay: 0.95,
+      morningTimeOfDay: 0.25,
       respawnLocation: {
         dimension: 'overworld',
         position: { x: 5, y: 65, z: -3 },
@@ -74,7 +74,7 @@ describe('bed sleep', () => {
 
     expect(resolveBedSleep({ ...common, weather: 'thunder' })).toStrictEqual(Result.succeed({
       _tag: 'SleepAccepted',
-      morningTimeOfDay: 0.95,
+      morningTimeOfDay: 0.25,
       respawnLocation: { dimension: 'overworld', position: { x: 5, y: 65, z: -3 } },
     }))
     expect(resolveBedSleep({ ...common, weather: 'rain' })).toStrictEqual(Result.succeed({
@@ -136,7 +136,7 @@ describe('bed sleep', () => {
       })
 
       expect(decision._tag).toBe('SleepAccepted')
-      expect(setTimeOfDay).toHaveBeenCalledExactlyOnceWith(0.95)
+      expect(setTimeOfDay).toHaveBeenCalledExactlyOnceWith(0.25)
     }),
   )
 

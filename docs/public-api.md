@@ -273,7 +273,7 @@ plan.md §4.2 を素直に読むと `input` の後ろでもあり、`redstone` �
 
 `UseBlock { target }` は、手に持った物で対象のセルに働きかける右クリックを表す。headless の実行器は、対象がベッドなら `runtime.bed.sleep(target)` を呼び、選択中の物がバケツなら `requestBucketUse` で汲む・注ぐ操作を 1 tick 進めて結果を返す。バケツの届く範囲は目の位置から `DEFAULT_BLOCK_REACH` までで、外は `OutOfReach` になる。選択中の物が点火に使える品なら、届く範囲を確かめて `requestItemUse` を 1 tick 進め、成功を `Completed`、拒否を `Blocked` に写す。どちらにも当たらないとき、対象が空気・水・溶岩なら `MissingItems`、ほかのブロックなら `Unavailable` を返す。バケツが拒んだ結果は `Blocked`（`cause` に元の結果）、持ち物が満杯なら `NoRoom` に写す。`sleep` はベッドでないセルに `NotABed` を返す。判定は `resolveBedSleep` が行い、距離、障害物、別次元、昼、8 ブロック以内の敵を `SleepRejected` の理由として区別する。受理後は runtime の tick を 1 回ずつ進めて 2 秒（40 tick）待ち、待つあいだに敵が近づけば `Interrupted` を返して時刻を変えない。待ちを終えたときだけ時刻を夜明けへ進めて `SleepAccepted` を返す。実行器は `SleepAccepted` を `Completed` に、距離による拒否を `OutOfReach` に、それ以外を `Blocked`（`cause` に元の結果）に写す。
 
-目標 4 の段階 `torch`、`shelter-or-bed`、`morning` は、石炭鉱石、羊 3 頭の羊毛、ベッドの経路で解く。`shelter-or-bed` はベッドを所持するか、置いたベッドが観測に見えたときに終わる。`morning` は、ベッドを置き、昼のあいだ待ち、夜に入ったら眠り、初日の夜明け（`NIGHT_END_FRACTION`）に達したときに終わる。夜の屋外では待たない。眠れないときは `ActionFailed` で止まる。壁と屋根で囲う経路はこの段階では作らない。
+目標 4 の段階 `torch`、`shelter-or-bed`、`morning` は、石炭鉱石、羊 3 頭の羊毛、ベッドの経路で解く。`shelter-or-bed` はベッドを所持するか、置いたベッドが観測に見えたときに終わる。`morning` は、ベッドを置き、昼のあいだ待ち、夜に入ったら眠り、最初の夜を越えて昼になったときに終わる。就寝は時刻を当日の夜明け（`DAWN_FRACTION`）へ置き直すので、tick が戻る。眠らずに夜を越した場合は、tick が翌日の夜明けに達していれば終わる。夜の屋外では待たない。眠れないときは `ActionFailed` で止まる。壁と屋根で囲う経路はこの段階では作らない。
 
 目標 5・6 の段階 `iron-ore`、`smelt-iron`、`iron-pickaxe`、`bucket`、`diamonds`、`diamond-pickaxe`、`obsidian` も `logs` から解く。鉄は石のつるはしで、ダイヤモンドは鉄のつるはしで、黒曜石はダイヤモンドのつるはしで掘る。精錬は 1 回の窯に raw_iron を必要な個数だけまとめて入れ、燃料は mc-sim の燃焼時間から全量を賄える個数を求める（燃焼時間ちょうどでは最後の 1 個が焼けない）。`obsidian` は水を汲み、溶岩の隣に注ぎ、`AutopilotMemory.pour` に注いだセルと tick を記憶して 20 tick 待ってから同じセルの水を汲み戻し、もう 20 tick 待ってプレイヤーが床に戻ってから黒曜石を掘る。同じ tick に注いで汲み戻すと水が引かないため待つ。水が見えない、または注いでから 600 tick たっても水が引かないときは `NoVisibleFluid` で止まる。終了時に手元に残るのは空のバケツではなく水の入ったバケツである。実行器の採掘は 400 tick で打ち切る。
 
@@ -360,7 +360,7 @@ headless runtime の `tick` はネザーの門を通過した後、到着先の�
 | headless の炉状態 | **契約** | runtime が次元と位置別の炉状態を保持し、runtime の再生成時には保存されない |
 | `requestEnchantmentTableOffers` / `requestEnchantmentTableApply` / `drainEnchantmentTableResults` と各 request/result `Schema` | **契約** | 相関 ID 付きで offers を要求し、選択した offer の適用結果を受け取る。要求には台の位置を含み、本棚数は含まない。mx-gameplay は stage request と offer session を管理し、mc-sim の `EnchantmentTableService` が台の周囲のブロックから本棚数を数えて offers を生成し、選択した offer を inventory・vitals へ原子的に適用する。結果の `OffersGenerated` は数えた本棚数（0〜15）を `bookshelfCount` に持つ。offers 要求時または適用時に要求位置のブロックがエンチャントテーブルでなければ、結果は `table-missing` の `Rejected` になる。本棚数の計数に使う周囲の位置が chunk 未ロードかワールド外で読めなければ、offers を生成せず `table-area-unloaded` の `Rejected` を返し、読めなかった位置を `EnchantmentTable` source の `WorldDataFailure` として記録する |
 | `GameplayTargetingSnapshotContext` / `requestTargetedBlockBreak` / `requestTargetedBlockPlacement` / `requestTargetedBlockUse` / `resolveTargetedBlock` / `requestTargetedItemUse` / `requestTargetedSoilTill` / `requestTargetedPotatoPlanting` | **契約** | context には `WorldCommitCoordinatorApi`、`playerOwnerId`、`entitiesOwnerId` を指定する。各 helper は World Commit Coordinator (WCC) から同じ revision の player/entity snapshot を読み、照準を解決する。revision が 3 回の取得試行で揃わない場合は `WorldRevisionConflict` を型付きで返し、入力を enqueue しない。block use はレバーを優先し、ドアはブロック状態規則の受信箱へ回し、それ以外は通常の配置へフォールバックする |
-| `requestBlockUse` / `drainBlockUseResults` | **契約** | `requestId` で相関したレバー操作結果の enqueue/drain。結果は 1 回だけ drain される |
+| `requestBlockUse` / `drainBlockUseResults` | **契約** | `requestId` で相関したレバー操作と作業台を開く操作の結果の enqueue/drain。結果は 1 回だけ drain される |
 | `BlockUseRequestId` / `BlockUseRequest` / `BlockUseResult` | **契約** | 成否を入力イベントへ返す相関付きプロトコル。結果は 1 回だけ drain される |
 | `BlockStateRuleRequest` / `BlockStateRuleResult` / `requestBlockStateRule` / `drainBlockStateRuleResults` | **契約** | ドア・階段・作物・苗木・骨粉のブロック状態規則を相関 ID 付きで enqueue/drain する。`gameplay:block-state-rules` stage が `GameplayBlockStateWorld` の port で状態を読み書きし、port が無い構成では結果が `PortUnavailable` になる。階段の配置はクリックした面と側面上の命中高さを使う。小麦とジャガイモは速度レベルから成長確率を求め、ネザーウォートは random tick ごとに固定 10% で成長する。要求の乱数・速度レベル・骨粉の段数・命中高さは brand 型で、ホストは下の `domain/interactions/block-state-rules.ts` の Schema で decode して作る。範囲外の値は要求を作る時点で弾かれるので、結果の `InvalidInput` は速度レベルの欠落（`cropSpeedLevel`）と最大値を超える作物 age（`cropAge`）だけである。木の生成と植生の拡散は型付きの `Unsupported` を返す |
 | `requestBoneMeal` | **契約** | 相関 ID 付きの骨粉 use を enqueue する。この item use 経路は `GameplayBlockStateWorld` ではなく、パッケージ外に出していない chunk store 用の adapter で状態を読むので、作物に対しては item を消費する前に型付きの `stateUnsupported`（chunk 未ロード等なら `stateUnavailable`）を返す |
@@ -419,10 +419,10 @@ headless runtime の `tick` はネザーの門を通過した後、到着先の�
 
 | export | 種別 | 備考 |
 | --- | --- | --- |
-| `isNight` | 内部(可視) | `Result.Result<boolean, DayNightInputFailure>`。正規化した時刻が 0.55 以上 0.95 以下なら成功値は true。mc-sim の夜判定とは独立したスポーン用の窓 |
+| `isNight` | 内部(可視) | `Result.Result<boolean, DayNightInputFailure>`。正規化した時刻が 0.75 より大きいか 0.25 より小さければ成功値は true。mc-sim の夜判定と同じ区間 |
 | `dayPhase` | 内部(可視) | `Result.Result<DayPhase, DayNightInputFailure>`。成功値は `'night'` / `'dawn'` / `'day'` / `'dusk'` で、`isNight` と矛盾しない |
 | `hostileSpawnsAllowed` | 内部(可視) | `isNight` の名前付き別名で、同じ `Result` 型を返す。敵対 Mob スポーンの粗いゲート |
-| `DAWN_FRACTION` / `NOON_FRACTION` / `DUSK_FRACTION` | 内部(可視) | 0.95 / 0.25 / 0.55 |
+| `DAWN_FRACTION` / `NOON_FRACTION` / `DUSK_FRACTION` | 内部(可視) | 0.25 / 0.5 / 0.75 |
 | `TWILIGHT_BAND` | 内部(可視) | 0.05。**演出上の区別であり、スポーン判定には使わない** |
 | `DayPhase` | 内部(可視) | 型 |
 
@@ -633,9 +633,9 @@ legacy overload の `BreakOutcome` は `BlockWriteOutcome` と同じく全域で
 
 | export | 種別 | 備考 |
 | --- | --- | --- |
-| `resolveBlockUse` / `isSuccessfulBlockUse` / `BlockUseOutcome` | **契約** | 読み取り結果を `ToggleLever` / `ToggleDoor` / `NotLever` / `ChunkNotLoaded` / `OutOfWorld` にする純粋規則。ブロックもレバー状態も変更しない。ドアの開閉は登録済みの `gameplay:block-state-rules` stage が行う |
+| `resolveBlockUse` / `isSuccessfulBlockUse` / `BlockUseOutcome` | **契約** | 読み取り結果を `ToggleLever` / `ToggleDoor` / `OpenCraftingTable` / `NotLever` / `ChunkNotLoaded` / `OutOfWorld` にする純粋規則。ブロックもレバー状態も変更しない。ドアの開閉は登録済みの `gameplay:block-state-rules` stage が行う |
 
-ホストは `drainBlockUseResults` の成功結果を受けて、自身が所有するレバーの `active` を反転する。
+ホストは `drainBlockUseResults` の成功結果のうち `ToggleLever` を受けて、自身が所有するレバーの `active` を反転する。作業台を開くホストは `requestBlockUse` を呼ぶ。成功結果の `OpenCraftingTable` で目標 `goal.1` の `open-crafting-table` が完了する。
 その後、その状態を含む `RedstoneWorldSnapshot` を `mx-redstone` の
 `RedstoneWorldRuntime.syncSnapshot` に渡し、通常どおり redstone stage を実行する。
 現行の `mx-redstone` 公開 API にレバー専用の toggle 関数はなく、この snapshot 同期が正確な結線点である。

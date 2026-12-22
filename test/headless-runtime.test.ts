@@ -384,7 +384,7 @@ describe('headless runtime', () => {
     const world = yield* makeInMemoryWorld<MobBehaviour>({ world: contents(), spawnPose })
     const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
     const still = { ...input, movement: { forward: 0, strafe: 0 } }
-    for (const [before, after, night] of [[13198, 13199, false], [13199, 13200, true], [22799, 22800, true], [22800, 22801, false]] as const) {
+    for (const [before, after, night] of [[17999, 18000, false], [18000, 18001, true], [29998, 29999, true], [29999, 30000, false]] as const) {
       yield* world.time.restore({ ticks: before, dayLengthTicks: 24000 })
       yield* runtime.tick(still)
       const time = (yield* runtime.observe).time

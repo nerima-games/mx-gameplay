@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@effect/vitest'
-import { DeltaTimeSecs, EntityId, RandomSeed, StackCount } from '@nerima-games/mc-kernel'
+import { BlockAxis, blockPosition, DeltaTimeSecs, EntityId, RandomSeed, StackCount } from '@nerima-games/mc-kernel'
 import { HungerPoints, itemStack, PlayerStorageSnapshotSchema, ReplicatedOwnerUnknown, type WorldCommitCoordinatorApi } from '@nerima-games/mc-sim'
 import { Effect, Ref, Result, Schema } from 'effect'
 import { makeInMemoryWorld } from '../src/domain/in-memory-world.js'
@@ -58,6 +58,20 @@ describe('goal progress stage', () => {
     yield* runtime.tick(idle)
     expect(yield* drainItemUseResults(runtime.state)).toEqual([])
     expect((yield* getGoalProgressView(runtime.state, 'goal.3')).completed).toContain('eat-meat')
+  }))
+
+  it.effect('completes the open-crafting-table stage when a crafting table is used', () => Effect.gen(function* () {
+    const world = yield* makeInMemoryWorld<MobBehaviour>({})
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
+    yield* runtime.tick(idle)
+    expect((yield* getGoalProgressView(runtime.state, 'goal.1')).completed).not.toContain('open-crafting-table')
+    yield* Ref.set(runtime.state.blockUseResults, [{
+      requestId: 'goal-open-table',
+      success: true,
+      outcome: { _tag: 'OpenCraftingTable' as const, position: blockPosition(BlockAxis(0), BlockAxis(64), BlockAxis(0)) },
+    }])
+    yield* runtime.tick(idle)
+    expect((yield* getGoalProgressView(runtime.state, 'goal.1')).completed).toContain('open-crafting-table')
   }))
 
   it.effect('records a failed encounter owner read without losing inventory progress', () => Effect.gen(function* () {

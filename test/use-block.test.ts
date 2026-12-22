@@ -60,6 +60,16 @@ describe('resolveBlockUse', () => {
   })
 })
 
+describe('resolveBlockUse on a crafting table', () => {
+  it('opens the table', () => {
+    const block = Option.getOrThrow(blockIdOf('crafting_table'))
+    const outcome = resolveBlockUse(POSITION, { _tag: 'Block', block })
+
+    expect(outcome).toStrictEqual({ _tag: 'OpenCraftingTable', position: POSITION })
+    expect(isSuccessfulBlockUse(outcome)).toBe(true)
+  })
+})
+
 describe('isSuccessfulBlockUse', () => {
   it('is true for lever and door toggles', () => {
     expect(isSuccessfulBlockUse({ _tag: 'ToggleLever', position: POSITION })).toBe(true)

@@ -14,7 +14,7 @@ describe('balance observation', () => {
   it.effect('requires observing dusk before reporting zero damage', () => Effect.gen(function* () {
     const blocks = new Map<string, typeof stone>([['2,63,4', stone]])
     const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,0'] }, spawnPose: { feetPosition: position(PositionAxis(2.5), PositionAxis(64), PositionAxis(4.5)), yawRadians: 0, pitchRadians: 0 } })
-    yield* world.time.restore({ ticks: 11999, dayLengthTicks: 24000 })
+    yield* world.time.restore({ ticks: 16799, dayLengthTicks: 24000 })
     const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
     const result = yield* observeNight(runtime, 3)
     expect(result.damageBeforeDusk).toEqual({ status: 'observed', value: 0 })
@@ -22,7 +22,7 @@ describe('balance observation', () => {
   }))
 
   it.effect('distinguishes hostile damage before and at dusk', () => Effect.gen(function* () {
-    for (const [initialTick, expected] of [[11999, 1], [12000, 0]] as const) {
+    for (const [initialTick, expected] of [[16799, 1], [16800, 0]] as const) {
       const blocks = new Map<string, typeof stone>([['2,63,4', stone], ['3,63,4', stone]])
       const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,0'] }, spawnPose: { feetPosition: position(PositionAxis(2.5), PositionAxis(64), PositionAxis(4.5)), yawRadians: 0, pitchRadians: 0 } })
       yield* world.time.restore({ ticks: initialTick, dayLengthTicks: 24000 })
@@ -36,7 +36,7 @@ describe('balance observation', () => {
   it.effect('checkpoints known hostile damage before the observation completes', () => Effect.gen(function* () {
     const blocks = new Map<string, typeof stone>([['2,63,4', stone], ['3,63,4', stone]])
     const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,0'] }, spawnPose: { feetPosition: position(PositionAxis(2.5), PositionAxis(64), PositionAxis(4.5)), yawRadians: 0, pitchRadians: 0 } })
-    yield* world.time.restore({ ticks: 11999, dayLengthTicks: 24000 })
+    yield* world.time.restore({ ticks: 16799, dayLengthTicks: 24000 })
     yield* world.entities.spawn({ kind: ZOMBIE_KIND, feetPosition: position(PositionAxis(3.25), PositionAxis(64), PositionAxis(4.5)), healthPoints: EntityHealthPoints(20), behaviour: hostileMobSnapshot(undefined) })
     const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
     const checkpoints: number[] = []
@@ -100,7 +100,7 @@ it.effect('attributes a death after entering night to the night', () => Effect.g
 it.effect('does not attribute a dusk death to the night', () => Effect.gen(function* () {
   const blocks = new Map<string, typeof stone>([['2,63,4', stone]])
   const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,0'] }, spawnPose: { feetPosition: position(PositionAxis(2.5), PositionAxis(64), PositionAxis(4.5)), yawRadians: 0, pitchRadians: 0 } })
-  yield* world.time.restore({ ticks: 12001, dayLengthTicks: 24000 })
+  yield* world.time.restore({ ticks: 16801, dayLengthTicks: 24000 })
   const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
   yield* runtime.state.survivalHunger.damage({ amount: 20, cause: 'generic' })
   const result = yield* observeNight(runtime, 1)
