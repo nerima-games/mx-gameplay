@@ -761,6 +761,25 @@ const spiderAtUnsafeMovementX = (movement?: Schema.Schema.Type<typeof MobMovemen
 })
 
 describe('entities stage owner-backed MobSimulation', () => {
+  it('leads an animal with wheat in storage slot 0', async () => {
+    const cow: MobEntity = {
+      id: EntityId('test:following-cow'), kind: COW_KIND,
+      feetPosition: position(PositionAxis(4), PositionAxis(64), PositionAxis(4)), healthPoints: EntityHealthPoints(10),
+      behaviour: hostileMobSnapshot(initialEcosystemMobState()),
+    }
+    const storage = emptyPlayerStorage()
+    const slots = [...storage.inventory.slots]
+    slots[0] = Result.getOrThrow(itemStack('wheat', StackCount(1)))
+    const harness = await Effect.runPromise(makeHarness({ entity: cow,
+      playerStorage: { ...storage, inventory: { ...storage.inventory, slots } },
+    }))
+    await Effect.runPromise(Ref.set(harness.state.selectedHotbarSlot, 0))
+    await harness.run(makeDeltaTimeSecs(0.05))
+    const after = await Effect.runPromise(strictRoster(harness.coordinator))
+    expect(after.state.entities[0]?.behaviour).toMatchObject({ behaviour: {
+      movementGoal: position(PositionAxis(0), PositionAxis(64), PositionAxis(0)),
+    } })
+  })
   it('uses the selected hotbar item to lead a nearby animal', async () => {
     const cow: MobEntity = {
       id: EntityId('test:following-cow'), kind: COW_KIND,
