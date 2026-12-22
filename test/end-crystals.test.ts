@@ -58,7 +58,7 @@ describe('End crystals', () => {
       expect(yield* runtime.destroyEndCrystal(first)).toEqual({ _tag: 'Applied' })
       expect(yield* runtime.registerEndCrystals(endCrystalsForSeed(NoiseSeed(206)))).toEqual({ _tag: 'Applied' })
       const { state } = yield* coordinator.snapshot(GAMEPLAY_END_DRAGON_OWNER_ID, EndDragonOwnerSnapshotSchema)
-      expect(state.crystals).toEqual(crystals.map((crystal) => ({ ...crystal, destroyed: crystal.id === first })))
+      expect(state.crystals).toEqual(crystals.map((entry) => ({ ...entry, destroyed: entry.id === first })))
     }),
   )
 
