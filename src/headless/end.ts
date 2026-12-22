@@ -3,6 +3,7 @@ import { ExperienceDelta, PlayerStorageSnapshotSchema, addExperience, removeItem
 import { END_PORTAL_BLOCK, END_PORTAL_FRAME_OFFSETS, detectCompletedEndPortal, endPortalCenterForStronghold, nearestStrongholdSite, type ChunkStoreRegistryApi, type NoiseSeed } from '@nerima-games/mc-worldgen'
 import { Effect, Option, Ref, Result, Schema } from 'effect'
 import { END_ARRIVAL_ORIGIN, applyEndPortalTravel } from '../domain/end-portal-travel.js'
+import { GOAL_CATALOG, updateGoalProgress } from '../domain/goal-catalog.js'
 import { appendDroppedItemSpawns, DroppedItemOwnerSnapshotSchema } from '../domain/entities/dropped-item.js'
 import { ExperienceOrbVitalsOwnerSnapshotSchema } from '../domain/entities/xp-orb.js'
 import { nextRoll } from '../domain/frame-rolls.js'
@@ -114,6 +115,7 @@ export const makeHeadlessEndPort = ({ coordinator, stores, player, state, worldS
     const reading = yield* stores.forDimension(dimension).getBlock(target)
     if (reading._tag !== 'Block' || reading.block !== END_PORTAL_BLOCK.PORTAL || (dimension === 'end' && !exitReady)) return failed('Blocked')
     const travel = yield* Effect.orDie(applyEndPortalTravel(player, target))
+    yield* Ref.update(state.goalProgress, (progress) => updateGoalProgress(GOAL_CATALOG, progress, dimension === 'end' ? { returnedFromEnd: 1 } : { arrivedInEnd: 1 }))
     if (travel.arrival !== undefined) yield* write('end', [...travel.arrival.platform.map(({ at, block }) => ({ position: at, block })), ...travel.arrival.clear.map((position) => ({ position, block: 0 as BlockId }))])
     return completed
   })
