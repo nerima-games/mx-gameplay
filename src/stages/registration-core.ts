@@ -179,6 +179,7 @@ import {
   type Vehicle,
   type OccupantId,
   type VehicleOperationError,
+  CropSnapshotSchema,
 } from '@nerima-games/mc-sim'
 import { Brand, Effect, Equal, Option, Ref, Result, Schema, SchemaParser, Semaphore } from 'effect'
 import { GameplayPickBlockTargetSchema } from '../domain/interactions/pick-block-item.js'
@@ -261,6 +262,7 @@ import {
 import {
   CHUNK_HEIGHT,
   ChunkStore,
+  type BlockReading,
   type ChunkStoreApi,
   type LightQueueUnderflowError,
 } from '@nerima-games/mc-worldgen'
@@ -439,7 +441,7 @@ import {
   planFurnaceAdvance,
   type FurnaceAdvancePlan,
 } from '../domain/interactions/advance-furnace.js'
-import { plantCrop, type PlantOutcome } from '../domain/interactions/plant-crop.js'
+import { cropCellAbove, plantCrop, plantingVerdict, type PlantOutcome } from '../domain/interactions/plant-crop.js'
 import { tillSoil, type TillOutcome } from '../domain/interactions/till-soil.js'
 import {
   isSuccessfulBlockUse,
@@ -1689,6 +1691,12 @@ export type FarmingItemUseRequest =
       readonly heldItem: 'potato'
     }
   | {
+      readonly action: 'PlantCrop'
+      readonly requestId: ItemUseRequestId
+      readonly positionKey: BlockPositionKey
+      readonly heldItem: ItemType
+    }
+  | {
       readonly action: 'HarvestPotato'
       readonly requestId: ItemUseRequestId
       readonly positionKey: BlockPositionKey
@@ -1977,6 +1985,14 @@ export type FarmingItemUseResult =
       readonly action: 'PlantPotato'
       readonly requestId: ItemUseRequestId
       readonly heldItem: 'potato'
+      readonly success: boolean
+      readonly consumedCount: 0 | 1
+      readonly outcome: PlantOutcome | GameplayStageItemUseWorldFailure | ItemUseWorldReadRefusal
+    }
+  | {
+      readonly action: 'PlantCrop'
+      readonly requestId: ItemUseRequestId
+      readonly heldItem: ItemType
       readonly success: boolean
       readonly consumedCount: 0 | 1
       readonly outcome: PlantOutcome | GameplayStageItemUseWorldFailure | ItemUseWorldReadRefusal
@@ -2415,6 +2431,7 @@ export type GameplayUnsupportedAction =
   | 'ApplyBoneMeal'
   | 'TillSoil'
   | 'PlantPotato'
+  | 'PlantCrop'
   | 'HarvestPotato'
   | 'Brewing'
   | 'EnchantItem'
@@ -3739,6 +3756,22 @@ export const requestPotatoPlanting = (
     requestId,
     positionKey: blockPositionKeyOf(toKernelPosition(position)),
     heldItem: 'potato',
+  }
+  return Ref.update(state.pendingItemUses, (pending) => [...pending, request])
+}
+
+/** Enqueue planting any crop seed into the soil cell. */
+export const requestCropPlanting = (
+  state: GameplayFrameState,
+  requestId: ItemUseRequestId,
+  position: BlockPosition,
+  heldItem: ItemType,
+): Effect.Effect<void> => {
+  const request: FarmingItemUseRequest = {
+    action: 'PlantCrop',
+    requestId,
+    positionKey: blockPositionKeyOf(toKernelPosition(position)),
+    heldItem,
   }
   return Ref.update(state.pendingItemUses, (pending) => [...pending, request])
 }
@@ -5372,6 +5405,49 @@ export const requestTargetedPotatoPlanting = (
     if (Option.isSome(target)) {
       yield* requestPotatoPlanting(state, requestId, blockPosition(target.value.position.x, target.value.position.y, target.value.position.z))
     }
+    return target
+  })
+
+/**
+ * Resolve the block under the crosshair and enqueue planting the held seed on it.
+ *
+ * Returns none and enqueues nothing when the item cannot be planted there, so
+ * the host can give the same input to another use of the item, such as eating.
+ */
+export const requestTargetedCropPlanting = (
+  state: GameplayFrameState,
+  store: ChunkStoreApi,
+  context: GameplayTargetingSnapshotContext & Readonly<{ cropOwnerId: ReplicatedOwnerId }>,
+  requestId: ItemUseRequestId,
+  heldItem: ItemType,
+): Effect.Effect<
+  Option.Option<BlockTarget>,
+  WorldCommitCoordinatorError | Schema.SchemaError | CameraPoseError | RangeError | BlockTargetInputError
+> =>
+  Effect.gen(function* () {
+    const snapshots = yield* readGameplayTargetingSnapshots(context)
+    const pose = snapshots.player.state.pose
+    const target = yield* Effect.fromResult(
+      targetBlockFromPlayerPose(pose, DEFAULT_BLOCK_REACH, targetabilityFromStore(store)),
+    )
+    if (Option.isNone(target)) return target
+    const soil = blockPosition(target.value.position.x, target.value.position.y, target.value.position.z)
+    // A cell within reach of the player always has a representable neighbour above it.
+    const above = Result.getOrThrow(cropCellAbove(soil))
+    // Observed blocks carry branded ids and this build's fixed registry is already resolved.
+    const typeOf = (reading: BlockReading) =>
+      reading._tag === 'Block' ? Result.getOrThrow(blockTypeOfId(reading.block)) : undefined
+    const soilType = typeOf(yield* store.getBlock(soil))
+    const aboveType = typeOf(yield* store.getBlock(above))
+    if (soilType === undefined || aboveType === undefined) return Option.none()
+    if (plantingVerdict({ held: heldItem, soil }, soilType, aboveType)._tag !== 'planted') return Option.none()
+    // A crop destroyed without a harvest leaves its record, and the stage refuses that cell.
+    const crops = yield* context.coordinator.snapshot(context.cropOwnerId, CropSnapshotSchema)
+    const occupied = crops.state.crops.some((crop) =>
+      crop.dimension === pose.feetPosition.dimension &&
+      crop.position.x === above.x && crop.position.y === above.y && crop.position.z === above.z)
+    if (occupied) return Option.none()
+    yield* requestCropPlanting(state, requestId, soil, heldItem)
     return target
   })
 

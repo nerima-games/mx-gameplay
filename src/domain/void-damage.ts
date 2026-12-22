@@ -1,5 +1,5 @@
-import { GAME_MODE_PROPERTIES, type GameMode } from '@nerima-games/mc-kernel'
-import { Result } from 'effect'
+import { GAME_MODE_PROPERTIES, type GameMode, type PositionAxis } from '@nerima-games/mc-kernel'
+import { Brand, Result } from 'effect'
 import type { Damage } from './death-cause.js'
 
 export const VOID_DAMAGE_CADENCE_SECS = 0.5
@@ -7,13 +7,17 @@ export const VOID_DAMAGE_AMOUNT = 4
 /** A player takes void damage only while their feet are strictly below this height. */
 export const VOID_DAMAGE_BELOW_Y = -64
 
+/** Absolute simulation time in seconds. */
+export type VoidDamageElapsedSecs = number & Brand.Brand<'VoidDamageElapsedSecs'>
+export const VoidDamageElapsedSecs: Brand.Constructor<VoidDamageElapsedSecs> = Brand.nominal<VoidDamageElapsedSecs>()
+
 export type VoidDamageExposure = Readonly<{
-  feetY: number
+  feetY: PositionAxis
   gameMode: GameMode
 }>
 
 export type VoidDamageState = Readonly<{
-  lastDamageElapsedSecs: number | undefined
+  lastDamageElapsedSecs: VoidDamageElapsedSecs | undefined
 }>
 
 export type VoidDamageStep = Readonly<{
@@ -42,7 +46,7 @@ const isElapsedSecs = (value: number): boolean => Number.isFinite(value) && valu
 export const resolveVoidDamage = (
   state: VoidDamageState,
   exposure: VoidDamageExposure,
-  simulationElapsedSecs: number,
+  simulationElapsedSecs: VoidDamageElapsedSecs,
 ): Result.Result<VoidDamageStep, VoidDamageFailure> => {
   if (!Number.isFinite(exposure.feetY)) return invalid('exposure.feetY')
   if (!isElapsedSecs(simulationElapsedSecs)) return invalid('simulationElapsedSecs')
