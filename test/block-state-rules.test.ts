@@ -45,6 +45,8 @@ import {
   type BlockStateWrite,
   type HorizontalBlockStateFacing,
   type SaplingTreeSpaceStatus,
+  REDSTONE_COMPONENT_TYPES,
+  redstonePlacementFacing,
 } from '../src/domain/interactions/block-state-rules.js'
 import { makeBlockStateRulesStage } from '../src/stages/block-state-rules-stage.js'
 import { FrameServicesLayer } from './support/frame-services.js'
@@ -1301,3 +1303,84 @@ describe('block state rules', () => {
     }),
   )
 })
+
+describe('redstone components', () => {
+  it.effect('writes each component with its default state and the chosen facing', () => Effect.gen(function* () {
+    for (const block of REDSTONE_COMPONENT_TYPES) {
+      const world = memoryWorld([])
+      const outcome = yield* applyRuleAt(world.port, { _tag: 'PlaceRedstoneComponent', block, facing: 'east' })
+      expect(outcome._tag).toBe('Applied')
+      expect(world.cells.get(keyOf(position))).toEqual({
+        block: blockId(block),
+        state: { ...stateOf(block), facing: 'east' },
+      })
+    }
+  }))
+
+  it.effect('refuses an occupied cell', () => Effect.gen(function* () {
+    const world = memoryWorld([[position, { block: blockId('stone'), state: {} }]])
+    const outcome = yield* applyRuleAt(world.port, { _tag: 'PlaceRedstoneComponent', block: 'repeater', facing: 'east' })
+    expect(outcome._tag).toBe('InvalidState')
+    expect(world.writes).toEqual([])
+  }))
+
+  it.effect('cycles the repeater delay through four steps', () => Effect.gen(function* () {
+    const world = memoryWorld([[position, { block: blockId('repeater'), state: stateOf('repeater') }]])
+    const delays: Array<number | undefined> = []
+    for (let turn = 0; turn < 4; turn += 1) {
+      yield* applyRuleAt(world.port, { _tag: 'CycleRepeaterDelay' })
+      delays.push(world.cells.get(keyOf(position))?.state.delay)
+    }
+    expect(delays).toEqual([2, 3, 4, 1])
+  }))
+
+  it.effect('toggles the comparator mode both ways', () => Effect.gen(function* () {
+    const world = memoryWorld([[position, { block: blockId('comparator'), state: stateOf('comparator') }]])
+    yield* applyRuleAt(world.port, { _tag: 'ToggleComparatorMode' })
+    expect(world.cells.get(keyOf(position))?.state.mode).toBe('subtract')
+    yield* applyRuleAt(world.port, { _tag: 'ToggleComparatorMode' })
+    expect(world.cells.get(keyOf(position))?.state.mode).toBe('compare')
+  }))
+
+  it.effect('leaves another block and a stateless cell alone', () => Effect.gen(function* () {
+    for (const [tag, block] of [['CycleRepeaterDelay', 'repeater'], ['ToggleComparatorMode', 'comparator']] as const) {
+      const other = memoryWorld([[position, { block: blockId('stone'), state: {} }]])
+      expect((yield* applyRuleAt(other.port, { _tag: tag }))._tag).toBe('NotApplicable')
+      const stateless = memoryWorld([[position, { block: blockId(block), state: {} }]])
+      expect((yield* applyRuleAt(stateless.port, { _tag: tag }))._tag).toBe('InvalidState')
+      expect(stateless.writes).toEqual([])
+    }
+  }))
+
+  it('faces components the way mx-redstone reads them', () => {
+    const aim = { facing: 'north', hitFace: 'west' } as const
+    const facing = (block: (typeof REDSTONE_COMPONENT_TYPES)[number], extra: object = {}) =>
+      redstonePlacementFacing(block, { ...aim, ...extra })
+    expect(facing('repeater')).toBe('north')
+    expect(facing('comparator', { verticalLook: 'down' })).toBe('north')
+    expect(facing('observer')).toBe('north')
+    expect(facing('observer', { verticalLook: 'up' })).toBe('up')
+    for (const block of ['piston', 'sticky_piston', 'dispenser', 'dropper'] as const) {
+      expect(facing(block)).toBe('south')
+      expect(facing(block, { verticalLook: 'down' })).toBe('up')
+    }
+    expect(facing('hopper')).toBe('east')
+    expect(facing('hopper', { hitFace: 'up' })).toBe('down')
+    expect(facing('hopper', { hitFace: 'down' })).toBe('down')
+    expect(facing('redstone_wall_torch')).toBe('west')
+  })
+})
+
+it.effect('reports an unreadable cell for every redstone component rule', () => Effect.gen(function* () {
+  const port: BlockStateWorldPort = {
+    ...memoryWorld([]).port,
+    read: () => Effect.succeed({ _tag: 'Unavailable', reason: 'ChunkNotLoaded' }),
+  }
+  for (const operation of [
+    { _tag: 'PlaceRedstoneComponent', block: 'repeater', facing: 'east' },
+    { _tag: 'CycleRepeaterDelay' },
+    { _tag: 'ToggleComparatorMode' },
+  ] as const) {
+    expect(yield* applyRuleAt(port, operation)).toMatchObject({ _tag: 'Unavailable', reason: 'ChunkNotLoaded' })
+  }
+}))

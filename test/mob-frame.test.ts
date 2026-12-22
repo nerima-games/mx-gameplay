@@ -2411,23 +2411,23 @@ describe('mob spawn application and owner roster planning', () => {
     const health: Record<string, number> = {
       creeper: 20, enderman: 40, zombie: 20, skeleton: 20, spider: 16, witch: 26,
       zombie_villager: 20, drowned: 20, zombified_piglin: 20, blaze: 20, ghast: 10,
-      shulker: 30, cow: 10, pig: 10, sheep: 8, chicken: 4, squid: 10, bat: 6, bee: 10, endermite: 8,
+      shulker: 30, cow: 10, pig: 10, sheep: 8, chicken: 4, squid: 10, bat: 6, bee: 10, endermite: 8, wither_skeleton: 20,
     }
     const ranged = new Set(['skeleton', 'witch', 'blaze', 'ghast'])
     const attackDamage: Record<string, number> = {
-      skeleton: 3, witch: 3, blaze: 6, ghast: 3, spider: 2, zombie_villager: 3, drowned: 3,
+      wither_skeleton: 8, skeleton: 3, witch: 3, blaze: 6, ghast: 3, spider: 2, zombie_villager: 3, drowned: 3,
     }
     const goals: Record<string, number> = {
       zombie: 1, skeleton: 10, spider: 1, witch: 10, zombie_villager: 1, drowned: 1,
       zombified_piglin: 1, blaze: 10, ghast: 10, cow: 9, pig: 9, sheep: 9, chicken: 9,
-      squid: 9, bat: 9, bee: 5, endermite: 1,
+      squid: 9, bat: 9, bee: 5, endermite: 1, wither_skeleton: 1,
     }
     expect(kinds.length).toBeGreaterThan(0)
-    expect(kinds).toHaveLength(20)
+    expect(kinds).toHaveLength(21)
     expect([...kinds].sort()).toEqual(Object.keys(health).sort())
     for (const kind of kinds) {
       const aquatic = kind === 'squid' || kind === 'drowned'
-      const nether = kind === 'ghast' || kind === 'blaze' || kind === 'zombified_piglin'
+      const nether = kind === 'ghast' || kind === 'blaze' || kind === 'wither_skeleton' || kind === 'zombified_piglin'
       const candidate: SpawnCandidate = kind === 'shulker'
         ? { ...SPAWN_CANDIDATE, biome: 'END', dimension: 'end' }
         : nether ? { ...SPAWN_CANDIDATE, biome: 'NETHER', dimension: 'nether', ghastBodySpace: 'clear' }
@@ -2696,4 +2696,16 @@ describe('self-destruct drops and non-AI roster entries', () => {
       expect((yield* manager.api.entities)[0]).toBe(dropped)
     }),
   )
+})
+
+describe('held items in stored mob behaviour', () => {
+  it('keeps a held item through repair and rejects one that is not an item', () => {
+    const armed = hostileMobSnapshot(undefined, { heldItem: 'iron_axe' })
+    for (const kind of [ZOMBIE_KIND, CREEPER_KIND]) {
+      expect(repairMobBehaviour(kind, armed)).toMatchObject({ heldItem: 'iron_axe' })
+    }
+    expect(isHostileMobSnapshot(armed)).toBe(true)
+    expect(isHostileMobSnapshot({ ...armed, heldItem: 'not_an_item' })).toBe(false)
+    expect(isHostileMobSnapshot({ ...armed, heldItem: 1 })).toBe(false)
+  })
 })

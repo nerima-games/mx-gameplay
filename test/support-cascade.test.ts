@@ -132,6 +132,8 @@ const readBlocks = async (store: ChunkStoreApi, positions: ReadonlyArray<ReturnT
 const readOwnerStorage = (coordinator: BreakTransactionContext["coordinator"], ownerId: BreakTransactionContext["ownerId"]) =>
   Effect.runPromise(coordinator.snapshot(ownerId, PlayerStorageSnapshotSchema))
 
+const wallTorch = blockId("redstone_wall_torch")
+
 const assertFiniteBrandedCommit = (result: CommittedCascade) => {
   const worldRevision = decode(WorldRevisionSchema)(result.worldRevision)
   const dimensionRevision = decode(DimensionRevisionSchema)(result.dimensionRevision)
@@ -383,4 +385,78 @@ describe("breakBlock support cascade transaction", () => {
     expect(afterOwner.state).toEqual(beforeOwner.state)
     expect(await Effect.runPromise(fixture.localInventory.storageSnapshot)).toEqual(fixture.initialLocalStorage)
   })
+})
+
+describe("wall torches on a broken wall", () => {
+  it("removes the torches facing away from the broken cell and keeps the others", async () => {
+    const fixture = await makeFixture()
+    const at = (x: number, y: number, z: number) => decode(BlockPositionSchema)({ x, y, z })
+    const wall = at(4, 64, 4)
+    const hanging = [at(4, 64, 3), at(5, 64, 4)]
+    const otherWall = at(3, 64, 4)
+    await Effect.runPromise(Effect.forEach(
+      [[wall, blockId("stone")], ...[...hanging, otherWall].map((position) => [position, wallTorch] as const)] as const,
+      ([position, block]) => fixture.store.setBlock(position, block),
+      { concurrency: 1 },
+    ))
+    const facings = new Map([["5,64,4", "east"], ["4,64,3", "north"], ["3,64,4", "east"]] as const)
+
+    const result = await Effect.runPromise(breakBlock(fixture.store, wall, {
+      ...fixture.context,
+      readBlockState: (position) => Effect.succeed({
+        _tag: "Found",
+        cell: { block: wallTorch, state: { facing: facings.get(`${position.x},${position.y},${position.z}` as "5,64,4")! } },
+      }),
+    }))
+
+    expect(result._tag).toBe("CommittedCascade")
+    if (result._tag !== "CommittedCascade") return
+    expect(result.removed).toStrictEqual([wall, ...hanging])
+    expect(await readBlocks(fixture.store, [otherWall])).toMatchObject([{ _tag: "Block", block: wallTorch }])
+  })
+
+  it("leaves a wall torch whose facing cannot be read", async () => {
+    const fixture = await makeFixture()
+    const wall = positionAt(64)
+    const torch = decode(BlockPositionSchema)({ x: 5, y: 64, z: 4 })
+    await Effect.runPromise(fixture.store.setBlock(wall, blockId("stone")))
+    await Effect.runPromise(fixture.store.setBlock(torch, wallTorch))
+
+    const result = await Effect.runPromise(breakBlock(fixture.store, wall, fixture.context))
+
+    expect(result).toMatchObject({ _tag: "CommittedCascade", removed: [wall] })
+  })
+})
+
+describe("failures while looking for wall torches", () => {
+  it.each(["ObservationFailed", "ObservationChanged", "ObservationIncomplete"] as const)(
+    "returns %s from the third observation",
+    async (tag) => {
+      const fixture = await makeFixture()
+      const wall = positionAt(64)
+      await Effect.runPromise(fixture.store.setBlock(wall, blockId("stone")))
+      let observations = 0
+      const coordinator: BreakTransactionContext["coordinator"] = {
+        ...fixture.coordinator,
+        observe: (requestedOwnerId, schema, reads) =>
+          fixture.coordinator.observe(requestedOwnerId, schema, reads).pipe(
+            Effect.flatMap((snapshot) => {
+              observations += 1
+              if (observations !== 3) return Effect.succeed(snapshot)
+              if (tag === "ObservationFailed") return Effect.fail("unreadable" as never)
+              const altered = tag === "ObservationChanged" ? { revision: 999 as never } : { blocks: [] }
+              return Effect.succeed(Object.assign({}, snapshot, altered))
+            }),
+          ),
+      }
+
+      const result = await Effect.runPromise(breakBlock(fixture.store, wall, {
+        ...fixture.context,
+        coordinator,
+        readBlockState: () => Effect.succeed({ _tag: "Unavailable" as const, reason: "ChunkNotLoaded" as const }),
+      }))
+
+      expect(result).toMatchObject({ _tag: "TransactionFailure", failure: { _tag: tag } })
+    },
+  )
 })

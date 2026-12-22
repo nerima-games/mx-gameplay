@@ -20,6 +20,14 @@ describe('resolveBlockUse', () => {
     })
   })
 
+  it('routes repeaters and comparators to their state rules', () => {
+    for (const [type, tag] of [['repeater', 'CycleRepeaterDelay'], ['comparator', 'ToggleComparatorMode']] as const) {
+      const outcome = resolveBlockUse(POSITION, { _tag: 'Block', block: Option.getOrThrow(blockIdOf(type)) })
+      expect(outcome).toStrictEqual({ _tag: tag, position: POSITION })
+      expect(isSuccessfulBlockUse(outcome)).toBe(true)
+    }
+  })
+
   it('routes doors through the state toggle rule', () => {
     expect(resolveBlockUse(POSITION, { _tag: 'Block', block: DOOR_ID })).toStrictEqual({
       _tag: 'ToggleDoor',

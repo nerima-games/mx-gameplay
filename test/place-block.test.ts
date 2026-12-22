@@ -61,6 +61,7 @@ import {
   blockOverlapsPlayer,
   isSupportSensitiveOfBlock,
   planPlaceBlock,
+  resolveWallPlacement,
   placeBlock,
   PLAYER_HALF_HEIGHT,
   PLAYER_HALF_WIDTH,
@@ -1601,4 +1602,42 @@ describe('block type decoding used by placement and the stair refresh', () => {
     expect(resolvedCount).toBeGreaterThan(0)
     expect(resolvedWithoutType).toStrictEqual([])
   })
+})
+
+describe('placeBlock — oriented redstone components', () => {
+  it.effect('hangs a wall torch on the clicked wall with nothing below it', () => Effect.gen(function* () {
+    const cell = blockPosition(4, 64, 4)
+    const wall = blockPosition(3, 64, 4)
+    const store = yield* storeWith([[wall, STONE]])
+    const plan = yield* planPlaceBlock(store.api, { position: cell, heldItem: 'redstone_torch', wallFacing: 'east' })
+    expect(plan.outcome).toMatchObject({ _tag: 'Placed', block: Option.getOrThrow(blockIdOf('redstone_wall_torch')) })
+  }))
+
+  it.effect('refuses a wall torch with no wall, even over solid ground', () => Effect.gen(function* () {
+    const cell = blockPosition(4, 64, 4)
+    const store = yield* storeWith([[blockPosition(4, 63, 4), STONE]])
+    const plan = yield* planPlaceBlock(store.api, { position: cell, heldItem: 'redstone_torch', wallFacing: 'east' })
+    expect(plan.outcome._tag).toBe('Unsupported')
+  }))
+
+  it.effect('puts a side-clicked torch on the floor only when the clicked block cannot hold it', () => Effect.gen(function* () {
+    const cell = blockPosition(4, 64, 4)
+    const wall = blockPosition(3, 64, 4)
+    const request = { position: cell, heldItem: 'redstone_torch', wallFacing: 'east' } as const
+    const onStone = yield* storeWith([[wall, STONE]])
+    expect(yield* resolveWallPlacement(onStone.api, request)).toStrictEqual(request)
+    const beside = yield* storeWith([])
+    expect(yield* resolveWallPlacement(beside.api, request))
+      .toStrictEqual({ position: cell, heldItem: 'redstone_torch' })
+    const repeater = { ...request, heldItem: 'repeater' } as const
+    expect(yield* resolveWallPlacement(beside.api, repeater)).toStrictEqual(repeater)
+  }))
+
+  it.effect('never writes a state-bearing component by block id alone', () => Effect.gen(function* () {
+    const store = yield* storeWith([[blockPosition(3, 64, 4), STONE]])
+    expect(yield* placeBlock(store.api, { position: blockPosition(4, 64, 4), heldItem: 'repeater' }))
+      .toStrictEqual({ _tag: 'StateWriteUnsupported', blockType: 'repeater' })
+    expect(yield* placeBlock(store.api, { position: blockPosition(4, 64, 4), heldItem: 'redstone_torch', wallFacing: 'east' }))
+      .toStrictEqual({ _tag: 'StateWriteUnsupported', blockType: 'redstone_wall_torch' })
+  }))
 })

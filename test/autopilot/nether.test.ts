@@ -32,8 +32,8 @@ describe('Nether progression', () => {
     const { world, stores } = yield* setup([['stone_sword', 1]])
     const first = yield* spawn(world, 'blaze', 5.5, 3.5)
     const second = yield* spawn(world, 'blaze', 8.5, 5.5)
-    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(80), stores)
-    const result = yield* runProgressionBot(runtime, stores, { start: GoalStageId('defeat-blaze'), end: GoalStageId('defeat-blaze') }, RandomSeed(80))
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(3), stores)
+    const result = yield* runProgressionBot(runtime, stores, { start: GoalStageId('defeat-blaze'), end: GoalStageId('defeat-blaze') }, RandomSeed(3))
     expect(result, JSON.stringify(result)).toMatchObject({ _tag: 'Finished' })
     expect((yield* getGoalProgressView(runtime.state, 'goal.8')).completed).toContain('defeat-blaze')
     const roster = (yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)).state

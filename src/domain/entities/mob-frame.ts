@@ -413,6 +413,8 @@ export type HostileMobSnapshot = {
   readonly endermanAnger?: EndermanAnger
   readonly ecosystem?: EcosystemMobState
   readonly shulker?: ShulkerBehaviourState
+  /** The item in the mob's hand. An axe lets its melee attack disable the player's shield. */
+  readonly heldItem?: ItemType
   readonly ageTicks: number
   readonly persistent: boolean
   readonly named: boolean
@@ -516,6 +518,7 @@ export const hostileMobSnapshot = (
   ...(options.endermanAnger === undefined ? {} : { endermanAnger: options.endermanAnger }),
   ...(options.ecosystem === undefined ? {} : { ecosystem: options.ecosystem }),
   ...(options.shulker === undefined ? {} : { shulker: options.shulker }),
+  ...(options.heldItem === undefined ? {} : { heldItem: options.heldItem }),
   ageTicks: options.ageTicks ?? 0,
   persistent: options.persistent ?? false,
   named: options.named ?? false,
@@ -680,6 +683,7 @@ export const maxHealthOfKind = (kind: EntityKind): EntityHealthPoints => {
   if (kind === EntityKind('squid') || kind === EntityKind('bee') || kind === EntityKind('ghast')) return EntityHealthPoints(10)
   if (kind === EntityKind('drowned')) return EntityHealthPoints(20)
   if (kind === ZOMBIE_KIND) return EntityHealthPoints(ZOMBIE_MAX_HEALTH)
+  if (kind === EntityKind('wither_skeleton')) return EntityHealthPoints(20)
   if (kind === EntityKind('spider')) return EntityHealthPoints(16)
   if (kind === EntityKind('cow') || kind === EntityKind('pig')) return EntityHealthPoints(10)
   if (kind === EntityKind('sheep')) return EntityHealthPoints(8)
@@ -839,6 +843,7 @@ export const repairMobBehaviour = (kind: EntityKind, behaviour: unknown): MobBeh
           ...(behaviour.endermanAnger === undefined ? {} : { endermanAnger: behaviour.endermanAnger }),
           ...(behaviour.ecosystem === undefined ? {} : { ecosystem: behaviour.ecosystem }),
           ...(behaviour.shulker === undefined ? {} : { shulker: behaviour.shulker }),
+          ...(behaviour.heldItem === undefined ? {} : { heldItem: behaviour.heldItem }),
         })
   }
 
@@ -956,6 +961,7 @@ type HostileMobSnapshotEnvelope = Readonly<{
   endermanAnger?: unknown
   ecosystem?: unknown
   shulker?: unknown
+  heldItem?: unknown
   ageTicks: number
   persistent: boolean
   named: boolean
@@ -985,6 +991,7 @@ export const isHostileMobSnapshot = (value: unknown): value is HostileMobSnapsho
     if (Result.isFailure(ecosystem) || !Equal.equals(ecosystem.success, value.ecosystem)) return false
   }
   if (Object.hasOwn(value, 'shulker') && !isShulkerState(value.shulker)) return false
+  if (Object.hasOwn(value, 'heldItem') && !(typeof value.heldItem === 'string' && isItemType(value.heldItem))) return false
   return Result.isSuccess(repairMobMovementState(value.movement))
 }
 
@@ -3258,6 +3265,51 @@ export type MobSpawnRosterResolution = Readonly<{
   outcomes: ReadonlyArray<MobSpawnOutcome>
 }>
 
+/** Spawn one mob unless the population it counts against is already full. */
+const spawnWithinCap = (
+  roster: EntityRoster<MobBehaviour>,
+  kind: EntityKind,
+  feetPosition: Position,
+  difficulty: HostileDifficulty,
+): Result.Result<Readonly<{ roster: EntityRoster<MobBehaviour>; outcome: MobSpawnOutcome }>, EntitySerialExhausted> => {
+  const passive = PASSIVE_MOB_KINDS.includes(kind)
+  const kinds = passive ? passiveCensusKinds(kind) : HOSTILE_KINDS
+  let population = 0
+  for (const counted of kinds) {
+    population += countOfKind(roster, counted)
+  }
+  const populationCap = passive ? MAX_PASSIVE_COUNT : HOSTILE_SPAWN_SETTINGS[difficulty].maxPopulation
+  if (population >= populationCap) return Result.succeed({ roster, outcome: { _tag: 'AtCapacity', population } })
+
+  const spawned = spawnEntity(roster, {
+    kind,
+    feetPosition,
+    healthPoints: maxHealthOfKind(kind),
+    behaviour: initialBehaviourOfKind(kind),
+  })
+  if (Result.isFailure(spawned)) return Result.fail(spawned.failure)
+  return Result.succeed({ roster: spawned.success.roster, outcome: { _tag: 'Spawned', id: spawned.success.entity.id } })
+}
+
+/**
+ * Apply a spawner round. A spawner spawns beside the player, so the natural
+ * spawn rule's distance band does not apply; the population cap still does.
+ */
+export const planSpawnerSpawnsOnRoster = (
+  initial: EntityRoster<MobBehaviour>,
+  kind: EntityKind,
+  positions: ReadonlyArray<Position>,
+  difficulty: HostileDifficulty,
+): Result.Result<EntityRoster<MobBehaviour>, EntitySerialExhausted> => {
+  let roster = initial
+  for (const feetPosition of positions) {
+    const spawned = spawnWithinCap(roster, kind, feetPosition, difficulty)
+    if (Result.isFailure(spawned)) return Result.fail(spawned.failure)
+    roster = spawned.success.roster
+  }
+  return Result.succeed(roster)
+}
+
 /** Apply validated spawn attempts to a roster snapshot without a stateful service. */
 export const planSpawnAttemptsOnRoster = (
   initial: EntityRoster<MobBehaviour>,
@@ -3280,27 +3332,10 @@ export const planSpawnAttemptsOnRoster = (
       continue
     }
 
-    const passive = PASSIVE_MOB_KINDS.includes(attempt.kind)
-    const kinds = passive ? passiveCensusKinds(attempt.kind) : HOSTILE_KINDS
-    let population = 0
-    for (const kind of kinds) {
-      population += countOfKind(roster, kind)
-    }
-    const populationCap = passive ? MAX_PASSIVE_COUNT : HOSTILE_SPAWN_SETTINGS[difficulty].maxPopulation
-    if (population >= populationCap) {
-      outcomes.push({ _tag: 'AtCapacity', population })
-      continue
-    }
-
-    const spawned = spawnEntity(roster, {
-      kind: attempt.kind,
-      feetPosition: attempt.feetPosition,
-      healthPoints: maxHealthOfKind(attempt.kind),
-      behaviour: initialBehaviourOfKind(attempt.kind),
-    })
+    const spawned = spawnWithinCap(roster, attempt.kind, attempt.feetPosition, difficulty)
     if (Result.isFailure(spawned)) return Result.fail(spawned.failure)
     roster = spawned.success.roster
-    outcomes.push({ _tag: 'Spawned', id: spawned.success.entity.id })
+    outcomes.push(spawned.success.outcome)
   }
 
   return Result.succeed({ roster, outcomes })

@@ -24,7 +24,7 @@
  * worked example. The legacy stage path parks it in frame-local scratch; the
  * transaction overload returns it in `CommittedCascade` for the stage to use.
  */
-import { Effect, Result, Schema } from 'effect'
+import { Effect, Option, Result, Schema } from 'effect'
 import {
   AIR_BLOCK_ID,
   BlockIdSchema,
@@ -34,6 +34,7 @@ import {
   WorldRevisionSchema,
   adjacentBlockPosition,
   chunkCoordOfBlock,
+  blockTypeOfId,
   canBlockStaySupported,
   type BlockId,
   type BlockPosition,
@@ -41,7 +42,9 @@ import {
   type Dimension,
   type DimensionRevision,
   type WorldRevision,
+  blockIdOf,
 } from '@nerima-games/mc-kernel'
+import type { BlockStateWorldPort } from './block-state-rules.js'
 import { isDoorBlock } from './place-door-upper.js'
 import { entityWorldBlockDataAt, EntityWorldQueryFailureSchema, type EntityWorldQueryFailure } from '../entities/entity-world-cell.js'
 import {
@@ -85,6 +88,8 @@ export type BreakBlockPlanContext = Readonly<{
   readonly ownerId: ReplicatedOwnerId
   /** Captured when the mining action starts. `undefined` means the player used a hand. */
   readonly toolLocation: StorageLocation | undefined
+  /** Without it a wall torch's facing is unknown, so breaking its wall leaves it. */
+  readonly readBlockState?: BlockStateWorldPort['read']
 }>
 
 export type BreakTransactionContext = BreakBlockPlanContext
@@ -168,7 +173,7 @@ export const BreakTransactionResultSchema: Schema.Codec<BreakTransactionResult, 
   Schema.TaggedStruct('CommittedCascade', {
     primary: BlockPositionSchema,
     yielded: BlockIdSchema,
-    /** Primary position first, followed by each support-removal breadth-first wave. */
+    /** Primary position first, then the unsupported column above it, then the wall torches hanging on either. */
     removed: Schema.Array(BlockPositionSchema),
     worldRevision: WorldRevisionSchema,
     dimensionRevision: DimensionRevisionSchema,
@@ -182,6 +187,9 @@ const failure = (reason: BreakTransactionFailure): BreakFailure => ({
   _tag: 'TransactionFailure',
   failure: reason,
 })
+
+const WALL_TORCH_FACINGS = ['north', 'south', 'east', 'west'] as const
+const WALL_TORCH_ID = Option.getOrThrow(blockIdOf('redstone_wall_torch'))
 
 const positionKey = (position: BlockPosition): string =>
   `${String(position.x)},${String(position.y)},${String(position.z)}`
@@ -299,10 +307,43 @@ export const planBreakBlock = (
 
       const pairedDoor = isDoorBlock(parent.block) && isDoorBlock(reading.block)
       const isSupported = Result.getOrThrow(canBlockStaySupported(reading.block, AIR_BLOCK_ID))
-      if (!pairedDoor && isSupported) break
+      // A wall torch hangs on its wall, so losing the block below leaves it.
+      if (!pairedDoor && (isSupported || Result.getOrThrow(blockTypeOfId(reading.block)) === 'redstone_wall_torch')) break
 
       removed.push(above)
       parent = { position: above, block: reading.block }
+    }
+
+    const readBlockState = context.readBlockState
+    if (readBlockState !== undefined) {
+      const beside = removed.flatMap((support) => WALL_TORCH_FACINGS.map((facing) => ({
+        facing,
+        position: Result.getOrThrow(adjacentBlockPosition(support, facing)),
+      })))
+      const besideResult = yield* observe(beside.map((candidate) => candidate.position))
+      if (Result.isFailure(besideResult)) {
+        return failure({ _tag: 'ObservationFailed', error: besideResult.failure })
+      }
+      const snapshot = besideResult.success
+      if (snapshot.revision !== initial.revision) {
+        return failure({
+          _tag: 'ObservationChanged',
+          expectedWorldRevision: initial.revision,
+          actualWorldRevision: snapshot.revision,
+        })
+      }
+      const blocks = new Map(snapshot.blocks.map((block) => [positionKey(block.position), block.reading]))
+      for (const candidate of beside) {
+        const reading = blocks.get(positionKey(candidate.position))
+        if (reading === undefined) {
+          return failure({ _tag: 'ObservationIncomplete', position: candidate.position })
+        }
+        if (reading._tag !== 'Block' || reading.block !== WALL_TORCH_ID) continue
+        const state = yield* readBlockState(candidate.position)
+        if (state._tag === 'Found' && state.cell.state.facing === candidate.facing) {
+          removed.push(candidate.position)
+        }
+      }
     }
 
     const expectedDimensionRevision = yield* context.coordinator.dimensionRevision(dimension)

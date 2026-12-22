@@ -444,6 +444,7 @@ import {
 import { cropCellAbove, plantCrop, plantingVerdict, type PlantOutcome } from '../domain/interactions/plant-crop.js'
 import { tillSoil, type TillOutcome } from '../domain/interactions/till-soil.js'
 import {
+  isBlockStateUse,
   isSuccessfulBlockUse,
   resolveBlockUse,
   type BlockUseOutcome,
@@ -1396,6 +1397,8 @@ export type GameplayFrameState = {
   readonly weatherGameplayEvents: Ref.Ref<ReadonlyArray<WeatherGameplayEvent>>
   /** Simulation tick of the last hostile search. */
   readonly lastHostileSpawnTick: Ref.Ref<SimulationTick>
+  /** Simulation tick of the last fortress spawner round; undefined before the first. */
+  readonly lastSpawnerTick: Ref.Ref<SimulationTick | undefined>
   /** Simulation tick of the last passive respawn search. */
   readonly lastPassiveSpawnTick: Ref.Ref<number>
   /** Initial chunk-generation-style animal batch has not yet run. */
@@ -1526,6 +1529,8 @@ export type PlacementRequest = {
     facing: HorizontalBlockStateFacing
     hitFace: BlockFace
     hitY: StairHitHeight
+    /** Set when the player looks more than 45 degrees up or down. */
+    verticalLook?: 'up' | 'down'
   }>
 }
 
@@ -2896,6 +2901,7 @@ const makeGameplayFrameStateWithOptions = (
   const lastHostileSpawnTick = yield* Ref.make<SimulationTick>(
     Schema.decodeUnknownSync(SimulationTickSchema)(0),
   )
+  const lastSpawnerTick = yield* Ref.make<SimulationTick | undefined>(undefined)
   const lastPassiveSpawnTick = yield* Ref.make(0)
   const passiveInitialSpawnPending = yield* Ref.make(true)
   // A LITERAL, not a clock reading: two runs of one scenario must draw the same
@@ -2993,6 +2999,7 @@ const makeGameplayFrameStateWithOptions = (
     weatherGameplay,
     weatherGameplayEvents,
     lastHostileSpawnTick,
+    lastSpawnerTick,
     lastPassiveSpawnTick,
     passiveInitialSpawnPending,
     rollSeed,
@@ -5198,7 +5205,10 @@ const targetingForPlacement = (
   const facing: HorizontalBlockStateFacing = Math.abs(sinYaw) > Math.abs(cosYaw)
     ? sinYaw > 0 ? 'west' : 'east'
     : cosYaw > 0 ? 'north' : 'south'
-  return { facing, hitFace, hitY }
+  const verticalLook = direction.y > Math.SQRT1_2 ? 'up' as const
+    : direction.y < -Math.SQRT1_2 ? 'down' as const
+      : undefined
+  return { facing, hitFace, hitY, ...(verticalLook === undefined ? {} : { verticalLook }) }
 }
 
 /** Resolve the block under the crosshair and enqueue placement in its adjacent cell. */
@@ -5265,10 +5275,12 @@ export const requestTargetedBlockUse = (
         yield* requestBlockUse(state, requestId, targetPosition)
         break
       case 'ToggleDoor':
+      case 'CycleRepeaterDelay':
+      case 'ToggleComparatorMode':
         yield* requestBlockStateRule(state, pose.feetPosition.dimension, {
           requestId,
           position: targetPosition,
-          operation: { _tag: 'ToggleDoor' },
+          operation: { _tag: outcome._tag },
         })
         break
       case 'NotLever': {
@@ -5283,7 +5295,7 @@ export const requestTargetedBlockUse = (
       case 'ChunkNotLoaded':
       case 'OutOfWorld':
         break
-      // exhaustiveness arm over BlockUseOutcome, a closed six-tag union.
+      // exhaustiveness arm over BlockUseOutcome, a closed eight-tag union.
       /* v8 ignore start */
       default: {
         const exhaustive: never = outcome
@@ -5673,6 +5685,7 @@ export {
   fluidRuntimeStateFor,
   furnaceAdvanceChanged,
   hostileSpawnsAllowed,
+  isBlockStateUse,
   isSuccessfulBlockUse,
   knockbackDirection,
   meleeTarget,

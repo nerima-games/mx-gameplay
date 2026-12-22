@@ -348,6 +348,23 @@ describe('the registered production composition reaches the C7 state writer', ()
     }),
   )
 
+  it.effect('writes the facing of a placed redstone component through the state port', () =>
+    Effect.gen(function* () {
+      const slots = [...emptySlots()]
+      slots[0] = Result.getOrThrow(makeItemStack('repeater', 1))
+      const composition = yield* makeProductionComposition([
+        [fixtureBlockPosition(0, 1, 0), cell('stone', {})],
+      ], slots)
+
+      yield* requestTargetedBlockPlacement(composition.state, composition.store.api, composition.targeting, 'repeater')
+      yield* runFrames(composition.stages, 1, FRAME_DELTA)
+
+      expect(composition.stateWorld.batches[0]?.edits).toMatchObject([
+        { block: blockId('repeater'), state: { facing: 'north', delay: 1 } },
+      ])
+    }),
+  )
+
   it.effect('places a stair from the aimed block and updates the existing neighbor in the same C7 batch', () =>
     Effect.gen(function* () {
       const neighbor = fixtureBlockPosition(0, 1, 0)

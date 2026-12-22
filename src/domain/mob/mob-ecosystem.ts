@@ -12,6 +12,7 @@ export const SHEEP_KIND: EntityKind = EntityKind('sheep')
 export const CHICKEN_KIND: EntityKind = EntityKind('chicken')
 export const ZOMBIFIED_PIGLIN_KIND: EntityKind = EntityKind('zombified_piglin')
 export const BLAZE_KIND: EntityKind = EntityKind('blaze')
+export const WITHER_SKELETON_KIND: EntityKind = EntityKind('wither_skeleton')
 export const ENDERMAN_KIND: EntityKind = EntityKind('enderman')
 export const ENDERMITE_KIND: EntityKind = EntityKind('endermite')
 export const VILLAGER_KIND: EntityKind = EntityKind('villager')
@@ -100,12 +101,15 @@ export const PASSIVE_MOB_KINDS: readonly [EntityKind, EntityKind, EntityKind, En
   BEE_KIND,
 ]
 export const OVERWORLD_ECOSYSTEM_HOSTILE_KINDS: readonly [EntityKind, EntityKind, EntityKind, EntityKind, EntityKind] = [SKELETON_KIND, SPIDER_KIND, WITCH_KIND, ZOMBIE_VILLAGER_KIND, DROWNED_KIND]
-export const NETHER_ECOSYSTEM_HOSTILE_KINDS: readonly [EntityKind, EntityKind, EntityKind] = [
+export const NETHER_ECOSYSTEM_HOSTILE_KINDS: readonly [EntityKind, EntityKind, EntityKind, EntityKind] = [
   ZOMBIFIED_PIGLIN_KIND,
   BLAZE_KIND,
   GHAST_KIND,
+  WITHER_SKELETON_KIND,
 ]
-export const NETHER_HOSTILE_KINDS: readonly [EntityKind, EntityKind, EntityKind, EntityKind] = [
+/** Kinds that spawn naturally only inside a Nether fortress. */
+export const FORTRESS_MOB_KINDS: ReadonlyArray<EntityKind> = [BLAZE_KIND, WITHER_SKELETON_KIND]
+export const NETHER_HOSTILE_KINDS: readonly [EntityKind, EntityKind, EntityKind, EntityKind, EntityKind] = [
   ENDERMAN_KIND,
   ...NETHER_ECOSYSTEM_HOSTILE_KINDS,
 ]
@@ -148,6 +152,7 @@ export const MOB_MOVEMENT_POLICIES: ReadonlyMap<EntityKind, MobMovementPolicy> =
   [SKELETON_KIND, { _tag: 'RangedSpacing', minDistance: mobMovementDistance(8), maxDistance: mobMovementDistance(16), followRange: mobMovementDistance(16) }],
   [BLAZE_KIND, { _tag: 'RangedSpacing', minDistance: mobMovementDistance(8), maxDistance: mobMovementDistance(24), followRange: mobMovementDistance(48) }],
   [ZOMBIFIED_PIGLIN_KIND, { _tag: 'ProvokedApproach', attackDistance: mobMovementDistance(1.5), followRange: mobMovementDistance(35) }],
+  [WITHER_SKELETON_KIND, { _tag: 'Approach', attackDistance: mobMovementDistance(1.5), followRange: mobMovementDistance(35) }],
   [ENDERMAN_KIND, { _tag: 'ProvokedApproach', attackDistance: mobMovementDistance(1.5), followRange: mobMovementDistance(64) }],
   [ENDERMITE_KIND, { _tag: 'Approach', attackDistance: mobMovementDistance(1.5), followRange: mobMovementDistance(16) }],
   [VILLAGER_KIND, VILLAGER_MOVEMENT_POLICY],
@@ -395,6 +400,7 @@ const MOB_MELEE_DAMAGE: ReadonlyMap<EntityKind, number> = new Map([
   [DROWNED_KIND, 3],
   [BEE_KIND, 2],
   [ZOMBIFIED_PIGLIN_KIND, 5],
+  [WITHER_SKELETON_KIND, 8],
   [ENDERMAN_KIND, 7],
 ])
 

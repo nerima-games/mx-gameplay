@@ -180,8 +180,9 @@ export const NO_RECIPES: RecipeTable = []
 /** Build mc-sim's recipe-enabled inventory over the given slots. */
 export const makeInMemoryInventory = (
   initial: ReadonlyArray<Slot> = emptySlots(),
+  recipeTable?: RecipeTable,
 ): Effect.Effect<InventoryServiceApi, ItemStackFailure | RecipeFailure | PlayerStorageFailure> =>
-  makeInventoryService({ slots: initial })
+  makeInventoryService({ slots: initial }, recipeTable)
 
 /** The inventory as a Layer, for a host that composes `gameplayModule`. */
 export const InMemoryInventoryLayer = (
