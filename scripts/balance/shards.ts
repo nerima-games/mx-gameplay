@@ -35,6 +35,13 @@ const worse = (a: Observation<number>, b: Observation<number>, minimum: boolean)
   return { status: 'observed', value: minimum ? Math.min(a.value, b.value) : Math.max(a.value, b.value) }
 }
 
+// A death ends the observation; it does not undo what was observed before it.
+const goalObservation = (entry: PolicyShard['trials'][number], goal: TimedGoal): Observation<number> => {
+  const observation = entry.observation.goals[goal]
+  if (entry.status !== 'dead' || observation.status === 'observed' || (goal !== 'first-log' && goal !== 'first-night')) return observation
+  return { status: 'death', reason: 'player died during trial' }
+}
+
 export const aggregatePolicyShards = (start: number, end: number, shards: ReadonlyArray<unknown>, bots: ReadonlyArray<Trial>): Aggregation => {
   if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start >= end) return { ok: false, error: 'invalid seed range' }
   const byPolicy = { shelter: new Map<number, PolicyShard['trials'][number]>(), exposed: new Map<number, PolicyShard['trials'][number]>() }
@@ -61,12 +68,7 @@ export const aggregatePolicyShards = (start: number, end: number, shards: Readon
     }
     const a = shelter.observation
     const b = exposed.observation
-    const goals = Object.fromEntries(timedGoals.map((goal) => [goal, worse(a.goals[goal], b.goals[goal], goal === 'first-night')])) as Record<TimedGoal, Observation<number>>
-    if (shelter.status === 'dead' || exposed.status === 'dead') {
-      goals['first-log'] = { status: 'death', reason: 'player died during trial' }
-      goals['first-night'] = { status: 'death', reason: 'player died during trial' }
-    }
-
+    const goals = Object.fromEntries(timedGoals.map((goal) => [goal, worse(goalObservation(shelter, goal), goalObservation(exposed, goal), goal === 'first-night')])) as Record<TimedGoal, Observation<number>>
 
     const damage = [a.damageBeforeDusk, b.damageBeforeDusk]
     const positive = damage.find((value) => (value['status'] === 'observed' || value['status'] === 'partial') && value['value'] > 0)
