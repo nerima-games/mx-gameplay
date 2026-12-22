@@ -105,6 +105,13 @@ export const readOperations = async (directory: string, saved: RunRecord): Promi
   return JSON.parse(operations)
 }
 
+// One record at a time: a full campaign has more records than a process may hold open.
+const inOrder = <A, B>(items: ReadonlyArray<A>, map: (item: A) => Promise<B>): Promise<B[]> =>
+  items.reduce<Promise<B[]>>((previous, item) => previous.then(async (done) => {
+    done.push(await map(item))
+    return done
+  }), Promise.resolve([]))
+
 const campaignJobs = (start: number, end: number): ReadonlyArray<Job> => {
   if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start >= end) throw new RangeError('invalid seed range')
   return Array.from({ length: end - start }, (_, index) => policies.map((policy) => ({ policy, seed: start + index }))).flat()
@@ -147,26 +154,27 @@ export const runCampaign = async (
 ): Promise<CampaignOutcome> => {
   if (!Number.isSafeInteger(jobs) || jobs < 1) throw new RangeError('jobs must be a positive integer')
   const all = campaignJobs(range.start, range.end)
-  const pending: Job[] = []
-  for (const job of all) if (await readRun(directory, job) === undefined) pending.push(job)
+  const unsaved = await inOrder(all, async (job) => await readRun(directory, job) === undefined ? [job] : [])
+  const pending = unsaved.flat()
   const crashed: Job[] = []
   let saved = 0
   let next = 0
   const worker = async (): Promise<void> => {
-    for (let job = pending[next++]; job !== undefined && !signal.aborted; job = pending[next++]) {
-      let failure = 'run ended without a saved record'
-      try {
-        await execute(job, signal)
-      } catch (error) {
-        failure = error instanceof Error ? error.message : String(error)
-      }
-      if (await readRun(directory, job) !== undefined) {
-        saved += 1
-      } else if (!signal.aborted) {
-        crashed.push(job)
-        await appendFile(join(directory, 'crashes.jsonl'), `${JSON.stringify({ ...job, failure, at: new Date().toISOString() })}\n`)
-      }
+    const job = pending[next++]
+    if (job === undefined || signal.aborted) return
+    let failure = 'run ended without a saved record'
+    try {
+      await execute(job, signal)
+    } catch (error) {
+      failure = error instanceof Error ? error.message : String(error)
     }
+    if (await readRun(directory, job) !== undefined) {
+      saved += 1
+    } else if (!signal.aborted) {
+      crashed.push(job)
+      await appendFile(join(directory, 'crashes.jsonl'), `${JSON.stringify({ ...job, failure, at: new Date().toISOString() })}\n`)
+    }
+    return worker()
   }
   await Promise.all(Array.from({ length: Math.min(jobs, pending.length) }, worker))
   return { total: all.length, alreadySaved: all.length - pending.length, saved, crashed, interrupted: signal.aborted }
@@ -189,13 +197,16 @@ export const aggregateCampaign = async (directory: string, runId: number): Promi
   const entries: Record<Policy, TrialEntry[]> = { shelter: [], exposed: [] }
   const runs: RunSummary[] = []
   const missing: Job[] = []
-  for (const job of campaignJobs(start, end)) {
+  const loaded = await inOrder(campaignJobs(start, end), async (job) => {
     const saved = await readRun(directory, job)
+    if (saved !== undefined) await readOperations(directory, saved)
+    return { job, saved }
+  })
+  for (const { job, saved } of loaded) {
     if (saved === undefined) {
       missing.push(job)
       continue
     }
-    await readOperations(directory, saved)
     const { trial, ...run } = saved
     const night = trial.observation.nightEndTick
     entries[job.policy].push(trial)

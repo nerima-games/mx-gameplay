@@ -32,10 +32,9 @@ const readIdentity = async (root: string, start: number, end: number): Promise<C
   if (await realpath(await git('rev-parse', '--show-toplevel')) !== await realpath(root)) throw new Error('run from a git checkout of the measured commit')
   if (await git('status', '--porcelain', '--untracked-files=no') !== '') throw new Error('the checkout has uncommitted changes')
   const manifest = await readJson(join(root, 'package.json'))
-  const dependencies: Record<string, string> = {}
-  for (const name of Object.keys(manifest.dependencies ?? {}).sort()) {
-    dependencies[name] = (await readJson(join(root, 'node_modules', name, 'package.json'))).version
-  }
+  const dependencies = Object.fromEntries(await Promise.all(Object.keys(manifest.dependencies ?? {}).sort().map(
+    async (name) => [name, (await readJson(join(root, 'node_modules', name, 'package.json'))).version] as const,
+  )))
   return {
     start, end, dependencies,
     commit: await git('rev-parse', 'HEAD'),
