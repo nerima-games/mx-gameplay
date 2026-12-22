@@ -1,11 +1,12 @@
 import { describe, expect, it } from '@effect/vitest'
-import { BlockAxis, RandomSeed, blockIdOf, blockPosition, type BlockId } from '@nerima-games/mc-kernel'
+import { BlockAxis, InterpolationFraction, RandomSeed, blockIdOf, blockPosition, type BlockId } from '@nerima-games/mc-kernel'
 import { resolveNetherTravel } from '@nerima-games/mc-worldgen'
 import { Effect, Option, Ref } from 'effect'
-import { parseRunSeedArgs } from '../apps/progression-bot/entrypoints/run-seed.js'
+import { parseRunSeedArgs, reportRun } from '../apps/progression-bot/entrypoints/run-seed.js'
 import type { MobBehaviour } from '../src/domain/entities/mob-frame.js'
+import { GOAL_CATALOG, GoalStageId, updateGoalProgress } from '../src/domain/goal-catalog.js'
 import { makeInMemoryWorld } from '../src/domain/in-memory-world.js'
-import { makeHeadlessRuntime } from '../src/headless/runtime.js'
+import { makeHeadlessRuntime, type HeadlessRuntime } from '../src/headless/runtime.js'
 import { ChunkRadius, withTerrainStreaming } from '../src/headless/streaming.js'
 import { position } from './support/coordinate-fixtures.js'
 
@@ -28,10 +29,14 @@ const openFloor = (x: number, y: number) => Effect.gen(function* () {
 
 describe('terrain streaming', () => {
   it.effect('walks into a neighbouring chunk nobody had loaded', () => Effect.gen(function* () {
-    const { runtime } = yield* openFloor(14.5, 64)
+    const { runtime, store } = yield* openFloor(14.5, 64)
+    const loaded = Effect.map(store.loadedCoords, (coords) => coords.map((coord) => `${coord.cx},${coord.cz}`))
+    yield* runtime.tick(idle)
+    expect(yield* loaded).not.toContain('4,0')
     const east = { ...idle, movement: { forward: 1, strafe: 0 }, viewpoint: { yawRadians: -Math.PI / 2, pitchRadians: 0 } }
     for (let tick = 0; tick < 40; tick += 1) yield* runtime.tick(east)
     expect((yield* runtime.observe).pose.feetPosition.x).toBeGreaterThan(18)
+    expect(yield* loaded).toContain('4,0')
   }))
 
   it.effect('loads the 7x7 chunks of the nether on the tick after travelling there', () => Effect.gen(function* () {
@@ -58,6 +63,49 @@ describe('terrain streaming', () => {
       yield* runtime.tick(idle)
       expect((yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints).toBeGreaterThanOrEqual(health)
     }
+  }))
+})
+
+const lone = (blocks: ReadonlyArray<readonly [string, string]>) => Effect.gen(function* () {
+  const all = new Map(floor())
+  for (const [key, name] of blocks) all.set(key, Option.getOrThrow(blockIdOf(name)))
+  const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks: all, loaded: [] }, spawnPose: { feetPosition: position(8.5, 64, 8.5), yawRadians: 0, pitchRadians: 0 } })
+  const stores = { forDimension: () => world.chunkStore }
+  const runtime = withTerrainStreaming(yield* makeHeadlessRuntime(world, RandomSeed(42), stores), stores, { radius: ChunkRadius(3) })
+  return { world, stores, runtime }
+})
+
+const report = (maxTicks: number, prepare: (runtime: HeadlessRuntime) => Effect.Effect<void>) => Effect.gen(function* () {
+  const { world, stores, runtime } = yield* lone([['10,64,8', 'oak_log'], ['10,65,8', 'oak_log'], ['10,66,8', 'oak_log']])
+  yield* prepare(runtime)
+  const records: Array<Readonly<Record<string, unknown>>> = []
+  yield* reportRun(runtime, stores, world.time, { seed: 42, objective: GoalStageId('logs'), maxTicks }, (record) => { records.push(record) })
+  return { records, ticks: (yield* runtime.observe).tick }
+})
+
+describe('seed run report', () => {
+  it.effect('runs no tick past the limit, even in the middle of breaking a block', () => Effect.gen(function* () {
+    for (const maxTicks of [1, 7]) {
+      const { records, ticks } = yield* report(maxTicks, () => Effect.void)
+      expect(ticks).toBe(maxTicks)
+      expect(records.at(-1)).toMatchObject({ type: 'result', outcome: 'TickLimit', tick: maxTicks })
+    }
+  }))
+
+  it.effect('reports the tick of stages the inventory cannot show, and names the ones nothing observes', () => Effect.gen(function* () {
+    const { records } = yield* report(1, (runtime) => Ref.set(runtime.state.goalProgress, updateGoalProgress(GOAL_CATALOG, {}, { returnedFromEnd: 1 })))
+    expect(records).toContainEqual({ type: 'stage', stage: 'return-portal', tick: 1 })
+    expect(records.at(-1)).toMatchObject({ untimed: [
+      'open-crafting-table', 'animal', 'cook-meat', 'morning', 'smelt-iron', 'nether-fortress', 'throw-eye', 'stronghold', 'insert-eye',
+    ] })
+  }))
+
+  it.effect('stops at the limit while waiting in a bed', () => Effect.gen(function* () {
+    const { world, stores, runtime } = yield* lone([['9,64,8', 'bed']])
+    yield* world.time.setTimeOfDay(InterpolationFraction(0.8))
+    const records: Array<Readonly<Record<string, unknown>>> = []
+    yield* reportRun(runtime, stores, world.time, { seed: 42, objective: GoalStageId('morning'), maxTicks: 5 }, (record) => { records.push(record) })
+    expect(records.at(-1)).toMatchObject({ outcome: 'TickLimit', tick: 5 })
   }))
 })
 

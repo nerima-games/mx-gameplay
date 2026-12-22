@@ -2,11 +2,13 @@
 import { parseArgs } from 'node:util'
 import { RandomSeed } from '@nerima-games/mc-kernel'
 import { ChunkCapacity, generatedDimensionChunkSource, NoiseSeed, type ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
-import { Effect, Result } from 'effect'
+import type { TimeServiceApi } from '@nerima-games/mc-sim'
+import { Effect, Ref, Result } from 'effect'
 import type { MobBehaviour } from '../../../src/domain/entities/mob-frame.js'
-import { GOAL_CATALOG, GoalStageId, type GoalObservation } from '../../../src/domain/goal-catalog.js'
+import { GOAL_CATALOG, GoalStageId } from '../../../src/domain/goal-catalog.js'
 import { makeGeneratedWorld } from '../../../src/domain/in-memory-world.js'
-import { makeHeadlessRuntime } from '../../../src/headless/runtime.js'
+import { makeHeadlessBedPort } from '../../../src/headless/bed.js'
+import { makeHeadlessRuntime, type HeadlessRuntime } from '../../../src/headless/runtime.js'
 import { ChunkRadius, loadTerrainAround, withTerrainStreaming } from '../../../src/headless/streaming.js'
 import { runProgressionBot } from '../main.js'
 
@@ -30,12 +32,65 @@ export const parseRunSeedArgs = (args: ReadonlyArray<string>): RunSeedOptions =>
   return { seed: integer('seed', values.seed, 0), objective, maxTicks: integer('max-ticks', values['max-ticks'], 1) }
 }
 
-/** Stages the inventory alone can prove; event stages are only visible through the run's result. */
-const heldStages = (goals: GoalObservation): ReadonlyArray<GoalStageId> => stages
-  .filter((stage) => stage.alternatives.some((conditions) => conditions.every((condition) => condition.kind === 'item' && (goals[condition.signal] ?? 0) >= condition.atLeast)))
+/** Signals nothing in gameplay observes yet, so a stage that needs one is never timed. */
+const UNOBSERVED_SIGNALS: ReadonlySet<string> = new Set([
+  'placedCraftingTableOpened', 'animalSeen', 'meatCookedInFurnace', 'morningAfterFirstNight', 'ironSmelted',
+  'netherFortressFound', 'enderEyeThrown', 'strongholdFound', 'enderEyeInserted', 'adjacentSolidWalls', 'solidRoof',
+])
+
+const untimed = stages
+  .filter((stage) => stage.alternatives.every((conditions) => conditions.some((condition) => UNOBSERVED_SIGNALS.has(condition.signal))))
   .map((stage) => stage.id)
 
-const runSeed = ({ seed, objective, maxTicks }: RunSeedOptions, write: (record: Readonly<Record<string, unknown>>) => void) => Effect.gen(function* () {
+type Write = (record: Readonly<Record<string, unknown>>) => void
+
+class RunCut {
+  constructor(readonly outcome: 'Died' | 'TickLimit') {}
+}
+
+/** Run the bot from logs to the objective, running no tick past the limit, and report each stage as the game completes it. */
+export const reportRun = (
+  runtime: HeadlessRuntime,
+  stores: ChunkStoreRegistryApi,
+  time: TimeServiceApi,
+  { seed, objective, maxTicks }: RunSeedOptions,
+  write: Write,
+) => Effect.gen(function* () {
+  const reached = new Set<GoalStageId>()
+  const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
+    if ((yield* runtime.observe).tick >= maxTicks) return yield* Effect.die(new RunCut('TickLimit'))
+    yield* runtime.tick(input)
+    const { tick: now } = yield* runtime.observe
+    for (const stage of Object.values(yield* Ref.get(runtime.state.goalProgress)).flatMap((done) => [...done])) {
+      if (reached.has(stage)) continue
+      reached.add(stage)
+      write({ type: 'stage', stage, tick: now })
+    }
+    if ((yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints <= 0) return yield* Effect.die(new RunCut('Died'))
+  })
+  // Sleeping waits through ticks of its own, so the bed port has to be rebuilt on the limited tick.
+  const bed = makeHeadlessBedPort({ coordinator: runtime.coordinator, stores, time, weather: runtime.state.weather, tick })
+  const limited: HeadlessRuntime = Object.create(runtime, { tick: { value: tick, enumerable: true }, bed: { value: bed, enumerable: true } })
+  const end = yield* runProgressionBot(limited, stores, { start: GoalStageId('logs'), end: objective }, RandomSeed(seed)).pipe(
+    Effect.map((result) => ({
+      outcome: result._tag,
+      ...(result._tag === 'GaveUp' ? { reason: result.reason, ...(result.reason === 'ActionFailed' ? { failure: result.outcome } : {}) } : {}),
+    })),
+    Effect.catchDefect((defect) => defect instanceof RunCut ? Effect.succeed({ outcome: defect.outcome }) : Effect.die(defect)),
+  )
+  const frame = yield* runtime.observe
+  write({
+    type: 'result', seed, objective, maxTicks, ...end,
+    tick: frame.tick,
+    health: (yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints,
+    position: frame.pose.feetPosition,
+    untimed,
+  })
+  return end.outcome
+})
+
+const runSeed = (options: RunSeedOptions, write: Write) => Effect.gen(function* () {
+  const { seed } = options
   const noiseSeed = Result.getOrThrow(NoiseSeed.result(seed))
   const generated = { seed, chunkCapacity: CHUNK_CAPACITY }
   const overworld = yield* makeGeneratedWorld<MobBehaviour>(generated)
@@ -49,27 +104,7 @@ const runSeed = ({ seed, objective, maxTicks }: RunSeedOptions, write: (record: 
     stores,
     { radius: RADIUS },
   )
-  const reached = new Set<GoalStageId>()
-  let died = false
-  const result = yield* runProgressionBot(runtime, stores, { start: GoalStageId('logs'), end: objective }, RandomSeed(seed), (observation) => {
-    for (const stage of heldStages(observation.goals)) {
-      if (reached.has(stage)) continue
-      reached.add(stage)
-      write({ type: 'stage', stage, tick: observation.tick })
-    }
-    died = observation.vitals.healthPoints <= 0
-    return died || observation.tick >= maxTicks
-  })
-  const frame = yield* runtime.observe
-  const outcome = result._tag === 'Stopped' ? (died ? 'Died' : 'TickLimit') : result._tag
-  write({
-    type: 'result', seed, objective, maxTicks, outcome,
-    ...(result._tag === 'GaveUp' ? { reason: result.reason, ...(result.reason === 'ActionFailed' ? { failure: result.outcome } : {}) } : {}),
-    tick: frame.tick,
-    health: (yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints,
-    position: frame.pose.feetPosition,
-  })
-  return outcome
+  return yield* reportRun(runtime, stores, overworld.time, options, write)
 })
 
 if (import.meta.main) {
