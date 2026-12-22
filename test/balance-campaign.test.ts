@@ -137,10 +137,10 @@ it('starts no further runs once the campaign itself fails', async () => {
     started.push(job.seed)
     // A record that cannot be trusted makes the coordinator throw.
     if (started.length === 1) await writeFile(await recordFile(directory, job), '{')
-    else await new Promise((resolve) => setTimeout(resolve, 20))
+    else await new Promise((resolve) => { setTimeout(resolve, 20) })
   }, signal)
   await expect(running).rejects.toThrow(SyntaxError)
   // Long enough for a worker that was not stopped to take the remaining jobs.
-  await new Promise((resolve) => setTimeout(resolve, 500))
+  await new Promise((resolve) => { setTimeout(resolve, 500) })
   expect(started).toHaveLength(2)
 })
