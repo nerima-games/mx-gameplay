@@ -7,10 +7,10 @@ import type { MobBehaviour } from '../../src/domain/entities/mob-frame.js'
 import { GOAL_CATALOG, GoalStageId, type GoalObservation } from '../../src/domain/goal-catalog.js'
 import { makeGeneratedWorld } from '../../src/domain/in-memory-world.js'
 import { makeHeadlessRuntime } from '../../src/headless/runtime.js'
-import { loadTerrainAround, withTerrainStreaming } from '../../src/headless/streaming.js'
+import { ChunkRadius, loadTerrainAround, withTerrainStreaming } from '../../src/headless/streaming.js'
 import { runProgressionBot } from './main.js'
 
-const RADIUS = 3
+const RADIUS = ChunkRadius(3)
 /** The store's default 256 is smaller than the terrain a full run walks over and edits. */
 const CHUNK_CAPACITY = ChunkCapacity(4096)
 

@@ -6,7 +6,7 @@ import { parseRunSeedArgs } from '../apps/progression-bot/run-seed.js'
 import type { MobBehaviour } from '../src/domain/entities/mob-frame.js'
 import { makeInMemoryWorld } from '../src/domain/in-memory-world.js'
 import { makeHeadlessRuntime } from '../src/headless/runtime.js'
-import { withTerrainStreaming } from '../src/headless/streaming.js'
+import { ChunkRadius, withTerrainStreaming } from '../src/headless/streaming.js'
 import { position } from './support/coordinate-fixtures.js'
 
 const idle = { movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, sprint: false }
@@ -22,7 +22,7 @@ const floor = (): ReadonlyMap<string, BlockId> => {
 const openFloor = (x: number, y: number) => Effect.gen(function* () {
   const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks: floor(), loaded: [] }, spawnPose: { feetPosition: position(x, y, 8.5), yawRadians: 0, pitchRadians: 0 } })
   const stores = { forDimension: () => world.chunkStore }
-  const runtime = withTerrainStreaming(yield* makeHeadlessRuntime(world, RandomSeed(42), stores), stores, { radius: 3 })
+  const runtime = withTerrainStreaming(yield* makeHeadlessRuntime(world, RandomSeed(42), stores), stores, { radius: ChunkRadius(3) })
   return { runtime, store: world.chunkStore }
 })
 
@@ -38,7 +38,7 @@ describe('terrain streaming', () => {
     const overworld = yield* makeInMemoryWorld<MobBehaviour>({ spawnPose: { feetPosition: position(8, 64, 8), yawRadians: 0, pitchRadians: 0 } })
     const nether = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks: new Map(), loaded: [] } })
     const stores = { forDimension: (dimension: string) => dimension === 'nether' ? nether.chunkStore : overworld.chunkStore }
-    const runtime = withTerrainStreaming(yield* makeHeadlessRuntime(overworld, RandomSeed(42), stores), stores, { radius: 3 })
+    const runtime = withTerrainStreaming(yield* makeHeadlessRuntime(overworld, RandomSeed(42), stores), stores, { radius: ChunkRadius(3) })
     const sourcePosition = blockPosition(BlockAxis(8), BlockAxis(64), BlockAxis(8))
     yield* Ref.set(runtime.state.portalTravels, [{ sourceDimension: 'overworld', sourcePosition, plan: resolveNetherTravel('overworld', sourcePosition, []) }])
     yield* runtime.tick(idle)

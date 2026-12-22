@@ -1,17 +1,20 @@
-import { CHUNK_SIZE_XZ } from '@nerima-games/mc-kernel'
+import { CHUNK_SIZE_XZ, type Position } from '@nerima-games/mc-kernel'
 import { PlayerServiceSnapshotSchema } from '@nerima-games/mc-sim'
 import type { ChunkStoreApi, ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
-import { Effect, Option, Ref } from 'effect'
+import { Brand, Effect, Option, Ref } from 'effect'
 import { chunkCoordsAround } from '../domain/chunk-window.js'
 import { resolveFallDamage } from '../domain/fall-damage.js'
 import { GAMEPLAY_PLAYER_OWNER_ID } from '../stages/gameplay-owner-registrations.js'
 import type { HeadlessRuntime } from './runtime.js'
 
+export type ChunkRadius = number & Brand.Brand<'ChunkRadius'>
+export const ChunkRadius: Brand.Constructor<ChunkRadius> = Brand.nominal<ChunkRadius>()
+
 /** Load the square of chunks reaching `radius` chunks out from the chunk holding `centre`. */
 export const loadTerrainAround = (
   store: ChunkStoreApi,
-  centre: Readonly<{ x: number; y: number; z: number }>,
-  radius: number,
+  centre: Position,
+  radius: ChunkRadius,
 ): Effect.Effect<void> =>
   Effect.forEach(chunkCoordsAround(centre, radius * CHUNK_SIZE_XZ), (coord) => Effect.orDie(store.load(coord)), { discard: true })
 
@@ -22,7 +25,7 @@ export const loadTerrainAround = (
 export const withTerrainStreaming = (
   runtime: HeadlessRuntime,
   stores: ChunkStoreRegistryApi,
-  options: Readonly<{ radius: number }>,
+  options: Readonly<{ radius: ChunkRadius }>,
 ): HeadlessRuntime => {
   let loadedAround: string | undefined
   const feetPosition = Effect.map(
