@@ -12,16 +12,20 @@ export type Policy = PolicyShard['policy']
 export type TrialEntry = PolicyShard['trials'][number]
 export type Job = Readonly<{ policy: Policy; seed: number }>
 
-/** Everything that must not change between the sessions of one campaign. */
-export type CampaignIdentity = Readonly<{
-  start: number
-  end: number
+/** What a measurement depends on. Each run derives it for itself and keeps it in its record. */
+export type CodeIdentity = Readonly<{
   commit: string
   version: string
   lockfileSha256: string
   dependencies: Readonly<Record<string, string>>
   nodeVersion: string
+  platform: string
+  arch: string
+  cpus: number
 }>
+
+/** Everything that must not change between the sessions of one campaign. */
+export type CampaignIdentity = CodeIdentity & Readonly<{ start: number; end: number }>
 
 export type RunMetrics = Readonly<{
   startedAt: string
@@ -40,6 +44,7 @@ export type RunRecord = Readonly<{
   trial: TrialEntry
   outputSha256: string
   operationsSha256: string
+  code: CodeIdentity
 }> & RunMetrics
 
 export type CampaignMetadata = CampaignIdentity & Readonly<{
@@ -75,15 +80,37 @@ const readOptional = async (path: string): Promise<string | undefined> => {
   }
 }
 
+const codeKeys: ReadonlyArray<keyof CodeIdentity> = ['commit', 'version', 'lockfileSha256', 'dependencies', 'nodeVersion', 'platform', 'arch', 'cpus']
+
+const differences = <K extends keyof CampaignIdentity>(keys: ReadonlyArray<K>, a: Pick<CampaignIdentity, K>, b: Pick<CampaignIdentity, K>): ReadonlyArray<K> =>
+  keys.filter((key) => JSON.stringify(a[key]) !== JSON.stringify(b[key]))
+
+export const readCampaign = async (directory: string): Promise<CampaignMetadata | undefined> => {
+  const text = await readOptional(join(directory, 'campaign.json'))
+  return text === undefined ? undefined : JSON.parse(text)
+}
+
+const assertCampaignCode = async (directory: string, code: CodeIdentity, subject: string): Promise<void> => {
+  const campaign = await readCampaign(directory)
+  if (campaign === undefined) throw new Error('no campaign.json in the output directory')
+  const changed = differences(codeKeys, campaign, code)
+  if (changed.length > 0) throw new Error(`${subject}: ${changed.join(', ')} differ from campaign.json`)
+}
+
 /** The record is written last, so its presence means the run is saved in full. */
-export const saveRun = async (directory: string, policy: Policy, entry: TrialEntry, metrics: RunMetrics): Promise<void> => {
+export const saveRun = async (directory: string, policy: Policy, entry: TrialEntry, identity: CodeIdentity, metrics: RunMetrics): Promise<void> => {
   const job = { policy, seed: entry.seed }
+  await assertCampaignCode(directory, identity, `not saving ${policy} seed ${entry.seed}`)
+  // Callers may pass a wider object; only the identity belongs in the record.
+  const { commit, version, lockfileSha256, dependencies, nodeVersion, platform, arch, cpus } = identity
+  const code: CodeIdentity = { commit, version, lockfileSha256, dependencies, nodeVersion, platform, arch, cpus }
   const operations = JSON.stringify(entry.observation.operations)
   const trial: TrialEntry = { ...entry, observation: { ...entry.observation, operations: [] } }
   await writeAtomically(operationsPath(directory, job), await compress(operations))
   const saved: RunRecord = {
     schemaVersion: 1, ...job, trial,
     outputSha256: sha256(JSON.stringify(trial)), operationsSha256: sha256(operations),
+    code,
     ...metrics,
   }
   await writeAtomically(recordPath(directory, job), `${JSON.stringify(saved)}\n`)
@@ -96,6 +123,7 @@ export const readRun = async (directory: string, job: Job): Promise<RunRecord | 
   if (value.schemaVersion !== 1 || value.policy !== job.policy || value.seed !== job.seed || value.trial.seed !== job.seed || value.outputSha256 !== sha256(JSON.stringify(value.trial))) {
     throw new Error(`corrupt run record: ${job.policy} seed ${job.seed}`)
   }
+  await assertCampaignCode(directory, value.code, `record of ${job.policy} seed ${job.seed} was measured with other code`)
   return value
 }
 
@@ -117,18 +145,13 @@ const campaignJobs = (start: number, end: number): ReadonlyArray<Job> => {
   return Array.from({ length: end - start }, (_, index) => policies.map((policy) => ({ policy, seed: start + index }))).flat()
 }
 
-const identityKeys: ReadonlyArray<keyof CampaignIdentity> = ['start', 'end', 'commit', 'version', 'lockfileSha256', 'dependencies', 'nodeVersion']
-
-export const readCampaign = async (directory: string): Promise<CampaignMetadata | undefined> => {
-  const text = await readOptional(join(directory, 'campaign.json'))
-  return text === undefined ? undefined : JSON.parse(text)
-}
+const identityKeys: ReadonlyArray<keyof CampaignIdentity> = ['start', 'end', ...codeKeys]
 
 /** Creates the campaign directory, or checks that a resumed one measures the same code and range. */
 export const openCampaign = async (directory: string, metadata: CampaignMetadata): Promise<void> => {
   const existing = await readCampaign(directory)
   if (existing === undefined) return writeAtomically(join(directory, 'campaign.json'), `${JSON.stringify(metadata, null, 2)}\n`)
-  const changed = identityKeys.filter((key) => JSON.stringify(existing[key]) !== JSON.stringify(metadata[key]))
+  const changed = differences(identityKeys, existing, metadata)
   if (changed.length > 0) throw new Error(`cannot resume: ${changed.join(', ')} differ from the saved campaign`)
 }
 
@@ -176,7 +199,11 @@ export const runCampaign = async (
     }
     return worker()
   }
-  await Promise.all(Array.from({ length: Math.min(jobs, pending.length) }, worker))
+  const settled = await Promise.allSettled(Array.from({ length: Math.min(jobs, pending.length) }, () => worker().catch((error: unknown) => {
+    next = pending.length
+    throw error
+  })))
+  for (const result of settled) if (result.status === 'rejected') throw result.reason
   return { total: all.length, alreadySaved: all.length - pending.length, saved, crashed, interrupted: signal.aborted }
 }
 
@@ -189,7 +216,7 @@ const distribution = (values: ReadonlyArray<number>): Readonly<{ median: number 
 type RunSummary = Omit<RunRecord, 'trial'> & Readonly<{ status: TrialEntry['status']; failureReason?: string }>
 
 /** Writes `summary.json` and `status-v1.json` from a campaign with every run saved. */
-export const aggregateCampaign = async (directory: string, runId: number): Promise<Readonly<{ outputDigest: string }>> => {
+export const aggregateCampaign = async (directory: string, runId: number, aggregatorCommit: string): Promise<Readonly<{ outputDigest: string }>> => {
   if (!Number.isSafeInteger(runId) || runId < 1) throw new RangeError('run id must be a positive integer')
   const campaign = await readCampaign(directory)
   if (campaign === undefined) throw new Error('no campaign.json in the output directory')
@@ -226,6 +253,7 @@ export const aggregateCampaign = async (directory: string, runId: number): Promi
   const summary = {
     schemaVersion: 1,
     campaign,
+    aggregatorCommit,
     startedAt,
     finishedAt,
     outputDigest,

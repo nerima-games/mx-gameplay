@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest'
 import { aggregateCampaign, openCampaign, readOperations, readRun, runCampaign, saveRun, type CampaignMetadata, type Job, type RunMetrics, type TrialEntry } from '../scripts/balance/campaign.js'
 
 const metadata: CampaignMetadata = {
-  schemaVersion: 1, start: 5, end: 9, commit: 'a'.repeat(40), version: '1.0.0', lockfileSha256: 'b', dependencies: { effect: '4.0.5' }, nodeVersion: 'v24.0.0',
+  schemaVersion: 1, start: 5, end: 9, commit: 'a'.repeat(40), version: '1.0.0', lockfileSha256: 'b', dependencies: { effect: '4.0.5' }, nodeVersion: 'v24.0.0', platform: 'linux', arch: 'x64', cpus: 4,
   executor: 'test', command: 'test', environment: {}, createdAt: '2026-01-01T00:00:00.000Z',
 }
 const entry = ({ policy, seed }: Job): TrialEntry => {
@@ -68,7 +68,7 @@ it('resumes an interrupted campaign to the same result as an uninterrupted one',
     await saving(resumed, first)(job)
   }, controller.signal)
   expect(interrupted).toEqual({ total: 8, alreadySaved: 0, saved: 3, crashed: [], interrupted: true })
-  await expect(aggregateCampaign(resumed, 1)).rejects.toThrow('5 runs are not saved yet')
+  await expect(aggregateCampaign(resumed, 1, 'd')).rejects.toThrow('5 runs are not saved yet')
 
   await openCampaign(resumed, metadata)
   const second: string[] = []
@@ -77,7 +77,7 @@ it('resumes an interrupted campaign to the same result as an uninterrupted one',
   expect(new Set([...first, ...second]).size).toBe(8)
   expect(first.length + second.length).toBe(8)
 
-  expect(await aggregateCampaign(resumed, 1)).toEqual(await aggregateCampaign(straight, 1))
+  expect(await aggregateCampaign(resumed, 1, 'd')).toEqual(await aggregateCampaign(straight, 1, 'd'))
   expect(await checks(resumed)).toEqual(await checks(straight))
 })
 
@@ -127,7 +127,7 @@ it('rejects saved records of other code after campaign.json is replaced', async 
   await rm(join(directory, 'campaign.json'))
   await openCampaign(directory, otherCommit)
   await expect(runCampaign(directory, otherCommit, 2, saving(directory), signal)).rejects.toThrow('commit differ')
-  await expect(aggregateCampaign(directory, 1)).rejects.toThrow('commit differ')
+  await expect(aggregateCampaign(directory, 1, 'd')).rejects.toThrow('commit differ')
 })
 
 it('starts no further runs once the campaign itself fails', async () => {

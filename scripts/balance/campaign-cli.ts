@@ -5,12 +5,13 @@ import { arch, availableParallelism, loadavg, platform, release, totalmem } from
 import { join, resolve } from 'node:path'
 import { parseArgs, promisify } from 'node:util'
 import { Effect } from 'effect'
-import { aggregateCampaign, openCampaign, runCampaign, saveRun, type CampaignIdentity, type Job, type Policy } from './campaign.js'
+import { aggregateCampaign, openCampaign, runCampaign, saveRun, type CodeIdentity, type Job, type Policy } from './campaign.js'
 import { measurePolicySeed } from './policy-run.js'
 
 const usage = `Usage:
   g3.ts run --out <directory> --seed-start <n> --seeds <n> [--jobs <n>]   (jobs defaults to CPUSLOT_N; rerun to resume)
-  g3.ts aggregate --out <directory> --run-id <mx-gameplay CI run id of the measured commit>`
+  g3.ts aggregate --out <directory> --run-id <mx-gameplay CI run id of the measured commit>
+A saved timeout or failed run is a result and is never measured again; use a new --out to measure again.`
 
 const exec = promisify(execFile)
 
@@ -26,30 +27,39 @@ const required = (name: string, value: string | undefined): string => {
 
 const readJson = async (path: string): Promise<{ version: string; dependencies?: Record<string, string> }> => JSON.parse(await readFile(path, 'utf8'))
 
-const readIdentity = async (root: string, start: number, end: number): Promise<CampaignIdentity> => {
+const readCommit = async (root: string): Promise<string> => {
   const git = async (...args: ReadonlyArray<string>): Promise<string> => (await exec('git', ['-C', root, ...args])).stdout.trim()
   // A jj workspace inside a bare repository has no work tree of its own; this fails there.
   if (await realpath(await git('rev-parse', '--show-toplevel')) !== await realpath(root)) throw new Error('run from a git checkout of the measured commit')
   if (await git('status', '--porcelain', '--untracked-files=no') !== '') throw new Error('the checkout has uncommitted changes')
+  return git('rev-parse', 'HEAD')
+}
+
+const readCodeIdentity = async (root: string): Promise<CodeIdentity> => {
+  const commit = await readCommit(root)
   const manifest = await readJson(join(root, 'package.json'))
   const dependencies = Object.fromEntries(await Promise.all(Object.keys(manifest.dependencies ?? {}).sort().map(
     async (name) => [name, (await readJson(join(root, 'node_modules', name, 'package.json'))).version] as const,
   )))
   return {
-    start, end, dependencies,
-    commit: await git('rev-parse', 'HEAD'),
+    commit, dependencies,
     version: manifest.version,
     lockfileSha256: createHash('sha256').update(await readFile(join(root, 'pnpm-lock.yaml'))).digest('hex'),
     nodeVersion: process.version,
+    platform: platform(),
+    arch: arch(),
+    cpus: availableParallelism(),
   }
 }
 
-const measure = async (out: string, { policy, seed }: Job, jobs: number): Promise<void> => {
+const measure = async (root: string, out: string, { policy, seed }: Job, jobs: number): Promise<void> => {
+  // Read right after this process loaded the sources, so it describes the code that measures.
+  const code = await readCodeIdentity(root)
   const startedAt = new Date().toISOString()
   const loadStart = loadavg()
   const started = performance.now()
   const entry = await measurePolicySeed(seed, policy, Effect.runPromise)
-  await saveRun(out, policy, entry, {
+  await saveRun(out, policy, entry, code, {
     startedAt,
     finishedAt: new Date().toISOString(),
     durationMs: Math.round(performance.now() - started),
@@ -83,11 +93,11 @@ const run = async (script: string, root: string, argv: ReadonlyArray<string>): P
   })
   const out = resolve(required('--out', values.out))
   if (positionals[0] === 'seed') {
-    await measure(out, { policy: policyOf(values.policy), seed: integer('--seed', values.seed) }, integer('--jobs', values.jobs))
+    await measure(root, out, { policy: policyOf(values.policy), seed: integer('--seed', values.seed) }, integer('--jobs', values.jobs))
     return 0
   }
   if (positionals[0] === 'aggregate') {
-    const { outputDigest } = await aggregateCampaign(out, integer('--run-id', values['run-id']))
+    const { outputDigest } = await aggregateCampaign(out, integer('--run-id', values['run-id']), await readCommit(root))
     process.stdout.write(`outputDigest ${outputDigest}\n`)
     return 0
   }
@@ -97,11 +107,13 @@ const run = async (script: string, root: string, argv: ReadonlyArray<string>): P
   const end = start + integer('--seeds', values.seeds)
   const jobs = integer('--jobs (or CPUSLOT_N)', values.jobs ?? process.env['CPUSLOT_N'])
   await openCampaign(out, {
-    ...await readIdentity(root, start, end),
+    ...await readCodeIdentity(root),
+    start,
+    end,
     schemaVersion: 1,
     executor: 'manual local measurement',
     command: `tsx apps/balance-simulation/g3.ts run --seed-start ${start} --seeds ${end - start}`,
-    environment: { platform: platform(), release: release(), arch: arch(), cpus: availableParallelism(), totalMemoryBytes: totalmem() },
+    environment: { release: release(), totalMemoryBytes: totalmem() },
     createdAt: new Date().toISOString(),
   })
   const controller = new AbortController()
