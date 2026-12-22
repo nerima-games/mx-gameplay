@@ -37,6 +37,16 @@ const publicMobMovementWorldBuilder: (
 }> = gameplay.mobMovementWorldFromChunkWindow
 
 describe('public API surface', () => {
+  it('validates held storage index boundaries', () => {
+    const isHeldIndex = Schema.is(gameplay.HeldInventorySlotIndexSchema)
+    for (const value of [0, 8, 27, 35]) expect(isHeldIndex(value)).toBe(true)
+    for (const value of [9, 26, 36, -1, 1.5]) expect(isHeldIndex(value)).toBe(false)
+    const valid: gameplay.HeldInventorySlotIndex = 0
+    expect(valid).toBe(0)
+    // @ts-expect-error 9 is outside either held storage range.
+    const invalid: gameplay.HeldInventorySlotIndex = 9
+    expect(invalid).toBe(9)
+  })
   it('exports the map item use result type', () => {
     expectTypeOf<gameplay.MapItemUseResult>().toEqualTypeOf<import('../src/stages/registration-core').MapItemUseResult>()
   })
@@ -45,6 +55,7 @@ describe('public API surface', () => {
     Effect.sync(() => {
       const contract = [
         'AutopilotObservationSchema',
+        'HeldInventorySlotIndexSchema',
         'observeForAutopilot',
         'decideAutopilot',
         'startAutopilot',

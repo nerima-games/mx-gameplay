@@ -6,7 +6,6 @@ import {
   type Position,
 } from '@nerima-games/mc-kernel'
 import {
-  hotbarSlotIndex,
   timeOfDay,
   type InventoryCarriedSlot,
   type MapError,
@@ -18,6 +17,7 @@ import {
 } from '@nerima-games/mc-sim'
 import { Effect, Result } from 'effect'
 import type { SpyglassUseState } from '../domain/interactions/spyglass-use.js'
+import type { HeldInventorySlotIndex } from '../stages/registration-core.js'
 
 export type CompassView =
   | Readonly<{ kind: 'target'; target: Position; bearingRadians: AngleRadians }>
@@ -52,9 +52,9 @@ export type HeldToolPlayerSnapshot = Readonly<{
  */
 export type HeldToolSnapshot = Readonly<{
   player: HeldToolPlayerSnapshot
-  /** Zero-based hotbar selection, not a player-inventory slot index. */
-  selectedSlot: Parameters<typeof hotbarSlotIndex>[0]
-  /** The player-inventory slots, with the hotbar at HOTBAR_START. */
+  /** Player storage index of the held stack; the host chooses the layout. */
+  heldSlotIndex: HeldInventorySlotIndex
+  /** The player-inventory slots in the host's storage layout. */
   inventorySlots: ReadonlyArray<InventoryCarriedSlot>
   time: TimeState
   spyglass: SpyglassUseState
@@ -109,8 +109,8 @@ export const getHeldToolView = (
 ): Effect.Effect<HeldToolView, HeldToolError> =>
   Effect.gen(function* () {
     const snapshot = yield* port.snapshot
-    const { player, selectedSlot, inventorySlots, time, spyglass } = snapshot
-    const held = inventorySlots[hotbarSlotIndex(selectedSlot)]
+    const { player, heldSlotIndex, inventorySlots, time, spyglass } = snapshot
+    const held = inventorySlots[heldSlotIndex]
     if (held === undefined) return { kind: 'none' }
 
     switch (held.item) {

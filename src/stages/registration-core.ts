@@ -118,6 +118,8 @@ import {
 } from '@nerima-games/mc-kernel'
 import {
   EYE_LEVEL_OFFSET,
+  HOTBAR_SIZE,
+  HOTBAR_START,
   InventoryService,
   TimeService,
   addItem as addInventoryItem,
@@ -1379,10 +1381,10 @@ export type GameplayFrameState = {
   readonly targetPosition: Ref.Ref<Position | undefined>
   readonly timeOfDay: Ref.Ref<number>
   readonly heldTool: Ref.Ref<BlockLootContext>
-  readonly selectedHotbarSlot: Ref.Ref<HotbarInventoryContext['slotIndex'] | undefined>
+  readonly selectedHotbarSlot: Ref.Ref<HeldInventorySlotIndex | undefined>
   readonly pendingUseHeld: Ref.Ref<ReadonlyArray<boolean>>
   readonly spyglassUse: Ref.Ref<SpyglassUseState>
-  readonly spyglassSlot: Ref.Ref<HotbarInventoryContext['slotIndex'] | undefined>
+  readonly spyglassSlot: Ref.Ref<HeldInventorySlotIndex | undefined>
   readonly weather: Ref.Ref<WeatherState>
   readonly weatherAdvanced: Ref.Ref<WeatherState | undefined>
   readonly weatherGameplayInput: Ref.Ref<WeatherGameplayInput>
@@ -1796,6 +1798,13 @@ export const CollectBrewingBottleRequestSchema: Schema.ConstraintDecoder<Collect
   bottleIndex: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 2 })),
 }))
 
+/** Player storage index of the held stack; the host chooses the layout. */
+export type HeldInventorySlotIndex = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 27 | 28 | 29 | 30 | 31 | 32 | 33 | 34 | 35
+
+export const HeldInventorySlotIndexSchema: Schema.Codec<HeldInventorySlotIndex, unknown> = Schema.declare((value): value is HeldInventorySlotIndex =>
+  typeof value === 'number' && Number.isSafeInteger(value) &&
+  ((value >= 0 && value < HOTBAR_SIZE) || (value >= HOTBAR_START && value < HOTBAR_START + HOTBAR_SIZE)))
+
 type HotbarInventoryContext = InteractionInventoryContext & Readonly<{
   slotIndex: 27 | 28 | 29 | 30 | 31 | 32 | 33 | 34 | 35
 }>
@@ -1923,7 +1932,7 @@ export type ItemUseRequestId = string
 export type MapItemUseRequest = Readonly<{
   action: 'UseEmptyMap'
   requestId: ItemUseRequestId
-  slotIndex: HotbarInventoryContext['slotIndex']
+  slotIndex: HeldInventorySlotIndex
   attempts: 0 | 1 | 2 | 3
 }>
 
@@ -2861,10 +2870,10 @@ const makeGameplayFrameStateWithOptions = (
   const timeOfDay = yield* Ref.make(0)
   // Bare hands. The RESTRICTIVE default, unlike the hour's — see the header.
   const heldTool = yield* Ref.make<BlockLootContext>(NO_TOOL)
-  const selectedHotbarSlot = yield* Ref.make<HotbarInventoryContext['slotIndex'] | undefined>(undefined)
+  const selectedHotbarSlot = yield* Ref.make<HeldInventorySlotIndex | undefined>(undefined)
   const pendingUseHeld = yield* Ref.make<ReadonlyArray<boolean>>([])
   const spyglassUse = yield* Ref.make(initialSpyglassUse())
-  const spyglassSlot = yield* Ref.make<HotbarInventoryContext['slotIndex'] | undefined>(undefined)
+  const spyglassSlot = yield* Ref.make<HeldInventorySlotIndex | undefined>(undefined)
   // Clear, for the shortest legal stretch, from a LITERAL roll. The reference
   // seeds this with `Math.random()` (`weather-service.ts:13`), so two runs of
   // one scenario disagree about when the first rain arrives.
@@ -3816,7 +3825,7 @@ export const drainItemUseResults = (
 export const requestUseEmptyMap = (
   state: GameplayFrameState,
   requestId: ItemUseRequestId,
-  slotIndex: HotbarInventoryContext['slotIndex'],
+  slotIndex: HeldInventorySlotIndex,
 ): Effect.Effect<void> => Ref.update(state.pendingItemUses, (pending) => [
   ...pending, { action: 'UseEmptyMap', requestId, slotIndex, attempts: 0 } satisfies MapItemUseRequest,
 ])

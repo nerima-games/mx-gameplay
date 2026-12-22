@@ -33,6 +33,23 @@ const spyglassHarness = Effect.gen(function* () {
 })
 
 describe('held tool stage', () => {
+  it.effect('uses storage slot 0 instead of slot 27', () => Effect.gen(function* () {
+    const { state, commit, frame } = yield* spyglassHarness
+    const current = yield* commit.coordinator.snapshot(commit.playerStorageOwnerId, PlayerStorageSnapshotSchema)
+    const slots = [...current.state.inventory.slots]
+    slots[0] = Result.getOrThrow(itemStack('spyglass', 1))
+    slots[27] = Result.getOrThrow(itemStack('stone', 1))
+    yield* commit.coordinator.commit({ expectedRevision: current.revision, expectedDimensions: [], changes: [{
+      ownerId: commit.playerStorageOwnerId, state: { ...current.state, inventory: { slots } },
+    }] })
+    yield* Ref.set(state.selectedHotbarSlot, 0)
+    yield* setUseHeld(state, true)
+    yield* frame()
+    expect(yield* getSpyglassUse(state)).toStrictEqual({ active: true })
+    yield* Ref.set(state.selectedHotbarSlot, 27)
+    yield* frame()
+    expect(yield* getSpyglassUse(state)).toStrictEqual({ active: false })
+  }))
   it.effect('press activates a held spyglass', () => Effect.gen(function* () {
     const { state, frame } = yield* spyglassHarness
     yield* Ref.set(state.selectedHotbarSlot, 27)

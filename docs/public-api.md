@@ -335,8 +335,9 @@ headless runtime の `tick` はネザーの門を通過した後、到着先の�
 | `makeGameplayFrameStateForOwner` | **契約（state handle の生成用途）** | `{ coordinator, vitalsOwnerId, statusEffectsOwnerId? }` から state を作る。`statusEffectsOwnerId` を渡すと survival-hunger の starvation と `damage` にも Absorption を適用し、省略すると吸収しない。ホストはこの handle を stage 構築と fault 回収に保持する |
 | `makeGameplayFrameState` | 内部(可視) | 再入可能な初期化。テストが 2 つ作って独立性を検査する（DN-GP-6） |
 | `GameplayFrameState` | **契約（handle 型のみ）** | stage 構築と fault 回収に渡す handle。内部は一時状態でありセーブ対象ではない。文書化された受信箱以外の内部Refへの直接書き込みは契約に含めない |
-| `setUseHeld` / `getSpyglassUse` | **契約** | ホストは `selectedHotbarSlot` に選択中の inventory slot（27〜35）または `undefined` を毎 frame 設定し、`setUseHeld` で使用ボタンの押下・解放を積む。選択 item は動物の誘導にも使う。`getSpyglassUse` は望遠鏡の使用状態を返す |
-| `getHeldToolView` | **契約** | ホストが同一 tick の snapshot と地図・初期地点の取得手段を port に渡し、選択中の道具の表示状態を取得する |
+| `HeldInventorySlotIndex` / `HeldInventorySlotIndexSchema` | **契約** | 手に持つ stack の player storage index。0〜8 または 27〜35 を受け付け、配置はホストが決める。Drop・PickBlock の `HotbarInventoryContext` は引き続き 27〜35 に限る |
+| `setUseHeld` / `getSpyglassUse` | **契約** | ホストは `selectedHotbarSlot` に `HeldInventorySlotIndex` または `undefined` を毎 frame 設定し、`setUseHeld` で使用ボタンの押下・解放を積む。選択 item は動物の誘導にも使う。`getSpyglassUse` は望遠鏡の使用状態を返す |
+| `getHeldToolView` | **契約** | ホストが `heldSlotIndex` を含む同一 tick の snapshot と地図・初期地点の取得手段を port に渡し、選択中の道具の表示状態を取得する |
 | `getMiningView` | **契約** | 採掘進捗と同一 tick の選択 item から必要な道具、採取可能か、残り秒を取得する。採掘中でなければ `null`、破壊不能なら残り秒は `null` |
 | `getAnimalsView` | **契約** | 同じ revision のプレイヤーと動物を読み、同じ次元の指定半径内にいる生存中の牛・豚・羊・鶏・ハチの種類、年齢、恋と繁殖待ちの残り tick を返す。羊には毛刈り状態も返す。半径は非負の有限値として検証する。旧データの動物状態が無い場合は成体で残り tick は 0 とする |
 | `requestAnimalItemUse` | **契約** | 指定した対象への給餌または毛刈りを要求し、結果を `drainItemUseResults` で取得する。実行時に 3 ブロックを超える対象と別次元の対象は `InvalidTarget` で拒否する |
@@ -344,7 +345,7 @@ headless runtime の `tick` はネザーの門を通過した後、到着先の�
 | `getFishingView` | **契約** | coordinator の釣り owner から actor の浮き ID と `cast` / `bite` を読む。釣りをしていなければ `null`。owner の読取失敗は Effect のエラーとして返す |
 | `getRidingView` | **契約** | 車両 service から乗員の車両を読む。乗っていなければ `null` |
 | `getShieldView` | **契約** | 構えと防御の有効状態、無効化の残り tick を読む。無効化は保存されず、読み込み直すと消える。現在の敵攻撃は盾を無効化する入力を出さない |
-| `requestUseEmptyMap` / `MapItemUseResult` | **契約** | 空地図の使用を要求し、`drainItemUseResults` で結果を取得する。消費と地図台帳の追加は同じ commit で確定する |
+| `requestUseEmptyMap` / `MapItemUseResult` | **契約** | `HeldInventorySlotIndex` で空地図の使用を要求し、`drainItemUseResults` で結果を取得する。消費と地図台帳の追加は同じ commit で確定する |
 | `GAMEPLAY_MAPS_OWNER_ID` | **契約** | 地図台帳を登録し、stage の `mapsOwnerId` に渡す owner ID |
 | `requestShieldBlocking` | 内部(可視) | `SetShieldBlocking` を次の entities tick に積む。盾の装備状態と構え時間は stage が検証する |
 | `setPortalCandidates` | **契約** | ホストが宛先次元ごとの既知ポータル snapshot を渡す。未設定の次元は空候補として扱い、新規ポータル設計になる |

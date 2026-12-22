@@ -61,7 +61,7 @@ const player = (overrides: Partial<HeldToolPlayerSnapshot> = {}): HeldToolPlayer
 
 const snapshotWith = (overrides: Partial<HeldToolSnapshot> = {}): HeldToolSnapshot => ({
   player: player(),
-  selectedSlot: 0,
+  heldSlotIndex: 27,
   inventorySlots: inventoryWith({}),
   time: { ticks: 12_000, dayLengthTicks: 24_000 },
   spyglass: initialSpyglassUse(),
@@ -111,10 +111,16 @@ const expectTargetMatchesDirection = (
 }
 
 describe('held tool observation', () => {
+  it.effect('reads the storage index in either layout', () => Effect.gen(function* () {
+    const inventorySlots = [...inventoryWith({ 0: stack('spyglass') })]
+    inventorySlots[0] = stack('clock')
+    expect((yield* viewOf(snapshotWith({ inventorySlots, heldSlotIndex: 0 }))).kind).toBe('clock')
+    expect((yield* viewOf(snapshotWith({ inventorySlots, heldSlotIndex: 27 }))).kind).toBe('spyglass')
+  }))
   it.effect('returns none for an empty selected slot even when another slot holds a tool', () =>
     Effect.gen(function* () {
       const snapshot = snapshotWith({
-        selectedSlot: 3,
+        heldSlotIndex: 30,
         inventorySlots: inventoryWith({ 0: stack('filled_map', 7), 1: stack('compass') }),
       })
       expect(yield* viewOf(snapshot)).toStrictEqual({ kind: 'none' })
@@ -132,7 +138,7 @@ describe('held tool observation', () => {
     Effect.gen(function* () {
       const map = mapView(7)
       const snapshot = snapshotWith({
-        selectedSlot: 4,
+        heldSlotIndex: 31,
         inventorySlots: inventoryWith({ 0: stack('compass'), 4: stack('filled_map', 7) }),
       })
       const view = yield* viewOf(snapshot, { getMap: () => Effect.succeed(map) })
@@ -316,9 +322,9 @@ describe('held tool observation', () => {
         position: Position
         yawRadians: number
         ticks: number
-        selectedSlot: number
+        selectedSlot: 27 | 28
         active: boolean
-      } = { dimension: 'overworld', position: start, yawRadians: 0, ticks: 12_000, selectedSlot: 0, active: false }
+      } = { dimension: 'overworld', position: start, yawRadians: 0, ticks: 12_000, selectedSlot: 27, active: false }
       let snapshotReads = 0
       const port: HeldToolObservationPort = {
         snapshot: Effect.suspend(() => {
@@ -329,7 +335,7 @@ describe('held tool observation', () => {
               position: live.position,
               yawRadians: live.yawRadians,
             }),
-            selectedSlot: live.selectedSlot,
+            heldSlotIndex: live.selectedSlot,
             inventorySlots: inventoryWith({
               0: stack('compass'),
               1: stack('clock'),
@@ -345,7 +351,7 @@ describe('held tool observation', () => {
           live.position = pos(50, 64, 50)
           live.yawRadians = Math.PI / 2
           live.ticks = 18_000
-          live.selectedSlot = 1
+          live.selectedSlot = 28
           live.active = true
           return Effect.succeed({ dimension: 'overworld', position: spawnPosition })
         }),

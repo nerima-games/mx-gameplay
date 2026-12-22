@@ -101,6 +101,28 @@ const harness = (failCommits = false, fullCount?: 1 | 2, fault?: Fault) => Effec
 })
 
 describe('held map stage', () => {
+  it.effect('creates and explores a map in storage slot 3', () => Effect.gen(function* () {
+    const { state, commit, frame, ledger, storage } = yield* harness()
+    const current = yield* storage()
+    const slots = [...current.state.inventory.slots]
+    for (let index = 0; index < 3; index++) slots[index] = Result.getOrThrow(itemStack('stone', 64))
+    slots[3] = Result.getOrThrow(itemStack('map', 1))
+    slots[27] = undefined
+    yield* commit.coordinator.commit({ expectedRevision: current.revision, expectedDimensions: [], changes: [{
+      ownerId: commit.playerStorageOwnerId, state: { ...current.state, inventory: { slots } },
+    }] })
+    yield* requestUseEmptyMap(state, 'create-slot-3', 3)
+    yield* frame()
+    expect((yield* storage()).state.inventory.slots[3]?.item).toBe('filled_map')
+    yield* Ref.set(state.selectedHotbarSlot, 3)
+    const before = yield* commit.coordinator.revision
+    yield* frame()
+    expect(yield* commit.coordinator.revision).toBe(before + 1)
+    expect((yield* ledger()).state.maps[0]?.pixels.some((pixel) => pixel === 5)).toBe(true)
+    const after = yield* commit.coordinator.revision
+    yield* frame()
+    expect(yield* commit.coordinator.revision).toBe(after)
+  }))
   it.effect('explores once per map pixel while stationary and after movement', () => Effect.gen(function* () {
     const { state, commit, frame, metrics } = yield* harness(false, undefined, 'explore-seed')
     yield* Ref.set(state.selectedHotbarSlot, 27)
