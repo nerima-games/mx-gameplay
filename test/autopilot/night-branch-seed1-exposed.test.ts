@@ -7,11 +7,11 @@ import { nightBranchObjective as objective, openSeed1EveningWorld, seed1Origin }
 describe('night branches', () => {
   it.effect('measures seed 1 exposed in its own world', () => Effect.gen(function* () {
     const result = yield* runNightBranch(openSeed1EveningWorld, objective, RandomSeed(1), 'exposed')
-    expect(result.death).toEqual({ status: 'unobserved', reason: 'player died before night' })
+    expect(result.death).toEqual({ status: 'observed', value: true })
     expect(result.hostileDamages).toBe(9)
     expect(result.operations.at(-1)?.result).toBe('dead')
     expect(result.forkTick).toBe(180)
-    expect(result.operations.at(-1)?.tick).toBe(1968)
+    expect(result.operations.at(-1)?.tick).toBe(6632)
     expect(result.origin).toBe(seed1Origin)
   }), 900_000)
 })

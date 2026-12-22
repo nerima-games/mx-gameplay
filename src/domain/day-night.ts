@@ -43,7 +43,7 @@ import { Result } from 'effect'
 
 
 /** Night starts after this fraction. */
-export const NIGHT_START_FRACTION = 0.55
+export const NIGHT_START_FRACTION = 0.75
 
 /** Night ends at this fraction of the following day. */
 export const NIGHT_END_FRACTION = 0.25
