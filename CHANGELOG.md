@@ -1,5 +1,11 @@
 # @nerima-games/mx-gameplay
 
+## 0.19.0
+
+### Minor Changes
+
+- Add a version 1 save registration for goal progress.
+
 ## 0.18.0
 
 ### Minor Changes
