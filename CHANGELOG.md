@@ -1,5 +1,25 @@
 # @nerima-games/mx-gameplay
 
+## 0.21.0
+
+### Minor Changes
+
+- Hostile spawning, bed sleep and `dayPhase` now use mc-sim's clock: night is after 0.75 and before 0.25, dawn is 0.25, noon is 0.5 and dusk is 0.75. A new world allows hostile spawns after 540 seconds instead of 300.
+  
+  `resolveBlockUse` returns `OpenCraftingTable` for a crafting table, and using one completes the `open-crafting-table` goal stage. `useTargetedBlock` now opens the table instead of placing the held block against it. Exhaustive switches over `BlockUseOutcome` need the new case.
+
+### Patch Changes
+
+- No public API or behaviour changes, and no action is needed. The unexported headless runtime no longer revalidates a furnace that has no input.
+
+- Run DoD-12 seed measurements in parallel with per-run saves and resume, and keep goals observed before a death measurable.
+
+- Search for the nearest dry land column when `makeGeneratedWorld` is called without spawn coordinates, so underwater origin columns no longer place the player in water. Vegetation in the feet and head cells counts as dry land. Explicit spawn coordinates and the legacy fallback when no land is found within the bounded search stay unchanged.
+
+- No public API or behaviour changes, and no action is needed. Terrain loading around the player, fall damage on landing and the seed runner are internal development code that the package does not export.
+
+- Update the `@nerima-games/mc-kernel` dependency to 0.20.0 and the `@nerima-games/mc-worldgen` dependency to 0.11.0.
+
 ## 0.20.0
 
 ### Minor Changes
