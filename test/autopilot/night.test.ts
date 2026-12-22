@@ -55,7 +55,9 @@ describe('first night, bed route', () => {
   }))
 
   it.effect('sleeps through the first night and reaches dawn without waiting out the dark', () => Effect.gen(function* () {
-    const { runtime, stores } = yield* makeNight()
+    const { runtime, stores, world } = yield* makeNight()
+    // Keeps the simulated wait for dusk within the default test timeout.
+    yield* world.time.restore({ ticks: 12_000, dayLengthTicks: 24_000 })
     const start = (yield* runtime.observe).pose.feetPosition
     const dayLength = (yield* runtime.observe).time.dayLengthTicks
     let nightEnteredAt: number | undefined

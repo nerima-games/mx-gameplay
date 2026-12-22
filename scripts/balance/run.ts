@@ -1,7 +1,5 @@
 import { collectPolicyShard, measurePolicySeed } from './policy-run.js'
-import { INITIAL_TIME_STATE } from '@nerima-games/mc-sim'
 import {
-  balanceDayBoundaries,
   exposedPolicy,
   shelterPolicy,
   simulateSeed,

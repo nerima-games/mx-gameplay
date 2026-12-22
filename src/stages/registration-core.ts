@@ -2865,8 +2865,8 @@ const makeGameplayFrameStateWithOptions = (
   const villagerTradeResults = yield* Ref.make<ReadonlyArray<VillagerTradeResult>>([])
   const spawnAttempts = yield* Ref.make<ReadonlyArray<MobSpawnAttempt>>([])
   const targetPosition = yield* Ref.make<Position | undefined>(undefined)
-  // Zero is outside `domain/day-night.ts`'s .55-.95 hostile-spawn window.
-  // Callers that need a specific phase set the TimeService explicitly.
+  // A placeholder until the host writes it: no stage reads this inbox, and
+  // callers that need a specific phase set the TimeService explicitly.
   const timeOfDay = yield* Ref.make(0)
   // Bare hands. The RESTRICTIVE default, unlike the hour's — see the header.
   const heldTool = yield* Ref.make<BlockLootContext>(NO_TOOL)

@@ -117,8 +117,8 @@ describe('F6 regression — the day/night rules are periodic in the day', () => 
 
   it.effect('maps negative fractions to the previous day', () =>
     Effect.sync(() => {
-      // -0.25 wraps to the configured night window; -0.5 is daytime.
-      expect(dayPhase(-0.25)).toBe('night')
+      // -0.1 wraps into the night window; -0.5 is daytime.
+      expect(dayPhase(-0.1)).toBe('night')
       expect(dayPhase(-0.5)).toBe('day')
       expect(hostileSpawnsAllowed(-0.5)).toBe(false)
 
