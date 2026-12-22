@@ -3,12 +3,12 @@ import { parseArgs } from 'node:util'
 import { RandomSeed } from '@nerima-games/mc-kernel'
 import { ChunkCapacity, generatedDimensionChunkSource, NoiseSeed, type ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { Effect, Result } from 'effect'
-import type { MobBehaviour } from '../../src/domain/entities/mob-frame.js'
-import { GOAL_CATALOG, GoalStageId, type GoalObservation } from '../../src/domain/goal-catalog.js'
-import { makeGeneratedWorld } from '../../src/domain/in-memory-world.js'
-import { makeHeadlessRuntime } from '../../src/headless/runtime.js'
-import { ChunkRadius, loadTerrainAround, withTerrainStreaming } from '../../src/headless/streaming.js'
-import { runProgressionBot } from './main.js'
+import type { MobBehaviour } from '../../../src/domain/entities/mob-frame.js'
+import { GOAL_CATALOG, GoalStageId, type GoalObservation } from '../../../src/domain/goal-catalog.js'
+import { makeGeneratedWorld } from '../../../src/domain/in-memory-world.js'
+import { makeHeadlessRuntime } from '../../../src/headless/runtime.js'
+import { ChunkRadius, loadTerrainAround, withTerrainStreaming } from '../../../src/headless/streaming.js'
+import { runProgressionBot } from '../main.js'
 
 const RADIUS = ChunkRadius(3)
 /** The store's default 256 is smaller than the terrain a full run walks over and edits. */
