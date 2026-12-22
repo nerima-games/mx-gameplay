@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
@@ -30,6 +30,10 @@ const metrics = (): RunMetrics => {
   return { startedAt: at, finishedAt: at, durationMs: clock, maxRssBytes: clock * 1024, loadAverage: { start: [1], end: [1] }, jobs: 2 }
 }
 const signal = new AbortController().signal
+const recordFile = async (directory: string, { policy, seed }: Job): Promise<string> => {
+  await mkdir(join(directory, 'seeds', policy), { recursive: true })
+  return join(directory, 'seeds', policy, `${seed}.json`)
+}
 
 let root: string
 beforeEach(async () => { root = await mkdtemp(join(tmpdir(), 'g3-campaign-')) })
@@ -42,7 +46,7 @@ const campaign = async (name: string): Promise<string> => {
 }
 const saving = (directory: string, seen: string[] = []) => async (job: Job): Promise<void> => {
   seen.push(`${job.policy} ${job.seed}`)
-  await saveRun(directory, job.policy, entry(job), metrics())
+  await saveRun(directory, job.policy, entry(job), metadata, metrics())
 }
 const checks = async (directory: string): Promise<unknown> => {
   const status: { checks: ReadonlyArray<{ id: string; verdict: string; reason: string }> } = JSON.parse(await readFile(join(directory, 'status-v1.json'), 'utf8'))
@@ -93,7 +97,7 @@ it('leaves a crashed run unsaved and measures it in the next session', async () 
 it('stores operations compressed outside the record and detects a changed file', async () => {
   const directory = await campaign('operations')
   const job = { policy: 'shelter' as const, seed: 5 }
-  await saveRun(directory, job.policy, entry(job), metrics())
+  await saveRun(directory, job.policy, entry(job), metadata, metrics())
   const saved = await readRun(directory, job)
   if (saved === undefined) throw new Error('not saved')
   expect(saved.trial.observation.operations).toEqual([])
@@ -106,4 +110,37 @@ it('stores operations compressed outside the record and detects a changed file',
 it('refuses to resume with another commit or range', async () => {
   const directory = await campaign('identity')
   await expect(openCampaign(directory, { ...metadata, commit: 'c'.repeat(40), end: 10 })).rejects.toThrow('end, commit differ')
+})
+
+const otherCommit = { ...metadata, commit: 'c'.repeat(40) }
+
+it('does not save a run measured from other code than the campaign', async () => {
+  const directory = await campaign('changed-checkout')
+  const job = { policy: 'shelter' as const, seed: 5 }
+  await expect(saveRun(directory, job.policy, entry(job), otherCommit, metrics())).rejects.toThrow('commit differ')
+  expect(await readRun(directory, job)).toBeUndefined()
+})
+
+it('rejects saved records of other code after campaign.json is replaced', async () => {
+  const directory = await campaign('replaced')
+  await runCampaign(directory, metadata, 2, saving(directory), signal)
+  await rm(join(directory, 'campaign.json'))
+  await openCampaign(directory, otherCommit)
+  await expect(runCampaign(directory, otherCommit, 2, saving(directory), signal)).rejects.toThrow('commit differ')
+  await expect(aggregateCampaign(directory, 1)).rejects.toThrow('commit differ')
+})
+
+it('starts no further runs once the campaign itself fails', async () => {
+  const directory = await campaign('broken')
+  const started: number[] = []
+  const running = runCampaign(directory, metadata, 2, async (job) => {
+    started.push(job.seed)
+    // A record that cannot be trusted makes the coordinator throw.
+    if (started.length === 1) await writeFile(await recordFile(directory, job), '{')
+    else await new Promise((resolve) => setTimeout(resolve, 20))
+  }, signal)
+  await expect(running).rejects.toThrow(SyntaxError)
+  // Long enough for a worker that was not stopped to take the remaining jobs.
+  await new Promise((resolve) => setTimeout(resolve, 500))
+  expect(started).toHaveLength(2)
 })
