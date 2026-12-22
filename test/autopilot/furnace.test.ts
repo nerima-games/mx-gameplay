@@ -42,6 +42,31 @@ describe('headless furnace', () => {
     expect((yield* runtime.coordinator.snapshot(GAMEPLAY_DROPPED_ITEMS_OWNER_ID, DroppedItemOwnerSnapshotSchema)).state.items).toEqual([])
   }))
 
+  it.effect('keeps the remaining burn time while empty and smelts the next input with it', () => Effect.gen(function* () {
+    const block = Option.getOrThrow(blockIdOf('furnace'))
+    const stone = Option.getOrThrow(blockIdOf('stone'))
+    const world = yield* makeInMemoryWorld<MobBehaviour>({
+      world: { blocks: new Map([['2,64,3', block], ['2,63,4', stone]]), loaded: ['0,0'] },
+      spawnPose: { feetPosition: position(2.5, 64, 4.5), yawRadians: 0, pitchRadians: 0 },
+    })
+    yield* world.inventory.add('raw_iron', 2)
+    yield* world.inventory.add('coal', 1)
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), { forDimension: () => world.chunkStore })
+    const insert = runtime.furnace.operate({ _tag: 'Smelt', station: furnace, operation: { _tag: 'InsertInput', item: 'raw_iron', count: StackCount(1) } })
+    const collect = runtime.furnace.operate({ _tag: 'Smelt', station: furnace, operation: { _tag: 'CollectOutput' } })
+    yield* insert
+    yield* runtime.furnace.operate({ _tag: 'Smelt', station: furnace, operation: { _tag: 'InsertFuel', item: 'coal', count: StackCount(1) } })
+    for (let tick = 0; tick < 201; tick += 1) yield* runtime.tick(idle)
+    yield* collect
+    const emptied = (yield* runtime.observe).furnaces[0]?.state
+    expect(emptied?.fuelTimeRemainingSecs).toBeGreaterThan(0)
+    for (let tick = 0; tick < 100; tick += 1) yield* runtime.tick(idle)
+    expect((yield* runtime.observe).furnaces[0]?.state).toEqual(emptied)
+    yield* insert
+    for (let tick = 0; tick < 201; tick += 1) yield* runtime.tick(idle)
+    expect(yield* collect).toMatchObject({ _tag: 'Collected', output: { item: 'iron_ingot', count: 1 } })
+  }))
+
   it.effect('drops the contents when a furnace block is removed', () => Effect.gen(function* () {
     const block = Option.getOrThrow(blockIdOf('furnace'))
     const stone = Option.getOrThrow(blockIdOf('stone'))

@@ -5,7 +5,7 @@ import { Effect, Result, Semaphore, type Schema } from 'effect'
 import type { AutopilotIntent } from '../autopilot/intent.js'
 import { withinBlockReach } from './reach.js'
 import { appendDroppedItemSpawns, DroppedItemOwnerSnapshotSchema, droppedItemSpawnMetadataFromStack, type DroppedItemSpawnError } from '../domain/entities/dropped-item.js'
-import { advanceFurnaceRuntime, planFurnaceAdvance } from '../domain/interactions/advance-furnace.js'
+import { planFurnaceAdvance } from '../domain/interactions/advance-furnace.js'
 import { GAMEPLAY_DROPPED_ITEMS_OWNER_ID, GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../stages/gameplay-owner-registrations.js'
 
 type SmeltIntent = Extract<AutopilotIntent, { readonly _tag: 'Smelt' }>
@@ -74,8 +74,10 @@ export const makeHeadlessFurnacePort = (coordinator: WorldCommitCoordinatorApi, 
         entries.delete(id)
         continue
       }
+      // Without an input nothing cooks and no fuel burns, and validating the state every tick is costly.
+      if (entry.state.input === undefined) continue
       const plan = yield* Effect.fromResult(planFurnaceAdvance(entry.state, seconds))
-      entries.set(id, { ...entry, state: advanceFurnaceRuntime(entry.state, plan).state })
+      entries.set(id, { ...entry, state: plan.after })
     }
   }))
   return { port: { operate, snapshot }, advance }
