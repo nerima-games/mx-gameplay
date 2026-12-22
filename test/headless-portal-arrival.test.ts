@@ -21,7 +21,12 @@ const idle = { movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, s
 describe('headless portal arrival', () => {
   it.effect('materializes the destination portal after a travel event', () => Effect.gen(function* () {
     const source = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks: new Map(), loaded: ['0,0'] }, spawnPose: { feetPosition: position(8, 64, 8), yawRadians: 0, pitchRadians: 0 } })
-    const destination = yield* makeGeneratedWorld<MobBehaviour>({ seed: 42, chunkSource: generatedDimensionChunkSource(NoiseSeed(42), 'nether') })
+    const destination = yield* makeGeneratedWorld<MobBehaviour>({
+      seed: 42,
+      chunkSource: generatedDimensionChunkSource(NoiseSeed(42), 'nether'),
+      spawnX: 0.5,
+      spawnZ: 0.5,
+    })
     const runtime = yield* makeHeadlessRuntime(source, RandomSeed(42), { forDimension: (dimension) => dimension === 'nether' ? destination.chunkStore : source.chunkStore })
     const sourcePosition = cell(8, 64, 8)
     const plan = resolveNetherTravel('overworld', sourcePosition, [])

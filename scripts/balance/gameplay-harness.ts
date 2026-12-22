@@ -141,6 +141,7 @@ type WorldBuildFailure =
   | RecipeFailure
   | PlayerStorageFailure
   | EntitySerialExhausted
+  | ChunkStoreError
 
 type InMemoryWorldBuildFailure = WorldBuildFailure | ChunkStoreError
 

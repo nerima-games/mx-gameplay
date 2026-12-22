@@ -1,27 +1,47 @@
 import { describe, expect, it } from '@effect/vitest'
 import { InventoryService, craftGrid } from '@nerima-games/mc-sim'
 import {
+  BLOCK,
   CHUNK_HEIGHT,
   CHUNK_SIZE_XZ,
   ChunkCapacity,
   NoiseSeed,
+  SEA_LEVEL,
   surfaceHeightAt,
   type ChunkSource,
 } from '@nerima-games/mc-worldgen'
 import { emptyBlocks } from '@nerima-games/mc-worldgen/testing'
 import { Effect, Result } from 'effect'
-import { BlockAxis, BlockId } from '@nerima-games/mc-kernel'
+import { BlockAxis, BlockId, capabilityOfBlockId } from '@nerima-games/mc-kernel'
 import { blockPosition, chunkCoord } from './support/coordinate-fixtures'
-import { makeGeneratedWorld, solidityFromStore } from '../src/domain/in-memory-world'
+import { makeGeneratedWorld, solidityFromStore, type GeneratedWorld } from '../src/domain/in-memory-world'
 import type { MobBehaviour } from '../src/domain/entities/mob-frame'
 
 const SEED = NoiseSeed(424242)
+
+const blockAt = (world: GeneratedWorld<MobBehaviour>, x: number, y: number, z: number) =>
+  Effect.gen(function* () {
+    yield* world.chunkStore.load(chunkCoord(Math.floor(x / CHUNK_SIZE_XZ), Math.floor(z / CHUNK_SIZE_XZ)))
+    const reading = yield* world.chunkStore.getBlock(blockPosition(x, y, z))
+    if (reading._tag !== 'Block') throw new Error(`expected a block at ${x},${y},${z}`)
+    return reading.block
+  })
+
+const expectSolidSpawnSurface = (block: BlockId) => {
+  expect(Result.getOrThrow(capabilityOfBlockId(block, 'validSpawnSurface'))).toBe(true)
+  expect(Result.getOrThrow(capabilityOfBlockId(block, 'passable'))).toBe(false)
+}
 
 describe('generated world composition', () => {
   it.effect('evicts the oldest chunk when the configured capacity is reached', () =>
     Effect.gen(function* () {
       const chunkSource: ChunkSource = (coord) => Effect.succeed({ coord, blocks: emptyBlocks(), biomes: [] })
-      const world = yield* makeGeneratedWorld<MobBehaviour>({ chunkSource, chunkCapacity: ChunkCapacity(2) })
+      const world = yield* makeGeneratedWorld<MobBehaviour>({
+        chunkSource,
+        chunkCapacity: ChunkCapacity(2),
+        spawnX: 0.5,
+        spawnZ: 0.5,
+      })
       for (let x = 0; x < 3; x++) yield* world.chunkStore.load(chunkCoord(x, 0))
       expect(yield* world.chunkStore.isLoaded(chunkCoord(0, 0))).toBe(false)
       expect(yield* world.chunkStore.isLoaded(chunkCoord(1, 0))).toBe(true)
@@ -32,7 +52,7 @@ describe('generated world composition', () => {
   it.effect('defaults to a capacity of 256 chunks', () =>
     Effect.gen(function* () {
       const chunkSource: ChunkSource = (coord) => Effect.succeed({ coord, blocks: emptyBlocks(), biomes: [] })
-      const world = yield* makeGeneratedWorld<MobBehaviour>({ chunkSource })
+      const world = yield* makeGeneratedWorld<MobBehaviour>({ chunkSource, spawnX: 0.5, spawnZ: 0.5 })
       for (let x = 0; x < 256; x++) yield* world.chunkStore.load(chunkCoord(x, 0))
       expect(yield* world.chunkStore.isLoaded(chunkCoord(0, 0))).toBe(true)
       yield* world.chunkStore.load(chunkCoord(256, 0))
@@ -85,7 +105,7 @@ describe('generated world composition', () => {
             biomes: Array.from({ length: CHUNK_SIZE_XZ * CHUNK_SIZE_XZ }, () => 'PLAINS' as const),
           }
         })
-      const world = yield* makeGeneratedWorld<MobBehaviour>({ seed: SEED, chunkSource })
+      const world = yield* makeGeneratedWorld<MobBehaviour>({ seed: SEED, chunkSource, spawnX: 0.5, spawnZ: 0.5 })
 
       yield* world.chunkStore.load(chunkCoord(0, 0))
 
@@ -99,7 +119,11 @@ describe('generated world composition', () => {
 
   it.effect('uses kernel passability for generated block collision', () =>
     Effect.gen(function* () {
-      const world = yield* makeGeneratedWorld<MobBehaviour>({ seed: NoiseSeed(424242) })
+      const world = yield* makeGeneratedWorld<MobBehaviour>({
+        seed: NoiseSeed(424242),
+        spawnX: 0.5,
+        spawnZ: 0.5,
+      })
       yield* world.chunkStore.load(chunkCoord(0, 0))
       const isSolid = solidityFromStore(world.chunkStore)
 
@@ -110,7 +134,7 @@ describe('generated world composition', () => {
 
   it.effect('defaults to seed 8675309 when none is provided', () =>
     Effect.gen(function* () {
-      const world = yield* makeGeneratedWorld<MobBehaviour>({})
+      const world = yield* makeGeneratedWorld<MobBehaviour>({ spawnX: 0.5, spawnZ: 0.5 })
       const defaultSurfaceY = surfaceHeightAt(NoiseSeed(8675309), BlockAxis(0), BlockAxis(0))
 
       expect((yield* world.player.pose).feetPosition).toStrictEqual({
@@ -123,7 +147,7 @@ describe('generated world composition', () => {
 
   it.effect('treats an unloaded chunk as solid, not as air', () =>
     Effect.gen(function* () {
-      const world = yield* makeGeneratedWorld<MobBehaviour>({ seed: SEED })
+      const world = yield* makeGeneratedWorld<MobBehaviour>({ seed: SEED, spawnX: 0.5, spawnZ: 0.5 })
       const isSolid = solidityFromStore(world.chunkStore)
 
       // Chunk (0,0) is never loaded in this test, so the read is ChunkNotLoaded.
@@ -133,7 +157,7 @@ describe('generated world composition', () => {
 
   it.effect('treats a position outside the build height as solid', () =>
     Effect.gen(function* () {
-      const world = yield* makeGeneratedWorld<MobBehaviour>({ seed: SEED })
+      const world = yield* makeGeneratedWorld<MobBehaviour>({ seed: SEED, spawnX: 0.5, spawnZ: 0.5 })
       yield* world.chunkStore.load(chunkCoord(0, 0))
       const isSolid = solidityFromStore(world.chunkStore)
 
@@ -148,7 +172,7 @@ describe('generated world composition', () => {
       // `setBlock` on the generated store — this is the one that reaches every
       // other member of the real `ChunkStoreApi`. The adapter keeps the typed
       // load/unload failures unchanged.
-      const world = yield* makeGeneratedWorld<MobBehaviour>({ seed: SEED })
+      const world = yield* makeGeneratedWorld<MobBehaviour>({ seed: SEED, spawnX: 0.5, spawnZ: 0.5 })
       const coord = chunkCoord(0, 0)
       const eastCoord = chunkCoord(1, 0)
 
@@ -181,7 +205,7 @@ describe('generated world composition', () => {
 
   it.effect('shares recipe-enabled inventory between the world handle and layer', () =>
     Effect.gen(function* () {
-      const world = yield* makeGeneratedWorld<MobBehaviour>({ seed: SEED })
+      const world = yield* makeGeneratedWorld<MobBehaviour>({ seed: SEED, spawnX: 0.5, spawnZ: 0.5 })
       const inventoryFromLayer = yield* InventoryService.pipe(Effect.provide(world.layer))
       const grid = Result.getOrThrow(craftGrid(1, 1, ['oak_log']))
 
@@ -191,6 +215,86 @@ describe('generated world composition', () => {
       expect((yield* inventoryFromLayer.craft(grid))._tag).toBe('Crafted')
       expect(yield* world.inventory.countOf('oak_log')).toBe(0)
       expect(yield* world.inventory.countOf('oak_planks')).toBe(4)
+    }),
+  )
+
+  it.effect('moves the default spawn from an underwater origin to a land column', () =>
+    Effect.gen(function* () {
+      for (const seed of [7, 110, 236]) {
+        const world = yield* makeGeneratedWorld<MobBehaviour>({ seed })
+        const pose = (yield* world.player.pose).feetPosition
+        const originY = surfaceHeightAt(NoiseSeed(seed), BlockAxis(0), BlockAxis(0)) + 1
+
+        expect(yield* blockAt(world, 0, originY, 0)).toBe(BLOCK.WATER)
+
+        const x = Math.floor(pose.x)
+        const y = Math.floor(pose.y)
+        const z = Math.floor(pose.z)
+        expect(pose).toMatchObject({ x: x + 0.5, z: z + 0.5 })
+        expect(y - 1).toBeGreaterThanOrEqual(SEA_LEVEL)
+        expectSolidSpawnSurface(BlockId(yield* blockAt(world, x, y - 1, z)))
+        expect(yield* blockAt(world, x, y, z)).toBe(BLOCK.AIR)
+        expect(yield* blockAt(world, x, y + 1, z)).toBe(BLOCK.AIR)
+      }
+    }),
+  )
+
+  it.effect('leaves the spawn at the origin column when that column is already land', () =>
+    Effect.gen(function* () {
+      const seed = 206
+      const world = yield* makeGeneratedWorld<MobBehaviour>({ seed })
+      const surfaceY = surfaceHeightAt(NoiseSeed(seed), BlockAxis(0), BlockAxis(0))
+
+      expect((yield* world.player.pose).feetPosition).toStrictEqual({
+        x: 0.5,
+        y: surfaceY + 1,
+        z: 0.5,
+      })
+      expectSolidSpawnSurface(BlockId(yield* blockAt(world, 0, surfaceY, 0)))
+      expect(yield* blockAt(world, 0, surfaceY + 1, 0)).toBe(BLOCK.AIR)
+      expect(yield* blockAt(world, 0, surfaceY + 2, 0)).toBe(BLOCK.AIR)
+    }),
+  )
+
+  it.effect('keeps explicit spawn coordinates even when the origin column is underwater', () =>
+    Effect.gen(function* () {
+      const seed = 7
+      const world = yield* makeGeneratedWorld<MobBehaviour>({ seed, spawnX: 0.5, spawnZ: 0.5 })
+      const surfaceY = surfaceHeightAt(NoiseSeed(seed), BlockAxis(0), BlockAxis(0))
+
+      expect((yield* world.player.pose).feetPosition).toStrictEqual({
+        x: 0.5,
+        y: surfaceY + 1,
+        z: 0.5,
+      })
+      expect(yield* blockAt(world, 0, surfaceY + 1, 0)).toBe(BLOCK.WATER)
+    }),
+  )
+
+  it.effect('finds the same land column for the same seed', () =>
+    Effect.gen(function* () {
+      const first = yield* makeGeneratedWorld<MobBehaviour>({ seed: 7 })
+      const second = yield* makeGeneratedWorld<MobBehaviour>({ seed: 7 })
+
+      expect((yield* first.player.pose).feetPosition).toStrictEqual(
+        (yield* second.player.pose).feetPosition,
+      )
+    }),
+  )
+
+  it.effect('falls back to the origin spawn when the bounded search finds no land', () =>
+    Effect.gen(function* () {
+      const seed = NoiseSeed(7)
+      const chunkSource: ChunkSource = (coord) =>
+        Effect.succeed({ coord, blocks: emptyBlocks(), biomes: [] })
+      const world = yield* makeGeneratedWorld<MobBehaviour>({ seed, chunkSource })
+      const surfaceY = surfaceHeightAt(seed, BlockAxis(0), BlockAxis(0))
+
+      expect((yield* world.player.pose).feetPosition).toStrictEqual({
+        x: 0.5,
+        y: surfaceY + 1,
+        z: 0.5,
+      })
     }),
   )
 })

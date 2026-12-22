@@ -32,13 +32,15 @@
  * would be a frame loop moving one player while `render:camera-mirror` mirrors
  * another, which is a world where the camera never follows you.
  */
-import { Context, Effect, Layer, Result } from 'effect'
+import { Context, Effect, Layer, Option, Result } from 'effect'
 import {
   BlockAxis,
   ChunkAxis,
   PositionAxis,
   chunkCoord,
   BlockId,
+  capabilityOfBlockId,
+  blockIdsWithCapability,
   type BlockId as BlockIdType,
   type BlockPosition,
   type ChunkCoord,
@@ -58,6 +60,7 @@ import {
   type TimeServiceApi,
 } from '@nerima-games/mc-sim'
 import {
+  BLOCK,
   CHUNK_HEIGHT,
   CHUNK_SIZE_XZ,
   CHUNK_VOLUME,
@@ -66,9 +69,11 @@ import {
   type ChunkCapacity as ChunkCapacityType,
   ChunkStoreLayer,
   NoiseSeed,
+  SEA_LEVEL,
   blockIndex,
   generatedChunkSource,
   makeChunkStore,
+  readBlock,
   surfaceHeightAt,
   type Chunk,
   type ChunkStoreError,
@@ -227,6 +232,100 @@ export type GeneratedWorld<S> = InMemoryWorld<S> & {
 
 const GENERATED_WORLD_CHUNK_CAPACITY = ChunkCapacity(256)
 
+const GENERATED_WORLD_SPAWN_SEARCH_RADIUS = 128
+
+const solidSpawnSurfaceBlockIds: ReadonlySet<number> = (() => {
+  const ids = Option.getOrThrow(Result.getOrThrow(blockIdsWithCapability('validSpawnSurface')))
+  const solidIds = new Set<number>()
+  for (const id of ids) {
+    if (Result.getOrThrow(capabilityOfBlockId(id, 'passable'))) continue
+    solidIds.add(id)
+  }
+  return solidIds
+})()
+
+const GENERATED_WORLD_SPAWN_SEARCH_OFFSETS: ReadonlyArray<readonly [number, number]> = (() => {
+  const offsets: Array<readonly [number, number, number]> = []
+  for (let x = -GENERATED_WORLD_SPAWN_SEARCH_RADIUS; x <= GENERATED_WORLD_SPAWN_SEARCH_RADIUS; x += 1) {
+    for (let z = -GENERATED_WORLD_SPAWN_SEARCH_RADIUS; z <= GENERATED_WORLD_SPAWN_SEARCH_RADIUS; z += 1) {
+      const distanceSquared = x * x + z * z
+      if (distanceSquared <= GENERATED_WORLD_SPAWN_SEARCH_RADIUS ** 2) {
+        offsets.push([x, z, distanceSquared])
+      }
+    }
+  }
+  offsets.sort((left, right) =>
+    left[2] - right[2] || left[0] - right[0] || left[1] - right[1],
+  )
+  return offsets.map(([x, z]) => [x, z] as const)
+})()
+
+const blockInChunk = (chunk: Chunk, localX: number, y: number, localZ: number): number =>
+  readBlock(chunk.blocks, blockIndex(localX, y, localZ))
+
+const landSpawnY = (chunk: Chunk, localX: number, localZ: number): number | undefined => {
+  // Water fills through SEA_LEVEL, so a solid block at SEA_LEVEL already has
+  // no water above it and counts as land.
+  for (let y = CHUNK_HEIGHT - 3; y >= SEA_LEVEL; y -= 1) {
+    if (!solidSpawnSurfaceBlockIds.has(blockInChunk(chunk, localX, y, localZ))) continue
+    if (blockInChunk(chunk, localX, y + 1, localZ) !== BLOCK.AIR) return undefined
+    if (blockInChunk(chunk, localX, y + 2, localZ) !== BLOCK.AIR) return undefined
+    return y + 1
+  }
+  return undefined
+}
+
+type GeneratedSpawnColumn = {
+  readonly x: number
+  readonly y: number
+  readonly z: number
+}
+
+const findGeneratedSpawn = (
+  chunkSource: ChunkSource,
+  legacySpawnY: number,
+): Effect.Effect<GeneratedSpawnColumn | undefined, ChunkStoreError> =>
+  Effect.gen(function* () {
+    const chunks = new Map<
+      string,
+      { readonly chunk: Chunk; readonly minBlockX: number; readonly minBlockZ: number }
+    >()
+    const originCoord = chunkCoord(ChunkAxis(0), ChunkAxis(0))
+    const origin = { chunk: yield* chunkSource(originCoord), minBlockX: 0, minBlockZ: 0 }
+    chunks.set(chunkKey(originCoord), origin)
+
+    const originSurfaceY = legacySpawnY - 1
+    const originIsLand = originSurfaceY >= SEA_LEVEL
+      && solidSpawnSurfaceBlockIds.has(blockInChunk(origin.chunk, 0, originSurfaceY, 0))
+      && blockInChunk(origin.chunk, 0, legacySpawnY, 0) === BLOCK.AIR
+      && blockInChunk(origin.chunk, 0, legacySpawnY + 1, 0) === BLOCK.AIR
+
+    if (originIsLand) return { x: 0.5, y: legacySpawnY, z: 0.5 }
+
+    for (const [offsetX, offsetZ] of GENERATED_WORLD_SPAWN_SEARCH_OFFSETS) {
+      const chunkX = Math.floor(offsetX / CHUNK_SIZE_XZ)
+      const chunkZ = Math.floor(offsetZ / CHUNK_SIZE_XZ)
+      const key = `${chunkX},${chunkZ}`
+      let entry = chunks.get(key)
+      if (entry === undefined) {
+        const chunk = yield* chunkSource(chunkCoord(ChunkAxis(chunkX), ChunkAxis(chunkZ)))
+        entry = {
+          chunk,
+          minBlockX: chunkX * CHUNK_SIZE_XZ,
+          minBlockZ: chunkZ * CHUNK_SIZE_XZ,
+        }
+        chunks.set(key, entry)
+      }
+      const y = landSpawnY(
+        entry.chunk,
+        offsetX - entry.minBlockX,
+        offsetZ - entry.minBlockZ,
+      )
+      if (y !== undefined) return { x: offsetX + 0.5, y, z: offsetZ + 0.5 }
+    }
+    return undefined
+  })
+
 /** Keep the public adapter name while preserving the store's typed failures. */
 export const adaptGeneratedChunkStore = (store: ChunkStoreApi): ChunkStoreApi => store
 
@@ -356,7 +455,15 @@ export const makeInMemoryWorld = <S>(
     return yield* makeWorldWithStore<S>(chunkStore, options)
   })
 
-/** Stand up a deterministic generated world backed by mc-worldgen's real store. */
+/**
+ * Stand up a deterministic generated world backed by mc-worldgen's real store.
+ *
+ * On the overworld, without explicit spawn coordinates, the spawn column is
+ * the nearest land column within 128 blocks: its highest solid spawn surface
+ * is at or above sea level and the two cells above it are air. The origin
+ * spawn is kept when it already meets that condition, and is also the fallback
+ * when the bounded search finds no land.
+ */
 export const makeGeneratedWorld = <S>(
   options: GeneratedWorldOptions = {},
 ): Effect.Effect<
@@ -366,6 +473,7 @@ export const makeGeneratedWorld = <S>(
   | RecipeFailure
   | PlayerStorageFailure
   | EntitySerialExhausted
+  | ChunkStoreError
 > => Effect.gen(function* () {
     const seedInput = Object.hasOwn(options, 'seed') ? options.seed : 8675309
     const capacityInput = Object.hasOwn(options, 'chunkCapacity') ? options.chunkCapacity : GENERATED_WORLD_CHUNK_CAPACITY
@@ -386,15 +494,15 @@ export const makeGeneratedWorld = <S>(
     if (typeof spawnXInput !== 'number' || !Number.isFinite(spawnXInput)) {
       return yield* Effect.fail(worldInputFailure('spawnX', 'invalid'))
     }
-    const spawnX = PositionAxis(spawnXInput)
+    let spawnX = PositionAxis(spawnXInput)
     if (spawnZInput === undefined) return yield* Effect.fail(worldInputFailure('spawnZ', 'undefined'))
     if (typeof spawnZInput !== 'number' || !Number.isFinite(spawnZInput)) {
       return yield* Effect.fail(worldInputFailure('spawnZ', 'invalid'))
     }
-    const spawnZ = PositionAxis(spawnZInput)
+    let spawnZ = PositionAxis(spawnZInput)
     const blockX = yield* Effect.fromResult(BlockAxis.result(Math.floor(spawnX)))
     const blockZ = yield* Effect.fromResult(BlockAxis.result(Math.floor(spawnZ)))
-    const spawnY = yield* Effect.fromResult(
+    let spawnY = yield* Effect.fromResult(
       PositionAxis.result(surfaceHeightAt(seed, blockX, blockZ) + 1),
     )
     const chunkSource = Object.hasOwn(options, 'chunkSource')
@@ -406,8 +514,6 @@ export const makeGeneratedWorld = <S>(
     if (typeof chunkSource !== 'function') {
       return yield* Effect.fail(worldInputFailure('chunkSource', 'invalid'))
     }
-    const worldgenStore = yield* makeChunkStore(chunkSource, capacityResult.success)
-    const chunkStore = adaptGeneratedChunkStore(worldgenStore)
     const yawRadians = Object.hasOwn(options, 'yawRadians') ? options.yawRadians : 0
     const pitchRadians = Object.hasOwn(options, 'pitchRadians') ? options.pitchRadians : 0
     if (typeof yawRadians !== 'number' || !Number.isFinite(yawRadians)) {
@@ -420,6 +526,24 @@ export const makeGeneratedWorld = <S>(
         worldInputFailure('pitchRadians', pitchRadians === undefined ? 'undefined' : 'invalid'),
       )
     }
+    for (const field of ['dimension', 'inventory', 'vitals'] as const) {
+      if (Object.hasOwn(options, field) && options[field] === undefined) {
+        return yield* Effect.fail(worldInputFailure(field, 'undefined'))
+      }
+    }
+    const spawnSearchApplies = (!Object.hasOwn(options, 'dimension') || options.dimension === 'overworld')
+      && !Object.hasOwn(options, 'spawnX')
+      && !Object.hasOwn(options, 'spawnZ')
+    if (spawnSearchApplies) {
+      const found = yield* findGeneratedSpawn(chunkSource, spawnY)
+      if (found !== undefined) {
+        spawnX = PositionAxis(found.x)
+        spawnY = PositionAxis(found.y)
+        spawnZ = PositionAxis(found.z)
+      }
+    }
+    const worldgenStore = yield* makeChunkStore(chunkSource, capacityResult.success)
+    const chunkStore = adaptGeneratedChunkStore(worldgenStore)
     const spawnPose: PlayerPose = {
       feetPosition: worldPosition(spawnX, spawnY, spawnZ),
       yawRadians,
