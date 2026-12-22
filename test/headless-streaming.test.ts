@@ -134,7 +134,7 @@ describe('seed run report', () => {
     yield* runtime.state.enderDragonEncounter.damageByPlayer(200)
     yield* runtime.tick(idle)
     const records = yield* reportOf(runtime, stores, end.time, 'return-portal')
-    expect(records.filter((record) => record.stage === 'return-portal')).toHaveLength(1)
+    expect(records.filter((record) => record['stage'] === 'return-portal')).toHaveLength(1)
     expect(records.at(-1)).toMatchObject({ outcome: 'Finished' })
   }))
 
