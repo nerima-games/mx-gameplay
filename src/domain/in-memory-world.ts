@@ -41,6 +41,7 @@ import {
   BlockId,
   capabilityOfBlockId,
   blockIdsWithCapability,
+  propertyOfBlockId,
   type BlockId as BlockIdType,
   type BlockPosition,
   type ChunkCoord,
@@ -60,7 +61,6 @@ import {
   type TimeServiceApi,
 } from '@nerima-games/mc-sim'
 import {
-  BLOCK,
   CHUNK_HEIGHT,
   CHUNK_SIZE_XZ,
   CHUNK_VOLUME,
@@ -244,6 +244,17 @@ const solidSpawnSurfaceBlockIds: ReadonlySet<number> = (() => {
   return solidIds
 })()
 
+// Feet and head cells may hold worldgen vegetation such as grass or a flower;
+// dry means passable and non-liquid, not air.
+const dryPassableBlockIds: ReadonlySet<number> = (() => {
+  const ids = Option.getOrThrow(Result.getOrThrow(blockIdsWithCapability('passable')))
+  const dryIds = new Set<number>()
+  for (const id of ids) {
+    if (Result.getOrThrow(propertyOfBlockId(id, 'fluid')) === 'none') dryIds.add(id)
+  }
+  return dryIds
+})()
+
 const GENERATED_WORLD_SPAWN_SEARCH_OFFSETS: ReadonlyArray<readonly [number, number]> = (() => {
   const offsets: Array<readonly [number, number, number]> = []
   for (let x = -GENERATED_WORLD_SPAWN_SEARCH_RADIUS; x <= GENERATED_WORLD_SPAWN_SEARCH_RADIUS; x += 1) {
@@ -268,8 +279,8 @@ const landSpawnY = (chunk: Chunk, localX: number, localZ: number): number | unde
   // no water above it and counts as land.
   for (let y = CHUNK_HEIGHT - 3; y >= SEA_LEVEL; y -= 1) {
     if (!solidSpawnSurfaceBlockIds.has(blockInChunk(chunk, localX, y, localZ))) continue
-    if (blockInChunk(chunk, localX, y + 1, localZ) !== BLOCK.AIR) return undefined
-    if (blockInChunk(chunk, localX, y + 2, localZ) !== BLOCK.AIR) return undefined
+    if (!dryPassableBlockIds.has(blockInChunk(chunk, localX, y + 1, localZ))) return undefined
+    if (!dryPassableBlockIds.has(blockInChunk(chunk, localX, y + 2, localZ))) return undefined
     return y + 1
   }
   return undefined
@@ -297,8 +308,8 @@ const findGeneratedSpawn = (
     const originSurfaceY = legacySpawnY - 1
     const originIsLand = originSurfaceY >= SEA_LEVEL
       && solidSpawnSurfaceBlockIds.has(blockInChunk(origin.chunk, 0, originSurfaceY, 0))
-      && blockInChunk(origin.chunk, 0, legacySpawnY, 0) === BLOCK.AIR
-      && blockInChunk(origin.chunk, 0, legacySpawnY + 1, 0) === BLOCK.AIR
+      && dryPassableBlockIds.has(blockInChunk(origin.chunk, 0, legacySpawnY, 0))
+      && dryPassableBlockIds.has(blockInChunk(origin.chunk, 0, legacySpawnY + 1, 0))
 
     if (originIsLand) return { x: 0.5, y: legacySpawnY, z: 0.5 }
 
@@ -460,9 +471,9 @@ export const makeInMemoryWorld = <S>(
  *
  * On the overworld, without explicit spawn coordinates, the spawn column is
  * the nearest land column within 128 blocks: its highest solid spawn surface
- * is at or above sea level and the two cells above it are air. The origin
- * spawn is kept when it already meets that condition, and is also the fallback
- * when the bounded search finds no land.
+ * is at or above sea level and the two cells above it are passable and
+ * non-liquid. The origin spawn is kept when it already meets that condition,
+ * and is also the fallback when the bounded search finds no land.
  */
 export const makeGeneratedWorld = <S>(
   options: GeneratedWorldOptions = {},

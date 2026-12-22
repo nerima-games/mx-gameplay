@@ -13,7 +13,7 @@ import {
 } from '@nerima-games/mc-worldgen'
 import { emptyBlocks } from '@nerima-games/mc-worldgen/testing'
 import { Effect, Result } from 'effect'
-import { BlockAxis, BlockId, capabilityOfBlockId } from '@nerima-games/mc-kernel'
+import { BlockAxis, BlockId, capabilityOfBlockId, propertyOfBlockId } from '@nerima-games/mc-kernel'
 import { blockPosition, chunkCoord } from './support/coordinate-fixtures'
 import { makeGeneratedWorld, solidityFromStore, type GeneratedWorld } from '../src/domain/in-memory-world'
 import type { MobBehaviour } from '../src/domain/entities/mob-frame'
@@ -31,6 +31,11 @@ const blockAt = (world: GeneratedWorld<MobBehaviour>, x: number, y: number, z: n
 const expectSolidSpawnSurface = (block: BlockId) => {
   expect(Result.getOrThrow(capabilityOfBlockId(block, 'validSpawnSurface'))).toBe(true)
   expect(Result.getOrThrow(capabilityOfBlockId(block, 'passable'))).toBe(false)
+}
+
+const expectDryPassable = (block: BlockId) => {
+  expect(Result.getOrThrow(capabilityOfBlockId(block, 'passable'))).toBe(true)
+  expect(Result.getOrThrow(propertyOfBlockId(block, 'fluid'))).toBe('none')
 }
 
 describe('generated world composition', () => {
@@ -234,8 +239,8 @@ describe('generated world composition', () => {
         expect(pose).toMatchObject({ x: x + 0.5, z: z + 0.5 })
         expect(y - 1).toBeGreaterThanOrEqual(SEA_LEVEL)
         expectSolidSpawnSurface(BlockId(yield* blockAt(world, x, y - 1, z)))
-        expect(yield* blockAt(world, x, y, z)).toBe(BLOCK.AIR)
-        expect(yield* blockAt(world, x, y + 1, z)).toBe(BLOCK.AIR)
+        expectDryPassable(BlockId(yield* blockAt(world, x, y, z)))
+        expectDryPassable(BlockId(yield* blockAt(world, x, y + 1, z)))
       }
     }),
   )
@@ -254,6 +259,24 @@ describe('generated world composition', () => {
       expectSolidSpawnSurface(BlockId(yield* blockAt(world, 0, surfaceY, 0)))
       expect(yield* blockAt(world, 0, surfaceY + 1, 0)).toBe(BLOCK.AIR)
       expect(yield* blockAt(world, 0, surfaceY + 2, 0)).toBe(BLOCK.AIR)
+    }),
+  )
+
+  it.effect('leaves the spawn at the origin column when grass or a flower grows there', () =>
+    Effect.gen(function* () {
+      for (const seed of [75, 262]) {
+        const world = yield* makeGeneratedWorld<MobBehaviour>({ seed })
+        const surfaceY = surfaceHeightAt(NoiseSeed(seed), BlockAxis(0), BlockAxis(0))
+
+        expect((yield* world.player.pose).feetPosition).toStrictEqual({
+          x: 0.5,
+          y: surfaceY + 1,
+          z: 0.5,
+        })
+        expectSolidSpawnSurface(BlockId(yield* blockAt(world, 0, surfaceY, 0)))
+        expectDryPassable(BlockId(yield* blockAt(world, 0, surfaceY + 1, 0)))
+        expectDryPassable(BlockId(yield* blockAt(world, 0, surfaceY + 2, 0)))
+      }
     }),
   )
 
@@ -299,7 +322,7 @@ describe('generated world composition', () => {
     }),
   )
 
-  it.effect('skips columns whose feet or head cells are not air while searching', () =>
+  it.effect('skips columns whose feet or head cells are blocked while searching', () =>
     Effect.gen(function* () {
       const blocksAt = new Map<string, ReadonlyArray<readonly [number, number, number, BlockId]>>([
         ['0,0', [[0, 64, 0, BLOCK.STONE], [0, 65, 0, BLOCK.LEAVES]]],
