@@ -1,5 +1,12 @@
 # @nerima-games/mx-gameplay
 
+## 0.20.0
+
+### Minor Changes
+
+- Accept held player storage indices in either hotbar layout and expose their schema.
+  Replace `HeldToolSnapshot.selectedSlot` with `heldSlotIndex`; this is a breaking public type change used only by the host.
+
 ## 0.19.0
 
 ### Minor Changes
