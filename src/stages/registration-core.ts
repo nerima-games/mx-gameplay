@@ -2566,6 +2566,8 @@ export type EntityWorldDataFaultSource =
   | 'EndermanTeleport'
   | 'EndermanGaze'
   | 'ProjectileLineOfSight'
+  | 'CreeperSight'
+  | 'BlastExposure'
   | 'ProjectileStep'
   | 'TntExplosion'
   | 'MobSpawnSearch'
