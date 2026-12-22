@@ -1,14 +1,16 @@
 import { describe, expect, it } from '@effect/vitest'
-import { BlockAxis, InterpolationFraction, RandomSeed, blockIdOf, blockPosition, type BlockId } from '@nerima-games/mc-kernel'
-import { resolveNetherTravel } from '@nerima-games/mc-worldgen'
-import { Effect, Option, Ref } from 'effect'
+import { BlockAxis, InterpolationFraction, RandomSeed, StackCount, blockIdOf, blockPosition, type BlockId } from '@nerima-games/mc-kernel'
+import { itemStack, type TimeServiceApi } from '@nerima-games/mc-sim'
+import { END_PORTAL_BLOCK, resolveNetherTravel, type ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
+import { Effect, Option, Ref, Result } from 'effect'
 import { parseRunSeedArgs, reportRun } from '../apps/progression-bot/entrypoints/run-seed.js'
 import type { MobBehaviour } from '../src/domain/entities/mob-frame.js'
-import { GOAL_CATALOG, GoalStageId, updateGoalProgress } from '../src/domain/goal-catalog.js'
+import { GoalStageId } from '../src/domain/goal-catalog.js'
 import { makeInMemoryWorld } from '../src/domain/in-memory-world.js'
 import { makeHeadlessRuntime, type HeadlessRuntime } from '../src/headless/runtime.js'
 import { ChunkRadius, loadTerrainAround, withTerrainStreaming } from '../src/headless/streaming.js'
 import { position } from './support/coordinate-fixtures.js'
+import { emptySlots } from './support/inventory-service-double.js'
 
 const idle = { movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, sprint: false }
 
@@ -77,29 +79,63 @@ const lone = (blocks: ReadonlyArray<readonly [string, Parameters<typeof blockIdO
   return { world, stores, runtime }
 })
 
-const report = (maxTicks: number, prepare: (runtime: HeadlessRuntime) => Effect.Effect<void>) => Effect.gen(function* () {
+const report = (maxTicks: number) => Effect.gen(function* () {
   const { world, stores, runtime } = yield* lone([['10,64,8', 'oak_log'], ['10,65,8', 'oak_log'], ['10,66,8', 'oak_log']])
-  yield* prepare(runtime)
   const records: Array<Readonly<Record<string, unknown>>> = []
   yield* reportRun(runtime, stores, world.time, { seed: 42, objective: GoalStageId('logs'), maxTicks }, (record) => { records.push(record) })
   return { records, ticks: (yield* runtime.observe).tick }
 })
 
+const stone = Option.getOrThrow(blockIdOf('stone'))
+
+const reportOf = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, time: TimeServiceApi, objective: string) => Effect.gen(function* () {
+  const records: Array<Readonly<Record<string, unknown>>> = []
+  yield* reportRun(runtime, stores, time, { seed: 42, objective: GoalStageId(objective), maxTicks: 100 }, (record) => { records.push(record) })
+  return records
+})
+
 describe('seed run report', () => {
   it.effect('runs no tick past the limit, even in the middle of breaking a block', () => Effect.gen(function* () {
     for (const maxTicks of [1, 7]) {
-      const { records, ticks } = yield* report(maxTicks, () => Effect.void)
+      const { records, ticks } = yield* report(maxTicks)
       expect(ticks).toBe(maxTicks)
       expect(records.at(-1)).toMatchObject({ type: 'result', outcome: 'TickLimit', tick: maxTicks })
     }
   }))
 
-  it.effect('reports the tick of stages the inventory cannot show, and names the ones nothing observes', () => Effect.gen(function* () {
-    const { records } = yield* report(1, (runtime) => Ref.set(runtime.state.goalProgress, updateGoalProgress(GOAL_CATALOG, {}, { returnedFromEnd: 1 })))
-    expect(records).toContainEqual({ type: 'stage', stage: 'return-portal', tick: 1 })
-    expect(records.at(-1)).toMatchObject({ untimed: [
+  it.effect('reports the stages of a run that ends on crafting, including an item used up without a tick', () => Effect.gen(function* () {
+    const slots = [...emptySlots()]
+    slots[0] = Result.getOrThrow(itemStack('oak_log', StackCount(3)))
+    const world = yield* makeInMemoryWorld<MobBehaviour>({ inventory: slots, spawnPose: { feetPosition: position(8.5, 64, 8.5), yawRadians: 0, pitchRadians: 0 } })
+    const stores = { forDimension: () => world.chunkStore }
+    const records = yield* reportOf(yield* makeHeadlessRuntime(world, RandomSeed(42), stores), stores, world.time, 'crafting-table')
+    for (const stage of ['logs', 'planks', 'crafting-table']) expect(records).toContainEqual({ type: 'stage', stage, tick: 0 })
+    expect(records.at(-1)).toMatchObject({ outcome: 'Finished', tick: 0, untimed: [
       'open-crafting-table', 'animal', 'cook-meat', 'morning', 'smelt-iron', 'nether-fortress', 'throw-eye', 'stronghold', 'insert-eye',
     ] })
+  }))
+
+  it.effect('reports enter-end when the run ends by stepping through the stronghold portal', () => Effect.gen(function* () {
+    const overworld = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks: new Map([['2,64,2', END_PORTAL_BLOCK.PORTAL], ['4,63,2', stone]]), loaded: ['0,0'] }, spawnPose: { feetPosition: position(4.5, 64, 2.5), yawRadians: 0, pitchRadians: 0 } })
+    const end = yield* makeInMemoryWorld<MobBehaviour>({ dimension: 'end' })
+    const stores = { forDimension: (dimension: string) => dimension === 'end' ? end.chunkStore : overworld.chunkStore }
+    const records = yield* reportOf(yield* makeHeadlessRuntime(overworld, RandomSeed(42), stores), stores, overworld.time, 'enter-end')
+    expect(records).toContainEqual({ type: 'stage', stage: 'enter-end', tick: 0 })
+    expect(records.at(-1)).toMatchObject({ outcome: 'Finished' })
+  }))
+
+  it.effect('reports return-portal when the run ends by stepping through the exit portal', () => Effect.gen(function* () {
+    const end = yield* makeInMemoryWorld<MobBehaviour>({ dimension: 'end', world: { blocks: new Map([['2,60,0', stone]]), loaded: ['-1,-1', '-1,0', '0,-1', '0,0'] }, spawnPose: { feetPosition: position(2.5, 61, 0.5), yawRadians: 0, pitchRadians: 0 } })
+    const overworld = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks: new Map([['0,63,0', stone]]), loaded: ['0,0'] } })
+    const stores = { forDimension: (dimension: string) => dimension === 'end' ? end.chunkStore : overworld.chunkStore }
+    const runtime = yield* makeHeadlessRuntime(end, RandomSeed(42), stores)
+    // Kill the dragon and run the tick that materializes the exit portal.
+    yield* runtime.state.enderDragonEncounter.restore({ phase: 'perching', phaseTimerSecs: 0, health: 200, rewardEmitted: false })
+    yield* runtime.state.enderDragonEncounter.damageByPlayer(200)
+    yield* runtime.tick(idle)
+    const records = yield* reportOf(runtime, stores, end.time, 'return-portal')
+    expect(records.filter((record) => record.stage === 'return-portal')).toHaveLength(1)
+    expect(records.at(-1)).toMatchObject({ outcome: 'Finished' })
   }))
 
   it.effect('stops at the limit while waiting in a bed', () => Effect.gen(function* () {

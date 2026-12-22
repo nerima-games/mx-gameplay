@@ -2,14 +2,16 @@
 import { parseArgs } from 'node:util'
 import { RandomSeed } from '@nerima-games/mc-kernel'
 import { ChunkCapacity, generatedDimensionChunkSource, NoiseSeed, type ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
-import type { TimeServiceApi } from '@nerima-games/mc-sim'
+import { PlayerStorageSnapshotSchema, type TimeServiceApi } from '@nerima-games/mc-sim'
 import { Effect, Ref, Result } from 'effect'
 import type { MobBehaviour } from '../../../src/domain/entities/mob-frame.js'
-import { GOAL_CATALOG, GoalStageId } from '../../../src/domain/goal-catalog.js'
+import { GOAL_CATALOG, GoalStageId, updateGoalProgress, type GoalProgress } from '../../../src/domain/goal-catalog.js'
 import { makeGeneratedWorld } from '../../../src/domain/in-memory-world.js'
 import { makeHeadlessBedPort } from '../../../src/headless/bed.js'
 import { makeHeadlessRuntime, type HeadlessRuntime } from '../../../src/headless/runtime.js'
 import { ChunkRadius, loadTerrainAround, withTerrainStreaming } from '../../../src/headless/streaming.js'
+import { GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../../../src/stages/gameplay-owner-registrations.js'
+import { inventoryGoals } from '../../../src/stages/goal-observation.js'
 import { runProgressionBot } from '../main.js'
 
 const RADIUS = ChunkRadius(3)
@@ -51,7 +53,7 @@ class RunCut {
   }
 }
 
-export type RunOutcome = RunCut['outcome'] | Effect.Success<ReturnType<typeof runProgressionBot>>['_tag']
+export type RunOutcome = RunCut['outcome'] | Exclude<Effect.Success<ReturnType<typeof runProgressionBot>>['_tag'], 'Stopped'>
 
 /** Run the bot from logs to the objective, running no tick past the limit, and report each stage as the game completes it. */
 export const reportRun = (
@@ -62,28 +64,37 @@ export const reportRun = (
   write: Write,
 ): Effect.Effect<RunOutcome, Effect.Error<ReturnType<typeof runProgressionBot>>> => Effect.gen(function* () {
   const reached = new Set<GoalStageId>()
+  const report = (progress: GoalProgress, at: number): void => {
+    for (const stage of Object.values(progress).flatMap((done) => [...(done ?? [])])) {
+      if (reached.has(stage)) continue
+      reached.add(stage)
+      write({ type: 'stage', stage, tick: at })
+    }
+  }
   const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
     if ((yield* runtime.observe).tick >= maxTicks) return yield* Effect.die(new RunCut('TickLimit'))
     yield* runtime.tick(input)
-    const { tick: now } = yield* runtime.observe
-    for (const stage of Object.values(yield* Ref.get(runtime.state.goalProgress)).flatMap((done) => [...(done ?? [])])) {
-      if (reached.has(stage)) continue
-      reached.add(stage)
-      write({ type: 'stage', stage, tick: now })
-    }
+    report(yield* Ref.get(runtime.state.goalProgress), (yield* runtime.observe).tick)
     if ((yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints <= 0) return yield* Effect.die(new RunCut('Died'))
   })
   // Sleeping waits through ticks of its own, so the bed port has to be rebuilt on the limited tick.
   const bed = makeHeadlessBedPort({ coordinator: runtime.coordinator, stores, time, weather: runtime.state.weather, tick })
   const limited: HeadlessRuntime = Object.create(runtime, { tick: { value: tick, enumerable: true }, bed: { value: bed, enumerable: true } })
-  const end = yield* runProgressionBot(limited, stores, { start: GoalStageId('logs'), end: objective }, RandomSeed(seed)).pipe(
-    Effect.map((result) => ({
+  // Crafting advances no tick, so an item can be made and used up between two of them.
+  const observed = runProgressionBot(limited, stores, { start: GoalStageId('logs'), end: objective }, RandomSeed(seed), (observation) => {
+    report(updateGoalProgress(GOAL_CATALOG, {}, observation.goals), observation.tick)
+    return false
+  })
+  const end = yield* observed.pipe(
+    Effect.flatMap((result) => result._tag === 'Stopped' ? Effect.die(new Error('the seed runner never asks the bot to stop')) : Effect.succeed({
       outcome: result._tag,
       ...(result._tag === 'GaveUp' ? { reason: result.reason, ...(result.reason === 'ActionFailed' ? { failure: result.outcome } : {}) } : {}),
     })),
     Effect.catchDefect((defect) => defect instanceof RunCut ? Effect.succeed({ outcome: defect.outcome }) : Effect.die(defect)),
   )
   const frame = yield* runtime.observe
+  const storage = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)
+  report(updateGoalProgress(GOAL_CATALOG, yield* Ref.get(runtime.state.goalProgress), inventoryGoals(storage.state)), frame.tick)
   write({
     type: 'result', seed, objective, maxTicks, ...end,
     tick: frame.tick,
