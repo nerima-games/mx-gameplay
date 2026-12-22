@@ -1,4 +1,5 @@
 import { ChunkAxis, RandomSeed, chunkCoord } from '@nerima-games/mc-kernel'
+import { CHUNK_SIZE_XZ } from '@nerima-games/mc-worldgen'
 import { Effect, Ref, Result } from 'effect'
 import { makeGeneratedWorld } from '../../src/domain/in-memory-world.js'
 import type { MobBehaviour } from '../../src/domain/entities/mob-frame.js'
@@ -81,8 +82,15 @@ export const measurePolicySeed = async (seed: number, policy: PolicyShard['polic
   try {
     const outcome = await runWithSeedDeadline((signal) => runEffect(Effect.gen(function* () {
       const world = yield* makeGeneratedWorld<MobBehaviour>({ seed })
-      for (let x = -3; x <= 2; x += 1) {
-        for (let z = -3; z <= 2; z += 1) yield* Effect.orDie(world.chunkStore.load(chunkCoord(ChunkAxis(x), ChunkAxis(z))))
+      const spawn = (yield* world.player.pose).feetPosition
+      const spawnBlockX = Math.floor(spawn.x)
+      const spawnBlockZ = Math.floor(spawn.z)
+      const minChunkX = Math.floor((spawnBlockX - 48) / CHUNK_SIZE_XZ)
+      const maxChunkX = Math.floor((spawnBlockX + 47) / CHUNK_SIZE_XZ)
+      const minChunkZ = Math.floor((spawnBlockZ - 48) / CHUNK_SIZE_XZ)
+      const maxChunkZ = Math.floor((spawnBlockZ + 47) / CHUNK_SIZE_XZ)
+      for (let x = minChunkX; x <= maxChunkX; x += 1) {
+        for (let z = minChunkZ; z <= maxChunkZ; z += 1) yield* Effect.orDie(world.chunkStore.load(chunkCoord(ChunkAxis(x), ChunkAxis(z))))
       }
       const runtime = yield* makeHeadlessRuntime(world, RandomSeed(seed), { forDimension: () => world.chunkStore })
       liveRuntime = runtime
