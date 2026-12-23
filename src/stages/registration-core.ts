@@ -1324,6 +1324,7 @@ const gameplayEntityStageFaultKey = Brand.nominal<GameplayEntityStageFaultKey>()
 
 export type GameplayFrameState = {
   readonly goalProgress: Ref.Ref<import('../domain/goal-catalog.js').GoalProgress>
+  readonly goalFacts: Ref.Ref<ReadonlySet<import('./goal-progress-stage.js').GoalFact>>
   readonly enderDragonEncounter: EnderDragonEncounterStageApi
   readonly survivalHunger: SurvivalHungerRuntimeApi
   readonly operationFailures: Ref.Ref<ReadonlyArray<GameplayStageOperationFailure>>
@@ -2918,8 +2919,10 @@ const makeGameplayFrameStateWithOptions = (
   const portalDwell = yield* Ref.make<PortalDwell>(OUTSIDE_PORTAL)
 
   const goalProgress = yield* Ref.make<import('../domain/goal-catalog.js').GoalProgress>({})
+  const goalFacts = yield* Ref.make<ReadonlySet<import('./goal-progress-stage.js').GoalFact>>(new Set())
   const state: GameplayFrameState = {
     goalProgress,
+    goalFacts,
     enderDragonEncounter,
     survivalHunger,
     operationFailures,
