@@ -73,21 +73,28 @@ describe('shelter reach', () => {
   it.effect('records death after the shelter roof breaks during policy observation', () => Effect.gen(function* () {
     const world = yield* openPlainsWorld(1)
     let placed = false
+    let dawning = false
     let nightTicks = 0
+    let p = { x: 0, y: 0, z: 0 }
+    const creeper = () => spawn(world, { kind: EntityKind('creeper'), feetPosition: position(p.x + 0.5, p.y + 3, p.z + 0.5), healthPoints: EntityHealthPoints(20), behaviour: initialBehaviourOfKind(EntityKind('creeper')) })
     const runtime = {
       ...world.runtime,
       tick: (input: Parameters<World['runtime']['tick']>[0]) => Effect.gen(function* () {
         if (!placed) {
           const feet = (yield* world.runtime.observe).pose.feetPosition
-          const p = { x: Math.floor(feet.x), y: Math.floor(feet.y), z: Math.floor(feet.z) }
+          p = { x: Math.floor(feet.x), y: Math.floor(feet.y), z: Math.floor(feet.z) }
           if (yield* isShelterSealed(world.store, p)) {
             placed = true
             yield* world.world.time.setTimeOfDay(InterpolationFraction(0.749))
-            yield* spawn(world, { kind: EntityKind('creeper'), feetPosition: position(p.x + 0.5, p.y + 3, p.z + 0.5), healthPoints: EntityHealthPoints(20), behaviour: initialBehaviourOfKind(EntityKind('creeper')) })
+            yield* creeper()
           }
         }
         yield* world.runtime.tick(input)
-        if (placed && ++nightTicks === 400) yield* world.world.time.setTimeOfDay(InterpolationFraction(0.249))
+        if (!placed || dawning) return
+        if ((yield* world.runtime.state.survivalHunger.snapshot).vitals.healthPoints <= 0) {
+          dawning = true
+          yield* world.world.time.setTimeOfDay(InterpolationFraction(0.249))
+        } else if (++nightTicks % 200 === 0) yield* creeper()
       }).pipe(Effect.orDie),
     }
     const outcome = yield* runShelterPolicy({ ...world, runtime })
