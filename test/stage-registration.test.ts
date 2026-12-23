@@ -6,6 +6,7 @@
  * invisible to the type checker and to `pnpm check:deps`, because both are
  * violated with STRINGS rather than with imports.
  */
+import { cropCellAbove } from '../src/domain/interactions/plant-crop.js'
 import { describe, expect, it } from '@effect/vitest'
 import { getGoalProgressView } from '../src/stages/goal-observation.js'
 import { SkyLightLevel } from '../src/domain/mob/hostile-spawn'
@@ -160,6 +161,7 @@ import {
   requestTargetedBlockPlacement,
   requestTargetedBlockUse,
   requestTargetedPotatoPlanting,
+  requestTargetedCropPlanting,
   requestTargetedSoilTill,
   requestVillagerTrade,
   restoreFireLifecycle,
@@ -1663,6 +1665,7 @@ describe('stage behaviour', () => {
         'enderPearlOutcomes',
         'entityStageFaults',
         'experienceOrbAbsorptionExecutions',
+        'failedPathSearches',
         'fallingBlocks',
         'fireLifecycle',
         'fluidFrontier',
@@ -2869,7 +2872,7 @@ describe('the module contract has caught up with this file’s shape', () => {
         healthPoints: lowVitals.healthPoints,
         hungerPoints: lowVitals.hungerPoints,
         maxHungerPoints: lowVitals.maxHungerPoints,
-      })
+      }, { _tag: 'Inventory', slotIndex: 0 })
       yield* runFrame(stages, DeltaTimeSecs(0))
 
       expect(yield* drainItemUseResults(state)).toMatchObject([{
@@ -3899,6 +3902,11 @@ describe('the targeted-block family resolves through the same raycast as placeme
     }
   }
 
+  const cropTargetingContextFor = (commit: GameplayStageCommitServices) => ({
+    ...targetingContextFor(commit),
+    cropOwnerId: GAMEPLAY_CROPS_OWNER_ID,
+  })
+
   const commitPlayerPose = (
     context: GameplayTargetingSnapshotContext,
     pose: PlayerPose,
@@ -4459,6 +4467,82 @@ describe('the targeted-block family resolves through the same raycast as placeme
 
       expect(yield* Ref.get(state.pendingItemUses)).toStrictEqual([])
       expect(yield* Ref.get(state.pendingBlockUses)).toStrictEqual([])
+    }),
+  )
+
+  it.effect.each([
+    { seed: 'potato', soil: 'farmland' },
+    { seed: 'wheat_seeds', soil: 'farmland' },
+    { seed: 'nether_wart', soil: 'soul_sand' },
+  ] as const)('requestTargetedCropPlanting enqueues $seed against $soil', ({ seed, soil }) =>
+    Effect.gen(function* () {
+      const { state, store, commit } = yield* aimingAt(Option.getOrThrow(blockIdOf(soil)))
+
+      const target = yield* requestTargetedCropPlanting(state, store.api, cropTargetingContextFor(commit), 'plant', seed)
+
+      expect(Option.isSome(target)).toBe(true)
+      expect(yield* Ref.get(state.pendingItemUses)).toMatchObject([
+        { action: 'PlantCrop', requestId: 'plant', heldItem: seed },
+      ])
+    }),
+  )
+
+  it.effect.each([
+    { label: 'the wrong soil', seed: 'potato', block: 'stone' },
+    { label: 'farmland for nether wart', seed: 'nether_wart', block: 'farmland' },
+    { label: 'an item that is not a seed', seed: 'bread', block: 'farmland' },
+  ] as const)('requestTargetedCropPlanting returns none and enqueues nothing for $label', ({ seed, block }) =>
+    Effect.gen(function* () {
+      const { state, store, commit } = yield* aimingAt(Option.getOrThrow(blockIdOf(block)))
+
+      const target = yield* requestTargetedCropPlanting(state, store.api, cropTargetingContextFor(commit), 'plant', seed)
+
+      expect(Option.isNone(target)).toBe(true)
+      expect(yield* Ref.get(state.pendingItemUses)).toStrictEqual([])
+    }),
+  )
+
+  it.effect('requestTargetedCropPlanting enqueues nothing without a target or a readable crop cell', () =>
+    Effect.gen(function* () {
+      const { state, store, commit } = yield* aimingAt(Option.getOrThrow(blockIdOf('farmland')))
+      const targeting = cropTargetingContextFor(commit)
+      const soilOnly = (other: BlockReading): ChunkStoreApi => ({
+        ...store.api,
+        getBlock: (position) => position.y === AIMED_AT.y ? store.api.getBlock(position) : Effect.succeed(other),
+      })
+      const nothing: ChunkStoreApi = { ...store.api, getBlock: () => Effect.succeed({ _tag: 'ChunkNotLoaded' }) }
+
+      for (const chunks of [nothing, soilOnly({ _tag: 'ChunkNotLoaded' })]) {
+        const target = yield* requestTargetedCropPlanting(state, chunks, targeting, 'plant', 'potato')
+        expect(Option.isNone(target)).toBe(true)
+      }
+      expect(yield* Ref.get(state.pendingItemUses)).toStrictEqual([])
+    }),
+  )
+
+  it.effect('requestTargetedCropPlanting returns none for a cell that still has a crop record', () =>
+    Effect.gen(function* () {
+      const { state, store, commit } = yield* aimingAt(Option.getOrThrow(blockIdOf('farmland')))
+      yield* commit.coordinator.commit({
+        expectedRevision: yield* commit.coordinator.revision,
+        expectedDimensions: [],
+        changes: [{
+          ownerId: GAMEPLAY_CROPS_OWNER_ID,
+          state: {
+            crops: [{
+              dimension: 'overworld',
+              position: Result.getOrThrow(cropCellAbove(AIMED_AT)),
+              crop: 'wheat_crop',
+              growthSecs: 0,
+            }],
+          },
+        }],
+      })
+
+      const target = yield* requestTargetedCropPlanting(state, store.api, cropTargetingContextFor(commit), 'plant', 'potato')
+
+      expect(Option.isNone(target)).toBe(true)
+      expect(yield* Ref.get(state.pendingItemUses)).toStrictEqual([])
     }),
   )
 
@@ -8261,7 +8345,7 @@ describe('farming and food item uses through the full interactions stage', () =>
       const interactions = stages.find((stage) => stage.id === GAMEPLAY_STAGE_IDS.interactions)!
       const full = { healthPoints: EntityHealthPoints(20), hungerPoints: HungerPoints(20), maxHungerPoints: HungerPoints(20) }
 
-      yield* requestFoodUse(state, 'eat-food-full', 'cod', full)
+      yield* requestFoodUse(state, 'eat-food-full', 'cod', full, { _tag: 'Inventory', slotIndex: 0 })
       yield* interactions.run(DeltaTimeSecs(0)).pipe(Effect.provide(FrameServicesLayer))
 
       const [result] = yield* drainItemUseResults(state)
@@ -8286,7 +8370,7 @@ describe('farming and food item uses through the full interactions stage', () =>
         healthPoints: EntityHealthPoints(20),
         hungerPoints: HungerPoints(10),
         maxHungerPoints: HungerPoints(20),
-      })
+      }, { _tag: 'Inventory', slotIndex: 0 })
       yield* interactions.run(DeltaTimeSecs(0)).pipe(Effect.provide(FrameServicesLayer))
 
       expect(yield* drainItemUseResults(state)).toStrictEqual([{
@@ -8347,7 +8431,7 @@ describe('farming and food item uses through the full interactions stage', () =>
         healthPoints: lowVitals.healthPoints,
         hungerPoints: lowVitals.hungerPoints,
         maxHungerPoints: lowVitals.maxHungerPoints,
-      })
+      }, { _tag: 'Inventory', slotIndex: 0 })
       yield* codInteractions.run(DeltaTimeSecs(0)).pipe(Effect.provide(FrameServicesLayer))
 
       expect(yield* drainItemUseResults(codHarness.state)).toMatchObject([
@@ -8508,7 +8592,7 @@ describe('farming and food item uses through the full interactions stage', () =>
         healthPoints: lowVitals.healthPoints,
         hungerPoints: lowVitals.hungerPoints,
         maxHungerPoints: lowVitals.maxHungerPoints,
-      })
+      }, { _tag: 'Inventory', slotIndex: 0 })
       yield* interactions.run(DeltaTimeSecs(0)).pipe(Effect.provide(FrameServicesLayer))
 
       expect(yield* drainItemUseResults(harness.state)).toStrictEqual([
@@ -8533,6 +8617,36 @@ describe('farming and food item uses through the full interactions stage', () =>
       expect(yield* harness.commit.coordinator.revision).toBe(revisionBefore)
       expect(yield* harness.commit.coordinator.dimensionRevision('overworld')).toBe(dimensionRevisionBefore)
       expect(yield* harness.store.api.getBlock(position)).toStrictEqual({ _tag: 'Block', block: STONE })
+    }),
+  )
+
+  it.effect('hungry potato use without a potato reports missingItem without committing', () =>
+    Effect.gen(function* () {
+      const lowVitals = { ...SPAWN_VITALS, hungerPoints: HungerPoints(10) }
+      const harness = yield* builtStagesInWorld(
+        world([]), ['0,0'], undefined, [...emptySlots()], undefined, undefined, undefined, undefined, undefined,
+        { vitals: lowVitals },
+      )
+      const interactions = harness.stages.find((stage) => stage.id === GAMEPLAY_STAGE_IDS.interactions)!
+
+      yield* requestPotatoFoodUse(harness.state, 'potato-without-potato', {
+        healthPoints: lowVitals.healthPoints,
+        hungerPoints: lowVitals.hungerPoints,
+        maxHungerPoints: lowVitals.maxHungerPoints,
+      })
+      yield* interactions.run(DeltaTimeSecs(0)).pipe(Effect.provide(FrameServicesLayer))
+
+      expect(yield* drainItemUseResults(harness.state)).toStrictEqual([
+        {
+          action: 'EatPotato',
+          requestId: 'potato-without-potato',
+          heldItem: 'potato',
+          success: false,
+          consumedCount: 0,
+          outcome: { _tag: 'missingItem' },
+        },
+      ])
+      expect(yield* Ref.get(harness.commitCalls)).toBe(0)
     }),
   )
 
@@ -8613,7 +8727,7 @@ describe('farming and food item uses through the full interactions stage', () =>
         healthPoints: lowVitals.healthPoints,
         hungerPoints: lowVitals.hungerPoints,
         maxHungerPoints: lowVitals.maxHungerPoints,
-      })
+      }, { _tag: 'Inventory', slotIndex: 0 })
       yield* interactions.run(DeltaTimeSecs(0)).pipe(Effect.provide(FrameServicesLayer))
 
       expect(injected).toBe(true)
@@ -8670,7 +8784,7 @@ describe('farming and food item uses through the full interactions stage', () =>
         healthPoints: lowVitals.healthPoints,
         hungerPoints: lowVitals.hungerPoints,
         maxHungerPoints: lowVitals.maxHungerPoints,
-      })
+      }, { _tag: 'Inventory', slotIndex: 0 })
       yield* interactions.run(DeltaTimeSecs(0)).pipe(Effect.provide(FrameServicesLayer))
 
       expect(yield* Ref.get(harness.commitCalls)).toBe(1)
@@ -8757,7 +8871,7 @@ describe('interaction requests retain typed failures when no commit coordinator 
       yield* requestPotatoPlanting(harness.state, 'plant-without-coordinator', target)
       yield* requestPotatoHarvest(harness.state, 'harvest-without-coordinator', target, 0.5)
       yield* requestPotatoFoodUse(harness.state, 'eat-potato-without-coordinator', full)
-      yield* requestFoodUse(harness.state, 'eat-food-without-coordinator', 'cod', full)
+      yield* requestFoodUse(harness.state, 'eat-food-without-coordinator', 'cod', full, { _tag: 'Inventory', slotIndex: 0 })
       yield* requestBucketUse(harness.state, 'bucket-without-coordinator', target, 'bucket', dimension)
       yield* requestItemUse(harness.state, 'tnt-without-coordinator', target, 'fire_charge')
       yield* requestBowShot(harness.state, 'bow-without-coordinator', {
@@ -8875,7 +8989,7 @@ describe('interaction requests retain typed failures when their owner is not reg
       yield* requestPotatoPlanting(harness.state, 'plant-no-owner', target)
       yield* requestPotatoHarvest(harness.state, 'harvest-no-owner', target, 0.5)
       yield* requestPotatoFoodUse(harness.state, 'eat-no-vitals-owner', full)
-      yield* requestFoodUse(harness.state, 'food-no-vitals-owner', 'cod', full)
+      yield* requestFoodUse(harness.state, 'food-no-vitals-owner', 'cod', full, { _tag: 'Inventory', slotIndex: 0 })
       yield* requestBowShot(harness.state, 'bow-no-entity-owner', {
         origin: fixturePosition(0, 64, 0),
         dirX: 0,

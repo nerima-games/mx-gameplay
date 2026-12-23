@@ -3259,7 +3259,7 @@ describe('retrying item-use intents after owner revision conflicts', () => {
       healthPoints: vitals.healthPoints,
       hungerPoints: vitals.hungerPoints,
       maxHungerPoints: vitals.maxHungerPoints,
-    }))
+    }, { _tag: 'Inventory', slotIndex: 0 }))
 
     await harness.run()
 
@@ -3318,7 +3318,7 @@ describe('retrying item-use intents after owner revision conflicts', () => {
       GAMEPLAY_VITALS_OWNER_ID,
       ExperienceOrbVitalsOwnerSnapshotSchema,
     ))
-    await Effect.runPromise(requestFoodUse(missingId.state, 'food-status-owner-id-missing', 'pufferfish', requestVitals))
+    await Effect.runPromise(requestFoodUse(missingId.state, 'food-status-owner-id-missing', 'pufferfish', requestVitals, { _tag: 'Inventory', slotIndex: 0 }))
 
     await missingId.run()
 
@@ -3355,6 +3355,7 @@ describe('retrying item-use intents after owner revision conflicts', () => {
       'food-status-owner-snapshot-failed',
       'pufferfish',
       requestVitals,
+      { _tag: 'Inventory', slotIndex: 0 },
     ))
 
     await Effect.runPromise(failedSnapshotInteractions.run(DeltaTimeSecs(0)).pipe(
@@ -3399,6 +3400,7 @@ describe('retrying item-use intents after owner revision conflicts', () => {
       'food-status-revision-conflict',
       'pufferfish',
       requestVitals,
+      { _tag: 'Inventory', slotIndex: 0 },
     ))
 
     await Effect.runPromise(interactions.run(DeltaTimeSecs(0)).pipe(Effect.provide(FrameServicesLayer)))
@@ -3605,6 +3607,7 @@ describe('retrying item-use intents after owner revision conflicts', () => {
       'food-revision-conflict-retry',
       'cod',
       foodVitals,
+      { _tag: 'Inventory', slotIndex: 0 },
     ))
 
     await Effect.runPromise(interactions.run(DeltaTimeSecs(0)).pipe(Effect.provide(FrameServicesLayer)))
@@ -6391,7 +6394,7 @@ describe('schema-valid interaction edge paths', () => {
       maxHungerPoints: SPAWN_VITALS.maxHungerPoints,
     }
     const storageMissing = await Effect.runPromise(makeHarness({ omitPlayerStorageRegistration: true }))
-    await Effect.runPromise(requestFoodUse(storageMissing.state, 'food-storage-owner-missing', 'rotten_flesh', requestVitals))
+    await Effect.runPromise(requestFoodUse(storageMissing.state, 'food-storage-owner-missing', 'rotten_flesh', requestVitals, { _tag: 'Inventory', slotIndex: 0 }))
     await storageMissing.run()
     expect(await Effect.runPromise(Ref.get(storageMissing.state.operationFailures))).toMatchObject([{
       _tag: 'Failed', operation: 'OwnerSnapshot', subject: 'ItemUse',
@@ -6402,7 +6405,7 @@ describe('schema-valid interaction edge paths', () => {
       playerStorage: playerStorageWithItem('rotten_flesh', 1),
       commitVitalsOwnerIdOverride: makeReplicatedOwnerId('coverage:food-vitals-missing'),
     }))
-    await Effect.runPromise(requestFoodUse(vitalsMissing.state, 'food-vitals-owner-missing', 'rotten_flesh', requestVitals))
+    await Effect.runPromise(requestFoodUse(vitalsMissing.state, 'food-vitals-owner-missing', 'rotten_flesh', requestVitals, { _tag: 'Inventory', slotIndex: 0 }))
     await vitalsMissing.run()
     expect(await Effect.runPromise(Ref.get(vitalsMissing.state.operationFailures))).toMatchObject([{
       _tag: 'Failed', operation: 'OwnerSnapshot', subject: 'Vitals',
@@ -6411,6 +6414,62 @@ describe('schema-valid interaction edge paths', () => {
     expect(await Effect.runPromise(drainItemUseResults(vitalsMissing.state))).toStrictEqual([])
     expect(storageMissing.commitCalls()).toBe(0)
     expect(vitalsMissing.commitCalls()).toBe(0)
+  })
+
+  it('does not eat when the returned container fits neither the inventory nor the dropped items', async () => {
+    const full = fullPlayerStorage()
+    const honey = Result.getOrThrow(makeItemStack('honey_bottle', StackCount(2)))
+    const playerStorage: PlayerStorage = {
+      ...full,
+      inventory: { ...full.inventory, slots: full.inventory.slots.map((slot, index) => index === 0 ? honey : slot) },
+    }
+    const requestVitals = {
+      healthPoints: SPAWN_VITALS.healthPoints,
+      hungerPoints: SPAWN_VITALS.hungerPoints,
+      maxHungerPoints: SPAWN_VITALS.maxHungerPoints,
+    }
+    const eat = async (options: Parameters<typeof makeHarness>[0], requestId: string) => {
+      const harness = await Effect.runPromise(makeHarness({ ...options, playerStorage }))
+      await Effect.runPromise(requestFoodUse(harness.state, requestId, 'honey_bottle', requestVitals, { _tag: 'Inventory', slotIndex: 0 }))
+      return harness
+    }
+
+    const ownerIdMissing = await eat({ omitDroppedItemsOwnerId: true }, 'food-drop-owner-id-missing')
+    await ownerIdMissing.run()
+    expect(await Effect.runPromise(Ref.get(ownerIdMissing.state.unsupportedOperations))).toMatchObject([
+      { _tag: 'Unsupported', action: 'EatFood' },
+    ])
+    expect(ownerIdMissing.commitCalls()).toBe(0)
+
+    const ownerMissing = await eat({ omitDroppedItemsRegistration: true }, 'food-drop-owner-missing')
+    await ownerMissing.run()
+    expect(await Effect.runPromise(Ref.get(ownerMissing.state.operationFailures))).toMatchObject([{
+      _tag: 'Failed', operation: 'OwnerSnapshot', subject: 'ItemUse',
+      error: { _tag: 'ReplicatedOwnerUnknown' },
+    }])
+    expect(ownerMissing.commitCalls()).toBe(0)
+
+    const changed = await eat({}, 'food-drop-revision-changed')
+    let mutated = false
+    const coordinator: WorldCommitCoordinatorApi = {
+      ...changed.coordinator,
+      snapshot: (ownerId, schema) => Effect.gen(function* () {
+        if (ownerId === GAMEPLAY_DROPPED_ITEMS_OWNER_ID && !mutated) {
+          mutated = true
+          const current = yield* changed.baseCoordinator.snapshot(GAMEPLAY_DROPPED_ITEMS_OWNER_ID, DroppedItemOwnerSnapshotSchema)
+          yield* changed.baseCoordinator.commit({
+            expectedRevision: current.revision,
+            expectedDimensions: [],
+            changes: [{ ownerId, state: current.state }],
+          }).pipe(Effect.orDie)
+        }
+        return yield* changed.baseCoordinator.snapshot(ownerId, schema)
+      }),
+    }
+    await Effect.runPromise(changed.interactionsWithCoordinator(coordinator).run(DeltaTimeSecs(0)).pipe(Effect.provide(FrameServicesLayer)))
+    expect(changed.commitCalls()).toBe(0)
+    expect((await Effect.runPromise(Ref.get(changed.state.pendingItemUses))).map(({ requestId }) => requestId))
+      .toStrictEqual(['food-drop-revision-changed'])
   })
 
   it('reports ignition storage failures, a missing ignition item, and an unloaded portal target', async () => {

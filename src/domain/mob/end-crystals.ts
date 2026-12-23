@@ -1,4 +1,5 @@
-import { EntityIdSchema, WorldPositionSchema, type EntityId } from '@nerima-games/mc-kernel'
+import { EntityId, EntityIdSchema, WorldPositionSchema } from '@nerima-games/mc-kernel'
+import { endFeaturePlanForSeed, type NoiseSeed } from '@nerima-games/mc-worldgen'
 import { Result, Schema, SchemaParser } from 'effect'
 import {
   ENDER_DRAGON_MAX_HEALTH,
@@ -52,6 +53,19 @@ export const EndDragonOwnerSnapshotSchema: Schema.Codec<EndDragonOwnerSnapshot, 
       })
     },
   )
+
+/**
+ * The crystals of the End spikes that mc-worldgen builds for `seed`, ready for registration.
+ * A position is the centre of the crystal's bottom face. An id names the spike by its column,
+ * so a saved id keeps naming the same spike if the order of the spikes changes.
+ */
+export const endCrystalsForSeed = (seed: NoiseSeed): ReadonlyArray<Omit<EndCrystal, 'destroyed'>> =>
+  endFeaturePlanForSeed(seed).spikes.map(({ centerX, centerZ, height }) => ({
+    id: EntityId(`end-crystal:${centerX}:${centerZ}`),
+    position: Schema.decodeUnknownSync(WorldPositionSchema)(
+      { dimension: 'end', x: centerX + 0.5, y: height + 1, z: centerZ + 0.5 }),
+    caged: false,
+  }))
 
 export const registerEndCrystals = (
   current: ReadonlyArray<EndCrystal>,

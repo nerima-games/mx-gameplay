@@ -180,7 +180,7 @@ export const DORMANT_FUSE: CreeperFuse = { _tag: 'Dormant' }
  * should be readable in one line.
  *
  * `undefined` means NO TARGET: no player in this world, the player is dead, the
- * player is in another dimension. It is not a very large distance, even though
+ * player is in another dimension, or the creeper cannot see them. It is not a very large distance, even though
  * both leave the fuse alone, because a distance of `Infinity` is a measurement
  * and the absence of one is not. The reference arms against the CLOSEST of
  * several players (`entity-manager-update-maintenance.ts:33`,

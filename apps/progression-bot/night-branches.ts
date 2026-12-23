@@ -1,11 +1,11 @@
-import { BlockAxis, blockPosition, resolvedBlockOfId, type RandomSeed } from '@nerima-games/mc-kernel'
+import type { RandomSeed } from '@nerima-games/mc-kernel'
 import { isNight, PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, timeOfDay } from '@nerima-games/mc-sim'
 import type { ChunkStoreApi, ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { Effect, Ref, Result } from 'effect'
 import { createHash } from 'node:crypto'
 import type { Observation, OperationRecord, Trial } from '../../scripts/balance/progression.js'
 import { observeNight } from '../../scripts/balance/observation.js'
-import { constructShelter, isShelterClosed } from '../../scripts/balance/shelter.js'
+import { constructShelter, isShelterSealed } from '../../scripts/balance/shelter.js'
 import type { AutopilotMemory, AutopilotObjective } from '../../src/autopilot/decide.js'
 import type { AutopilotObservation } from '../../src/autopilot/observation.js'
 import { dayPhase } from '../../src/domain/day-night.js'
@@ -72,40 +72,49 @@ export type NightBranchRecord = Readonly<{
   origin: string
   forkTick: number
   death: Observation<boolean>
-  shelter?: Readonly<{ position: { x: number; y: number; z: number }; closedAtEnd: boolean }>
+  /** `brokenAt` is the first tick the shelter was found open. */
+  shelter?: Readonly<{ position: { x: number; y: number; z: number }; closedAtEnd: boolean; brokenAt?: number }>
+  /** Absent for the exposed branch, which stops at death. */
+  nightEnd?: Observation<number>
   hostileDamages: number
   operations: ReadonlyArray<OperationRecord>
 }>
-export type BranchOutcome = Pick<NightBranchRecord, 'death' | 'shelter' | 'hostileDamages' | 'operations'>
-
-export const isShelterSealed = (store: ChunkStoreApi, position: { x: number; y: number; z: number }): Effect.Effect<boolean, unknown> => Effect.gen(function* () {
-  const { x, y, z } = position
-  if (!(yield* isShelterClosed(store, x, y, z))) return false
-  for (const dx of [-1, 1]) for (const dz of [-1, 1]) {
-    const reading = yield* store.getBlock(blockPosition(BlockAxis(x + dx), BlockAxis(y), BlockAxis(z + dz)))
-    if (reading._tag !== 'Block' || Result.getOrThrow(resolvedBlockOfId(reading.block))?.properties.collisionShape !== 'full') return false
-  }
-  return true
-})
+export type BranchOutcome = Pick<NightBranchRecord, 'death' | 'shelter' | 'nightEnd' | 'hostileDamages' | 'operations'>
 
 const damageCount = (world: NightBranchWorld, before: number) => Effect.map(Ref.get(world.runtime.state.playerDamages), (events) => events.slice(before).filter((event) => event.damage.amount > 0).length)
 
 export const runShelterPolicy = (world: NightBranchWorld): Effect.Effect<BranchOutcome, unknown> => Effect.gen(function* () {
   const before = (yield* Ref.get(world.runtime.state.playerDamages)).length
   const result = yield* constructShelter(world.runtime, world.store)
-  if (result.status === 'unmeasurable') {
+  const position = result.status === 'closed' ? result.position : undefined
+  let brokenAt: number | undefined
+  let damagesAtDeath: number | undefined
+  const runtime: HeadlessRuntime = Object.create(world.runtime, {
+    tick: {
+      value: (input: Parameters<HeadlessRuntime['tick']>[0]) => Effect.gen(function* () {
+        yield* world.runtime.tick(input)
+        if (damagesAtDeath !== undefined) return
+        if ((yield* world.runtime.state.survivalHunger.snapshot).vitals.healthPoints <= 0) damagesAtDeath = yield* damageCount(world, before)
+        if (position !== undefined && brokenAt === undefined && !(yield* Effect.orDie(isShelterSealed(world.store, position)))) brokenAt = (yield* world.runtime.observe).tick
+      }),
+      enumerable: true,
+    },
+  })
+  const night = yield* observeNight(runtime, 24000, undefined, undefined, true)
+  const operations = [...result.operations, ...night.operations]
+  const hostileDamages = damagesAtDeath ?? (yield* damageCount(world, before))
+  if (position === undefined) {
     const death: Observation<boolean> = result.operations.some((operation) => operation.result === 'dead')
       ? { status: 'death', reason: 'player died while constructing shelter' }
       : { status: 'unmeasurable', reason: result.reason }
-    return { death, hostileDamages: yield* damageCount(world, before), operations: result.operations }
+    return { death, nightEnd: night.nightEnd, hostileDamages, operations }
   }
-  if (!(yield* isShelterSealed(world.store, result.position))) return { death: { status: 'unmeasurable', reason: 'shelter corner open' }, hostileDamages: yield* damageCount(world, before), operations: result.operations }
-  const night = yield* observeNight(world.runtime, 24000)
   return {
     death: night.nightDeath,
-    shelter: { position: result.position, closedAtEnd: yield* isShelterSealed(world.store, result.position) },
-    hostileDamages: yield* damageCount(world, before),
-    operations: [...result.operations, ...night.operations],
+    shelter: { position, closedAtEnd: yield* isShelterSealed(world.store, position), ...(brokenAt === undefined ? {} : { brokenAt }) },
+    nightEnd: night.nightEnd,
+    hostileDamages,
+    operations,
   }
 })
 

@@ -1,7 +1,11 @@
 import {
   BlockAxis,
+  ChunkAxis,
+  CHUNK_SIZE_XZ,
   PositionAxis,
+  chunkCoord,
   position,
+  type ChunkCoord,
   type Position,
 } from '@nerima-games/mc-kernel'
 import { BlockLength, BlocksPerSecond, BlocksPerSecondSquared, COLLISION_SHAPE_AABBS, HalfHeight, stepBody } from '@nerima-games/mc-physics'
@@ -19,7 +23,8 @@ import {
 } from '@nerima-games/mc-sim'
 import { Result, Schema } from 'effect'
 import { entityMovementDimensionsOf } from './entity-dimensions.js'
-import type { ChunkWindow } from '../chunk-window.js'
+import { chunkWindowChunkLookup, type ChunkWindow } from '../chunk-window.js'
+import type { ReadonlyChunk } from '@nerima-games/mc-worldgen'
 import {
   entityWorldAirBlockDataAt,
   entityWorldCellAt,
@@ -41,6 +46,23 @@ export type MobMovementWorldAdapter = MobMovementWorldPort & Readonly<{
   readonly resetQueryFailure: () => void
   readonly bodyOverlapsUnloadedCell: (state: MobMovementState) => Result.Result<boolean, MobMovementWorldFailure>
 }>
+
+export type MobMovementReadFootprint = ReadonlyArray<Readonly<{ coord: ChunkCoord; chunk: ReadonlyChunk | undefined }>>
+
+export type MobMovementReadTracker = Readonly<{
+  /** Forget the cells read so far. */
+  restart: () => void
+  /** Every chunk column in the rectangle around the cells read since `restart`. */
+  footprint: () => MobMovementReadFootprint
+  /** Whether this adapter's window still holds exactly those chunk objects. */
+  unchanged: (footprint: MobMovementReadFootprint) => boolean
+}>
+
+const readTrackers = new WeakMap<MobMovementWorldAdapter, MobMovementReadTracker>()
+
+/** `undefined` for an adapter that cannot say which chunks its answers came from. */
+export const mobMovementReadTracker = (world: MobMovementWorldAdapter): MobMovementReadTracker | undefined =>
+  readTrackers.get(world)
 
 type MovementPhysicsBlock = ReturnType<MobMovementWorldPort['physics']['environment']['blockAt']>
 type LoadedMovementCell = Extract<MobMovementWorldCell, { _tag: 'Loaded' }>
@@ -251,7 +273,16 @@ export const mobMovementWorldFromChunkWindow = (
     firstFailure ??= failure
   }
   const cells = new Map<string, Result.Result<MobMovementWorldCell, MobMovementWorldFailure>>()
+  let readMinX = Infinity
+  let readMaxX = -Infinity
+  let readMinZ = Infinity
+  let readMaxZ = -Infinity
   const cellAt: MobMovementWorldAdapter['cellAt'] = (cell) => {
+    // Recorded before the cache lookup: a cell an earlier mob read is still a cell this one depends on.
+    readMinX = Math.min(readMinX, cell.x)
+    readMaxX = Math.max(readMaxX, cell.x)
+    readMinZ = Math.min(readMinZ, cell.z)
+    readMaxZ = Math.max(readMaxZ, cell.z)
     const key = `${Number(cell.x)},${Number(cell.y)},${Number(cell.z)}`
     const cached = cells.get(key)
     if (cached !== undefined) return cached
@@ -326,7 +357,7 @@ export const mobMovementWorldFromChunkWindow = (
     }
     return Result.succeed(false)
   }
-  return {
+  const adapter: MobMovementWorldAdapter = {
     isPassable: (cell) => {
       const worldCell = movementCellAt(cell)
       return worldCell === undefined ? false : mobMayEnterMovementCell(worldCell)
@@ -349,6 +380,29 @@ export const mobMovementWorldFromChunkWindow = (
       blockShapeAt,
     },
   }
+  const chunkAt = chunkWindowChunkLookup(window)
+  if (chunkAt !== undefined) {
+    readTrackers.set(adapter, {
+      restart: () => {
+        readMinX = Infinity
+        readMaxX = -Infinity
+        readMinZ = Infinity
+        readMaxZ = -Infinity
+      },
+      footprint: () => {
+        const columns: Array<MobMovementReadFootprint[number]> = []
+        for (let cx = Math.floor(readMinX / CHUNK_SIZE_XZ); cx <= Math.floor(readMaxX / CHUNK_SIZE_XZ); cx += 1) {
+          for (let cz = Math.floor(readMinZ / CHUNK_SIZE_XZ); cz <= Math.floor(readMaxZ / CHUNK_SIZE_XZ); cz += 1) {
+            const coord = chunkCoord(ChunkAxis(cx), ChunkAxis(cz))
+            columns.push({ coord, chunk: chunkAt(coord) })
+          }
+        }
+        return columns
+      },
+      unchanged: (footprint) => footprint.every(({ coord, chunk }) => chunkAt(coord) === chunk),
+    })
+  }
+  return adapter
 }
 
 export const mobMovementCell = (value: Position): MobPathCell | undefined => pathCellAt(value)

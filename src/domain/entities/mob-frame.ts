@@ -207,7 +207,7 @@ import {
   type Durability,
 } from '@nerima-games/mc-sim'
 import { Brand, Effect, Equal, Result, Schema } from 'effect'
-import type { MobMovementWorldAdapter, MobMovementWorldFailure } from './mob-movement-world.js'
+import type { MobMovementReadFootprint, MobMovementWorldAdapter, MobMovementWorldFailure } from './mob-movement-world.js'
 import {
   BlockAxis,
   EntityIdSchema,
@@ -253,7 +253,7 @@ import type { BlockPosition } from '@nerima-games/mc-kernel'
 import { entityWorldBlockDataAt, type EntityWorldQueryFailure } from './entity-world-cell.js'
 import { drawRolls, nextRoll, type FrameRollFailure } from '../frame-rolls.js'
 import { carveExplosionCrater } from '../interactions/explosion-crater.js'
-import type { BlockPositionKey } from '@nerima-games/mc-kernel'
+import type { BlockPositionKey, ExplosionExposure } from '@nerima-games/mc-kernel'
 import { CREEPER_FUSE_SECS, DORMANT_FUSE, stepCreeperFuse, type CreeperFuse, type CreeperSenses } from '../mob/creeper-fuse.js'
 import {
   ENDERMAN_TELEPORT_ATTEMPTS,
@@ -314,6 +314,7 @@ import {
   initialMobMovementState,
   movementFeetPosition,
   mobMovementCell,
+  mobMovementReadTracker,
   movementStateForGoal,
   stepVolumetricMobMovement,
 } from './mob-movement-world.js'
@@ -1384,6 +1385,8 @@ export type MobFrameSenses = {
   readonly difficulty?: HostileDifficulty
   /** Stage-computed exposure facts; absence fails closed and preserves the burn timer. */
   readonly undeadDaylight?: ReadonlyMap<EntityId, Readonly<{ exposed: boolean; inWater: boolean }>>
+  /** Creepers with no clear sight of `target`; to their fuse it is as good as absent. */
+  readonly obscuredCreepers?: ReadonlySet<EntityId>
 }
 
 /**
@@ -1742,7 +1745,7 @@ const makeMobFrameSweep = (senses: MobFrameSenses, seed: number): MobFrameSweep 
         }
 
         if (entity.kind === CREEPER_KIND && isFuse(behaviour)) {
-          creeperScratch.distanceToTargetBlocks = distance
+          creeperScratch.distanceToTargetBlocks = senses.obscuredCreepers?.has(entity.id) === true ? undefined : distance
           const fuseStep = stepCreeperFuse(behaviour, creeperScratch, MOB_TICK_DELTA_SECS)
 
           if (fuseStep.explosion !== undefined) {
@@ -2027,6 +2030,15 @@ export const hasMobMovementCandidates = (
   return movementGoalDiffers(entity, movementGoalFor(entity, ecosystem, target)) || movementHasMomentum(previous)
 })
 
+/** A path search that failed, with everything its result depended on. */
+export type FailedMobPathSearch = Readonly<{
+  movement: MobMovementState
+  footprint: MobMovementReadFootprint
+  step: ReturnType<typeof stepMobMovementsForTick>
+}>
+
+export type FailedMobPathSearches = ReadonlyMap<EntityId, FailedMobPathSearch>
+
 export const planMobMovementRoster = (
   roster: MobRoster,
   target: Position | undefined,
@@ -2034,7 +2046,12 @@ export const planMobMovementRoster = (
   simulationTick: SimulationTickValue,
   dimension: Dimension,
   endermanGaze: MobFrameSenses['endermanGaze'],
-): Result.Result<Readonly<{ roster: MobRoster; faults: ReadonlyArray<MobMovementRosterFault> }>, never> => {
+  previousFailedSearches: FailedMobPathSearches = new Map(),
+): Result.Result<Readonly<{
+  roster: MobRoster
+  faults: ReadonlyArray<MobMovementRosterFault>
+  failedSearches: FailedMobPathSearches
+}>, never> => {
   const entries: Array<Readonly<{ entity: MobEntity; movement: MobMovementState; snapshot?: HostileMobSnapshot; ecosystem: EcosystemMobState }>> = []
   const faults: MobMovementRosterFault[] = []
   for (const entity of roster.entities) {
@@ -2109,6 +2126,12 @@ export const planMobMovementRoster = (
     ...entries.slice(0, searchCursor),
   ]
   let searchesRemaining = Number(DEFAULT_MOB_MOVEMENT_SETTINGS.maxSearchesPerTick)
+  const failedSearches = new Map<EntityId, FailedMobPathSearch>()
+  for (const { id } of roster.entities) {
+    const failed = previousFailedSearches.get(id)
+    if (failed !== undefined) failedSearches.set(id, failed)
+  }
+  const tracker = mobMovementReadTracker(world)
   for (const entry of orderedEntries) {
     if (searchesRemaining === 0) {
       updated.set(entry.entity, { entry, movement: entry.movement, feet: entry.entity.feetPosition })
@@ -2142,7 +2165,18 @@ export const planMobMovementRoster = (
         : { entry, movement: moved.success, feet: movementFeetPosition(moved.success) })
       continue
     }
-    const simResult = stepMobMovementsForTick({
+    const failed = failedSearches.get(entry.entity.id)
+    // The same movement over the same chunk objects fails the same way, so the search is not repeated.
+    // It still counts against this tick's budget, or mobs the budget used to stop would start moving.
+    const replayed = failed !== undefined && tracker !== undefined &&
+      Equal.equals(failed.movement, entry.movement) && tracker.unchanged(failed.footprint)
+      ? failed.step
+      : undefined
+    if (replayed === undefined) {
+      failedSearches.delete(entry.entity.id)
+      tracker?.restart()
+    }
+    const simResult = replayed ?? stepMobMovementsForTick({
       mobs: [entry.movement],
       world,
       searchCursor: NonNegativeTickCount(0),
@@ -2176,6 +2210,9 @@ export const planMobMovementRoster = (
       if (!pathFailure) {
         faults.push({ _tag: 'MobMovementRosterFailure', reason: 'step-failed', entityId: entry.entity.id, failure: outcome.failure })
         continue
+      }
+      if (replayed === undefined && tracker !== undefined) {
+        failedSearches.set(entry.entity.id, { movement: entry.movement, footprint: tracker.footprint(), step: simResult })
       }
       updated.set(entry.entity, { entry, movement: entry.movement, feet: entry.entity.feetPosition })
       continue
@@ -2214,7 +2251,7 @@ export const planMobMovementRoster = (
       behaviour,
     }
   })
-  return Result.succeed({ roster: retainMobMetadata({ ...roster, entities }, roster), faults })
+  return Result.succeed({ roster: retainMobMetadata({ ...roster, entities }, roster), faults, failedSearches })
 }
 
 /** Compatibility adapter for callers which still use the local EntityManager. */
@@ -2465,11 +2502,15 @@ const applyMobDamage = (
   })
 }
 
+/** The fraction, in `[0, 1]`, of a target that a blast can reach. See `../mob/blast-exposure`. */
+export type MobBlastExposure = (blast: Blast, target: Entity<MobBehaviour>) => ExplosionExposure
+
 /** Apply blast damage to a roster snapshot without writing through EntityManager. */
 export const planMobBlastRoster = (
   roster: MobRoster,
   blasts: ReadonlyArray<Blast>,
   deathTick: SimulationTickValue,
+  exposureOf?: MobBlastExposure,
 ): MobBlastRosterResolution => {
   if (blasts.length === 0) return { roster, casualties: NO_CASUALTIES, faults: [] }
 
@@ -2479,7 +2520,7 @@ export const planMobBlastRoster = (
       return IGNORED
     }
 
-    const result = damageFrom(blasts, entity)
+    const result = damageFrom(blasts, entity, exposureOf)
     if (Result.isFailure(result)) {
       faults.push({ _tag: 'MobRosterDamageFault', entityId: entity.id, failure: result.failure })
       return IGNORED
@@ -2883,22 +2924,26 @@ const bruise = (behaviour: MobBehaviour, kind: EntityKind): MobBehaviour =>
 const damageFrom = (
   blasts: ReadonlyArray<Blast>,
   entity: Entity<MobBehaviour>,
+  exposureOf?: MobBlastExposure,
 ): Result.Result<Vitals | undefined, DamageApplicationFailure | ExplosionInputFailure> => {
   let vitals: Vitals | undefined
 
   for (const blast of blasts) {
-    const damage = explosionDamageAt(blast.explosion, distanceBetween(entity.feetPosition, blast.at))
-    if (Result.isFailure(damage)) return Result.fail(damage.failure)
-    if (damage.success.amount <= 0) {
+    const distance = distanceBetween(entity.feetPosition, blast.at)
+    const reach = explosionDamageAt(blast.explosion, distance)
+    if (Result.isFailure(reach)) return Result.fail(reach.failure)
+    if (reach.success.amount <= 0) {
       continue
     }
+    // Asked only inside the radius: exposure reads the world, which is loaded no further than that.
+    const damage = exposureOf === undefined
+      ? reach
+      : explosionDamageAt(blast.explosion, distance, exposureOf(blast, entity))
 
     // The `Damage` carries its cause all the way in, and `applyMobDamage` records it
     // on the killing blow. See the module header on where it then goes.
-    const applied = applyMobDamage(
-      vitals ?? { healthPoints: entity.healthPoints, lastDeathCause: undefined },
-      damage.success,
-    )
+    const before = vitals ?? { healthPoints: entity.healthPoints, lastDeathCause: undefined }
+    const applied = Result.flatMap(damage, (hit) => applyMobDamage(before, hit))
     if (Result.isFailure(applied)) return Result.fail(applied.failure)
     vitals = applied.success
   }

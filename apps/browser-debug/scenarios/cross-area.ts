@@ -222,7 +222,7 @@ const x02ZombieAttempt = (site: Site): MobSpawnAttempt => ({
 })
 
 const x02Setup: ScenarioSetup = {
-  world: world([...row(0, 26, 63, STONE), [21, 64, STONE], [21, 65, SAND]], ['0,0', '1,0']),
+  world: world([...row(0, 26, 63, STONE), [21, 64, STONE], [21, 65, SAND]], ['0,-1', '0,0', '1,-1', '1,0']),
   bounds: { width: 27, height: 68 },
   actions: [
     {
@@ -702,7 +702,7 @@ const x08Setup: ScenarioSetup = {
           healthPoints: before.healthPoints,
           hungerPoints: before.hungerPoints,
           maxHungerPoints: before.maxHungerPoints,
-        }))
+        }, { _tag: 'Inventory', slotIndex: 0 }))
         frame(site)
         const afterFood = runBrowserDebugEffect(site.state.survivalHunger.snapshot).vitals
         if (inventoryCount(site, 'cod') !== 0 || Number(afterFood.hungerPoints) <= Number(before.hungerPoints)) {

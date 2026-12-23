@@ -355,11 +355,11 @@ headless runtime の `tick` はネザーの門を通過した後、到着先の�
 | `requestTargetedPrimaryAttack` | 内部(可視) | プレイヤーの姿勢から敵とブロックを同じクリックで解決し、敵がブロックより手前なら `pendingMeleeAttacks`、それ以外でブロックがあれば `pendingBreaks` の片方だけに積む |
 | `TargetedPrimaryAttackResult` / `TargetedPrimaryAttackOptions` | 内部(可視) | 結果は `Melee`（`ShotHit`）/ `Block`（`BlockTarget`）/ `None`。既定値は melee reach 3、damage 1、block reach 5。`meleeMotion` は melee 要求の `motion` としてそのまま渡る |
 | `requestBlockMining` / `BlockMiningAttempt` / `getMiningProgressFraction` | **契約** | block を掘り続ける間、ホストは各 simulation frame で位置・次元・選択スロットを送る。呼び出しが無い frame で進捗は解除される。stage はスロットのツールと Efficiency、頭部装備の Aqua Affinity、目の位置の水中判定、状態効果の採掘倍率を読み、バニラの 1/20 秒 tick 境界で破壊する。progress fraction は HUD に使える |
-| `PlacementRequest` / `ItemUseRequest` | 内部(可視) | 受信箱に積む要求の形。`ItemUseRequest` は従来の tagless な点火要求を維持しつつ、耕作・ジャガイモの植付け・収穫・食事・炉進行・バケツ使用・釣りを `action` で判別する additive union。相関付き配置結果は `WorldDataFailed` を、farming item-use 結果は `GameplayStageItemUseWorldFailure` を返す。旧 `requestBlockPlacement` は相関結果を作らず、fault を同じ `entityStageFaults` に記録する。`PlacementRequest.targeting.hitY` は `StairHitHeight`（[0, 1]）で、照準 helper は命中点のワールド Y の小数部から作る |
-| `requestSoilTill` / `requestPotatoPlanting` / `requestPotatoHarvest` / `requestPotatoFoodUse` / `requestFurnaceAdvance` / `requestBucketUse` / `requestFishingCast` / `requestFishingAdvance` / `requestFishingCancel` / `requestFishingReel` / `drainItemUseResults` | **契約** | 相関 ID 付きの item use enqueue/drain。炉は host 所有の snapshot を最大 10 秒だけ決定的に進め、未処理時間と typed plan を返す。バケツは host が出発・対象次元を明示し、gameplay が world cell と `InventoryService` の交換を原子的に確定して流体フロンティアを起こす。釣りは gameplay が進行中の cast だけを保持し、結果に更新済みロッドと釣果を返す。cast 時の Lure・Luck of the Sea と open water の判定は `GAMEPLAY_FISHING_ENCHANTMENTS_OWNER_ID` の owner に cast と同じ commit で記録し、reel や cancel の commit で消す。記録の無い進行中 cast は、要求の `toolLocation` にあるロッドと浮きの周囲 5x4x5 のブロックから復元する。復元できない要求は stage fault を記録して処理しない。Advance 要求は `toolLocation` を持たないので、記録の無い cast では毎回 `FishingRodNotHeld` の fault になる。host はその cast を `toolLocation` 付きの Reel か Cancel で終える。host はその結果を inventory へ原子的に反映する。耕作と植付けは gameplay が world write を行う。収穫の成熟状態と乱数、食事前の vitals は host が渡し、結果に従う inventory・vitals・炉状態の反映も host が所有する |
+| `PlacementRequest` / `ItemUseRequest` | 内部(可視) | 受信箱に積む要求の形。`ItemUseRequest` は従来の tagless な点火要求を維持しつつ、耕作・植付け・収穫・食事・炉進行・バケツ使用・釣りを `action` で判別する additive union。相関付き配置結果は `WorldDataFailed` を、farming item-use 結果は `GameplayStageItemUseWorldFailure` を返す。旧 `requestBlockPlacement` は相関結果を作らず、fault を同じ `entityStageFaults` に記録する。`PlacementRequest.targeting.hitY` は `StairHitHeight`（[0, 1]）で、照準 helper は命中点のワールド Y の小数部から作る |
+| `requestSoilTill` / `requestCropPlanting` / `requestPotatoPlanting` / `requestPotatoHarvest` / `requestPotatoFoodUse` / `requestFurnaceAdvance` / `requestBucketUse` / `requestFishingCast` / `requestFishingAdvance` / `requestFishingCancel` / `requestFishingReel` / `drainItemUseResults` | **契約** | 相関 ID 付きの item use enqueue/drain。炉は host 所有の snapshot を最大 10 秒だけ決定的に進め、未処理時間と typed plan を返す。バケツは host が出発・対象次元を明示し、gameplay が world cell と `InventoryService` の交換を原子的に確定して流体フロンティアを起こす。釣りは gameplay が進行中の cast だけを保持し、結果に更新済みロッドと釣果を返す。cast 時の Lure・Luck of the Sea と open water の判定は `GAMEPLAY_FISHING_ENCHANTMENTS_OWNER_ID` の owner に cast と同じ commit で記録し、reel や cancel の commit で消す。記録の無い進行中 cast は、要求の `toolLocation` にあるロッドと浮きの周囲 5x4x5 のブロックから復元する。復元できない要求は stage fault を記録して処理しない。Advance 要求は `toolLocation` を持たないので、記録の無い cast では毎回 `FishingRodNotHeld` の fault になる。host はその cast を `toolLocation` 付きの Reel か Cancel で終える。host はその結果を inventory へ原子的に反映する。耕作と植付けは gameplay が world write を行う。`requestCropPlanting` は手持ちの種を引数に取り、結果は `PlantCrop` で返る。食事で器が残る食べ物は、同じ commit で器を inventory へ返し、入らない分は足元へ落とす。収穫の成熟状態と乱数、食事前の vitals は host が渡し、結果に従う inventory・vitals・炉状態の反映も host が所有する |
 | headless の炉状態 | **契約** | runtime が次元と位置別の炉状態を保持し、runtime の再生成時には保存されない |
 | `requestEnchantmentTableOffers` / `requestEnchantmentTableApply` / `drainEnchantmentTableResults` と各 request/result `Schema` | **契約** | 相関 ID 付きで offers を要求し、選択した offer の適用結果を受け取る。要求には台の位置を含み、本棚数は含まない。mx-gameplay は stage request と offer session を管理し、mc-sim の `EnchantmentTableService` が台の周囲のブロックから本棚数を数えて offers を生成し、選択した offer を inventory・vitals へ原子的に適用する。結果の `OffersGenerated` は数えた本棚数（0〜15）を `bookshelfCount` に持つ。offers 要求時または適用時に要求位置のブロックがエンチャントテーブルでなければ、結果は `table-missing` の `Rejected` になる。本棚数の計数に使う周囲の位置が chunk 未ロードかワールド外で読めなければ、offers を生成せず `table-area-unloaded` の `Rejected` を返し、読めなかった位置を `EnchantmentTable` source の `WorldDataFailure` として記録する |
-| `GameplayTargetingSnapshotContext` / `requestTargetedBlockBreak` / `requestTargetedBlockPlacement` / `requestTargetedBlockUse` / `resolveTargetedBlock` / `requestTargetedItemUse` / `requestTargetedSoilTill` / `requestTargetedPotatoPlanting` | **契約** | context には `WorldCommitCoordinatorApi`、`playerOwnerId`、`entitiesOwnerId` を指定する。各 helper は World Commit Coordinator (WCC) から同じ revision の player/entity snapshot を読み、照準を解決する。revision が 3 回の取得試行で揃わない場合は `WorldRevisionConflict` を型付きで返し、入力を enqueue しない。block use はレバーを優先し、ドアはブロック状態規則の受信箱へ回し、それ以外は通常の配置へフォールバックする |
+| `GameplayTargetingSnapshotContext` / `requestTargetedBlockBreak` / `requestTargetedBlockPlacement` / `requestTargetedBlockUse` / `resolveTargetedBlock` / `requestTargetedItemUse` / `requestTargetedSoilTill` / `requestTargetedCropPlanting` / `requestTargetedPotatoPlanting` | **契約** | context には `WorldCommitCoordinatorApi`、`playerOwnerId`、`entitiesOwnerId` を指定する。各 helper は World Commit Coordinator (WCC) から同じ revision の player/entity snapshot を読み、照準を解決する。revision が 3 回の取得試行で揃わない場合は `WorldRevisionConflict` を型付きで返し、入力を enqueue しない。block use はレバーを優先し、ドアはブロック状態規則の受信箱へ回し、それ以外は通常の配置へフォールバックする。`requestTargetedCropPlanting` は context に `cropOwnerId` も指定し、手持ちの品目をそこへ植えられないとき（作物の記録が残るマスを含む） `Option.none` を返して enqueue しないので、host は同じ入力を食事などへ回せる |
 | `requestBlockUse` / `drainBlockUseResults` | **契約** | `requestId` で相関したレバー操作と作業台を開く操作の結果の enqueue/drain。結果は 1 回だけ drain される |
 | `BlockUseRequestId` / `BlockUseRequest` / `BlockUseResult` | **契約** | 成否を入力イベントへ返す相関付きプロトコル。結果は 1 回だけ drain される |
 | `BlockStateRuleRequest` / `BlockStateRuleResult` / `requestBlockStateRule` / `drainBlockStateRuleResults` | **契約** | ドア・階段・作物・苗木・骨粉のブロック状態規則を相関 ID 付きで enqueue/drain する。`gameplay:block-state-rules` stage が `GameplayBlockStateWorld` の port で状態を読み書きし、port が無い構成では結果が `PortUnavailable` になる。階段の配置はクリックした面と側面上の命中高さを使う。小麦とジャガイモは速度レベルから成長確率を求め、ネザーウォートは random tick ごとに固定 10% で成長する。要求の乱数・速度レベル・骨粉の段数・命中高さは brand 型で、ホストは下の `domain/interactions/block-state-rules.ts` の Schema で decode して作る。範囲外の値は要求を作る時点で弾かれるので、結果の `InvalidInput` は速度レベルの欠落（`cropSpeedLevel`）と最大値を超える作物 age（`cropAge`）だけである。木の生成と植生の拡散は型付きの `Unsupported` を返す |
@@ -479,6 +479,14 @@ kernel の `StageRegistration` に対してそのまま代入できる。
 | `EnvironmentalContact` / `EnvironmentalContactBlock` | 内部(可視) | `lava` / `cactus` の接触セルと解決済みダメージ値。複数セルは最大値 1 件に集約し、同値は `lava` を選ぶ |
 | `EnvironmentalContactDamageState` / `EnvironmentalContactDamageStep` | 内部(可視) | 状態は最後に発火した絶対時刻だけ。非接触で reset し、不正時刻は `EnvironmentalContactDamageFailure` を返す。有限な時刻の巻き戻しは新しい接触 cycle として即時発火する |
 | `ENVIRONMENTAL_CONTACT_DAMAGE_CADENCE_SECS` / `INITIAL_ENVIRONMENTAL_CONTACT_DAMAGE_STATE` | 内部(可視) | 0.5 / 初期状態 |
+
+### domain/void-damage.ts
+
+| export | 種別 | 備考 |
+| --- | --- | --- |
+| `resolveVoidDamage` | 内部(可視) | `(state, { feetY, gameMode }, simulationElapsedSecs)`。足元が y -64 より下なら進入時は即時、その後は 0.5 秒 cadence で `void` を 4 返す。ダメージを受けない game mode と奈落の外では状態を reset する |
+| `VoidDamageElapsedSecs` / `VoidDamageExposure` / `VoidDamageState` / `VoidDamageStep` / `VoidDamageFailure` | 内部(可視) | 状態は最後に発火した絶対時刻だけ。非有限値と負の時刻は `InvalidVoidDamageInput` |
+| `VOID_DAMAGE_AMOUNT` / `VOID_DAMAGE_BELOW_Y` / `VOID_DAMAGE_CADENCE_SECS` / `INITIAL_VOID_DAMAGE_STATE` | 内部(可視) | 4 / -64 / 0.5 / 初期状態 |
 
 ### domain/mob/creeper-fuse.ts（**Mob AI。状態は持たない**）
 
@@ -839,6 +847,22 @@ gameplay stage の各経路は、採掘とアイテム使用の overflow、近�
 | --- | --- | --- |
 | `ExperienceOrbValue` / `ExperienceOrbAbsorption` / `ExperienceOrbVitalsOwnerSnapshot` / `ExperienceOrbAbsorptionFailure` / `ExperienceOrbAbsorptionCommitResultInvalid` と各 `Schema` / `ExperienceOrbOwnerSnapshotSchema` | 内部(可視) | XP 値、owner snapshot、吸収結果の shape を検査する |
 | `vitalsOwnerRegistration` / `experienceOrbOwnerRegistration` / `createExperienceOrbValue` / `absorbExperienceOrb` | 内部(可視) | XP orb と vitals の候補を `WorldCommitCoordinator` の 1 回の commit で確定し、commit 後の state から event を作る |
+
+### domain/mob/end-crystals.ts
+
+| export | 分類 | 意味 |
+| --- | --- | --- |
+| `endCrystalsForSeed` | **契約** | seed の End の柱 10 本に 1 個ずつ結晶を返す。戻り値は `registerEndCrystals` にそのまま渡せる |
+
+`position` は結晶の底面の中心 `(centerX + 0.5, height + 1, centerZ + 0.5)` で、次元は `end` である。`id` は `end-crystal:<centerX>:<centerZ>` で、柱の並び順が変わっても同じ柱を指す。`caged` は 10 個とも `false` である。kernel に鉄格子の block が無く、`caged: true` の結晶は壊せないためである。登録は既知の id を無視するので、繰り返し登録しても壊した結晶は戻らない。
+
+### domain/mob/ender-dragon-encounter.ts
+
+| export | 分類 | 意味 |
+| --- | --- | --- |
+| `enderDragonPositionAt` | **契約** | encounter の位相と経過秒から、`origin` を中心にした竜の位置を返す |
+
+水平の半径は `circling` が 20、`perching` が 4、`charging` が 8 である。高さは `perching` が `origin.y + 4`、ほかは `origin.y + 12` である。撃破後（`dead`）は `circling` と同じ半径になる。戻り値に次元は無いので、`setDragonPosition` に渡すときは呼び出し側が `dimension: 'end'` を足す。
 
 ### stages/goal-observation.ts
 
