@@ -1374,6 +1374,7 @@ export type GameplayFrameState = {
   readonly fireLifecycle: Ref.Ref<FireLifecycleState>
   readonly hostileContactCooldowns: Ref.Ref<ReadonlyMap<EntityId, SimulationTick>>
   readonly animalCourtship: Ref.Ref<Readonly<{ tick: SimulationTick | null; pairs: ReadonlyArray<import('../domain/mob/animal-courtship.js').Courtship> }>>
+  readonly failedPathSearches: Ref.Ref<import('../domain/entities/mob-frame.js').FailedMobPathSearches>
   readonly meleeLastAttackTick: Ref.Ref<SimulationTick | null>
   readonly meleeTargetDamageStates: Ref.Ref<ReadonlyMap<EntityId, DamageImmunityState>>
   readonly mobDrops: Ref.Ref<ReadonlyArray<MobDropEvent>>
@@ -2875,6 +2876,7 @@ const makeGameplayFrameStateWithOptions = (
   fireTickAccumulators.set(fireLifecycle, fireTickAccumulator)
   const hostileContactCooldowns = yield* Ref.make<ReadonlyMap<EntityId, SimulationTick>>(new Map())
   const animalCourtship = yield* Ref.make<GameplayFrameState['animalCourtship'] extends Ref.Ref<infer A> ? A : never>({ tick: null, pairs: [] })
+  const failedPathSearches = yield* Ref.make<import('../domain/entities/mob-frame.js').FailedMobPathSearches>(new Map())
   const meleeLastAttackTick = yield* Ref.make<SimulationTick | null>(null)
   const meleeTargetDamageStates = yield* Ref.make<ReadonlyMap<EntityId, DamageImmunityState>>(new Map())
   const mobDrops = yield* Ref.make<ReadonlyArray<MobDropEvent>>([])
@@ -2982,6 +2984,7 @@ const makeGameplayFrameStateWithOptions = (
     fireLifecycle,
     hostileContactCooldowns,
     animalCourtship,
+    failedPathSearches,
     meleeLastAttackTick,
     meleeTargetDamageStates,
     mobDrops,

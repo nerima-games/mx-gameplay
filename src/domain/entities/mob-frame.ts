@@ -207,7 +207,7 @@ import {
   type Durability,
 } from '@nerima-games/mc-sim'
 import { Brand, Effect, Equal, Result, Schema } from 'effect'
-import type { MobMovementWorldAdapter, MobMovementWorldFailure } from './mob-movement-world.js'
+import type { MobMovementReadFootprint, MobMovementWorldAdapter, MobMovementWorldFailure } from './mob-movement-world.js'
 import {
   BlockAxis,
   EntityIdSchema,
@@ -314,6 +314,7 @@ import {
   initialMobMovementState,
   movementFeetPosition,
   mobMovementCell,
+  mobMovementReadTracker,
   movementStateForGoal,
   stepVolumetricMobMovement,
 } from './mob-movement-world.js'
@@ -2027,6 +2028,15 @@ export const hasMobMovementCandidates = (
   return movementGoalDiffers(entity, movementGoalFor(entity, ecosystem, target)) || movementHasMomentum(previous)
 })
 
+/** A path search that failed, with everything its result depended on. */
+export type FailedMobPathSearch = Readonly<{
+  movement: MobMovementState
+  footprint: MobMovementReadFootprint
+  step: ReturnType<typeof stepMobMovementsForTick>
+}>
+
+export type FailedMobPathSearches = ReadonlyMap<EntityId, FailedMobPathSearch>
+
 export const planMobMovementRoster = (
   roster: MobRoster,
   target: Position | undefined,
@@ -2034,7 +2044,12 @@ export const planMobMovementRoster = (
   simulationTick: SimulationTickValue,
   dimension: Dimension,
   endermanGaze: MobFrameSenses['endermanGaze'],
-): Result.Result<Readonly<{ roster: MobRoster; faults: ReadonlyArray<MobMovementRosterFault> }>, never> => {
+  previousFailedSearches: FailedMobPathSearches = new Map(),
+): Result.Result<Readonly<{
+  roster: MobRoster
+  faults: ReadonlyArray<MobMovementRosterFault>
+  failedSearches: FailedMobPathSearches
+}>, never> => {
   const entries: Array<Readonly<{ entity: MobEntity; movement: MobMovementState; snapshot?: HostileMobSnapshot; ecosystem: EcosystemMobState }>> = []
   const faults: MobMovementRosterFault[] = []
   for (const entity of roster.entities) {
@@ -2109,6 +2124,12 @@ export const planMobMovementRoster = (
     ...entries.slice(0, searchCursor),
   ]
   let searchesRemaining = Number(DEFAULT_MOB_MOVEMENT_SETTINGS.maxSearchesPerTick)
+  const failedSearches = new Map<EntityId, FailedMobPathSearch>()
+  for (const { id } of roster.entities) {
+    const failed = previousFailedSearches.get(id)
+    if (failed !== undefined) failedSearches.set(id, failed)
+  }
+  const tracker = mobMovementReadTracker(world)
   for (const entry of orderedEntries) {
     if (searchesRemaining === 0) {
       updated.set(entry.entity, { entry, movement: entry.movement, feet: entry.entity.feetPosition })
@@ -2142,7 +2163,18 @@ export const planMobMovementRoster = (
         : { entry, movement: moved.success, feet: movementFeetPosition(moved.success) })
       continue
     }
-    const simResult = stepMobMovementsForTick({
+    const failed = failedSearches.get(entry.entity.id)
+    // The same movement over the same chunk objects fails the same way, so the search is not repeated.
+    // It still counts against this tick's budget, or mobs the budget used to stop would start moving.
+    const replayed = failed !== undefined && tracker !== undefined &&
+      Equal.equals(failed.movement, entry.movement) && tracker.unchanged(failed.footprint)
+      ? failed.step
+      : undefined
+    if (replayed === undefined) {
+      failedSearches.delete(entry.entity.id)
+      tracker?.restart()
+    }
+    const simResult = replayed ?? stepMobMovementsForTick({
       mobs: [entry.movement],
       world,
       searchCursor: NonNegativeTickCount(0),
@@ -2176,6 +2208,9 @@ export const planMobMovementRoster = (
       if (!pathFailure) {
         faults.push({ _tag: 'MobMovementRosterFailure', reason: 'step-failed', entityId: entry.entity.id, failure: outcome.failure })
         continue
+      }
+      if (replayed === undefined && tracker !== undefined) {
+        failedSearches.set(entry.entity.id, { movement: entry.movement, footprint: tracker.footprint(), step: simResult })
       }
       updated.set(entry.entity, { entry, movement: entry.movement, feet: entry.entity.feetPosition })
       continue
@@ -2214,7 +2249,7 @@ export const planMobMovementRoster = (
       behaviour,
     }
   })
-  return Result.succeed({ roster: retainMobMetadata({ ...roster, entities }, roster), faults })
+  return Result.succeed({ roster: retainMobMetadata({ ...roster, entities }, roster), faults, failedSearches })
 }
 
 /** Compatibility adapter for callers which still use the local EntityManager. */

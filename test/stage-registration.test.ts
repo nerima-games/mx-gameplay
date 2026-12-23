@@ -1665,6 +1665,7 @@ describe('stage behaviour', () => {
         'enderPearlOutcomes',
         'entityStageFaults',
         'experienceOrbAbsorptionExecutions',
+        'failedPathSearches',
         'fallingBlocks',
         'fireLifecycle',
         'fluidFrontier',
