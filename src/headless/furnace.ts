@@ -21,7 +21,7 @@ type FurnaceRuntime = Readonly<{
 export const makeHeadlessFurnacePort = (
   coordinator: WorldCommitCoordinatorApi,
   stores: ChunkStoreRegistryApi,
-  onSmelted: (item: ItemType) => Effect.Effect<void> = () => Effect.void,
+  onSmelted: (item: ItemType) => Effect.Effect<void>,
 ): FurnaceRuntime => {
   const entries = new Map<string, FurnaceEntry>()
   const mutex = Semaphore.makeUnsafe(1)

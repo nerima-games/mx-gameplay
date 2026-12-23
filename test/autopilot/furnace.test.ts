@@ -94,7 +94,7 @@ describe('headless furnace', () => {
     const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), { forDimension: () => world.chunkStore })
     let loaded = true
     const stores = { forDimension: () => ({ ...world.chunkStore, getBlock: (target: typeof furnace) => loaded ? world.chunkStore.getBlock(target) : Effect.succeed(CHUNK_NOT_LOADED) }) }
-    const port = makeHeadlessFurnacePort(runtime.coordinator, stores)
+    const port = makeHeadlessFurnacePort(runtime.coordinator, stores, () => Effect.void)
     expect((yield* port.port.operate({ _tag: 'Smelt', station: furnace, operation: { _tag: 'InsertInput', item: 'raw_iron', count: StackCount(1) } }))._tag).toBe('Transferred')
     const before = yield* port.port.snapshot
     loaded = false
