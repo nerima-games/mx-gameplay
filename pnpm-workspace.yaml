@@ -53,3 +53,6 @@ overrides:
   '@stryker-mutator/vitest-runner>semver': '7.8.6'
   'execa>cross-spawn': '7.1.2'
   'typed-rest-client>qs': '6.16.1'
+
+patchedDependencies:
+  '@nerima-games/mc-sim@0.18.1': patches/@nerima-games__mc-sim@0.18.1.patch

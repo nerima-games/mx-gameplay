@@ -1,0 +1,40 @@
+diff --git a/dist/application/decode-reuse.js b/dist/application/decode-reuse.js
+index 7a618894e2198a74949f5b3f3e6e2182d41fb72f..7aab58fbc512c3e12c4bf2e37175eee13a6c99a1 100644
+--- a/dist/application/decode-reuse.js
++++ b/dist/application/decode-reuse.js
+@@ -1,20 +1,24 @@
+ import { Effect, Schema } from 'effect';
+ const reusableDecodes = new WeakMap();
+ const isObject = (value) => typeof value === 'object' && value !== null;
++const deeplyFrozen = new WeakSet();
++const shallowCopy = (value) => (Array.isArray(value) ? value.slice() : { ...value });
+ function isolate(value) {
+-    if (!isObject(value))
++    if (!isObject(value) || deeplyFrozen.has(value))
+         return value;
+-    let shareable = Object.isFrozen(value);
+-    const isolateChild = (child) => {
++    let copy = Object.isFrozen(value) ? undefined : shallowCopy(value);
++    for (const key of Object.keys(value)) {
++        const child = Reflect.get(value, key);
+         const isolated = isolate(child);
+-        if (isolated !== child)
+-            shareable = false;
+-        return isolated;
+-    };
+-    const copy = Array.isArray(value)
+-        ? value.map(isolateChild)
+-        : Object.fromEntries(Object.entries(value).map(([key, child]) => [key, isolateChild(child)]));
+-    return shareable ? value : copy;
++        if (isolated === child)
++            continue;
++        copy ??= shallowCopy(value);
++        Reflect.set(copy, key, isolated);
++    }
++    if (copy !== undefined)
++        return copy;
++    deeplyFrozen.add(value);
++    return value;
+ }
+ const ownedStates = new WeakSet();
+ /**

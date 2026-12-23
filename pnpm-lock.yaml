@@ -183,6 +183,9 @@ overrides:
 
 packageExtensionsChecksum: sha256-jY3VCk8SNzNH6nheUuuxEhQHsFHtrV0hJuz7o7OW5e8=
 
+patchedDependencies:
+  '@nerima-games/mc-sim@0.18.1': 2a5c86ba3b160019c16863159a32b8e9760a018b72872b7135399fdec5fb053f
+
 importers:
 
   .:
@@ -198,7 +201,7 @@ importers:
         version: 0.6.0
       '@nerima-games/mc-sim':
         specifier: 0.18.1
-        version: 0.18.1
+        version: 0.18.1(patch_hash=2a5c86ba3b160019c16863159a32b8e9760a018b72872b7135399fdec5fb053f)
       '@nerima-games/mc-worldgen':
         specifier: 0.11.0
         version: 0.11.0
@@ -2935,7 +2938,7 @@ snapshots:
       '@nerima-games/mc-kernel': 0.20.0
       effect: 4.0.5
 
-  '@nerima-games/mc-sim@0.18.1':
+  '@nerima-games/mc-sim@0.18.1(patch_hash=2a5c86ba3b160019c16863159a32b8e9760a018b72872b7135399fdec5fb053f)':
     dependencies:
       '@nerima-games/mc-kernel': 0.20.0
       '@nerima-games/mc-physics': 0.6.0
