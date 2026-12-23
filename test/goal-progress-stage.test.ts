@@ -51,7 +51,7 @@ describe('goal progress stage', () => {
     yield* runtime.coordinator.commit({ expectedRevision: snapshot.revision, expectedDimensions: [], changes: [
       { ownerId: GAMEPLAY_VITALS_OWNER_ID, state: { ...snapshot.state, vitals } },
     ] })
-    yield* requestFoodUse(runtime.state, 'goal-eat-meat', 'cooked_beef', vitals, 0)
+    yield* requestFoodUse(runtime.state, 'goal-eat-meat', 'cooked_beef', vitals, { _tag: 'Inventory', slotIndex: 0 })
     yield* runtime.tick(idle)
     expect(yield* drainItemUseResults(runtime.state)).toMatchObject([{ action: 'EatFood', success: true }])
     expect((yield* getGoalProgressView(runtime.state, 'goal.3')).completed).toContain('eat-meat')

@@ -61,7 +61,7 @@ describe('player state gameplay scenarios', () => {
         healthPoints: lowVitals.healthPoints,
         hungerPoints: lowVitals.hungerPoints,
         maxHungerPoints: lowVitals.maxHungerPoints,
-      }, 0)
+      }, { _tag: 'Inventory', slotIndex: 0 })
       yield* runFrame(stages, DeltaTimeSecs(0))
 
       expect((yield* getGoalProgressView(state, 'goal.3')).completed).toContain('eat-meat')

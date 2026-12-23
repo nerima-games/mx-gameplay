@@ -1714,7 +1714,7 @@ export type FarmingItemUseRequest =
       readonly heldItem: ItemType
       readonly vitals: FoodUseRequest['vitals']
       readonly effectRoll: number
-      readonly slotIndex: number
+      readonly slot: Extract<StorageLocation, { readonly _tag: 'Inventory' }>
     }
 
 export type FurnaceItemUseRequest = {
@@ -3802,7 +3802,7 @@ export const requestFoodUse = (
   requestId: ItemUseRequestId,
   heldItem: ItemType,
   vitals: FoodUseRequest['vitals'],
-  slotIndex: number,
+  slot: Extract<StorageLocation, { readonly _tag: 'Inventory' }>,
 ): Effect.Effect<void> =>
   Effect.gen(function* () {
     const seed = yield* Ref.get(state.rollSeed)
@@ -3818,7 +3818,7 @@ export const requestFoodUse = (
       heldItem,
       vitals,
       effectRoll: sampled.effectRoll,
-      slotIndex,
+      slot,
     }
     yield* Ref.update(state.pendingItemUses, (pending) => [...pending, request])
   })

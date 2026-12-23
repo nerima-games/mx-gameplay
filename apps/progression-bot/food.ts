@@ -16,7 +16,7 @@ export const eatHeadless = (runtime: HeadlessRuntime, selected: StorageLocation 
   const vitals = yield* Effect.result(runtime.state.survivalHunger.snapshot)
   if (Result.isFailure(vitals)) return { _tag: 'Failed', reason: 'Unavailable', cause: vitals.failure }
   const requestId = 'autopilot-food'
-  yield* requestFoodUse(runtime.state, requestId, item, vitals.success.vitals, selected.slotIndex)
+  yield* requestFoodUse(runtime.state, requestId, item, vitals.success.vitals, selected)
   const tick = yield* Effect.result(runtime.tick(idle))
   if (Result.isFailure(tick)) return { _tag: 'Failed', reason: 'Blocked', cause: tick.failure }
   const results = yield* drainItemUseResults(runtime.state)

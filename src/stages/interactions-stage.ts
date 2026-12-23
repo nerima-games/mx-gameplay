@@ -5365,7 +5365,7 @@ export const makeInteractionsStage = (context: GameplayStageContext): StageRegis
                       (removal) => removal.removed === 1 ? removal.inventory : undefined,
                     )
                     : Result.map(
-                      removeItemAt(storageSnapshot.success.state.inventory, request.slotIndex, heldItem, 1),
+                      removeItemAt(storageSnapshot.success.state.inventory, request.slot.slotIndex, heldItem, 1),
                       (removal) => removal.result._tag === 'Removed' ? removal.inventory : undefined,
                     ),
                 )

@@ -982,7 +982,7 @@ describe('eating food that leaves a container', () => {
         healthPoints: EntityHealthPoints(20),
         hungerPoints: HungerPoints(10),
         maxHungerPoints: HungerPoints(20),
-      }, slotIndex)
+      }, { _tag: 'Inventory', slotIndex })
       yield* runFrame(stages, DeltaTimeSecs(0))
 
       const storage = yield* commit.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)

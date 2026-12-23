@@ -3259,7 +3259,7 @@ describe('retrying item-use intents after owner revision conflicts', () => {
       healthPoints: vitals.healthPoints,
       hungerPoints: vitals.hungerPoints,
       maxHungerPoints: vitals.maxHungerPoints,
-    }, 0))
+    }, { _tag: 'Inventory', slotIndex: 0 }))
 
     await harness.run()
 
@@ -3318,7 +3318,7 @@ describe('retrying item-use intents after owner revision conflicts', () => {
       GAMEPLAY_VITALS_OWNER_ID,
       ExperienceOrbVitalsOwnerSnapshotSchema,
     ))
-    await Effect.runPromise(requestFoodUse(missingId.state, 'food-status-owner-id-missing', 'pufferfish', requestVitals, 0))
+    await Effect.runPromise(requestFoodUse(missingId.state, 'food-status-owner-id-missing', 'pufferfish', requestVitals, { _tag: 'Inventory', slotIndex: 0 }))
 
     await missingId.run()
 
@@ -3355,7 +3355,7 @@ describe('retrying item-use intents after owner revision conflicts', () => {
       'food-status-owner-snapshot-failed',
       'pufferfish',
       requestVitals,
-      0,
+      { _tag: 'Inventory', slotIndex: 0 },
     ))
 
     await Effect.runPromise(failedSnapshotInteractions.run(DeltaTimeSecs(0)).pipe(
@@ -3400,7 +3400,7 @@ describe('retrying item-use intents after owner revision conflicts', () => {
       'food-status-revision-conflict',
       'pufferfish',
       requestVitals,
-      0,
+      { _tag: 'Inventory', slotIndex: 0 },
     ))
 
     await Effect.runPromise(interactions.run(DeltaTimeSecs(0)).pipe(Effect.provide(FrameServicesLayer)))
@@ -3607,7 +3607,7 @@ describe('retrying item-use intents after owner revision conflicts', () => {
       'food-revision-conflict-retry',
       'cod',
       foodVitals,
-      0,
+      { _tag: 'Inventory', slotIndex: 0 },
     ))
 
     await Effect.runPromise(interactions.run(DeltaTimeSecs(0)).pipe(Effect.provide(FrameServicesLayer)))
@@ -6394,7 +6394,7 @@ describe('schema-valid interaction edge paths', () => {
       maxHungerPoints: SPAWN_VITALS.maxHungerPoints,
     }
     const storageMissing = await Effect.runPromise(makeHarness({ omitPlayerStorageRegistration: true }))
-    await Effect.runPromise(requestFoodUse(storageMissing.state, 'food-storage-owner-missing', 'rotten_flesh', requestVitals, 0))
+    await Effect.runPromise(requestFoodUse(storageMissing.state, 'food-storage-owner-missing', 'rotten_flesh', requestVitals, { _tag: 'Inventory', slotIndex: 0 }))
     await storageMissing.run()
     expect(await Effect.runPromise(Ref.get(storageMissing.state.operationFailures))).toMatchObject([{
       _tag: 'Failed', operation: 'OwnerSnapshot', subject: 'ItemUse',
@@ -6405,7 +6405,7 @@ describe('schema-valid interaction edge paths', () => {
       playerStorage: playerStorageWithItem('rotten_flesh', 1),
       commitVitalsOwnerIdOverride: makeReplicatedOwnerId('coverage:food-vitals-missing'),
     }))
-    await Effect.runPromise(requestFoodUse(vitalsMissing.state, 'food-vitals-owner-missing', 'rotten_flesh', requestVitals, 0))
+    await Effect.runPromise(requestFoodUse(vitalsMissing.state, 'food-vitals-owner-missing', 'rotten_flesh', requestVitals, { _tag: 'Inventory', slotIndex: 0 }))
     await vitalsMissing.run()
     expect(await Effect.runPromise(Ref.get(vitalsMissing.state.operationFailures))).toMatchObject([{
       _tag: 'Failed', operation: 'OwnerSnapshot', subject: 'Vitals',
@@ -6430,7 +6430,7 @@ describe('schema-valid interaction edge paths', () => {
     }
     const eat = async (options: Parameters<typeof makeHarness>[0], requestId: string) => {
       const harness = await Effect.runPromise(makeHarness({ ...options, playerStorage }))
-      await Effect.runPromise(requestFoodUse(harness.state, requestId, 'honey_bottle', requestVitals, 0))
+      await Effect.runPromise(requestFoodUse(harness.state, requestId, 'honey_bottle', requestVitals, { _tag: 'Inventory', slotIndex: 0 }))
       return harness
     }
 

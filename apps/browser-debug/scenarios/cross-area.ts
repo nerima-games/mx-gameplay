@@ -702,7 +702,7 @@ const x08Setup: ScenarioSetup = {
           healthPoints: before.healthPoints,
           hungerPoints: before.hungerPoints,
           maxHungerPoints: before.maxHungerPoints,
-        }, 0))
+        }, { _tag: 'Inventory', slotIndex: 0 }))
         frame(site)
         const afterFood = runBrowserDebugEffect(site.state.survivalHunger.snapshot).vitals
         if (inventoryCount(site, 'cod') !== 0 || Number(afterFood.hungerPoints) <= Number(before.hungerPoints)) {
