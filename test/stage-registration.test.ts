@@ -2870,7 +2870,7 @@ describe('the module contract has caught up with this file’s shape', () => {
         healthPoints: lowVitals.healthPoints,
         hungerPoints: lowVitals.hungerPoints,
         maxHungerPoints: lowVitals.maxHungerPoints,
-      })
+      }, 0)
       yield* runFrame(stages, DeltaTimeSecs(0))
 
       expect(yield* drainItemUseResults(state)).toMatchObject([{
@@ -8343,7 +8343,7 @@ describe('farming and food item uses through the full interactions stage', () =>
       const interactions = stages.find((stage) => stage.id === GAMEPLAY_STAGE_IDS.interactions)!
       const full = { healthPoints: EntityHealthPoints(20), hungerPoints: HungerPoints(20), maxHungerPoints: HungerPoints(20) }
 
-      yield* requestFoodUse(state, 'eat-food-full', 'cod', full)
+      yield* requestFoodUse(state, 'eat-food-full', 'cod', full, 0)
       yield* interactions.run(DeltaTimeSecs(0)).pipe(Effect.provide(FrameServicesLayer))
 
       const [result] = yield* drainItemUseResults(state)
@@ -8368,7 +8368,7 @@ describe('farming and food item uses through the full interactions stage', () =>
         healthPoints: EntityHealthPoints(20),
         hungerPoints: HungerPoints(10),
         maxHungerPoints: HungerPoints(20),
-      })
+      }, 0)
       yield* interactions.run(DeltaTimeSecs(0)).pipe(Effect.provide(FrameServicesLayer))
 
       expect(yield* drainItemUseResults(state)).toStrictEqual([{
@@ -8429,7 +8429,7 @@ describe('farming and food item uses through the full interactions stage', () =>
         healthPoints: lowVitals.healthPoints,
         hungerPoints: lowVitals.hungerPoints,
         maxHungerPoints: lowVitals.maxHungerPoints,
-      })
+      }, 0)
       yield* codInteractions.run(DeltaTimeSecs(0)).pipe(Effect.provide(FrameServicesLayer))
 
       expect(yield* drainItemUseResults(codHarness.state)).toMatchObject([
@@ -8590,7 +8590,7 @@ describe('farming and food item uses through the full interactions stage', () =>
         healthPoints: lowVitals.healthPoints,
         hungerPoints: lowVitals.hungerPoints,
         maxHungerPoints: lowVitals.maxHungerPoints,
-      })
+      }, 0)
       yield* interactions.run(DeltaTimeSecs(0)).pipe(Effect.provide(FrameServicesLayer))
 
       expect(yield* drainItemUseResults(harness.state)).toStrictEqual([
@@ -8695,7 +8695,7 @@ describe('farming and food item uses through the full interactions stage', () =>
         healthPoints: lowVitals.healthPoints,
         hungerPoints: lowVitals.hungerPoints,
         maxHungerPoints: lowVitals.maxHungerPoints,
-      })
+      }, 0)
       yield* interactions.run(DeltaTimeSecs(0)).pipe(Effect.provide(FrameServicesLayer))
 
       expect(injected).toBe(true)
@@ -8752,7 +8752,7 @@ describe('farming and food item uses through the full interactions stage', () =>
         healthPoints: lowVitals.healthPoints,
         hungerPoints: lowVitals.hungerPoints,
         maxHungerPoints: lowVitals.maxHungerPoints,
-      })
+      }, 0)
       yield* interactions.run(DeltaTimeSecs(0)).pipe(Effect.provide(FrameServicesLayer))
 
       expect(yield* Ref.get(harness.commitCalls)).toBe(1)
@@ -8839,7 +8839,7 @@ describe('interaction requests retain typed failures when no commit coordinator 
       yield* requestPotatoPlanting(harness.state, 'plant-without-coordinator', target)
       yield* requestPotatoHarvest(harness.state, 'harvest-without-coordinator', target, 0.5)
       yield* requestPotatoFoodUse(harness.state, 'eat-potato-without-coordinator', full)
-      yield* requestFoodUse(harness.state, 'eat-food-without-coordinator', 'cod', full)
+      yield* requestFoodUse(harness.state, 'eat-food-without-coordinator', 'cod', full, 0)
       yield* requestBucketUse(harness.state, 'bucket-without-coordinator', target, 'bucket', dimension)
       yield* requestItemUse(harness.state, 'tnt-without-coordinator', target, 'fire_charge')
       yield* requestBowShot(harness.state, 'bow-without-coordinator', {
@@ -8957,7 +8957,7 @@ describe('interaction requests retain typed failures when their owner is not reg
       yield* requestPotatoPlanting(harness.state, 'plant-no-owner', target)
       yield* requestPotatoHarvest(harness.state, 'harvest-no-owner', target, 0.5)
       yield* requestPotatoFoodUse(harness.state, 'eat-no-vitals-owner', full)
-      yield* requestFoodUse(harness.state, 'food-no-vitals-owner', 'cod', full)
+      yield* requestFoodUse(harness.state, 'food-no-vitals-owner', 'cod', full, 0)
       yield* requestBowShot(harness.state, 'bow-no-entity-owner', {
         origin: fixturePosition(0, 64, 0),
         dirX: 0,

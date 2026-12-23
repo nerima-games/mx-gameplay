@@ -109,7 +109,7 @@ describe('item use and combat through gameplay stages', () => {
       slots[0] = Result.getOrThrow(itemStack('potato', 1))
       const slice = yield* makeSlice(slots, { vitals: lowVitals })
 
-      yield* requestFoodUse(slice.state, 'eat-potato', 'potato', lowVitals)
+      yield* requestFoodUse(slice.state, 'eat-potato', 'potato', lowVitals, 0)
       yield* runFrame(slice.stages)
 
       expect(yield* drainItemUseResults(slice.state)).toMatchObject([{
