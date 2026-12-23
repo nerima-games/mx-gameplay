@@ -14,6 +14,7 @@ import {
   type DomainEvent,
   type DamageAmount,
   type EntityId as KernelEntityId,
+  type ExplosionExposure,
   type Position,
   type SimulationTick,
 } from '@nerima-games/mc-kernel'
@@ -627,9 +628,13 @@ export type PlayerBlastDamageFailure = ExplosionInputFailure | Readonly<{
 export const resolvePlayerBlastDamage = (
   blasts: ReadonlyArray<PlayerBlast>,
   target: Position | undefined,
-  ...difficultyInput: readonly [] | readonly [SurvivalDifficulty]
+  ...options:
+    | readonly []
+    | readonly [SurvivalDifficulty]
+    | readonly [SurvivalDifficulty, ((blast: PlayerBlast) => ExplosionExposure) | undefined]
 ): Result.Result<ReadonlyArray<PlayerExplosionDamageEvent>, PlayerBlastDamageFailure> => {
-  const difficulty = difficultyInput.length === 0 ? 'normal' : difficultyInput[0]
+  const difficulty = options.length === 0 ? 'normal' : options[0]
+  const exposureOf = options[1]
   if (!Array.isArray(blasts)) {
     return Result.fail({ _tag: 'InvalidPlayerBlastDamageInput', field: 'blasts' })
   }
@@ -656,19 +661,18 @@ export const resolvePlayerBlastDamage = (
 
   const damages: Array<PlayerExplosionDamageEvent> = []
   for (const blast of blasts) {
-    const baseDamage = explosionDamageAt(
-      blast.explosion,
-      Math.hypot(target.x - blast.at.x, target.y - blast.at.y, target.z - blast.at.z),
-    )
-    if (Result.isFailure(baseDamage)) return Result.fail(baseDamage.failure)
-    if (baseDamage.success.amount <= 0) continue
-    const scaledAmount = scaleDifficultyDamage({
-      amount: baseDamage.success.amount,
-      difficulty,
-    })
-    if (Result.isFailure(scaledAmount)) {
-      return Result.fail({ _tag: 'InvalidPlayerBlastDamageInput', field: 'difficulty' })
-    }
+    const distance = Math.hypot(target.x - blast.at.x, target.y - blast.at.y, target.z - blast.at.z)
+    const reach = explosionDamageAt(blast.explosion, distance)
+    if (Result.isFailure(reach)) return Result.fail(reach.failure)
+    if (reach.success.amount <= 0) continue
+    const baseDamage = exposureOf === undefined
+      ? reach
+      : explosionDamageAt(blast.explosion, distance, exposureOf(blast))
+    const scaledAmount = Result.flatMap(baseDamage, ({ amount }) => Result.mapError(
+      scaleDifficultyDamage({ amount, difficulty }),
+      () => ({ _tag: 'InvalidPlayerBlastDamageInput', field: 'difficulty' }) as const,
+    ))
+    if (Result.isFailure(scaledAmount)) return Result.fail(scaledAmount.failure)
     if (scaledAmount.success > 0) {
       // Scaling established finiteness; the enclosing condition established positivity.
       const amount = Schema.decodeUnknownSync(DamageAmountSchema)(scaledAmount.success)

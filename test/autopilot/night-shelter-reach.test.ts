@@ -72,7 +72,7 @@ describe('shelter reach', () => {
       expect(yield* isShelterSealed(world.store, p)).toBe(true)
     }), 900_000)
   }
-  for (const [kind, dx] of [['zombie', 0], ['zombie', 3], ['skeleton', 10], ['creeper', 1]] as const) {
+  for (const [kind, dx] of [['zombie', 0], ['zombie', 3], ['skeleton', 10], ['creeper', 0], ['creeper', 1]] as const) {
     it.effect(`keeps ${kind} at offset ${dx} from reaching the player`, () => Effect.gen(function* () {
       const world = yield* openPlainsWorld(1)
       const shelter = yield* constructShelter(world.runtime, world.store)
@@ -120,13 +120,13 @@ describe('shelter reach', () => {
     expect((yield* Ref.get(world.runtime.state.playerDamages)).some((damage) => damage._tag === 'HostileContact')).toBe(true)
     expect(yield* isShelterSealed(world.store, p)).toBe(false)
   }), 900_000)
-  it.effect('records death after the shelter roof breaks during policy observation', () => Effect.gen(function* () {
+  it.effect('records death after a creeper inside breaks the shelter during policy observation', () => Effect.gen(function* () {
     const world = yield* openPlainsWorld(1)
     let placed = false
     let dawning = false
     let nightTicks = 0
     let p = { x: 0, y: 0, z: 0 }
-    const creeper = () => spawn(world, { kind: EntityKind('creeper'), feetPosition: position(p.x + 0.5, p.y + 3, p.z + 0.5), healthPoints: EntityHealthPoints(20), behaviour: initialBehaviourOfKind(EntityKind('creeper')) })
+    const creeper = () => spawn(world, { kind: EntityKind('creeper'), feetPosition: position(p.x + 0.5, p.y, p.z + 0.5), healthPoints: EntityHealthPoints(20), behaviour: initialBehaviourOfKind(EntityKind('creeper')) })
     const runtime = {
       ...world.runtime,
       tick: (input: Parameters<World['runtime']['tick']>[0]) => Effect.gen(function* () {
@@ -155,13 +155,13 @@ describe('shelter reach', () => {
     expect(outcome.nightEnd?.status).toBe('observed')
     expect(outcome.death).toEqual({ status: 'observed', value: true })
   }), 900_000)
-  it.effect('continues the night after a creeper breaks the roof', () => Effect.gen(function* () {
+  it.effect('continues the night after a creeper inside breaks the shelter', () => Effect.gen(function* () {
     const world = yield* openPlainsWorld(1)
     const shelter = yield* constructShelter(world.runtime, world.store)
     if (shelter.status !== 'closed') return yield* Effect.fail(new Error(shelter.reason))
     const p = shelter.position
     yield* world.world.time.setTimeOfDay(InterpolationFraction(0.749))
-    yield* spawn(world, { kind: EntityKind('creeper'), feetPosition: position(p.x + 0.5, p.y + 3, p.z + 0.5), healthPoints: EntityHealthPoints(20), behaviour: initialBehaviourOfKind(EntityKind('creeper')) })
+    yield* spawn(world, { kind: EntityKind('creeper'), feetPosition: position(p.x + 0.5, p.y, p.z + 0.5), healthPoints: EntityHealthPoints(20), behaviour: initialBehaviourOfKind(EntityKind('creeper')) })
     const night = yield* observeNight(world.runtime, 24000)
     expect((yield* Ref.get(world.runtime.state.playerDamages)).filter((damage) => damage._tag === 'Explosion').length).toBeGreaterThanOrEqual(1)
     expect(yield* isShelterSealed(world.store, p)).toBe(false)
