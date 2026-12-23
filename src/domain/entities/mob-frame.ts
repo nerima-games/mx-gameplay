@@ -3265,6 +3265,14 @@ export type MobSpawnRosterResolution = Readonly<{
   outcomes: ReadonlyArray<MobSpawnOutcome>
 }>
 
+const spawnOfKind = (roster: EntityRoster<MobBehaviour>, kind: EntityKind, feetPosition: Position) =>
+  spawnEntity(roster, {
+    kind,
+    feetPosition,
+    healthPoints: maxHealthOfKind(kind),
+    behaviour: initialBehaviourOfKind(kind),
+  })
+
 /** Spawn one mob unless the population it counts against is already full. */
 const spawnWithinCap = (
   roster: EntityRoster<MobBehaviour>,
@@ -3281,29 +3289,23 @@ const spawnWithinCap = (
   const populationCap = passive ? MAX_PASSIVE_COUNT : HOSTILE_SPAWN_SETTINGS[difficulty].maxPopulation
   if (population >= populationCap) return Result.succeed({ roster, outcome: { _tag: 'AtCapacity', population } })
 
-  const spawned = spawnEntity(roster, {
-    kind,
-    feetPosition,
-    healthPoints: maxHealthOfKind(kind),
-    behaviour: initialBehaviourOfKind(kind),
-  })
+  const spawned = spawnOfKind(roster, kind, feetPosition)
   if (Result.isFailure(spawned)) return Result.fail(spawned.failure)
   return Result.succeed({ roster: spawned.success.roster, outcome: { _tag: 'Spawned', id: spawned.success.entity.id } })
 }
 
 /**
- * Apply a spawner round. A spawner spawns beside the player, so the natural
- * spawn rule's distance band does not apply; the population cap still does.
+ * Apply a spawner round. A spawner spawns beside the player, so neither the
+ * natural spawn rule's distance band nor the population cap applies.
  */
 export const planSpawnerSpawnsOnRoster = (
   initial: EntityRoster<MobBehaviour>,
   kind: EntityKind,
   positions: ReadonlyArray<Position>,
-  difficulty: HostileDifficulty,
 ): Result.Result<EntityRoster<MobBehaviour>, EntitySerialExhausted> => {
   let roster = initial
   for (const feetPosition of positions) {
-    const spawned = spawnWithinCap(roster, kind, feetPosition, difficulty)
+    const spawned = spawnOfKind(roster, kind, feetPosition)
     if (Result.isFailure(spawned)) return Result.fail(spawned.failure)
     roster = spawned.success.roster
   }

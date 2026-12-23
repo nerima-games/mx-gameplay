@@ -288,7 +288,7 @@ export const runFortressSpawners = (
       )
       seed = round.seed
       worldFaults.push(...round.worldFaults)
-      roster = yield* Effect.fromResult(planSpawnerSpawnsOnRoster(roster, BLAZE_KIND, round.positions, difficulty))
+      roster = yield* Effect.fromResult(planSpawnerSpawnsOnRoster(roster, BLAZE_KIND, round.positions))
     }
     return { roster, ran, worldFaults, seed }
   })

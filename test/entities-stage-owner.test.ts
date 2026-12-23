@@ -32,7 +32,7 @@ import {
   position,
   type DeltaTimeSecs,
 } from '@nerima-games/mc-kernel'
-import { LightQueueUnderflowError } from '@nerima-games/mc-worldgen'
+import { type ChunkBiomeType, LightQueueUnderflowError } from '@nerima-games/mc-worldgen'
 import {
   EntityId,
   EntityKind,
@@ -336,6 +336,7 @@ const makeHarness = (options: Readonly<{
   readonly statusEffects?: boolean
   readonly shortChunkBuffer?: boolean
   readonly structureMarkers?: ReadonlyArray<Readonly<Record<string, unknown>>>
+  readonly biome?: ChunkBiomeType
   readonly armSnapshotMismatchAfterProjectileSnapshot?: Readonly<{
     readonly snapshotNumber: number
     readonly ownerId: ReturnType<typeof makeReplicatedOwnerId>
@@ -368,7 +369,11 @@ const makeHarness = (options: Readonly<{
     : {
         ...chunkStoreApi,
         peek: (coord: Parameters<typeof store.api.peek>[0]) => Effect.map(chunkStoreApi.peek(coord), (chunk) =>
-          chunk === undefined ? undefined : { ...chunk, naturalStructureMarkers: options.structureMarkers },
+          chunk === undefined ? undefined : {
+            ...chunk,
+            naturalStructureMarkers: options.structureMarkers,
+            ...(options.biome === undefined ? {} : { biomes: Array.from({ length: 256 }, () => options.biome!) }),
+          },
         ),
       }
   const chunkObservedStoreApi = options.onChunkPeek === undefined
@@ -1892,6 +1897,35 @@ describe('entities stage owner-backed MobSimulation', () => {
     expect(first).toBe(4)
     expect(await blazes()).toBe(4)
     expect(await Effect.runPromise(Ref.get(harness.state.lastSpawnerTick))).toBe(2)
+  })
+
+  it('gives the last population slot to the fortress candidate', async () => {
+    const brick = Option.getOrThrow(blockIdOf('nether_brick'))
+    // Floor all around the player, so that the ordinary ring search finds candidates too.
+    const chunks = [-4, -3, -2, -1, 0].flatMap((cx) => [-2, -1, 0, 1, 2].map((cz) => [cx, cz] as const))
+    const floor = chunks.flatMap(([cx, cz]) => Array.from({ length: 256 }, (_, cell) =>
+      [blockPosition(BlockAxis(cx * 16 + (cell % 16)), BlockAxis(63), BlockAxis(cz * 16 + Math.floor(cell / 16))), brick] as const))
+    const crowd = Array.from({ length: 8 }, (_, index): MobEntity => ({ ...zombieAt(-24 + index, 64), id: EntityId(`test:crowd-${index}`) }))
+    const harness = await Effect.runPromise(makeHarness({
+      entities: crowd,
+      dimension: Schema.decodeUnknownSync(DimensionIdSchema)('nether'),
+      playerPose: {
+        ...INITIAL_PLAYER_POSE,
+        feetPosition: position(PositionAxis(-24), PositionAxis(64), PositionAxis(8)),
+      },
+      blocks: floor,
+      loadedChunks: chunks.map(([cx, cz]) => `${cx},${cz}`),
+      biome: 'nether_wastes',
+      structureMarkers: [{ kind: 'spawner', entity: 'blaze', structureKind: 'nether-fortress', structureId: 'f', x: 8, y: 65, z: 8 }],
+    }))
+
+    await Effect.runPromise(Ref.set(harness.state.tickCount, SimulationTick(1000)))
+    await harness.run(0.05 as DeltaTimeSecs)
+
+    const added = (await Effect.runPromise(strictRoster(harness.coordinator)))
+      .state.entities.filter(({ id }) => !crowd.some((mob) => mob.id === id))
+    expect(added).toHaveLength(1)
+    expect(['blaze', 'wither_skeleton']).toContain(String(added[0]?.kind))
   })
 
   it('reports an unreadable block found by the fortress spawner', async () => {

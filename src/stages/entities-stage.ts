@@ -2306,7 +2306,8 @@ const runMobSimulation = (
     for (const failure of [...ring.worldFaults, ...fortress?.worldFaults ?? []]) {
       yield* recordGameplayEntityWorldDataFault(state, 'MobSpawnSearch', failure)
     }
-    searchedAttempts = [...ring.attempts.slice(0, HOSTILE_SPAWN_BATCH_SIZE), ...fortress?.attempts ?? []]
+    // Fortress candidates go first so that they get the free population slots.
+    searchedAttempts = [...fortress?.attempts ?? [], ...ring.attempts.slice(0, HOSTILE_SPAWN_BATCH_SIZE)]
     nextRollSeed = (fortress ?? ring).seed
     hostileSearchCompleted = true
   }

@@ -140,12 +140,13 @@ describe('fortress spawner', () => {
     expect(due.ran).toBe(true)
   }))
 
-  it.effect('keeps to the difficulty population cap', () => Effect.gen(function* () {
+  it.effect('refills blazes while the difficulty population cap is already reached', () => Effect.gen(function* () {
     const crowd = Array.from({ length: 9 }, (_, index) => ({
       id: `z${index}` as never, kind: EntityKind('zombie'), feetPosition: at(100, 64, 100), healthPoints: 20 as never, behaviour: undefined,
     }))
     const round = yield* runFortressSpawners(fortressStore(), spawnersInput({ roster: { entities: crowd, nextSerial: EntitySerial(9) } }))
-    expect(round.roster.entities).toHaveLength(9)
+    expect(round.roster.entities.filter(({ kind }) => kind === EntityKind('blaze'))).toHaveLength(4)
+    expect(round.roster.entities).toHaveLength(13)
   }))
 })
 
