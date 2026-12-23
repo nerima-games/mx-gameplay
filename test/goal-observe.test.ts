@@ -74,10 +74,11 @@ describe('goal observations', () => {
     it.effect(`completes ${stage} when the furnace produces the item, before it is collected`, () => Effect.gen(function* () {
       const station = blockPosition(BlockAxis(2), BlockAxis(64), BlockAxis(3))
       const { world, runtime } = yield* setup({ world: { blocks: new Map([...floor(63), ['2,64,3', id('furnace')]]), loaded: ['0,0'] }, spawnPose: at(2.5, 64, 4.5) })
+      yield* world.chunkStore.load(chunkCoordOfBlock(station))
       yield* world.inventory.add(input, 1)
       yield* world.inventory.add('coal', 1)
-      yield* runtime.furnace.operate({ _tag: 'Smelt', station, operation: { _tag: 'InsertInput', item: input, count: StackCount(1) } })
-      yield* runtime.furnace.operate({ _tag: 'Smelt', station, operation: { _tag: 'InsertFuel', item: 'coal', count: StackCount(1) } })
+      expect((yield* runtime.furnace.operate({ _tag: 'Smelt', station, operation: { _tag: 'InsertInput', item: input, count: StackCount(1) } }))._tag).toBe('Transferred')
+      expect((yield* runtime.furnace.operate({ _tag: 'Smelt', station, operation: { _tag: 'InsertFuel', item: 'coal', count: StackCount(1) } }))._tag).toBe('Transferred')
       for (let tick = 0; tick < 100; tick += 1) yield* runtime.tick(idle)
       expect(yield* reached(runtime, stage)).toBe(false)
       for (let tick = 0; tick < 110; tick += 1) yield* runtime.tick(idle)

@@ -1667,6 +1667,7 @@ describe('stage behaviour', () => {
         'fireLifecycle',
         'fluidFrontier',
         'fluidUpdates',
+        'goalFacts',
         'goalProgress',
         'handledBowShotRequestIds',
         'heldTool',
