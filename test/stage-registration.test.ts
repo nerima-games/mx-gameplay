@@ -1678,6 +1678,7 @@ describe('stage behaviour', () => {
         'lastExperienceOrbPickupTick',
         'lastHostileSpawnTick',
         'lastPassiveSpawnTick',
+        'lastSpawnerTick',
         'meleeAttackResults',
         'meleeKnockbacks',
         'meleeLastAttackTick',

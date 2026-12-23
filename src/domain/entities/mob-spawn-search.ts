@@ -55,7 +55,8 @@
  *
  * Worldgen exposes coarse biome labels only. This table covers those labels and
  * the species the runtime supports; it cannot express vanilla sub-biomes,
- * Mushroom Fields or Deep Dark exclusions, or structure-only fortress rules.
+ * Mushroom Fields or Deep Dark exclusions. Fortress-only kinds are left to
+ * `./fortress-spawn`.
  */
 import { Effect, Result } from 'effect'
 import {
@@ -88,6 +89,7 @@ import { EntityKind } from '@nerima-games/mc-sim'
 import { drawRolls, type FrameRollFailure } from '../frame-rolls.js'
 import {
   ecosystemDimensionAllows,
+  FORTRESS_MOB_KINDS,
   PASSIVE_MOB_KINDS,
 } from '../mob/mob-ecosystem.js'
 import {
@@ -191,7 +193,7 @@ export const searchSpawnCandidates = (
     if (dimension === 'end') return { attempts: EMPTY_ATTEMPTS, unreadable: 0, worldFaults: [], seed: batch.success.seed }
     const spawnKinds: ReadonlyArray<EntityKind> = mode === 'passive'
       ? dimension === 'overworld' ? PASSIVE_MOB_KINDS : []
-      : HOSTILE_KINDS.filter((kind) => ecosystemDimensionAllows(kind, dimension))
+      : HOSTILE_KINDS.filter((kind) => ecosystemDimensionAllows(kind, dimension) && !FORTRESS_MOB_KINDS.includes(kind))
     // The successful fixed-size draw contains the rotation and every ring-cell roll.
     const rotation = batch.success.rolls[0]!
 

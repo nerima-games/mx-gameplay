@@ -147,6 +147,7 @@ import {
 import { cactusSidesObjection, type CactusSidesRefusal } from './place-cactus-sides.js'
 import { doorUpperCell, type DoorUpperCell } from './place-door-upper.js'
 import { mushroomLightObjection, type MushroomLightRefusal } from './place-mushroom-light.js'
+import { REDSTONE_COMPONENT_TYPES, type HorizontalBlockStateFacing } from './block-state-rules.js'
 import { sugarCaneWaterObjection, type SugarCaneWaterRefusal } from './place-sugar-cane-water.js'
 
 /**
@@ -169,12 +170,50 @@ const STATEFUL_PLACEABLE_BLOCKS: ReadonlySet<BlockType> = new Set([
   'door_open',
   'oak_stairs',
   'purpur_stairs',
+  ...REDSTONE_COMPONENT_TYPES,
 ])
 
-// Takes the held item's BlockType, not a BlockId read back from the registry,
-// so a stateful block can never be mistaken for a stateless one by a decode.
-const statefulBlockType = (type: BlockType): BlockType | undefined =>
-  STATEFUL_PLACEABLE_BLOCKS.has(type) ? type : undefined
+/** Whether placing this block needs a state-aware write rather than a block id. */
+export const requiresPlacementState = (type: BlockType): boolean => STATEFUL_PLACEABLE_BLOCKS.has(type)
+
+/** The block a request puts in the world: a torch against a wall is the wall torch. */
+export const placedBlockType = (request: PlaceRequest): BlockType => {
+  const type = blockOfPlaceableItem(request.heldItem)
+  return type === 'redstone_torch' && request.wallFacing !== undefined ? 'redstone_wall_torch' : type
+}
+
+/**
+ * A side click means "hang it there" only if the clicked block can hold it;
+ * otherwise the torch goes on the floor. An unreadable wall is left to planning.
+ */
+export const resolveWallPlacement = (
+  store: ChunkStoreApi,
+  request: PlaceRequest,
+): Effect.Effect<PlaceRequest> => {
+  if (placedBlockType(request) !== 'redstone_wall_torch') return Effect.succeed(request)
+  const { wallFacing: _, ...floorRequest } = request
+  const torch = Option.getOrThrow(blockIdOf('redstone_wall_torch'))
+  return Effect.map(store.getBlock(Result.getOrThrow(supportPositionOf(request))), (wall) =>
+    wall._tag === 'Block' && Result.getOrThrow(canBlockStaySupported(torch, wall.block)) !== true
+      ? floorRequest
+      : request,
+  )
+}
+
+/** The neighbour a support-sensitive placement hangs from. */
+const supportPositionOf = (request: PlaceRequest) => {
+  const direction = placedBlockType(request) === 'redstone_wall_torch' && request.wallFacing !== undefined
+    ? OPPOSITE_WALL[request.wallFacing]
+    : 'down'
+  return adjacentBlockPosition(request.position, direction)
+}
+
+const OPPOSITE_WALL = {
+  north: 'south',
+  south: 'north',
+  east: 'west',
+  west: 'east',
+} as const satisfies Readonly<Record<HorizontalBlockStateFacing, HorizontalBlockStateFacing>>
 
 /** Half a unit cube. Written down because it appears three times below and means one thing. */
 const BLOCK_HALF = 0.5
@@ -259,6 +298,8 @@ export type PlaceRequest = {
   readonly position: BlockPosition
   readonly heldItem: PlaceableItemType
   readonly playerFeet?: Position
+  /** The clicked block's side face, when a side was clicked. A torch then hangs on that wall. */
+  readonly wallFacing?: HorizontalBlockStateFacing
 }
 
 /**
@@ -360,7 +401,7 @@ export const placementVerdict = (
   }
   if (supportBelow?._tag === 'Block') {
     const supportData = entityWorldBlockDataAt(
-      Result.getOrThrow(adjacentBlockPosition(request.position, 'down')),
+      Result.getOrThrow(supportPositionOf(request)),
       supportBelow.block,
     )
     if (Result.isFailure(supportData)) {
@@ -371,7 +412,7 @@ export const placementVerdict = (
     return { _tag: 'Occupied', existing: target.block }
   }
 
-  const block = Option.getOrThrow(blockIdOf(blockOfPlaceableItem(request.heldItem)))
+  const block = Option.getOrThrow(blockIdOf(placedBlockType(request)))
 
   if (request.playerFeet !== undefined && blockOverlapsPlayer(request.position, request.playerFeet)) {
     return { _tag: 'InsidePlayer' }
@@ -427,10 +468,10 @@ export const placeBlock = (
     // target read is interpreted, because it depends only on the held item. It
     // is issued after the target read rather than beside it so that a placement
     // into an occupied cell costs one call and not two.
-    const block = Option.getOrThrow(blockIdOf(blockOfPlaceableItem(request.heldItem)))
+    const block = Option.getOrThrow(blockIdOf(placedBlockType(request)))
     const supportSensitive = isSupportSensitiveOfBlock(block)
     const supportPosition = supportSensitive
-      ? Result.getOrUndefined(adjacentBlockPosition(request.position, 'down'))
+      ? Result.getOrUndefined(supportPositionOf(request))
       : undefined
     const supportBelow = supportPosition === undefined ? undefined : yield* store.getBlock(supportPosition)
 
@@ -471,8 +512,8 @@ export const placeBlock = (
       return { _tag: 'NoRoomAbove' }
     }
 
-    const needsState = statefulBlockType(blockOfPlaceableItem(request.heldItem))
-    if (needsState !== undefined) return { _tag: 'StateWriteUnsupported', blockType: needsState }
+    const placed = placedBlockType(request)
+    if (requiresPlacementState(placed)) return { _tag: 'StateWriteUnsupported', blockType: placed }
 
     const outcome = yield* store.setBlock(request.position, verdict.block)
 
@@ -509,9 +550,9 @@ export const planPlaceBlock = (
 ): Effect.Effect<PlaceBlockPlan, LightQueueUnderflowError> =>
   Effect.gen(function* () {
     const target = yield* store.getBlock(request.position)
-    const block = Option.getOrThrow(blockIdOf(blockOfPlaceableItem(request.heldItem)))
+    const block = Option.getOrThrow(blockIdOf(placedBlockType(request)))
     const supportPosition = isSupportSensitiveOfBlock(block)
-      ? Result.getOrUndefined(adjacentBlockPosition(request.position, 'down'))
+      ? Result.getOrUndefined(supportPositionOf(request))
       : undefined
     const supportBelow = supportPosition === undefined ? undefined : yield* store.getBlock(supportPosition)
     const verdict = placementVerdict(request, target, supportBelow)

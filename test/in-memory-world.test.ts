@@ -161,3 +161,20 @@ describe('in-memory world input boundaries', () => {
     }),
   )
 })
+
+describe('generated world recipe table', () => {
+  it.effect('crafts from the supplied table instead of the vanilla one', () => Effect.gen(function* () {
+    const vanilla = yield* (yield* makeGeneratedWorld()).inventory.recipes
+    const added = { ...vanilla[0]!, id: 'test:custom-recipe' } as (typeof vanilla)[number]
+    const merged = yield* (yield* makeGeneratedWorld({ recipeTable: [...vanilla, added] })).inventory.recipes
+    const replaced = yield* (yield* makeGeneratedWorld({ recipeTable: [added] })).inventory.recipes
+    expect(merged.map(({ id }) => id)).toContain('test:custom-recipe')
+    expect(merged).toHaveLength(vanilla.length + 1)
+    expect(replaced.map(({ id }) => id)).toEqual(['test:custom-recipe'])
+  }))
+
+  it.effect('rejects an explicitly undefined table', () => Effect.gen(function* () {
+    const result = yield* Effect.result(makeGeneratedWorld({ recipeTable: undefined } as never))
+    expect(Result.isFailure(result) && result.failure).toMatchObject({ field: 'recipeTable', reason: 'undefined' })
+  }))
+})

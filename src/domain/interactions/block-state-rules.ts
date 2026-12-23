@@ -6,11 +6,13 @@ import {
   adjacentBlockPosition,
   blockIdOf,
   blockTypeOfId,
+  capabilityOfBlockId,
   defaultBlockState,
   type BlockFace,
   type BlockId,
   type BlockPosition,
   type BlockStateAge,
+  type BlockStateDelay,
   type BlockStateFacing,
   type BlockStateHalf,
   type BlockStateHinge,
@@ -167,6 +169,9 @@ export type BlockStateRuleRequest = Readonly<{
         hitY: StairHitHeight
       }>
     | Readonly<{ _tag: 'RefreshStairShapes' }>
+    | Readonly<{ _tag: 'PlaceRedstoneComponent'; block: RedstoneComponentType; facing: BlockStateFacing }>
+    | Readonly<{ _tag: 'CycleRepeaterDelay' }>
+    | Readonly<{ _tag: 'ToggleComparatorMode' }>
     | Readonly<{ _tag: 'CropRandomTick'; speedLevel?: CropGrowthSpeedLevel; roll: BlockStateRandomRoll }>
     | Readonly<{
         /** Sampled roll for a light-eligible random tick; the caller handles the light gate. */
@@ -182,6 +187,29 @@ export type BlockStateRuleRequest = Readonly<{
       }>
 }>
 
+/**
+ * The components whose direction redstone reads from block state. `facing` is
+ * mx-redstone's: the output side of a repeater, comparator, piston, dispenser,
+ * dropper and hopper, the watched side of an observer, and the side of a wall
+ * torch away from its wall.
+ */
+export const REDSTONE_COMPONENT_TYPES = [
+  'piston',
+  'sticky_piston',
+  'repeater',
+  'comparator',
+  'observer',
+  'dispenser',
+  'dropper',
+  'hopper',
+  'redstone_wall_torch',
+] as const
+export type RedstoneComponentType = typeof REDSTONE_COMPONENT_TYPES[number]
+
+export const isRedstoneComponentType = (type: BlockType): type is RedstoneComponentType =>
+  (REDSTONE_COMPONENT_TYPES as ReadonlyArray<BlockType>).includes(type)
+
+type PlaceRedstoneComponentOperation = Extract<BlockStateRuleRequest['operation'], { _tag: 'PlaceRedstoneComponent' }>
 type PlaceDoorOperation = Extract<BlockStateRuleRequest['operation'], { _tag: 'PlaceDoor' }>
 type PlaceStairsOperation = Extract<BlockStateRuleRequest['operation'], { _tag: 'PlaceStairs' }>
 type BoneMealOperation = Extract<BlockStateRuleRequest['operation'], { _tag: 'BoneMeal' }>
@@ -374,6 +402,8 @@ type StairCellState =
   | Readonly<{ _tag: 'Stair'; facing: HorizontalBlockStateFacing; half: StairHalf }>
   | Readonly<{ _tag: 'Invalid'; position: BlockPosition }>
 
+const NEXT_REPEATER_DELAY = { 1: 2, 2: 3, 3: 4, 4: 1 } as const satisfies Readonly<Record<BlockStateDelay, BlockStateDelay>>
+
 const CARDINAL_FACINGS: ReadonlyArray<HorizontalBlockStateFacing> = ['north', 'east', 'south', 'west']
 
 const OPPOSITE_FACING = {
@@ -400,6 +430,39 @@ const isHorizontalFacing = (facing: BlockStateFacing | undefined): facing is Hor
 
 const isStairType = (block: BlockType): boolean =>
   block === 'oak_stairs' || block === 'purpur_stairs'
+
+const OPPOSITE_BLOCK_FACE = {
+  ...OPPOSITE_FACING,
+  up: 'down',
+  down: 'up',
+} as const satisfies Readonly<Record<BlockFace, BlockStateFacing>>
+
+/**
+ * Which way a newly placed component faces. `facing` is the player's horizontal
+ * look, `verticalLook` is set when they look steeply up or down, and `hitFace`
+ * is the face of the clicked block.
+ */
+export const redstonePlacementFacing = (
+  block: RedstoneComponentType,
+  aim: Readonly<{ facing: HorizontalBlockStateFacing; hitFace: BlockFace; verticalLook?: 'up' | 'down' }>,
+): BlockStateFacing => {
+  switch (block) {
+    case 'repeater':
+    case 'comparator':
+      return aim.facing
+    case 'observer':
+      return aim.verticalLook ?? aim.facing
+    case 'piston':
+    case 'sticky_piston':
+    case 'dispenser':
+    case 'dropper':
+      return OPPOSITE_BLOCK_FACE[aim.verticalLook ?? aim.facing]
+    case 'hopper':
+      return aim.hitFace === 'up' || aim.hitFace === 'down' ? 'down' : OPPOSITE_FACING[aim.hitFace]
+    default:
+      return aim.hitFace
+  }
+}
 
 const stairCellState = (position: BlockPosition, { cell, type }: TypedBlockStateCell): StairCellState => {
   if (!isStairType(type)) return { _tag: 'NotStair' }
@@ -692,6 +755,53 @@ const placeStairs = (
   }, ...adjacentEdits.edits], position)
 })
 
+const placeRedstoneComponent = (
+  port: BlockStateWorldPort,
+  position: BlockPosition,
+  operation: PlaceRedstoneComponentOperation,
+): Effect.Effect<BlockStateRuleOutcome> => Effect.gen(function* () {
+  const access = readAccess(position, yield* port.read(position))
+  if (access._tag === 'Failed') return access.failure
+  if (Result.getOrUndefined(capabilityOfBlockId(access.cell.block, 'replaceable')) !== true) {
+    return { _tag: 'InvalidState', position }
+  }
+  const block = Option.getOrThrow(blockIdOf(operation.block))
+  const defaults = Result.getOrThrow(defaultBlockState(block))
+  return yield* writeEdits(port, [{ position, block, state: { ...defaults, facing: operation.facing } }], position)
+})
+
+const cycleRepeaterDelay = (
+  port: BlockStateWorldPort,
+  position: BlockPosition,
+): Effect.Effect<BlockStateRuleOutcome> => Effect.gen(function* () {
+  const access = readAccess(position, yield* port.read(position))
+  if (access._tag === 'Failed') return access.failure
+  if (access.type !== 'repeater') return { _tag: 'NotApplicable', block: access.type }
+  const { delay } = access.cell.state
+  if (delay === undefined) return { _tag: 'InvalidState', position }
+  return yield* writeEdits(port, [{
+    position,
+    block: access.cell.block,
+    state: { ...access.cell.state, delay: NEXT_REPEATER_DELAY[delay] },
+  }], position)
+})
+
+const toggleComparatorMode = (
+  port: BlockStateWorldPort,
+  position: BlockPosition,
+): Effect.Effect<BlockStateRuleOutcome> => Effect.gen(function* () {
+  const access = readAccess(position, yield* port.read(position))
+  if (access._tag === 'Failed') return access.failure
+  if (access.type !== 'comparator') return { _tag: 'NotApplicable', block: access.type }
+  const { mode } = access.cell.state
+  if (mode === undefined) return { _tag: 'InvalidState', position }
+  return yield* writeEdits(port, [{
+    position,
+    block: access.cell.block,
+    state: { ...access.cell.state, mode: mode === 'compare' ? 'subtract' : 'compare' },
+  }], position)
+})
+
 const refreshStairShapes = (
   port: BlockStateWorldPort,
   position: BlockPosition,
@@ -790,6 +900,9 @@ export const applyBlockStateRule = (
   if (operation._tag === 'PlaceDoor') return placeDoor(port, request.position, operation)
   if (operation._tag === 'PlaceStairs') return placeStairs(port, request.position, operation)
   if (operation._tag === 'RefreshStairShapes') return refreshStairShapes(port, request.position)
+  if (operation._tag === 'PlaceRedstoneComponent') return placeRedstoneComponent(port, request.position, operation)
+  if (operation._tag === 'CycleRepeaterDelay') return cycleRepeaterDelay(port, request.position)
+  if (operation._tag === 'ToggleComparatorMode') return toggleComparatorMode(port, request.position)
   if (operation._tag === 'CropRandomTick') {
     return growCrop(port, request.position, operation.speedLevel, operation.roll)
   }

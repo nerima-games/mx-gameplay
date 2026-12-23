@@ -166,6 +166,8 @@ import {
 import { mobMovementCell, mobMovementWorldFromChunkWindow } from '../domain/entities/mob-movement-world.js'
 import { burnsInDaylight } from '../domain/mob/undead-daylight.js'
 import { isLookingAtEnderman } from '../domain/mob/enderman-gaze.js'
+import { runFortressSpawners, searchFortressSpawnCandidates } from '../domain/entities/fortress-spawn.js'
+import { miningToolForItem } from '../domain/interactions/mining-progress.js'
 import { BEE_KIND, BLAZE_KIND, GHAST_KIND, SHULKER_KIND, SHULKER_ATTACK_DAMAGE, SKELETON_KIND, WITCH_KIND, MOB_MOVEMENT_POLICIES, isWithinMobMeleeRange } from '../domain/mob/mob-ecosystem.js'
 import { PLAYER_DIMENSIONS, ENDERMAN_DIMENSIONS, entityDimensionsOf } from '../domain/entities/entity-dimensions.js'
 import type { BurningActor } from '../domain/fire-lifecycle.js'
@@ -2287,7 +2289,7 @@ const runMobSimulation = (
   let hostileSearchCompleted = false
   let passiveSearchCompleted = false
   if (hostileSearchDue) {
-    const found = yield* searchSpawnCandidates(
+    const ring = yield* searchSpawnCandidates(
       store,
       playerPosition,
       timeOfDay,
@@ -2295,14 +2297,18 @@ const runMobSimulation = (
       dimension,
       'hostile',
     )
-    for (const fault of found.faults ?? []) {
+    const fortress = dimension === 'nether'
+      ? yield* searchFortressSpawnCandidates(store, playerPosition, timeOfDay, RandomSeed(ring.seed))
+      : undefined
+    for (const fault of [...ring.faults ?? [], ...fortress?.faults ?? []]) {
       yield* recordGameplayEntityStageFault(state, { _tag: 'WorldDataFailure', source: 'MobSpawnSearch', ...fault })
     }
-    for (const failure of found.worldFaults) {
+    for (const failure of [...ring.worldFaults, ...fortress?.worldFaults ?? []]) {
       yield* recordGameplayEntityWorldDataFault(state, 'MobSpawnSearch', failure)
     }
-    searchedAttempts = found.attempts.slice(0, HOSTILE_SPAWN_BATCH_SIZE)
-    nextRollSeed = found.seed
+    // Fortress candidates go first so that they get the free population slots.
+    searchedAttempts = [...fortress?.attempts ?? [], ...ring.attempts.slice(0, HOSTILE_SPAWN_BATCH_SIZE)]
+    nextRollSeed = (fortress ?? ring).seed
     hostileSearchCompleted = true
   }
   if (passiveSearchDue) {
@@ -2342,7 +2348,22 @@ const runMobSimulation = (
   } else {
     mobSpawnPlanFailures.delete(state)
   }
-  const spawnedRoster = Result.isFailure(spawned) ? undeadBurning.roster : spawned.success.roster
+  // A tick whose spawn plan already failed has been reported; spawners wait for the next one.
+  const spawners = dimension === 'nether' && Result.isSuccess(spawned)
+    ? yield* runFortressSpawners(store, {
+        roster: spawned.success.roster,
+        target: playerPosition,
+        tick: stageTick,
+        lastRunTick: yield* Ref.get(state.lastSpawnerTick),
+        difficulty,
+        seed: RandomSeed(nextRollSeed),
+      })
+    : undefined
+  for (const failure of spawners?.worldFaults ?? []) {
+    yield* recordGameplayEntityWorldDataFault(state, 'MobSpawnSearch', failure)
+  }
+  if (spawners !== undefined) nextRollSeed = spawners.seed
+  const spawnedRoster = spawners?.roster ?? (Result.isFailure(spawned) ? undeadBurning.roster : spawned.success.roster)
 
   const damageTick = Schema.decodeUnknownSync(SimulationTickSchema)(yield* Ref.get(state.tickCount))
   // Survival validates difficulty, and the tick above is decoded. Cooldowns start
@@ -2368,6 +2389,9 @@ const runMobSimulation = (
     difficulty: typeof difficulty
     disablesShield?: boolean
   }>
+  const axeHolders = new Set(spawnedRoster.entities.flatMap(({ id, behaviour }) =>
+    isHostileMobSnapshot(behaviour) && behaviour.heldItem !== undefined &&
+    miningToolForItem(behaviour.heldItem)?.category === 'axe' ? [id] : []))
   const damageInputs: ReadonlyArray<HostileDamageInput> = [
     ...activeAttacks.filter(({ mode }) => mode === 'melee').map((attack) => ({
       event: {
@@ -2379,6 +2403,7 @@ const runMobSimulation = (
       },
       attackKind: attack.mode,
       difficulty,
+      disablesShield: axeHolders.has(attack.source),
     })),
     // Contact and blast resolvers already apply the selected difficulty. Their
     // events still pass through shield and hurt resistance without scaling twice.
@@ -2386,6 +2411,7 @@ const runMobSimulation = (
       event,
       attackKind: 'melee' as const,
       difficulty: 'normal' as const,
+      disablesShield: axeHolders.has(event.source),
     })),
     ...playerBlasts.map((event) => ({
       event,
@@ -2960,6 +2986,7 @@ const runMobSimulation = (
   // has committed. Ref updates are synchronous and append to any newly queued work.
   yield* Ref.set(state.rollSeed, nextRollSeed)
   if (hostileSearchCompleted) yield* Ref.set(state.lastHostileSpawnTick, stageTick)
+  if (spawners?.ran === true) yield* Ref.set(state.lastSpawnerTick, stageTick)
   if (passiveSearchCompleted) {
     yield* Ref.set(state.lastPassiveSpawnTick, currentTick)
     yield* Ref.set(state.passiveInitialSpawnPending, false)

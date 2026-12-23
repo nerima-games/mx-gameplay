@@ -344,7 +344,7 @@ headless runtime の `tick` はネザーの門を通過した後、到着先の�
 | `requestTargetedAnimalItemUse` | **契約** | 照準の最初のエンティティに対して給餌または毛刈りを要求する。対象が動物でなければ拒否される。ブロックが手前にある場合や対象が無い場合は要求しない。結果は `drainItemUseResults` で取得する |
 | `getFishingView` | **契約** | coordinator の釣り owner から actor の浮き ID と `cast` / `bite` を読む。釣りをしていなければ `null`。owner の読取失敗は Effect のエラーとして返す |
 | `getRidingView` | **契約** | 車両 service から乗員の車両を読む。乗っていなければ `null` |
-| `getShieldView` | **契約** | 構えと防御の有効状態、無効化の残り tick を読む。無効化は保存されず、読み込み直すと消える。現在の敵攻撃は盾を無効化する入力を出さない |
+| `getShieldView` | **契約** | 構えと防御の有効状態、無効化の残り tick を読む。無効化は保存されず、読み込み直すと消える。`HostileMobSnapshot.heldItem` が斧の mob の近接攻撃を盾で防ぐと、盾は 100 tick 無効になる |
 | `requestUseEmptyMap` / `MapItemUseResult` | **契約** | `HeldInventorySlotIndex` で空地図の使用を要求し、`drainItemUseResults` で結果を取得する。消費と地図台帳の追加は同じ commit で確定する |
 | `GAMEPLAY_MAPS_OWNER_ID` | **契約** | 地図台帳を登録し、stage の `mapsOwnerId` に渡す owner ID |
 | `requestShieldBlocking` | 内部(可視) | `SetShieldBlocking` を次の entities tick に積む。盾の装備状態と構え時間は stage が検証する |
@@ -355,14 +355,14 @@ headless runtime の `tick` はネザーの門を通過した後、到着先の�
 | `requestTargetedPrimaryAttack` | 内部(可視) | プレイヤーの姿勢から敵とブロックを同じクリックで解決し、敵がブロックより手前なら `pendingMeleeAttacks`、それ以外でブロックがあれば `pendingBreaks` の片方だけに積む |
 | `TargetedPrimaryAttackResult` / `TargetedPrimaryAttackOptions` | 内部(可視) | 結果は `Melee`（`ShotHit`）/ `Block`（`BlockTarget`）/ `None`。既定値は melee reach 3、damage 1、block reach 5。`meleeMotion` は melee 要求の `motion` としてそのまま渡る |
 | `requestBlockMining` / `BlockMiningAttempt` / `getMiningProgressFraction` | **契約** | block を掘り続ける間、ホストは各 simulation frame で位置・次元・選択スロットを送る。呼び出しが無い frame で進捗は解除される。stage はスロットのツールと Efficiency、頭部装備の Aqua Affinity、目の位置の水中判定、状態効果の採掘倍率を読み、バニラの 1/20 秒 tick 境界で破壊する。progress fraction は HUD に使える |
-| `PlacementRequest` / `ItemUseRequest` | 内部(可視) | 受信箱に積む要求の形。`ItemUseRequest` は従来の tagless な点火要求を維持しつつ、耕作・植付け・収穫・食事・炉進行・バケツ使用・釣りを `action` で判別する additive union。相関付き配置結果は `WorldDataFailed` を、farming item-use 結果は `GameplayStageItemUseWorldFailure` を返す。旧 `requestBlockPlacement` は相関結果を作らず、fault を同じ `entityStageFaults` に記録する。`PlacementRequest.targeting.hitY` は `StairHitHeight`（[0, 1]）で、照準 helper は命中点のワールド Y の小数部から作る |
+| `PlacementRequest` / `ItemUseRequest` | 内部(可視) | 受信箱に積む要求の形。`ItemUseRequest` は従来の tagless な点火要求を維持しつつ、耕作・植付け・収穫・食事・炉進行・バケツ使用・釣りを `action` で判別する additive union。相関付き配置結果は `WorldDataFailed` を、farming item-use 結果は `GameplayStageItemUseWorldFailure` を返す。旧 `requestBlockPlacement` は相関結果を作らず、fault を同じ `entityStageFaults` に記録する。`PlacementRequest.targeting.hitY` は `StairHitHeight`（[0, 1]）で、照準 helper は命中点のワールド Y の小数部から作る。`targeting.verticalLook` は視線が上下に 45 度を超えるときだけ付く。`piston`、`sticky_piston`、`repeater`、`comparator`、`observer`、`dispenser`、`dropper`、`hopper` と、側面をクリックした `redstone_torch`（`redstone_wall_torch` になる）の配置は `targeting` と block 状態の port を要し、欠けると `StateRuleTargetingUnavailable` か `StateRuleUnavailable` で拒む |
 | `requestSoilTill` / `requestCropPlanting` / `requestPotatoPlanting` / `requestPotatoHarvest` / `requestFurnaceAdvance` / `requestBucketUse` / `requestFishingCast` / `requestFishingAdvance` / `requestFishingCancel` / `requestFishingReel` / `drainItemUseResults` | **契約** | 相関 ID 付きの item use enqueue/drain。炉は host 所有の snapshot を最大 10 秒だけ決定的に進め、未処理時間と typed plan を返す。バケツは host が出発・対象次元を明示し、gameplay が world cell と `InventoryService` の交換を原子的に確定して流体フロンティアを起こす。釣りは gameplay が進行中の cast だけを保持し、結果に更新済みロッドと釣果を返す。cast 時の Lure・Luck of the Sea と open water の判定は `GAMEPLAY_FISHING_ENCHANTMENTS_OWNER_ID` の owner に cast と同じ commit で記録し、reel や cancel の commit で消す。記録の無い進行中 cast は、要求の `toolLocation` にあるロッドと浮きの周囲 5x4x5 のブロックから復元する。復元できない要求は stage fault を記録して処理しない。Advance 要求は `toolLocation` を持たないので、記録の無い cast では毎回 `FishingRodNotHeld` の fault になる。host はその cast を `toolLocation` 付きの Reel か Cancel で終える。host はその結果を inventory へ原子的に反映する。耕作と植付けは gameplay が world write を行う。`requestCropPlanting` は手持ちの種を引数に取り、結果は `PlantCrop` で返る。食事で器が残る食べ物は、同じ commit で器を inventory へ返し、入らない分は足元へ落とす。収穫の成熟状態と乱数、食事前の vitals は host が渡し、結果に従う inventory・vitals・炉状態の反映も host が所有する |
 | headless の炉状態 | **契約** | runtime が次元と位置別の炉状態を保持し、runtime の再生成時には保存されない |
 | `requestEnchantmentTableOffers` / `requestEnchantmentTableApply` / `drainEnchantmentTableResults` と各 request/result `Schema` | **契約** | 相関 ID 付きで offers を要求し、選択した offer の適用結果を受け取る。要求には台の位置を含み、本棚数は含まない。mx-gameplay は stage request と offer session を管理し、mc-sim の `EnchantmentTableService` が台の周囲のブロックから本棚数を数えて offers を生成し、選択した offer を inventory・vitals へ原子的に適用する。結果の `OffersGenerated` は数えた本棚数（0〜15）を `bookshelfCount` に持つ。offers 要求時または適用時に要求位置のブロックがエンチャントテーブルでなければ、結果は `table-missing` の `Rejected` になる。本棚数の計数に使う周囲の位置が chunk 未ロードかワールド外で読めなければ、offers を生成せず `table-area-unloaded` の `Rejected` を返し、読めなかった位置を `EnchantmentTable` source の `WorldDataFailure` として記録する |
-| `GameplayTargetingSnapshotContext` / `requestTargetedBlockBreak` / `requestTargetedBlockPlacement` / `requestTargetedBlockUse` / `resolveTargetedBlock` / `requestTargetedItemUse` / `requestTargetedSoilTill` / `requestTargetedCropPlanting` / `requestTargetedPotatoPlanting` | **契約** | context には `WorldCommitCoordinatorApi`、`playerOwnerId`、`entitiesOwnerId` を指定する。各 helper は World Commit Coordinator (WCC) から同じ revision の player/entity snapshot を読み、照準を解決する。revision が 3 回の取得試行で揃わない場合は `WorldRevisionConflict` を型付きで返し、入力を enqueue しない。block use はレバーを優先し、ドアはブロック状態規則の受信箱へ回し、それ以外は通常の配置へフォールバックする。`requestTargetedCropPlanting` は context に `cropOwnerId` も指定し、手持ちの品目をそこへ植えられないとき（作物の記録が残るマスを含む） `Option.none` を返して enqueue しないので、host は同じ入力を食事などへ回せる |
+| `GameplayTargetingSnapshotContext` / `requestTargetedBlockBreak` / `requestTargetedBlockPlacement` / `requestTargetedBlockUse` / `resolveTargetedBlock` / `requestTargetedItemUse` / `requestTargetedSoilTill` / `requestTargetedCropPlanting` / `requestTargetedPotatoPlanting` | **契約** | context には `WorldCommitCoordinatorApi`、`playerOwnerId`、`entitiesOwnerId` を指定する。各 helper は World Commit Coordinator (WCC) から同じ revision の player/entity snapshot を読み、照準を解決する。revision が 3 回の取得試行で揃わない場合は `WorldRevisionConflict` を型付きで返し、入力を enqueue しない。block use はレバーと作業台を優先し、ドア、repeater、comparator はブロック状態規則の受信箱へ回し、それ以外は通常の配置へフォールバックする。`requestTargetedCropPlanting` は context に `cropOwnerId` も指定し、手持ちの品目をそこへ植えられないとき（作物の記録が残るマスを含む） `Option.none` を返して enqueue しないので、host は同じ入力を食事などへ回せる |
 | `requestBlockUse` / `drainBlockUseResults` | **契約** | `requestId` で相関したレバー操作と作業台を開く操作の結果の enqueue/drain。結果は 1 回だけ drain される |
 | `BlockUseRequestId` / `BlockUseRequest` / `BlockUseResult` | **契約** | 成否を入力イベントへ返す相関付きプロトコル。結果は 1 回だけ drain される |
-| `BlockStateRuleRequest` / `BlockStateRuleResult` / `requestBlockStateRule` / `drainBlockStateRuleResults` | **契約** | ドア・階段・作物・苗木・骨粉のブロック状態規則を相関 ID 付きで enqueue/drain する。`gameplay:block-state-rules` stage が `GameplayBlockStateWorld` の port で状態を読み書きし、port が無い構成では結果が `PortUnavailable` になる。階段の配置はクリックした面と側面上の命中高さを使う。小麦とジャガイモは速度レベルから成長確率を求め、ネザーウォートは random tick ごとに固定 10% で成長する。要求の乱数・速度レベル・骨粉の段数・命中高さは brand 型で、ホストは下の `domain/interactions/block-state-rules.ts` の Schema で decode して作る。範囲外の値は要求を作る時点で弾かれるので、結果の `InvalidInput` は速度レベルの欠落（`cropSpeedLevel`）と最大値を超える作物 age（`cropAge`）だけである。木の生成と植生の拡散は型付きの `Unsupported` を返す |
+| `BlockStateRuleRequest` / `BlockStateRuleResult` / `requestBlockStateRule` / `drainBlockStateRuleResults` | **契約** | ドア・階段・redstone 部品の配置、repeater の遅延、comparator のモード、作物・苗木・骨粉のブロック状態規則を相関 ID 付きで enqueue/drain する。`gameplay:block-state-rules` stage が `GameplayBlockStateWorld` の port で状態を読み書きし、port が無い構成では結果が `PortUnavailable` になる。階段の配置はクリックした面と側面上の命中高さを使う。小麦とジャガイモは速度レベルから成長確率を求め、ネザーウォートは random tick ごとに固定 10% で成長する。要求の乱数・速度レベル・骨粉の段数・命中高さは brand 型で、ホストは下の `domain/interactions/block-state-rules.ts` の Schema で decode して作る。範囲外の値は要求を作る時点で弾かれるので、結果の `InvalidInput` は速度レベルの欠落（`cropSpeedLevel`）と最大値を超える作物 age（`cropAge`）だけである。木の生成と植生の拡散は型付きの `Unsupported` を返す |
 | `requestBoneMeal` | **契約** | 相関 ID 付きの骨粉 use を enqueue する。この item use 経路は `GameplayBlockStateWorld` ではなく、パッケージ外に出していない chunk store 用の adapter で状態を読むので、作物に対しては item を消費する前に型付きの `stateUnsupported`（chunk 未ロード等なら `stateUnavailable`）を返す |
 | `LAVA_TICK_INTERVAL` | 内部(可視) | 暫定値。プレビューで測って決める |
 
@@ -631,7 +631,7 @@ outbox を空にする破壊的な読み出しで、同一プロセス内では 
 
 | export | 種別 | 備考 |
 | --- | --- | --- |
-| `breakBlock` / `BreakOutcome` / `planBreakBlock` / `BreakTransactionResult` | 内部(可視) | 旧 overload は `setBlock` の戻り値から結果を作る。transaction overload は WCC で cascade と owner state を同じ revision から計画する |
+| `breakBlock` / `BreakOutcome` / `planBreakBlock` / `BreakTransactionResult` | 内部(可視) | 旧 overload は `setBlock` の戻り値から結果を作る。transaction overload は WCC で cascade と owner state を同じ revision から計画する。context に `readBlockState` を渡すと、壊した block に掛かる壁の松明も cascade に含める |
 
 legacy overload の `BreakOutcome` は `BlockWriteOutcome` と同じく全域である。`NothingThere`（= `Unchanged`）は
 アイテムを生まず、チャンクを汚さず、落下ブロックの仕事も作らない。
@@ -641,7 +641,8 @@ legacy overload の `BreakOutcome` は `BlockWriteOutcome` と同じく全域で
 
 | export | 種別 | 備考 |
 | --- | --- | --- |
-| `resolveBlockUse` / `isSuccessfulBlockUse` / `BlockUseOutcome` | **契約** | 読み取り結果を `ToggleLever` / `ToggleDoor` / `OpenCraftingTable` / `NotLever` / `ChunkNotLoaded` / `OutOfWorld` にする純粋規則。ブロックもレバー状態も変更しない。ドアの開閉は登録済みの `gameplay:block-state-rules` stage が行う |
+| `resolveBlockUse` / `isSuccessfulBlockUse` / `BlockUseOutcome` | **契約** | 読み取り結果を `ToggleLever` / `ToggleDoor` / `CycleRepeaterDelay` / `ToggleComparatorMode` / `OpenCraftingTable` / `NotLever` / `ChunkNotLoaded` / `OutOfWorld` にする純粋規則。ブロックもレバー状態も変更しない。ドアの開閉、repeater の遅延（1→2→3→4→1）、comparator のモードの切り替えは登録済みの `gameplay:block-state-rules` stage が行う |
+| `isBlockStateUse` | 内部(可視) | block 状態を変える use かどうかを判定する |
 
 ホストは `drainBlockUseResults` の成功結果のうち `ToggleLever` を受けて、自身が所有するレバーの `active` を反転する。作業台を開くホストは `requestBlockUse` を呼ぶ。成功結果の `OpenCraftingTable` で目標 `goal.1` の `open-crafting-table` が完了する。
 その後、その状態を含む `RedstoneWorldSnapshot` を `mx-redstone` の
@@ -902,3 +903,15 @@ gameplay stage の各経路は、採掘とアイテム使用の overflow、近�
 `mc-sim` か `mc-worldgen` に置くのが正しい（[responsibility.md](./responsibility.md) §3）。
 `mx-gameplay` に第 2 の公開界面が生えるのは、名詞/動詞の線がずれた徴候である。
 
+
+## Nether 要塞の湧き
+
+blaze と wither_skeleton の自然な湧きは要塞の通路だけで起きる。総数上限の空きは要塞の候補が先に使う。要塞は、resident chunk に残る worldgen の `spawner` の印で見つける。ホストの登録と保存は要らない。
+
+- 自然な湧き: 敵の探索のたびに、通路の床（プレイヤーから 24〜40 ブロック）へ最大 1 体を追加で提案する。
+- spawner: プレイヤーが 16 ブロック以内にいると、400 tick ごとに半径 4 ブロックへ blaze を最大 4 体湧かせる。近くに 6 体いると増やさない。難易度の総数上限には数えるが縛られない (上限に達していても湧かせる)。peaceful では動かない。
+- spawner は block を持たないので壊せない。待ち時間は保存しないので、読み込み直すと次の tick で再び湧く。
+
+## 生成世界のレシピ
+
+`makeGeneratedWorld` の `recipeTable` は、その世界の在庫が使う作業台のレシピ表である。渡した表は vanilla の表を置き換えるので、追加するホストは vanilla と合わせて渡す。省略すると vanilla の表になる。

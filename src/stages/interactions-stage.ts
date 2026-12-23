@@ -46,6 +46,7 @@ import {
   processBlockPlacementCommand,
   isRetryableWorldCommitFailure,
   resolveBlockUse,
+  isBlockStateUse,
   stepPortalTravel,
   stepStatusEffects,
   useBucket,
@@ -143,7 +144,6 @@ import {
   WorldWriteBatchSchema,
   FoodNutrition,
   blockIdOf,
-  blockOfPlaceableItem,
   blockTypeOfId,
 } from '@nerima-games/mc-kernel'
 import {
@@ -214,6 +214,8 @@ import {
   type BlockStateRuleRequest,
   type BlockStateRuleOutcome,
   type SaplingTreeSpaceResult,
+  isRedstoneComponentType,
+  redstonePlacementFacing,
 } from '../domain/interactions/block-state-rules.js'
 import { cropDrops } from '../domain/interactions/crop-drops.js'
 import {
@@ -232,7 +234,7 @@ import {
   GameplayVillagerTradeSnapshotSchema,
   restoreGameplayEntityMetadata,
 } from './gameplay-owner-registrations.js'
-import { planPlaceBlock } from '../domain/interactions/place-block.js'
+import { placedBlockType, planPlaceBlock, requiresPlacementState, resolveWallPlacement } from '../domain/interactions/place-block.js'
 import {
   shotBlockedByTerrain,
   shotTargetWithCandidate,
@@ -2711,9 +2713,14 @@ const processPlacement = (
           }
         }
 
-        const plannedResult = yield* Effect.result(planPlaceBlock(store, {
+        const hitFace = request.targeting?.hitFace
+        const placeRequest = yield* resolveWallPlacement(store, {
           position,
           heldItem: request.heldItem,
+          ...(hitFace === undefined || hitFace === 'up' || hitFace === 'down' ? {} : { wallFacing: hitFace }),
+        })
+        const plannedResult = yield* Effect.result(planPlaceBlock(store, {
+          ...placeRequest,
           playerFeet: kernelPosition(
             PositionAxis(playerState.pose.feetPosition.x),
             PositionAxis(playerState.pose.feetPosition.y),
@@ -2773,13 +2780,11 @@ const processPlacement = (
           storageCandidate = { ownerId: context.playerStorageOwnerId, state: updated }
         }
 
-        // planned.outcome.block is the held item's block, so take its type from the
-        // item rather than decoding the id back through the registry.
-        const blockType = blockOfPlaceableItem(request.heldItem)
+        // planned.outcome.block is the placed block, so take its type from the
+        // request rather than decoding the id back through the registry.
+        const blockType = placedBlockType(placeRequest)
         const targeting = request.targeting
-        const requiresStateRule = blockType === 'door' ||
-          blockType === 'oak_stairs' ||
-          blockType === 'purpur_stairs'
+        const requiresStateRule = requiresPlacementState(blockType)
         if (requiresStateRule && request.targeting === undefined) {
           return {
             requestId: responseRequestId,
@@ -2813,7 +2818,13 @@ const processPlacement = (
                   hitFace: targeting.hitFace,
                   hitY: targeting.hitY,
                 }
-              : undefined
+              : isRedstoneComponentType(blockType) && targeting !== undefined
+                ? {
+                    _tag: 'PlaceRedstoneComponent',
+                    block: blockType,
+                    facing: redstonePlacementFacing(blockType, targeting),
+                  }
+                : undefined
 
         let committedEdits: ReadonlyArray<Readonly<{ position: BlockPosition; block: BlockId }>> = planned.edits
         let placementOutcome: typeof planned.outcome = planned.outcome
@@ -4130,7 +4141,7 @@ export const makeInteractionsStage = (context: GameplayStageContext): StageRegis
             // key with blockPositionKeyOf, so the key always parses.
             const position = Result.getOrThrow(blockPositionForKey(request.positionKey))
             const outcome = resolveBlockUse(position, yield* store.getBlock(position))
-            blockUseResults.push(outcome._tag === 'ToggleDoor'
+            blockUseResults.push(isBlockStateUse(outcome)
               ? {
                   requestId: request.requestId,
                   success: false,
@@ -4441,7 +4452,9 @@ export const makeInteractionsStage = (context: GameplayStageContext): StageRegis
           const activePlayerState = Option.getOrThrow(Option.fromNullishOr(playerState))
           const miningDimension = request?.dimension ?? activePlayerState.pose.feetPosition.dimension
           {
+            const statePort = context.blockStateWorld?.forDimension(miningDimension)
             const plan = yield* planBreakBlock(breakPosition, {
+              ...(statePort === undefined ? {} : { readBlockState: statePort.read }),
               coordinator: commit.coordinator,
               dimension: miningDimension,
               ownerId: commit.playerStorageOwnerId,
@@ -4613,7 +4626,7 @@ export const makeInteractionsStage = (context: GameplayStageContext): StageRegis
           const position = yield* blockPositionForRequest(state, request.positionKey, 'BlockUse', request.requestId)
           if (position === undefined) continue
           const outcome = resolveBlockUse(position, yield* store.getBlock(position))
-          if (outcome._tag === 'ToggleDoor') {
+          if (isBlockStateUse(outcome)) {
             const dimension = playerState?.pose.feetPosition.dimension
             if (dimension === undefined) {
               blockUseResults.push({
@@ -4626,7 +4639,7 @@ export const makeInteractionsStage = (context: GameplayStageContext): StageRegis
             yield* requestBlockStateRule(state, dimension, {
               requestId: request.requestId,
               position,
-              operation: { _tag: 'ToggleDoor' },
+              operation: { _tag: outcome._tag },
             })
             continue
           }

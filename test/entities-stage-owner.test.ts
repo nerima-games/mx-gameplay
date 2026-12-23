@@ -32,7 +32,7 @@ import {
   position,
   type DeltaTimeSecs,
 } from '@nerima-games/mc-kernel'
-import { LightQueueUnderflowError } from '@nerima-games/mc-worldgen'
+import { type ChunkBiomeType, LightQueueUnderflowError } from '@nerima-games/mc-worldgen'
 import {
   EntityId,
   EntityKind,
@@ -335,6 +335,8 @@ const makeHarness = (options: Readonly<{
   readonly projectileService?: boolean
   readonly statusEffects?: boolean
   readonly shortChunkBuffer?: boolean
+  readonly structureMarkers?: ReadonlyArray<Readonly<Record<string, unknown>>>
+  readonly biome?: ChunkBiomeType
   readonly armSnapshotMismatchAfterProjectileSnapshot?: Readonly<{
     readonly snapshotNumber: number
     readonly ownerId: ReturnType<typeof makeReplicatedOwnerId>
@@ -362,13 +364,25 @@ const makeHarness = (options: Readonly<{
         ),
       }
     : store.api
-  const chunkObservedStoreApi = options.onChunkPeek === undefined
+  const markedStoreApi = options.structureMarkers === undefined
     ? chunkStoreApi
     : {
         ...chunkStoreApi,
+        peek: (coord: Parameters<typeof store.api.peek>[0]) => Effect.map(chunkStoreApi.peek(coord), (chunk) =>
+          chunk === undefined ? undefined : {
+            ...chunk,
+            naturalStructureMarkers: options.structureMarkers,
+            ...(options.biome === undefined ? {} : { biomes: Array.from({ length: 256 }, () => options.biome!) }),
+          },
+        ),
+      }
+  const chunkObservedStoreApi = options.onChunkPeek === undefined
+    ? markedStoreApi
+    : {
+        ...markedStoreApi,
         peek: (coord: Parameters<typeof store.api.peek>[0]) => {
           options.onChunkPeek?.({ cx: Number(coord.cx), cz: Number(coord.cz) })
-          return chunkStoreApi.peek(coord)
+          return markedStoreApi.peek(coord)
         },
       }
   const observedStoreApi = options.onLightRead === undefined
@@ -1857,6 +1871,85 @@ describe('entities stage owner-backed MobSimulation', () => {
     })
   })
 
+  it('runs the fortress spawner once per delay in the Nether', async () => {
+    const brick = Option.getOrThrow(blockIdOf('nether_brick'))
+    const floor = Array.from({ length: 9 }, (_, x) => [6, 7, 8, 9, 10].map((z) =>
+      [blockPosition(BlockAxis(x + 4), BlockAxis(63), BlockAxis(z)), brick] as const)).flat()
+    const harness = await Effect.runPromise(makeHarness({
+      entity: null,
+      dimension: Schema.decodeUnknownSync(DimensionIdSchema)('nether'),
+      playerPose: {
+        ...INITIAL_PLAYER_POSE,
+        feetPosition: position(PositionAxis(8), PositionAxis(64), PositionAxis(2)),
+      },
+      blocks: floor,
+      structureMarkers: [{ kind: 'spawner', entity: 'blaze', structureKind: 'nether-fortress', structureId: 'f', x: 8, y: 65, z: 8 }],
+    }))
+    const blazes = async () => (await Effect.runPromise(strictRoster(harness.coordinator)))
+      .state.entities.filter(({ kind }) => kind === EntityKind('blaze')).length
+
+    await Effect.runPromise(Ref.set(harness.state.tickCount, SimulationTick(1)))
+    await harness.run(0.05 as DeltaTimeSecs)
+    const first = await blazes()
+    await Effect.runPromise(Ref.set(harness.state.tickCount, SimulationTick(2)))
+    await harness.run(0.05 as DeltaTimeSecs)
+
+    expect(first).toBe(4)
+    expect(await blazes()).toBe(4)
+    expect(await Effect.runPromise(Ref.get(harness.state.lastSpawnerTick))).toBe(2)
+  })
+
+  it('gives the last population slot to the fortress candidate', async () => {
+    const brick = Option.getOrThrow(blockIdOf('nether_brick'))
+    // Floor all around the player, so that the ordinary ring search finds candidates too.
+    const chunks = [-4, -3, -2, -1, 0].flatMap((cx) => [-2, -1, 0, 1, 2].map((cz) => [cx, cz] as const))
+    const floor = chunks.flatMap(([cx, cz]) => Array.from({ length: 256 }, (_, cell) =>
+      [blockPosition(BlockAxis(cx * 16 + (cell % 16)), BlockAxis(63), BlockAxis(cz * 16 + Math.floor(cell / 16))), brick] as const))
+    const crowd = Array.from({ length: 8 }, (_, index): MobEntity => ({ ...zombieAt(-24 + index, 64), id: EntityId(`test:crowd-${index}`) }))
+    const harness = await Effect.runPromise(makeHarness({
+      entities: crowd,
+      dimension: Schema.decodeUnknownSync(DimensionIdSchema)('nether'),
+      playerPose: {
+        ...INITIAL_PLAYER_POSE,
+        feetPosition: position(PositionAxis(-24), PositionAxis(64), PositionAxis(8)),
+      },
+      blocks: floor,
+      loadedChunks: chunks.map(([cx, cz]) => `${cx},${cz}`),
+      biome: 'nether_wastes',
+      structureMarkers: [{ kind: 'spawner', entity: 'blaze', structureKind: 'nether-fortress', structureId: 'f', x: 8, y: 65, z: 8 }],
+    }))
+
+    await Effect.runPromise(Ref.set(harness.state.tickCount, SimulationTick(1000)))
+    await harness.run(0.05 as DeltaTimeSecs)
+
+    const added = (await Effect.runPromise(strictRoster(harness.coordinator)))
+      .state.entities.filter(({ id }) => !crowd.some((mob) => mob.id === id))
+    expect(added).toHaveLength(1)
+    expect(['blaze', 'wither_skeleton']).toContain(String(added[0]?.kind))
+  })
+
+  it('reports an unreadable block found by the fortress spawner', async () => {
+    const harness = await Effect.runPromise(makeHarness({
+      entity: null,
+      dimension: Schema.decodeUnknownSync(DimensionIdSchema)('nether'),
+      playerPose: {
+        ...INITIAL_PLAYER_POSE,
+        feetPosition: position(PositionAxis(8), PositionAxis(64), PositionAxis(2)),
+      },
+      structureMarkers: [{ kind: 'spawner', entity: 'blaze', structureKind: 'nether-fortress', structureId: 'f', x: 8, y: 65, z: 8 }],
+    }))
+
+    await Effect.runPromise(injectRawBlockId(
+      harness.context.store, blockPosition(BlockAxis(8), BlockAxis(63), BlockAxis(8)), BlockId(65_535),
+    ))
+    await Effect.runPromise(Ref.set(harness.state.tickCount, SimulationTick(1)))
+    await harness.run(0.05 as DeltaTimeSecs)
+
+    expect(await Effect.runPromise(drainGameplayEntityStageFaults(harness.state))).toContainEqual(expect.objectContaining({
+      _tag: 'EntityWorldDataFault', failure: expect.objectContaining({ blockId: 65_535, cell: { x: 8, y: 63, z: 8 } }),
+    }))
+  })
+
   it('routes shielded contact through the stage-held shield state', async () => {
     const playerPose = {
       ...INITIAL_PLAYER_POSE,
@@ -1897,6 +1990,32 @@ describe('entities stage owner-backed MobSimulation', () => {
     }])
     const contactCooldowns = await Effect.runPromise(Ref.get(harness.state.hostileContactCooldowns))
     expect(contactCooldowns.get(EntityId('test:zombie'))).toBe(SimulationTick(20))
+  })
+
+  it.each([
+    ['iron_axe', true],
+    ['iron_pickaxe', false],
+  ] as const)('disables the shield when the attacker holds %s: %s', async (heldItem, disabled) => {
+    const playerPose = {
+      ...INITIAL_PLAYER_POSE,
+      feetPosition: position(PositionAxis(0), PositionAxis(64), PositionAxis(0)),
+      yawRadians: -Math.PI / 2 as typeof INITIAL_PLAYER_POSE.yawRadians,
+    }
+    const harness = await Effect.runPromise(makeHarness({
+      entity: { ...zombieAt(1, 64), behaviour: hostileMobSnapshot(undefined, { heldItem }) },
+      playerPose,
+      synthesizeShieldStorageSnapshot: true,
+    }))
+    const actor = EntityId('mx-gameplay:player-avatar')
+    await Effect.runPromise(harness.state.survivalHunger.setDifficulty('easy'))
+    await Effect.runPromise(Ref.set(harness.state.hostileContactCooldowns, new Map([[EntityId('test:zombie'), SimulationTick(0)]])))
+    await Effect.runPromise(requestShieldBlocking(harness.state, { _tag: 'SetShieldBlocking', actor, blocking: true }))
+    await Effect.runPromise(Effect.forEach(Array.from({ length: 20 }, (_, index) => index + 1), (tick) => Effect.gen(function* () {
+      yield* Ref.set(harness.state.tickCount, SimulationTick(tick))
+      yield* Effect.promise(() => harness.run(0.05 as DeltaTimeSecs))
+    }), { concurrency: 1 }))
+    const cooldowns = await Effect.runPromise(Ref.get(shieldCooldownsFor(harness.state)))
+    expect(cooldowns.get(actor)).toBe(disabled ? SimulationTick(120) : undefined)
   })
 
   it('does not block hostile contact while a shield cooldown is active', async () => {
