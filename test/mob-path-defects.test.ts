@@ -1,10 +1,10 @@
 import { describe, expect, it } from '@effect/vitest'
-import { SimulationTick } from '@nerima-games/mc-kernel'
+import { BlockAxis, BlockStateIndex, BlockStateLength, SimulationTick, blockPosition } from '@nerima-games/mc-kernel'
 import { EntityId } from '@nerima-games/mc-sim'
 import { Effect, Result } from 'effect'
 import { openChunkWindow } from '../src/domain/chunk-window.js'
 import { planMobMovementRoster, type MobBehaviour, type MobRoster } from '../src/domain/entities/mob-frame.js'
-import { mobMovementWorldFromChunkWindow } from '../src/domain/entities/mob-movement-world.js'
+import { mobMovementWorldFromChunkWindow, type MobMovementWorldAdapter } from '../src/domain/entities/mob-movement-world.js'
 import { makeInMemoryWorld } from '../src/domain/in-memory-world.js'
 import { movementGoalForEcosystemMob } from '../src/domain/mob/mob-ecosystem.js'
 import { chunkCoord } from './support/coordinate-fixtures.js'
@@ -51,6 +51,22 @@ const simulate = (blocks: Blocks, chunks: ReadonlyArray<readonly [number, number
   })
 
 const feetOf = (roster: MobRoster, index: number) => roster.entities[index]!.feetPosition
+
+const failure = { _tag: 'EntityWorldCorruptBuffer' as const, cell: blockPosition(BlockAxis(2), BlockAxis(64), BlockAxis(2)),
+  index: BlockStateIndex(1), length: BlockStateLength(0) }
+
+/** Plans one tick over a stone floor through a world altered by `wrap`. */
+const planOnFloor = (roster: MobRoster, wrap: (world: MobMovementWorldAdapter) => MobMovementWorldAdapter) =>
+  Effect.gen(function* () {
+    const blocks = slab(new Map(), 0, 15, 0, 15, 63)
+    const { chunkStore } = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,0'] } })
+    const window = yield* openChunkWindow(chunkStore, [chunkCoord(0, 0)])
+    return Result.getOrThrow(planMobMovementRoster(roster, undefined, wrap(mobMovementWorldFromChunkWindow(window)),
+      SimulationTick(1), 'overworld', observation))
+  })
+
+/** A pig on the floor whose goal hangs in the air, so its search finds no path. */
+const stranded = () => rosterOf([mob('pig', { x: 2, y: 64, z: 2 }, { x: 8, y: 70, z: 2 })])
 
 describe('mobs after a failed path search', () => {
   it.effect('lets a mob with no footing fall to the ground', () => Effect.gen(function* () {
@@ -100,5 +116,50 @@ describe('mobs after a failed path search', () => {
     const chunks = [-1, 0, 1].flatMap((cx) => [-1, 0, 1].map((cz) => [cx, cz] as const))
     const rosters = yield* simulate(blocks, chunks, rosterOf([mob('zombie', { x: 8, y: 64, z: 0 }, { x: 12, y: 64, z: 0 })]), 20)
     expect(feetOf(rosters.at(-1)!, 0).z).toBeGreaterThan(2)
+  }))
+})
+
+describe('mob movement failures around a failed path search', () => {
+  it.effect('reports a physics failure while dropping a mob with no path', () => Effect.gen(function* () {
+    const planned = yield* planOnFloor(stranded(), (world) => {
+      const fail = () => Result.fail(failure)
+      return { ...world, physics: { environment: { blockAt: fail, blockShapeAt: fail }, blockPropertiesAt: fail, blockShapeAt: fail } }
+    })
+    expect(planned.faults).toMatchObject([{ reason: 'step-failed', failure: { reason: 'step-body-failed' } }])
+  }))
+
+  it.effect('reports a world failure met while dropping a mob with no path', () => Effect.gen(function* () {
+    let dropping = false
+    const planned = yield* planOnFloor(stranded(), (world) => ({
+      ...world,
+      physics: { ...world.physics, blockShapeAt: (x, y, z) => {
+        dropping = true
+        return world.physics.blockShapeAt!(x, y, z)
+      } },
+      queryFailure: () => dropping ? failure : world.queryFailure(),
+    }))
+    expect(planned.faults).toMatchObject([{ reason: 'world-query-failed', worldFailure: failure }])
+  }))
+
+  it.effect('reports a world failure that first shows up after the standing check', () => Effect.gen(function* () {
+    for (const kind of ['pig', 'bat']) {
+      let asked = 0
+      const roster = rosterOf([mob(kind, { x: 2, y: 64, z: 2 }, { x: 8, y: 64, z: 2 })])
+      const planned = yield* planOnFloor(roster, (world) => ({
+        ...world,
+        queryFailure: () => {
+          asked += 1
+          return asked === 1 ? undefined : failure
+        },
+      }))
+      expect(planned.faults).toMatchObject([{ reason: 'world-query-failed', worldFailure: failure }])
+    }
+  }))
+
+  it.effect('rejects a wander goal outside the block coordinates', () => Effect.gen(function* () {
+    const far = Number.MAX_SAFE_INTEGER + 1
+    const roster = wandering(rosterOf([mob('pig', { x: far, y: 64, z: 2 }, { x: far, y: 64, z: 2 })]))
+    const planned = yield* planOnFloor(roster, (world) => world)
+    expect(planned.faults).toMatchObject([{ reason: 'invalid-state' }])
   }))
 })
