@@ -106,7 +106,47 @@ jobs:
       - name: Audit dependencies
         run: nix develop --command pnpm audit
 
-  tests:
+  unit-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+          cache: "pnpm"
+
+      - name: Set up Nix
+        uses: ./.github/actions/nix-setup
+        with:
+          cachix-cache: ${{ vars.CACHIX_CACHE }}
+          cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
+
+      - name: Configure GitHub Packages authentication
+        run: pnpm config set --location=global //npm.pkg.github.com/:_authToken "$NODE_AUTH_TOKEN"
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install dependencies
+        id: install
+        run: nix develop --command pnpm install --frozen-lockfile
+
+      - name: Install Chromium for browser-backed scenarios
+        run: nix develop --command pnpm exec playwright install --with-deps chromium
+
+      - name: Tests
+        run: nix develop --command pnpm test --reporter=dot
+
+  coverage:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs:
@@ -156,9 +196,6 @@ jobs:
       - name: Install Chromium for browser-backed scenarios
         run: nix develop --command pnpm exec playwright install --with-deps chromium
 
-      - name: Tests
-        run: nix develop --command pnpm test --reporter=dot
-
       - name: Coverage
         run: nix develop --command pnpm test:coverage --reporter=json --outputFile=vitest-report.json
 
@@ -173,6 +210,25 @@ jobs:
           name: coverage
           path: coverage/
           retention-days: 7
+
+  # Fails unless both suites succeeded: a skipped or cancelled one is not a pass.
+  tests:
+    needs: [unit-tests, coverage]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      content_checks: ${{ needs.coverage.outputs.content_checks }}
+      status_checks: ${{ needs.unit-tests.result == 'success' && needs.coverage.outputs.status_checks || '' }}
+
+    steps:
+      - name: Require both suites to succeed
+        env:
+          UNIT_TESTS_RESULT: ${{ needs.unit-tests.result }}
+          COVERAGE_RESULT: ${{ needs.coverage.result }}
+        run: |
+          echo "unit-tests=${UNIT_TESTS_RESULT} coverage=${COVERAGE_RESULT}"
+          [ "${UNIT_TESTS_RESULT}" = success ] && [ "${COVERAGE_RESULT}" = success ]
 
   package-boundary:
     runs-on: ubuntu-latest
@@ -236,7 +292,7 @@ jobs:
       # status site turns a row green from one passing result under that ID, so
       # a package-only pass would overstate it. mx-gameplay owns no row whose
       # E2E column in parity-ledger-plan.md of mc-compose is N/A. The only check
-      # is `content/enchantments`, from the tests job's Measure enchantment
+      # is `content/enchantments`, from the coverage job's Measure enchantment
       # count step; when that step did not run the list stays empty. The empty
       # array still publishes the run, so the expected (mx-gameplay, ci) source
       # is present; add a check here when a row qualifies.
