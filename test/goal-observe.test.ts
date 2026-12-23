@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@effect/vitest'
 import { BlockAxis, blockIdOf, blockPosition, chunkCoordOfBlock, EntityHealthPoints, EntityKind, InterpolationFraction, RandomSeed, StackCount, type Dimension } from '@nerima-games/mc-kernel'
-import { itemStack, PlayerServiceSnapshotSchema } from '@nerima-games/mc-sim'
+import { emptyFurnaceState, itemStack, PlayerServiceSnapshotSchema } from '@nerima-games/mc-sim'
 import { END_PORTAL_BLOCK, END_PORTAL_FRAME_OFFSETS, endPortalCenterForStronghold, nearestStrongholdSite, NoiseSeed, STRONGHOLD_FLOOR_Y } from '@nerima-games/mc-worldgen'
 import { Effect, Option, Ref, Result, Schema } from 'effect'
 import type { MobBehaviour } from '../src/domain/entities/mob-frame.js'
@@ -14,8 +14,8 @@ import { emptySlots } from './support/inventory-service-double.js'
 const idle = { movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, sprint: false }
 const selected = { _tag: 'Inventory', slotIndex: 0 } as const
 const id = (name: Parameters<typeof blockIdOf>[0]) => Option.getOrThrow(blockIdOf(name))
-const at = (x: number, y: number, z: number, dimension?: Dimension) => ({
-  feetPosition: position(x, y, z, dimension), yawRadians: 0, pitchRadians: 0,
+const at = (x: number, y: number, z: number) => ({
+  feetPosition: position(x, y, z), yawRadians: 0, pitchRadians: 0,
 })
 
 const setup = (options: InMemoryWorldOptions, worldSeed?: NoiseSeed) => Effect.gen(function* () {
@@ -42,13 +42,13 @@ const floor = (y: number): Array<[string, ReturnType<typeof id>]> => {
 
 describe('goal observations', () => {
   it.effect('sees a living food animal within 16 blocks and nothing else', () => Effect.gen(function* () {
-    const { world, runtime } = yield* setup({ world: { blocks: new Map(floor(63)), loaded: ['0,0'] }, spawnPose: at(1.5, 64, 1.5) })
+    const { world } = yield* setup({ world: { blocks: new Map(floor(63)), loaded: ['0,0'] }, spawnPose: at(1.5, 64, 1.5) })
     yield* world.chunkStore.load(chunkCoordOfBlock(blockPosition(BlockAxis(1), BlockAxis(63), BlockAxis(1))))
     for (const [kind, x] of [['zombie', 3.5], ['cow', 30.5]] as const) {
-      yield* world.entities.spawn({ kind: EntityKind(kind), feetPosition: position(x, 64, 1.5), healthPoints: EntityHealthPoints(10) })
+      yield* world.entities.spawn({ kind: EntityKind(kind), feetPosition: position(x, 64, 1.5), healthPoints: EntityHealthPoints(10), behaviour: undefined })
     }
     const near = yield* setup({ world: { blocks: new Map(floor(63)), loaded: ['0,0'] }, spawnPose: at(1.5, 64, 1.5) })
-    yield* near.world.entities.spawn({ kind: EntityKind('sheep'), feetPosition: position(9.5, 64, 1.5), healthPoints: EntityHealthPoints(8) })
+    yield* near.world.entities.spawn({ kind: EntityKind('sheep'), feetPosition: position(9.5, 64, 1.5), healthPoints: EntityHealthPoints(8), behaviour: undefined })
     const seeing = yield* makeHeadlessRuntime(near.world, RandomSeed(42), { forDimension: () => near.world.chunkStore })
     const blind = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
     yield* blind.tick(idle)
@@ -89,7 +89,7 @@ describe('goal observations', () => {
   it.effect('completes cook-meat from a host furnace advance that smelted something', () => Effect.gen(function* () {
     const { runtime } = yield* setup({ spawnPose: at(1.5, 64, 1.5) })
     const output = Result.getOrThrow(itemStack('cooked_porkchop', StackCount(1)))
-    const state = { input: undefined, fuel: undefined, output, cookProgressSecs: 0, fuelTimeRemainingSecs: 0, fuelTimeTotalSecs: 0, station: 'furnace' } as const
+    const state = { ...Result.getOrThrow(emptyFurnaceState()), output }
     const result = (smeltedCount: number) => ({
       action: 'AdvanceFurnace' as const, requestId: 'goal-advance', success: true,
       plan: { before: state, after: state, advancedSecs: 1, deferredSecs: 0, smeltedCount, fuelConsumed: 0 },
@@ -105,7 +105,7 @@ describe('goal observations', () => {
   it.effect('finds a fortress only between a nether brick floor and roof in the Nether', () => Effect.gen(function* () {
     const brick = id('nether_brick')
     const blocks = new Map([['1,63,1', brick], ['5,63,1', brick], ['5,67,1', brick], ['9,63,1', brick], ['9,67,1', brick]])
-    const { world, runtime } = yield* setup({ world: { blocks, loaded: ['0,0'] }, dimension: 'nether', spawnPose: at(1.5, 64, 1.5, 'nether') })
+    const { world, runtime } = yield* setup({ world: { blocks, loaded: ['0,0'] }, dimension: 'nether', spawnPose: at(1.5, 64, 1.5) })
     yield* world.chunkStore.load(chunkCoordOfBlock(blockPosition(BlockAxis(1), BlockAxis(63), BlockAxis(1))))
     yield* runtime.tick(idle)
     expect(yield* reached(runtime, 'nether-fortress')).toBe(false)
