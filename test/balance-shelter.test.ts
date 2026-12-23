@@ -1,31 +1,104 @@
 import { expect, it } from '@effect/vitest'
-import { Effect, Option, Ref } from 'effect'
-import { EntityHealthPoints, PositionAxis, RandomSeed, blockIdOf, position } from '@nerima-games/mc-kernel'
+import { Effect, Option, Ref, Result } from 'effect'
+import { BlockAxis, EntityHealthPoints, PositionAxis, RandomSeed, StackCount, blockIdOf, blockPosition, position, type BlockId } from '@nerima-games/mc-kernel'
+import { emptySlots, itemStack } from '@nerima-games/mc-sim'
 import { makeInMemoryWorld } from '../src/domain/in-memory-world.js'
 import { hostileMobSnapshot, type MobBehaviour } from '../src/domain/entities/mob-frame.js'
 import { ZOMBIE_KIND } from '../src/domain/mob/hostile-combat.js'
 import { GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema } from '../src/stages/gameplay-owner-registrations.js'
 import { makeHeadlessRuntime } from '../src/headless/runtime.js'
-import { constructShelter } from '../scripts/balance/shelter.js'
+import { constructShelter, isShelterSealed } from '../scripts/balance/shelter.js'
+
+const block = (name: 'dirt' | 'stone' | 'cobblestone' | 'water') => Option.getOrThrow(blockIdOf(name))
+const stack = (item: 'stone_pickaxe' | 'cobblestone', count: number) => Result.getOrThrow(itemStack(item, StackCount(count)))
+const kit = emptySlots().map((slot, index) => index === 0 ? stack('stone_pickaxe', 1) : index === 1 ? stack('cobblestone', 8) : slot)
+
+type Terrain = Readonly<{ fill: 'dirt' | 'stone'; from?: number; size?: 'chunk' | 'platform'; inventory?: typeof kit; ticks?: number; edits?: ReadonlyArray<readonly [string, BlockId | undefined]> }>
+
+/** Flat ground with its surface at y 63. A platform is the single column under the player and its walls. */
+const open = ({ fill, from = 59, size = 'chunk', inventory, ticks, edits = [] }: Terrain) => Effect.gen(function* () {
+  const blocks = new Map<string, BlockId>()
+  const [low, high] = size === 'chunk' ? [0, 15] : [7, 9]
+  for (let x = low; x <= high; x += 1) for (let z = low; z <= high; z += 1) for (let y = from; y <= 63; y += 1) blocks.set(`${x},${y},${z}`, block(fill))
+  for (const [key, value] of edits) {
+    if (value === undefined) blocks.delete(key)
+    else blocks.set(key, value)
+  }
+  const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,0'] }, spawnPose: { feetPosition: position(PositionAxis(8.5), PositionAxis(64), PositionAxis(8.5)), yawRadians: 0, pitchRadians: 0 }, ...(inventory === undefined ? {} : { inventory }) })
+  if (ticks !== undefined) yield* world.time.restore({ ticks, dayLengthTicks: 24000 })
+  const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
+  return { world, runtime, store: world.chunkStore }
+})
+
+const build = (terrain: Terrain) => Effect.gen(function* () {
+  const opened = yield* open(terrain)
+  return { ...opened, result: yield* constructShelter(opened.runtime, opened.store) }
+})
+
+const blockAt = (store: Effect.Success<ReturnType<typeof open>>['store'], x: number, y: number, z: number) => Effect.map(
+  store.getBlock(blockPosition(BlockAxis(x), BlockAxis(y), BlockAxis(z))),
+  (reading) => reading._tag === 'Block' ? reading.block : undefined,
+)
 
 it.effect('builds a closed shelter by mining and placing owned blocks', () => Effect.gen(function* () {
-  const dirt = Option.getOrThrow(blockIdOf('dirt'))
-  const blocks = new Map<string, typeof dirt>()
-  for (let x = 0; x < 16; x += 1) for (let z = 0; z < 16; z += 1) for (let y = 59; y <= 63; y += 1) blocks.set(`${x},${y},${z}`, dirt)
-  const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,0'] }, spawnPose: { feetPosition: position(PositionAxis(8.5), PositionAxis(64), PositionAxis(8.5)), yawRadians: 0, pitchRadians: 0 } })
-  const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
-  const result = yield* constructShelter(runtime, world.chunkStore)
+  const { store, result } = yield* build({ fill: 'dirt' })
   expect(result.status, result.reason).toBe('closed')
   expect(result.operations.some((entry) => entry.intent === 'mine')).toBe(true)
   expect(result.operations.some((entry) => entry.intent === 'place')).toBe(true)
+  if (result.status !== 'closed') return
+  expect(result.position).toEqual({ x: 8, y: 61, z: 8 })
+  expect(yield* isShelterSealed(store, result.position)).toBe(true)
+}))
+
+it.effect('digs stone with a pickaxe and roofs it with cobblestone', () => Effect.gen(function* () {
+  const { store, result } = yield* build({ fill: 'stone', inventory: kit })
+  expect(result.status, result.reason).toBe('closed')
+  if (result.status !== 'closed') return
+  const { x, y, z } = result.position
+  expect(yield* blockAt(store, x, y + 2, z)).toBe(block('cobblestone'))
+}))
+
+it.effect('plugs the holes in the walls of the only column it has', () => Effect.gen(function* () {
+  const { store, result } = yield* build({ fill: 'stone', size: 'platform', inventory: kit, edits: [['9,61,8', undefined], ['9,62,8', undefined], ['8,61,9', undefined]] })
+  expect(result.status, result.reason).toBe('closed')
+  if (result.status !== 'closed') return
+  expect(result.position).toEqual({ x: 8, y: 61, z: 8 })
+  for (const [x, y, z] of [[9, 61, 8], [9, 62, 8], [8, 61, 9]] as const) expect(yield* blockAt(store, x, y, z)).toBe(block('cobblestone'))
+  expect(yield* isShelterSealed(store, result.position)).toBe(true)
+}))
+
+it.effect('does not dig a column over a cavity', () => Effect.gen(function* () {
+  for (const hole of ['8,62,8', '8,60,8']) {
+    const { result } = yield* build({ fill: 'stone', inventory: kit, edits: [[hole, undefined]] })
+    expect(result.status, result.reason).toBe('closed')
+    if (result.status !== 'closed') return
+    expect([result.position.x, result.position.z], hole).not.toEqual([8, 8])
+  }
+}))
+
+it.effect('does not dig a column that opens onto water', () => Effect.gen(function* () {
+  const { result } = yield* build({ fill: 'stone', inventory: kit, edits: [['9,61,8', block('water')]] })
+  expect(result.status, result.reason).toBe('closed')
+  if (result.status !== 'closed') return
+  expect(Math.max(Math.abs(result.position.x - 9), Math.abs(result.position.z - 8))).toBeGreaterThan(1)
+}))
+
+it.effect('gives up after three failed attempts', () => Effect.gen(function* () {
+  // Bare hands mine two stone blocks within the digging limit, never three.
+  const { result } = yield* build({ fill: 'stone', from: 40 })
+  expect(result.status).toBe('unmeasurable')
+  expect(result.reason.split('; ')).toHaveLength(3)
+}))
+
+it.effect('fails when night begins before the shelter is closed', () => Effect.gen(function* () {
+  const { result } = yield* build({ fill: 'dirt', ticks: 17990 })
+  expect(result).toMatchObject({ status: 'unmeasurable', reason: 'night began before the shelter was closed' })
 }))
 
 it.effect('keeps a pursuing zombie outside the constructed shelter', () => Effect.gen(function* () {
-  const dirt = Option.getOrThrow(blockIdOf('dirt'))
-  const blocks = new Map<string, typeof dirt>()
-  for (let x = 0; x < 16; x += 1) for (let z = 0; z < 16; z += 1) for (let y = 59; y <= 63; y += 1) blocks.set(`${x},${y},${z}`, dirt)
-  const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,0'] }, spawnPose: { feetPosition: position(PositionAxis(8.5), PositionAxis(64), PositionAxis(8.5)), yawRadians: 0, pitchRadians: 0 } })
+  const { world } = yield* open({ fill: 'dirt' })
   const zombie = yield* world.entities.spawn({ kind: ZOMBIE_KIND, feetPosition: position(PositionAxis(8.5), PositionAxis(64), PositionAxis(14.5)), healthPoints: EntityHealthPoints(20), behaviour: hostileMobSnapshot(undefined) })
+  // The runtime takes the entity roster it starts with, so it is made after the spawn.
   const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
   const result = yield* constructShelter(runtime, world.chunkStore)
   expect(result.status, result.reason).toBe('closed')
