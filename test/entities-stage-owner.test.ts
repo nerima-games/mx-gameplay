@@ -7443,6 +7443,13 @@ describe('creeper line of sight and blast exposure', () => {
     expect(shielded.entity('test:zombie')?.healthPoints).toBe(19)
   })
 
+  it('shields the part of a body inside a slab from a level blast', async () => {
+    const sunk = { creeperFeet: at(2.5, 64.25, 2.5), playerFeet: at(0.5, 64.25, 2.5) }
+    const open = await scene({ _tag: 'Lit', burnedSecs: 1.49 }, [], [], sunk)
+    const covered = await scene({ _tag: 'Lit', burnedSecs: 1.49 }, [slabAt(0, 64, 2)], [], sunk)
+    expect(covered.playerHealth).toBeGreaterThan(open.playerHealth)
+  })
+
   it('does not let the slab underfoot shield the player from a blast above it', async () => {
     const raised = { creeperFeet: at(2.5, 65.5, 2.5), playerFeet: at(0.5, 64.5, 2.5) }
     const open = await scene({ _tag: 'Lit', burnedSecs: 1.49 }, [], [], raised)
