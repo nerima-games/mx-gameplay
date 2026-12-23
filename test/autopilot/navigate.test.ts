@@ -103,7 +103,7 @@ describe('local path', () => {
   it('does not walk off a ledge into a block above the landing', () => {
     const ledge = (x: number) => x <= 4 ? 65 : 63
     expect(stepOn(corridor(ledge), [4, 66, 4])).toEqual({ x: 5, y: 64, z: 4 })
-    expect(stepOn(corridor(ledge, [[5, 66, 4, stone]]), [4, 66, 4])).toEqual({ x: 3, y: 66, z: 4 })
+    expect(stepOn(corridor(ledge, [[5, 67, 4, stone]]), [4, 66, 4])).toEqual({ x: 3, y: 66, z: 4 })
   })
 
   it('does not stand beside lava', () => {
