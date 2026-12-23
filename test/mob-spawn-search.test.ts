@@ -323,6 +323,17 @@ describe('the spawn ring', () => {
     }),
   )
 
+  it.effect('stands a candidate in the middle of the one column it checked', () =>
+    Effect.gen(function* () {
+      const { found } = yield* searchIn(FLOORED_WORLD, RESIDENT_CHUNKS)
+
+      expect(found.attempts.length).toBeGreaterThan(0)
+      for (const { feetPosition } of found.attempts) {
+        expect([feetPosition.x - Math.floor(feetPosition.x), feetPosition.z - Math.floor(feetPosition.z)]).toEqual([0.5, 0.5])
+      }
+    }),
+  )
+
   it.effect('finds a dark cave floor below a bright surface during daytime', () =>
     Effect.gen(function* () {
       const surfaceLight: Array<readonly [BlockPosition, LightLevels]> = []
@@ -545,8 +556,8 @@ describe('the spawn ring', () => {
         // ring position to a cell and the reference's formula is the position it
         // floors. An off-by-one here would be a real disagreement about which
         // cell a bearing names, not rounding noise.
-        expect(attempt.feetPosition.x).toBe(Math.floor(expected.x))
-        expect(attempt.feetPosition.z).toBe(Math.floor(expected.z))
+        expect(Math.floor(attempt.feetPosition.x)).toBe(Math.floor(expected.x))
+        expect(Math.floor(attempt.feetPosition.z)).toBe(Math.floor(expected.z))
       }
     }),
   )

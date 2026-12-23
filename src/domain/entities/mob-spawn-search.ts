@@ -221,7 +221,6 @@ export const searchSpawnCandidates = (
         const x = Math.floor(target.x + radius * Math.cos(angle))
         const z = Math.floor(target.z + radius * Math.sin(angle))
 
-        const distanceToPlayerBlocksXZ = Math.hypot(x - target.x, z - target.z)
         const probeAt = at(x, 0, z)
         if (probeAt === undefined) {
           unreadable += 1
@@ -260,8 +259,12 @@ export const searchSpawnCandidates = (
         )
         let columnUnreadable = false
         const attemptsBeforeColumn = attempts.length
-        const positionX = PositionAxis(x)
-        const positionZ = PositionAxis(z)
+        // A body centred on the column stays inside the cells checked below. The ghast's
+        // four-wide body is checked around the block corner instead.
+        const centre = kind === 'ghast' ? 0 : 0.5
+        const positionX = PositionAxis(x + centre)
+        const positionZ = PositionAxis(z + centre)
+        const distanceToPlayerBlocksXZ = Math.hypot(positionX - target.x, positionZ - target.z)
 
         for (let groundY = CHUNK_HEIGHT - 3; groundY >= 0; groundY -= 1) {
           const positionY = PositionAxis(groundY + 1)

@@ -73,6 +73,8 @@ describe('skipping a failed path search', () => {
     const run = lockstep(store, rosterOf([pig({ x: 2, y: 64, z: 2 }, { x: 8, y: 64, z: 2 })]), counter)
     const coords = [chunkCoord(0, 0)]
     expect(yield* run.step(coords)).toEqual({ withRecords: 1, without: 1 })
+    // The new mob lands on its first tick, which changes its movement, so one more search runs.
+    expect(yield* run.step(coords)).toEqual({ withRecords: 1, without: 1 })
     expect(yield* run.step(coords)).toEqual({ withRecords: 0, without: 1 })
     yield* store.setBlock(blockPosition(3, 65, 2), AIR_ID)
     expect(yield* run.step(coords)).toEqual({ withRecords: 1, without: 1 })
@@ -85,6 +87,7 @@ describe('skipping a failed path search', () => {
     const twin = pig({ x: 2, y: 64, z: 2 }, { x: 8, y: 64, z: 2 })
     const run = lockstep(store, rosterOf([twin, twin]), counter)
     const coords = [chunkCoord(0, 0)]
+    yield* run.step(coords)
     yield* run.step(coords)
     expect(yield* run.step(coords)).toEqual({ withRecords: 0, without: 2 })
     yield* store.setBlock(blockPosition(3, 65, 2), AIR_ID)
@@ -100,6 +103,7 @@ describe('skipping a failed path search', () => {
     const both = [chunkCoord(0, 0), chunkCoord(1, 0)]
     const searched = (coords: typeof both) => Effect.map(run.step(coords), (searches) => searches.withRecords)
 
+    expect(yield* searched(both)).toBe(1)
     expect(yield* searched(both)).toBe(1)
     expect(yield* searched(both)).toBe(0)
     // A column the search never read is not part of its record.

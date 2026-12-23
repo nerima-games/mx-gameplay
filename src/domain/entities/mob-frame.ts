@@ -306,16 +306,19 @@ import {
   repairMobMovementState,
   stepEcosystemMob,
   stepMobMeleeAttack,
+  wanderHeadings,
   type EcosystemAttack,
   type EcosystemMobState,
   type MobStateRepairFailure,
 } from '../mob/mob-ecosystem.js'
 import {
   initialMobMovementState,
+  mobCanStandAt,
   movementFeetPosition,
   mobMovementCell,
   mobMovementReadTracker,
   movementStateForGoal,
+  stepMobWithoutPath,
   stepVolumetricMobMovement,
 } from './mob-movement-world.js'
 import {
@@ -2028,6 +2031,31 @@ export const hasMobMovementCandidates = (
   return movementGoalDiffers(entity, movementGoalFor(entity, ecosystem, target)) || movementHasMomentum(previous)
 })
 
+/** mc-sim's default of 256 is too small for hostiles that spawn up to 40 blocks away on uneven ground. */
+const MOB_PATH_NODE_BUDGET = NonNegativeTickCount(1024)
+
+const WANDER_HEIGHT_OFFSETS = [0, 1, -1, 2, -2, 3, -3, 4, -4] as const
+
+/** `goal` moved to a height a walker can stand at, turning away from columns that have none. */
+const standingGoalFor = (
+  entity: MobEntity,
+  ecosystem: EcosystemMobState,
+  goal: Position,
+  world: MobMovementWorldAdapter,
+): Position => {
+  const { width, height } = entityMovementDimensionsOf(entity.kind)
+  const scale = ecosystem.animal !== undefined && ecosystem.animal.growthTicks > 0 ? 0.5 : 1
+  for (const heading of wanderHeadings(entity.kind, ecosystem, entity.feetPosition, goal)) {
+    const column = mobMovementCell(heading)
+    if (column === undefined) continue
+    for (const offset of WANDER_HEIGHT_OFFSETS) {
+      if (!mobCanStandAt(world, { ...column, y: BlockAxis(column.y + offset) }, width * scale, height * scale)) continue
+      return offset === 0 ? heading : kernelPosition(heading.x, PositionAxis(column.y + offset), heading.z)
+    }
+  }
+  return goal
+}
+
 /** A path search that failed, with everything its result depended on. */
 export type FailedMobPathSearch = Readonly<{
   movement: MobMovementState
@@ -2074,8 +2102,15 @@ export const planMobMovementRoster = (
     const ecosystem = ecosystemResult.success
     if (ecosystem === undefined) continue
     const previous = snapshot?.movement ?? ecosystem.movement
-    const goal = movementGoalFor(entity, ecosystem, target)
-    if (!movementGoalDiffers(entity, goal) && !movementHasMomentum(previous)) continue
+    const wanted = movementGoalFor(entity, ecosystem, target)
+    if (!movementGoalDiffers(entity, wanted) && !movementHasMomentum(previous)) continue
+    world.resetQueryFailure()
+    const goal = standingGoalFor(entity, ecosystem, wanted, world)
+    const goalFailure = world.queryFailure()
+    if (goalFailure !== undefined) {
+      faults.push({ _tag: 'MobMovementRosterFailure', reason: 'world-query-failed', entityId: entity.id, worldFailure: goalFailure })
+      continue
+    }
     let mode: 'ground' | 'swimmer' | undefined
     if (entity.kind === 'drowned') {
       const cell = mobMovementCell(entity.feetPosition)
@@ -2131,10 +2166,6 @@ export const planMobMovementRoster = (
   }
   const tracker = mobMovementReadTracker(world)
   for (const entry of orderedEntries) {
-    if (searchesRemaining === 0) {
-      updated.set(entry.entity, { entry, movement: entry.movement, feet: entry.entity.feetPosition })
-      continue
-    }
     world.resetQueryFailure()
     if (entry.movement.profile.kind === 'swimmer' || entry.movement.profile.kind === 'flyer') {
       const moved = stepVolumetricMobMovement(entry.movement, world, entry.entity.kind === 'drowned')
@@ -2163,14 +2194,16 @@ export const planMobMovementRoster = (
         : { entry, movement: moved.success, feet: movementFeetPosition(moved.success) })
       continue
     }
-    const failed = failedSearches.get(entry.entity.id)
+    // With the budget spent, a one-node search lets mc-sim tell which walkers need none; the others wait.
+    const spent = searchesRemaining === 0
+    const failed = spent ? undefined : failedSearches.get(entry.entity.id)
     // The same movement over the same chunk objects fails the same way, so the search is not repeated.
     // It still counts against this tick's budget, or mobs the budget used to stop would start moving.
     const replayed = failed !== undefined && tracker !== undefined &&
       Equal.equals(failed.movement, entry.movement) && tracker.unchanged(failed.footprint)
       ? failed.step
       : undefined
-    if (replayed === undefined) {
+    if (replayed === undefined && !spent) {
       failedSearches.delete(entry.entity.id)
       tracker?.restart()
     }
@@ -2178,7 +2211,9 @@ export const planMobMovementRoster = (
       mobs: [entry.movement],
       world,
       searchCursor: NonNegativeTickCount(0),
-      settings: { maxSearchesPerTick: NonNegativeTickCount(searchesRemaining) },
+      settings: spent
+        ? { maxNodesPerSearch: NonNegativeTickCount(1), maxSearchesPerTick: NonNegativeTickCount(1) }
+        : { maxNodesPerSearch: MOB_PATH_NODE_BUDGET, maxSearchesPerTick: NonNegativeTickCount(searchesRemaining) },
     })
     if (simResult._tag === 'MobMovementRejected') {
       faults.push({
@@ -2187,6 +2222,10 @@ export const planMobMovementRoster = (
         entityId: entry.entity.id,
         failure: simResult.failure,
       })
+      continue
+    }
+    if (spent && Number(simResult.searchesPerformed) > 0) {
+      updated.set(entry.entity, { entry, movement: entry.movement, feet: entry.entity.feetPosition })
       continue
     }
     if (Number(simResult.searchesPerformed) > 0) searchesRemaining -= Number(simResult.searchesPerformed)
@@ -2201,6 +2240,7 @@ export const planMobMovementRoster = (
       continue
     }
     const outcome = simResult.outcomes[0]!
+    let next: MobMovementState
     if (outcome._tag === 'MobStepFailed') {
       const pathFailure = outcome.failure._tag === 'MobMovementPathFailure' &&
         (outcome.failure.failure._tag === 'NoPath' ||
@@ -2212,11 +2252,27 @@ export const planMobMovementRoster = (
       if (replayed === undefined && tracker !== undefined) {
         failedSearches.set(entry.entity.id, { movement: entry.movement, footprint: tracker.footprint(), step: simResult })
       }
-      updated.set(entry.entity, { entry, movement: entry.movement, feet: entry.entity.feetPosition })
-      continue
+      const fallen = stepMobWithoutPath(entry.movement, world)
+      if (Result.isFailure(fallen)) {
+        faults.push({ _tag: 'MobMovementRosterFailure', reason: 'step-failed', entityId: entry.entity.id,
+          failure: { _tag: 'MobMovementPhysicsFailure', index: NonNegativeTickCount(0), reason: 'step-body-failed' } })
+        continue
+      }
+      const fallFailure = world.queryFailure()
+      if (fallFailure !== undefined) {
+        faults.push({ _tag: 'MobMovementRosterFailure', reason: 'world-query-failed', entityId: entry.entity.id, worldFailure: fallFailure })
+        continue
+      }
+      if (fallen.success === entry.movement) {
+        updated.set(entry.entity, { entry, movement: entry.movement, feet: entry.entity.feetPosition })
+        continue
+      }
+      next = fallen.success
+    } else {
+      next = outcome.state
     }
-    const feet = movementFeetPosition(outcome.state)
-    const overlapsUnloaded = world.bodyOverlapsUnloadedCell(outcome.state)
+    const feet = movementFeetPosition(next)
+    const overlapsUnloaded = world.bodyOverlapsUnloadedCell(next)
     if (Result.isFailure(overlapsUnloaded)) {
       faults.push({
         _tag: 'MobMovementRosterFailure',
@@ -2230,7 +2286,7 @@ export const planMobMovementRoster = (
       updated.set(entry.entity, { entry, movement: entry.movement, feet: entry.entity.feetPosition })
       continue
     }
-    updated.set(entry.entity, { entry, movement: outcome.state, feet })
+    updated.set(entry.entity, { entry, movement: next, feet })
   }
 
   const entities = roster.entities.map((entity) => {
