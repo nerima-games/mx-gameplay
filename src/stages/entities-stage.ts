@@ -653,6 +653,13 @@ const projectileWorldFor = (
       shapes.set(`${x},${y},${z}`, surface.shape)
       return true
     }
+    // voxelRaycast never tests its origin cell, so an unloaded origin has to be deferred here.
+    if (mode === 'shape') {
+      const origin = cellAt(from)
+      if (Result.isSuccess(origin) && projectileRayMustDeferForCell(origin.success.cell)) {
+        return Result.fail({ _tag: 'ProjectilePathUnavailable', cell: origin.success.position })
+      }
+    }
     const ray = mode === 'voxel'
       ? raycastArrowBlock(from, to, isBlocking)
       : voxelRaycast(from,

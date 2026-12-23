@@ -7401,6 +7401,29 @@ describe('creeper line of sight and blast exposure', () => {
     expect(behindGlass.playerHealth).toBe(20)
   })
 
+  it('does not light a creeper whose eye is in an unloaded cell', async () => {
+    const harness = await Effect.runPromise(makeHarness({
+      entities: [{ ...creeperAt(0, 64), feetPosition: at(16.5, 64, 2.5), behaviour: { _tag: 'Dormant' } }],
+      playerPose: { ...INITIAL_PLAYER_POSE, feetPosition: at(15.5, 64, 2.5) },
+    }))
+    await harness.run(makeDeltaTimeSecs(0.02))
+    const roster = await Effect.runPromise(strictRoster(harness.coordinator))
+    expect(fuseOf(roster.state.entities[0])).toStrictEqual({ _tag: 'Dormant' })
+  })
+
+  it('leaves one point of damage for a mob sampled only from unloaded cells', async () => {
+    const harness = await Effect.runPromise(makeHarness({
+      entities: [
+        { ...creeperAt(0, 64), feetPosition: at(14.5, 64, 2.5), behaviour: { _tag: 'Lit', burnedSecs: 1.49 } },
+        { ...zombie, feetPosition: at(16.5, 64, 2.5) },
+      ],
+      playerPose: { ...INITIAL_PLAYER_POSE, feetPosition: at(12.5, 64, 2.5) },
+    }))
+    await harness.run(makeDeltaTimeSecs(0.02))
+    const roster = await Effect.runPromise(strictRoster(harness.coordinator))
+    expect(roster.state.entities.find((entity) => entity.id === 'test:zombie')?.healthPoints).toBe(19)
+  })
+
   it('leaves one point of damage for a mob completely behind glass', async () => {
     const open = await scene({ _tag: 'Lit', burnedSecs: 1.49 }, [], [zombie])
     const shielded = await scene({ _tag: 'Lit', burnedSecs: 1.49 }, wall(3, 3), [zombie])
