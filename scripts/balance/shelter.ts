@@ -13,7 +13,7 @@ import type { OperationRecord } from './progression.js'
 type Cell = Readonly<{ x: number; y: number; z: number }>
 
 const MAX_ATTEMPTS = 3
-const SEARCH_RADIUS = 8
+const SEARCH_RADIUS = 16
 const DEPTH = 3
 const WALK_TICK_LIMIT = 100
 const DIG_TICK_LIMIT = 300
