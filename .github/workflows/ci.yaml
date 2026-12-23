@@ -148,14 +148,26 @@ jobs:
 
   # A shard sees only its own part of the suite, so its thresholds are zeroed
   # here. The gate is the `coverage` job, which applies vitest.config.ts to the
-  # sum of all shards.
+  # sum of all shards. night-branch-seed1 is one test that takes about nine
+  # minutes under coverage, so it has a job of its own.
   coverage-shard:
+    name: coverage-shard (${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        include:
+          - shard: 1
+            select: --shard=1/4 --exclude=test/autopilot/night-branch-seed1.test.ts
+          - shard: 2
+            select: --shard=2/4 --exclude=test/autopilot/night-branch-seed1.test.ts
+          - shard: 3
+            select: --shard=3/4 --exclude=test/autopilot/night-branch-seed1.test.ts
+          - shard: 4
+            select: --shard=4/4 --exclude=test/autopilot/night-branch-seed1.test.ts
+          - shard: night-branch-seed1
+            select: test/autopilot/night-branch-seed1.test.ts
 
     steps:
       - name: Checkout
@@ -193,7 +205,7 @@ jobs:
       - name: Coverage shard
         run: >-
           nix develop --command pnpm test:coverage
-          --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+          ${{ matrix.select }}
           --reporter=default --reporter=blob
           --coverage.reporter=text-summary
           --coverage.thresholds.statements=0
