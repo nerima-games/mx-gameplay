@@ -12,7 +12,7 @@ plan.md §3.11:
 
 ### 1-1. `pnpm verify` の 3 ゲート（依存境界は `no-restricted-imports` で検査）
 
-`pnpm verify` = `typecheck && lint && test`。CI（`.github/workflows/ci.yaml`）もこの 3 つを実行し、別ステップで coverage も検査する。
+`pnpm verify` = `typecheck && lint && test`。CI（`.github/workflows/ci.yaml`）もこの 3 つを実行し、coverage は `pnpm test` と並列の別 job で検査する。`tests` job は両方が成功したときだけ成功する。
 
 **`pnpm preview` と `pnpm preview:browser` はここに入らない。** プレビューは完成条件（§3）であってゲートではない。
 型検査と lint は適用するが、CI はプレビューを実行しない。Playwright の `pnpm test:browser` も verify / CI とは別に実行する。
