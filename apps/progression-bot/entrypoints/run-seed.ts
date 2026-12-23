@@ -34,16 +34,6 @@ export const parseRunSeedArgs = (args: ReadonlyArray<string>): RunSeedOptions =>
   return { seed: integer('seed', values.seed, 0), objective, maxTicks: integer('max-ticks', values['max-ticks'], 1) }
 }
 
-/** Signals nothing in gameplay observes yet, so a stage that needs one is never timed. */
-const UNOBSERVED_SIGNALS: ReadonlySet<string> = new Set([
-  'placedCraftingTableOpened', 'animalSeen', 'meatCookedInFurnace', 'morningAfterFirstNight', 'ironSmelted',
-  'netherFortressFound', 'enderEyeThrown', 'strongholdFound', 'enderEyeInserted', 'adjacentSolidWalls', 'solidRoof',
-])
-
-const untimed = stages
-  .filter((stage) => stage.alternatives.every((conditions) => conditions.some((condition) => UNOBSERVED_SIGNALS.has(condition.signal))))
-  .map((stage) => stage.id)
-
 type Write = (record: Readonly<Record<string, unknown>>) => void
 
 class RunCut {
@@ -100,7 +90,6 @@ export const reportRun = (
     tick: frame.tick,
     health: (yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints,
     position: frame.pose.feetPosition,
-    untimed,
   })
   return end.outcome
 })
