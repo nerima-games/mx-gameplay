@@ -4,19 +4,17 @@
  * A cell is the block the player's feet are in. Blocks that were never seen are
  * taken to be empty, so only a seen floor or seen water makes a cell standable.
  */
-import { BlockAxis, blockPosition, blockTypeOfId, resolvedBlockOfId, type BlockId, type Position } from '@nerima-games/mc-kernel'
+import { BlockAxis, blockPosition, blockPositionKeyOf, blockTypeOfId, resolvedBlockOfId, type BlockId, type BlockPosition, type BlockPositionKey, type Position } from '@nerima-games/mc-kernel'
 import type { ChunkStoreApi } from '@nerima-games/mc-worldgen'
 import { Effect, Result } from 'effect'
 import { EYE_LEVEL_OFFSET } from '../domain/in-memory-player.js'
 
-export type Cell = Readonly<{ x: number; y: number; z: number }>
-export type KnownBlocks = ReadonlyMap<string, BlockId>
-
-export const cellKey = ({ x, y, z }: Cell): string => `${x},${y},${z}`
+export type KnownBlocks = ReadonlyMap<BlockPositionKey, BlockId>
 
 const DIRECTIONS = [[1, 0], [-1, 0], [0, 1], [0, -1]] as const
 /** Climb one block, stay level, or drop up to three, which never hurts. Highest first. */
 const RISES = [1, 0, -1, -2, -3] as const
+const DEEPEST_STEP = -Math.min(...RISES) + 1
 /** Swimming covers about a twelfth of the distance walking does. */
 const WATER_COST = 12
 /** Added per earlier visit, so a dead end stops looking closer than the way around it. */
@@ -27,6 +25,8 @@ const SIGHT_RANGE = 5
 /** Just inside the top of a block, so the point still belongs to it. */
 const TOP_FACE = 0.999
 
+const cellAt = (x: number, y: number, z: number): BlockPosition => blockPosition(BlockAxis(x), BlockAxis(y), BlockAxis(z))
+
 /**
  * The blocks within sight whose centre or top face the eyes can reach. The top face
  * counts because a floor is walked on from above: its centre is hidden by the nearer
@@ -34,48 +34,51 @@ const TOP_FACE = 0.999
  */
 export const seeFooting = (getBlock: ChunkStoreApi['getBlock'], feet: Position): Effect.Effect<KnownBlocks> => Effect.gen(function* () {
   const eye = { x: feet.x, y: feet.y + EYE_LEVEL_OFFSET, z: feet.z }
-  const cache = new Map<string, Effect.Success<ReturnType<ChunkStoreApi['getBlock']>>>()
-  const read = (cell: Cell) => Effect.gen(function* () {
-    const key = cellKey(cell)
-    const found = cache.get(key)
-    if (found !== undefined) return found
-    const reading = yield* getBlock(blockPosition(BlockAxis(cell.x), BlockAxis(cell.y), BlockAxis(cell.z)))
-    cache.set(key, reading)
-    return reading
-  })
-  const reaches = (cell: Cell, height: number) => Effect.gen(function* () {
+  const center = cellAt(Math.floor(eye.x), Math.floor(eye.y), Math.floor(eye.z))
+  const readings = new Map<BlockPositionKey, BlockId>()
+  const cells: Array<BlockPosition> = []
+  for (let x = center.x - SIGHT_RANGE; x <= center.x + SIGHT_RANGE; x += 1) {
+    for (let y = center.y - SIGHT_RANGE; y <= center.y + SIGHT_RANGE; y += 1) {
+      for (let z = center.z - SIGHT_RANGE; z <= center.z + SIGHT_RANGE; z += 1) {
+        const cell = cellAt(x, y, z)
+        const reading = yield* getBlock(cell)
+        if (reading._tag !== 'Block') continue
+        readings.set(blockPositionKeyOf(cell), reading.block)
+        cells.push(cell)
+      }
+    }
+  }
+  const blockAt = (x: number, y: number, z: number) => readings.get(blockPositionKeyOf(cellAt(x, y, z)))
+  const reaches = (cell: BlockPosition, height: number): boolean => {
     const dx = cell.x + 0.5 - eye.x, dy = cell.y + height - eye.y, dz = cell.z + 0.5 - eye.z
     const distance = Math.hypot(dx, dy, dz)
     if (distance > SIGHT_RANGE) return false
     const steps = Math.ceil(distance * 8)
     for (let step = 1; step < steps; step += 1) {
       const t = step / steps
-      const sample = { x: Math.floor(eye.x + dx * t), y: Math.floor(eye.y + dy * t), z: Math.floor(eye.z + dz * t) }
-      if (sample.x === cell.x && sample.y === cell.y && sample.z === cell.z) break
-      const reading = yield* read(sample)
-      if (reading._tag !== 'Block' || reading.block !== 0) return false
+      const x = Math.floor(eye.x + dx * t), y = Math.floor(eye.y + dy * t), z = Math.floor(eye.z + dz * t)
+      if (x === cell.x && y === cell.y && z === cell.z) break
+      if (blockAt(x, y, z) !== 0) return false
     }
     return true
-  })
-  const seen = new Map<string, BlockId>()
-  for (let x = Math.floor(eye.x) - SIGHT_RANGE; x <= Math.floor(eye.x) + SIGHT_RANGE; x += 1) {
-    for (let y = Math.floor(eye.y) - SIGHT_RANGE; y <= Math.floor(eye.y) + SIGHT_RANGE; y += 1) {
-      for (let z = Math.floor(eye.z) - SIGHT_RANGE; z <= Math.floor(eye.z) + SIGHT_RANGE; z += 1) {
-        const cell = { x, y, z }
-        const reading = yield* read(cell)
-        if (reading._tag === 'Block' && reading.block !== 0 && ((yield* reaches(cell, TOP_FACE)) || (yield* reaches(cell, 0.5)))) seen.set(cellKey(cell), reading.block)
-      }
-    }
+  }
+  // A block with no air beside it cannot be seen, so it needs no ray.
+  const exposed = ({ x, y, z }: BlockPosition) => blockAt(x, y + 1, z) === 0 || blockAt(x, y - 1, z) === 0
+    || DIRECTIONS.some(([dx, dz]) => blockAt(x + dx, y, z + dz) === 0)
+  const seen = new Map<BlockPositionKey, BlockId>()
+  for (const cell of cells) {
+    const key = blockPositionKeyOf(cell)
+    const block = readings.get(key)!
+    if (block !== 0 && exposed(cell) && (reaches(cell, TOP_FACE) || reaches(cell, 0.5))) seen.set(key, block)
   }
   // Lean over each edge: the floor straight below a neighbour is hidden from the middle of this cell.
   const x = Math.floor(feet.x), y = Math.floor(feet.y), z = Math.floor(feet.z)
   for (const [dx, dz] of DIRECTIONS) {
-    for (let below = 0; below <= 1 - Math.min(...RISES); below += 1) {
-      const cell = { x: x + dx, y: y - below, z: z + dz }
-      const reading = yield* read(cell)
-      if (reading._tag !== 'Block') break
-      if (reading.block !== 0) {
-        seen.set(cellKey(cell), reading.block)
+    for (let below = 0; below <= DEEPEST_STEP; below += 1) {
+      const block = blockAt(x + dx, y - below, z + dz)
+      if (block === undefined) break
+      if (block !== 0) {
+        seen.set(blockPositionKeyOf(cellAt(x + dx, y - below, z + dz)), block)
         break
       }
     }
@@ -94,8 +97,8 @@ const kindOf = (block: BlockId | undefined): Kind => {
   return properties.collisionShape === 'none' ? 'open' : 'solid'
 }
 
-const standable = (known: KnownBlocks, { x, y, z }: Cell): 'land' | 'water' | undefined => {
-  const at = (dx: number, dy: number, dz: number) => kindOf(known.get(cellKey({ x: x + dx, y: y + dy, z: z + dz })))
+const standable = (known: KnownBlocks, { x, y, z }: BlockPosition): 'land' | 'water' | undefined => {
+  const at = (dx: number, dy: number, dz: number) => kindOf(known.get(blockPositionKeyOf(cellAt(x + dx, y + dy, z + dz))))
   for (const [dx, dz] of [[0, 0], ...DIRECTIONS] as const) {
     for (const dy of [-1, 0, 1]) if (at(dx, dy, dz) === 'hazard') return undefined
   }
@@ -104,12 +107,12 @@ const standable = (known: KnownBlocks, { x, y, z }: Cell): 'land' | 'water' | un
   return feet === 'open' && head === 'open' && at(0, -1, 0) === 'solid' ? 'land' : undefined
 }
 
-const neighbours = (known: KnownBlocks, from: Cell): ReadonlyArray<Readonly<{ cell: Cell; cost: number }>> => {
-  const open = (x: number, y: number, z: number) => kindOf(known.get(cellKey({ x, y, z }))) === 'open'
+const neighbours = (known: KnownBlocks, from: BlockPosition): ReadonlyArray<Readonly<{ cell: BlockPosition; cost: number }>> => {
+  const open = (x: number, y: number, z: number) => kindOf(known.get(blockPositionKeyOf(cellAt(x, y, z)))) === 'open'
   return DIRECTIONS.flatMap(([dx, dz]) => {
     const x = from.x + dx, z = from.z + dz
     for (const rise of RISES) {
-      const cell = { x, y: from.y + rise, z }
+      const cell = cellAt(x, from.y + rise, z)
       const footing = standable(known, cell)
       if (footing === undefined) continue
       if (rise > 0 && !open(from.x, from.y + 2, from.z)) continue
@@ -123,33 +126,48 @@ const neighbours = (known: KnownBlocks, from: Cell): ReadonlyArray<Readonly<{ ce
   })
 }
 
+/** A cell next to a column in which no block has been seen: walking there shows more. */
+const bordersUnseen = (known: KnownBlocks, { x, y, z }: BlockPosition): boolean =>
+  DIRECTIONS.some(([dx, dz]) => {
+    for (let dy = -DEEPEST_STEP; dy <= 1; dy += 1) if (known.has(blockPositionKeyOf(cellAt(x + dx, y + dy, z + dz)))) return false
+    return true
+  })
+
 /**
- * The first step of the path, over seen cells, to the cell that looks closest to the destination.
+ * The first step of the path over seen cells: the cheapest path to the destination's
+ * column when one is known, otherwise towards the edge of what has been seen that looks
+ * closest to it. `walked` holds the cells stood on so far, which are worth less each time.
  * Returns undefined when no neighbouring cell can be stood on.
  */
 export const nextStep = (
   known: KnownBlocks,
-  from: Cell,
-  destination: Readonly<{ x: number; z: number }>,
-  visits: ReadonlyMap<string, number>,
-): Cell | undefined => {
-  const costs = new Map<string, number>([[cellKey(from), 0]])
-  const queue: Array<Readonly<{ cell: Cell; cost: number; first: Cell | undefined }>> = [{ cell: from, cost: 0, first: undefined }]
-  let best: Readonly<{ step: Cell; score: number }> | undefined
+  from: BlockPosition,
+  destination: Position,
+  walked: ReadonlyArray<BlockPosition>,
+): BlockPosition | undefined => {
+  const visits = new Map<BlockPositionKey, number>()
+  for (const cell of walked) visits.set(blockPositionKeyOf(cell), (visits.get(blockPositionKeyOf(cell)) ?? 0) + 1)
+  const costs = new Map<BlockPositionKey, number>([[blockPositionKeyOf(from), 0]])
+  const queue: Array<Readonly<{ cell: BlockPosition; cost: number; first: BlockPosition | undefined }>> = [{ cell: from, cost: 0, first: undefined }]
+  let edge: Readonly<{ step: BlockPosition; score: number }> | undefined
+  let nearest: Readonly<{ step: BlockPosition; score: number }> | undefined
   while (queue.length > 0) {
     queue.sort((a, b) => b.cost - a.cost)
     const { cell, cost, first } = queue.pop()!
-    if (cost > costs.get(cellKey(cell))!) continue
+    if (cost > costs.get(blockPositionKeyOf(cell))!) continue
     if (first !== undefined) {
-      const score = cost + Math.hypot(destination.x - (cell.x + 0.5), destination.z - (cell.z + 0.5)) + VISIT_COST * (visits.get(cellKey(cell)) ?? 0)
-      if (best === undefined || score < best.score) best = { step: first, score }
+      if (cell.x === Math.floor(destination.x) && cell.z === Math.floor(destination.z)) return first
+      const score = cost + Math.hypot(destination.x - (cell.x + 0.5), destination.z - (cell.z + 0.5)) + VISIT_COST * (visits.get(blockPositionKeyOf(cell)) ?? 0)
+      if (nearest === undefined || score < nearest.score) nearest = { step: first, score }
+      if ((edge === undefined || score < edge.score) && bordersUnseen(known, cell)) edge = { step: first, score }
     }
     for (const next of neighbours(known, cell)) {
       const total = cost + next.cost
-      if (total >= (costs.get(cellKey(next.cell)) ?? Number.POSITIVE_INFINITY)) continue
-      costs.set(cellKey(next.cell), total)
+      const key = blockPositionKeyOf(next.cell)
+      if (total >= (costs.get(key) ?? Number.POSITIVE_INFINITY)) continue
+      costs.set(key, total)
       queue.push({ cell: next.cell, cost: total, first: first ?? next.cell })
     }
   }
-  return best?.step
+  return (edge ?? nearest)?.step
 }

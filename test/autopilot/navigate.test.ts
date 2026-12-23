@@ -1,22 +1,22 @@
 import { describe, expect, it } from '@effect/vitest'
-import { blockIdOf, RandomSeed, type BlockId } from '@nerima-games/mc-kernel'
+import { blockIdOf, blockPositionKeyOf, RandomSeed, type BlockId, type BlockPositionKey } from '@nerima-games/mc-kernel'
 import { Effect, Option } from 'effect'
 import { walkHeadless } from '../../apps/progression-bot/walk.js'
-import { cellKey, nextStep } from '../../src/autopilot/navigate.js'
+import { nextStep } from '../../src/autopilot/navigate.js'
 import type { MobBehaviour } from '../../src/domain/entities/mob-frame.js'
 import { makeInMemoryWorld } from '../../src/domain/in-memory-world.js'
 import { makeHeadlessRuntime } from '../../src/headless/runtime.js'
-import { position } from '../support/coordinate-fixtures.js'
+import { blockPosition, position } from '../support/coordinate-fixtures.js'
 
 const id = (name: Parameters<typeof blockIdOf>[0]) => Option.getOrThrow(blockIdOf(name))
 const stone = id('stone'), water = id('water'), lava = id('lava')
 
 type Fill = (x: number, z: number) => ReadonlyArray<readonly [y: number, block: BlockId]>
 
-const terrain = (fill: Fill): Map<string, BlockId> => {
-  const blocks = new Map<string, BlockId>()
+const terrain = (fill: Fill): Map<BlockPositionKey, BlockId> => {
+  const blocks = new Map<BlockPositionKey, BlockId>()
   for (let x = 0; x < 16; x += 1) for (let z = 0; z < 16; z += 1) {
-    for (const [y, block] of fill(x, z)) blocks.set(cellKey({ x, y, z }), block)
+    for (const [y, block] of fill(x, z)) blocks.set(blockPositionKeyOf(blockPosition(x, y, z)), block)
   }
   return blocks
 }
@@ -37,8 +37,6 @@ const walk = (fill: Fill, from: readonly [number, number, number], to: readonly 
   const health = (yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints
   return { outcome: outcome._tag, feet: after.pose.feetPosition, grounded: after.grounded, health }
 })
-
-const none = new Map<string, number>()
 
 describe('local path', () => {
   it.effect('jumps up a one block step', () => Effect.gen(function* () {
@@ -77,22 +75,22 @@ describe('local path', () => {
 
   it('takes a drop of three but not of four', () => {
     const ledge = (bottom: number) => terrain((x) => x === 4 ? [[66, stone]] : x === 5 ? [[bottom, stone]] : [])
-    const from = { x: 4, y: 67, z: 4 }
-    expect(nextStep(ledge(63), from, { x: 9, z: 4.5 }, none)).toEqual({ x: 5, y: 64, z: 4 })
-    expect(nextStep(ledge(62), from, { x: 9, z: 4.5 }, none)).not.toMatchObject({ x: 5 })
+    const from = blockPosition(4, 67, 4)
+    expect(nextStep(ledge(63), from, position(9, 64, 4.5), [])).toEqual({ x: 5, y: 64, z: 4 })
+    expect(nextStep(ledge(62), from, position(9, 64, 4.5), [])).not.toMatchObject({ x: 5 })
   })
 
   it('keeps a block between itself and lava', () => {
     const known = terrain((x, z) => x === 6 && z === 4 ? [[63, lava]] : [[63, stone]])
-    const step = nextStep(known, { x: 4, y: 64, z: 4 }, { x: 9.5, z: 4.5 }, none)
+    const step = nextStep(known, blockPosition(4, 64, 4), position(9.5, 64, 4.5), [])
     expect(step).toBeDefined()
     expect(step).not.toEqual({ x: 5, y: 64, z: 4 })
   })
 
   it('crosses water only when the way around costs more', () => {
     const channel = terrain((x) => x === 5 ? [[63, water]] : [[63, stone]])
-    expect(nextStep(channel, { x: 4, y: 64, z: 4 }, { x: 9.5, z: 4.5 }, none)).toEqual({ x: 5, y: 63, z: 4 })
+    expect(nextStep(channel, blockPosition(4, 64, 4), position(9.5, 64, 4.5), [])).toEqual({ x: 5, y: 63, z: 4 })
     const puddle = terrain((x, z) => x === 5 && z === 4 ? [[62, stone], [63, water]] : [[63, stone]])
-    expect(nextStep(puddle, { x: 4, y: 64, z: 4 }, { x: 9.5, z: 4.5 }, none)).not.toMatchObject({ x: 5, z: 4 })
+    expect(nextStep(puddle, blockPosition(4, 64, 4), position(9.5, 64, 4.5), [])).not.toMatchObject({ x: 5, z: 4 })
   })
 })

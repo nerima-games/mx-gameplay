@@ -1,9 +1,9 @@
-import { BlockAxis, blockPosition, blockTypeOfId, type BlockId, EntityId, SimulationTick } from '@nerima-games/mc-kernel'
+import { BlockAxis, blockPosition, blockTypeOfId, type BlockId, type BlockPosition, type BlockPositionKey, EntityId, SimulationTick } from '@nerima-games/mc-kernel'
 import { PlayerServiceSnapshotSchema } from '@nerima-games/mc-sim'
 import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { Effect, Result } from 'effect'
 import type { AutopilotIntent, AutopilotOutcome } from '../../src/autopilot/intent.js'
-import { cellKey, nextStep, seeFooting, type Cell } from '../../src/autopilot/navigate.js'
+import { nextStep, seeFooting } from '../../src/autopilot/navigate.js'
 import type { HeadlessRuntime } from '../../src/headless/runtime.js'
 import { requestDroppedItemPickup } from '../../src/stages/registration-core.js'
 import { GAMEPLAY_PLAYER_OWNER_ID } from '../../src/stages/gameplay-owner-registrations.js'
@@ -14,19 +14,19 @@ const GROUND_EPSILON = 0.001
 
 /** Walk to the destination one seen cell at a time, and report completion only once standing or swimming there. */
 const approach = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, intent: Extract<AutopilotIntent, { readonly _tag: 'Walk' }>): Effect.Effect<AutopilotOutcome> => Effect.gen(function* () {
-  const known = new Map<string, BlockId>()
-  const visits = new Map<string, number>()
+  const known = new Map<BlockPositionKey, BlockId>()
+  const walked: Array<BlockPosition> = []
   const { destination } = intent
   const goal = { x: Math.floor(destination.x), z: Math.floor(destination.z) }
-  let target: Cell | undefined
+  let target: BlockPosition | undefined
   for (let tick = 0; tick < 100; tick += 1) {
     const frame = yield* runtime.observe
     const before = frame.pose.feetPosition
     const player = yield* Effect.result(runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema))
     if (Result.isFailure(player)) return { _tag: 'Failed', reason: 'Unavailable', cause: player.failure }
     const store = stores.forDimension(player.success.state.pose.feetPosition.dimension)
-    const here: Cell = { x: Math.floor(before.x), y: Math.floor(before.y + GROUND_EPSILON), z: Math.floor(before.z) }
-    const feet = yield* store.getBlock(blockPosition(BlockAxis(here.x), BlockAxis(here.y), BlockAxis(here.z)))
+    const here = blockPosition(BlockAxis(Math.floor(before.x)), BlockAxis(Math.floor(before.y + GROUND_EPSILON)), BlockAxis(Math.floor(before.z)))
+    const feet = yield* store.getBlock(here)
     const swimming = feet._tag === 'Block' && Result.getOrUndefined(blockTypeOfId(feet.block)) === 'water'
     const supported = frame.grounded || swimming
     if (supported && Math.hypot(destination.x - before.x, destination.z - before.z) < ARRIVAL_DISTANCE) return { _tag: 'Completed' }
@@ -37,8 +37,8 @@ const approach = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, inten
       if (here.x === goal.x && here.z === goal.z) target = here
       else {
         for (const [key, block] of yield* seeFooting(store.getBlock, before)) known.set(key, block)
-        visits.set(cellKey(here), (visits.get(cellKey(here)) ?? 0) + 1)
-        target = nextStep(known, here, destination, visits)
+        walked.push(here)
+        target = nextStep(known, here, destination, walked)
         if (target === undefined) return { _tag: 'Failed', reason: 'Blocked' }
       }
     }
