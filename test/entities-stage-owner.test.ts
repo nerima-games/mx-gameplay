@@ -7373,6 +7373,23 @@ describe('creeper line of sight and blast exposure', () => {
     expect(fuseOf(open.entity('test:creeper'))).toStrictEqual({ _tag: 'Lit', burnedSecs: 0.05 })
   })
 
+  it('keeps a creeper unlit and records the fault when its sight ray reads a corrupt chunk', async () => {
+    const harness = await Effect.runPromise(makeHarness({
+      entities: [{ ...creeperAt(0, 64), feetPosition: at(2.5, 64, 2.5), behaviour: { _tag: 'Dormant' } }],
+      playerPose: { ...INITIAL_PLAYER_POSE, feetPosition: at(0.5, 64, 2.5) },
+      shortChunkBuffer: true,
+    }))
+    await harness.run(makeDeltaTimeSecs(0.02))
+    const roster = await Effect.runPromise(strictRoster(harness.coordinator))
+    expect(fuseOf(roster.state.entities[0])).toStrictEqual({ _tag: 'Dormant' })
+    expect(await Effect.runPromise(drainGameplayEntityStageFaults(harness.state))).toContainEqual(
+      expect.objectContaining({
+        _tag: 'EntityWorldDataFault', source: 'CreeperSight',
+        failure: expect.objectContaining({ _tag: 'EntityWorldCorruptBuffer' }),
+      }),
+    )
+  })
+
   it('does not light a creeper behind glass', async () => {
     const behindGlass = await scene({ _tag: 'Dormant' }, wall(1, 2))
     expect(fuseOf(behindGlass.entity('test:creeper'))).toStrictEqual({ _tag: 'Dormant' })

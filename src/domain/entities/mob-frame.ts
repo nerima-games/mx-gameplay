@@ -2939,14 +2939,13 @@ const damageFrom = (
     const damage = exposureOf === undefined
       ? reach
       : explosionDamageAt(blast.explosion, distance, exposureOf(blast, entity.id))
-    if (Result.isFailure(damage)) return Result.fail(damage.failure)
 
     // The `Damage` carries its cause all the way in, and `applyMobDamage` records it
     // on the killing blow. See the module header on where it then goes.
-    const applied = applyMobDamage(
+    const applied = Result.flatMap(damage, (hit) => applyMobDamage(
       vitals ?? { healthPoints: entity.healthPoints, lastDeathCause: undefined },
-      damage.success,
-    )
+      hit,
+    ))
     if (Result.isFailure(applied)) return Result.fail(applied.failure)
     vitals = applied.success
   }

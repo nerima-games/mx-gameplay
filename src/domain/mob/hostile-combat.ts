@@ -668,14 +668,11 @@ export const resolvePlayerBlastDamage = (
     const baseDamage = exposureOf === undefined
       ? reach
       : explosionDamageAt(blast.explosion, distance, exposureOf(blast))
-    if (Result.isFailure(baseDamage)) return Result.fail(baseDamage.failure)
-    const scaledAmount = scaleDifficultyDamage({
-      amount: baseDamage.success.amount,
-      difficulty,
-    })
-    if (Result.isFailure(scaledAmount)) {
-      return Result.fail({ _tag: 'InvalidPlayerBlastDamageInput', field: 'difficulty' })
-    }
+    const scaledAmount = Result.flatMap(baseDamage, ({ amount }) => Result.mapError(
+      scaleDifficultyDamage({ amount, difficulty }),
+      () => ({ _tag: 'InvalidPlayerBlastDamageInput', field: 'difficulty' }) as const,
+    ))
+    if (Result.isFailure(scaledAmount)) return Result.fail(scaledAmount.failure)
     if (scaledAmount.success > 0) {
       // Scaling established finiteness; the enclosing condition established positivity.
       const amount = Schema.decodeUnknownSync(DamageAmountSchema)(scaledAmount.success)
