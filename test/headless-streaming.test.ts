@@ -14,16 +14,16 @@ import { emptySlots } from './support/inventory-service-double.js'
 
 const idle = { movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, sprint: false }
 
-/** A stone floor whose top is y=64, spanning chunks 0 to 2 along x. */
-const floor = (): ReadonlyMap<string, BlockId> => {
+/** A stone floor whose top is y=64 by default, spanning chunks 0 to 2 along x. */
+const floor = (top = 64): ReadonlyMap<string, BlockId> => {
   const stone = Option.getOrThrow(blockIdOf('stone'))
   const blocks = new Map<string, BlockId>()
-  for (let x = 0; x < 48; x += 1) for (let z = 4; z <= 12; z += 1) blocks.set(`${x},63,${z}`, stone)
+  for (let x = 0; x < 48; x += 1) for (let z = 4; z <= 12; z += 1) blocks.set(`${x},${top - 1},${z}`, stone)
   return blocks
 }
 
-const openFloor = (x: number, y: number) => Effect.gen(function* () {
-  const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks: floor(), loaded: [] }, spawnPose: { feetPosition: position(x, y, 8.5), yawRadians: 0, pitchRadians: 0 } })
+const openFloor = (x: number, y: number, top = 64) => Effect.gen(function* () {
+  const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks: floor(top), loaded: [] }, spawnPose: { feetPosition: position(x, y, 8.5), yawRadians: 0, pitchRadians: 0 } })
   const stores = { forDimension: () => world.chunkStore }
   const runtime = withTerrainStreaming(yield* makeHeadlessRuntime(world, RandomSeed(42), stores), stores, { radius: ChunkRadius(3) })
   return { runtime, store: world.chunkStore }
@@ -56,11 +56,12 @@ describe('terrain streaming', () => {
   }))
 
   it.effect('takes 2 damage once from a 5 block fall and none from a 3 block fall', () => Effect.gen(function* () {
-    for (const [height, health] of [[5, 18], [3, 20]] as const) {
-      const { runtime } = yield* openFloor(8.5, 64 + height)
+    // The physics measures the drop from 65 to 62 as a hair over three blocks.
+    for (const [top, height, health] of [[64, 5, 18], [64, 3, 20], [62, 3, 20]] as const) {
+      const { runtime } = yield* openFloor(8.5, top + height, top)
       // Read on the landing tick: natural regeneration heals the damage again within a second.
       for (let tick = 0; tick < 40 && !(yield* runtime.observe).grounded; tick += 1) yield* runtime.tick(idle)
-      expect((yield* runtime.observe).pose.feetPosition.y).toBeCloseTo(64, 3)
+      expect((yield* runtime.observe).pose.feetPosition.y).toBeCloseTo(top, 3)
       expect((yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints).toBe(health)
       yield* runtime.tick(idle)
       expect((yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints).toBeGreaterThanOrEqual(health)

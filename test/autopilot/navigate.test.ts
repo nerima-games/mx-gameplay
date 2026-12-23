@@ -2,7 +2,7 @@ import { describe, expect, it } from '@effect/vitest'
 import { blockIdOf, BlockIdSchema, blockPositionKeyOf, RandomSeed, type BlockId, type BlockPositionKey } from '@nerima-games/mc-kernel'
 import { Effect, Option, Schema } from 'effect'
 import { walkHeadless } from '../../apps/progression-bot/walk.js'
-import { nextStep } from '../../src/autopilot/navigate.js'
+import { nextStep, seeFooting } from '../../src/autopilot/navigate.js'
 import type { MobBehaviour } from '../../src/domain/entities/mob-frame.js'
 import { makeInMemoryWorld } from '../../src/domain/in-memory-world.js'
 import { makeHeadlessRuntime } from '../../src/headless/runtime.js'
@@ -80,6 +80,14 @@ describe('local path', () => {
     const result = yield* walk((x) => x <= 4 ? column(63) : [], [2.5, 64, 4.5], [8.5, 64, 4.5])
     expect(result.outcome).not.toBe('Completed')
     expect(result.feet.y).toBeCloseTo(64)
+  }))
+
+  it.effect('sees no footing in a neighbouring column that is not loaded', () => Effect.gen(function* () {
+    const blocks = terrain(() => column(63)).set(blockPositionKeyOf(blockPosition(16, 63, 4)), stone)
+    const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,0'] } })
+    const seen = yield* seeFooting(world.chunkStore.getBlock, position(15.5, 64, 4.5))
+    expect(seen.has(blockPositionKeyOf(blockPosition(14, 63, 4)))).toBe(true)
+    expect(seen.has(blockPositionKeyOf(blockPosition(16, 63, 4)))).toBe(false)
   }))
 
   it('takes a drop of three but not of four', () => {

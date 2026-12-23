@@ -18,13 +18,13 @@ export const loadTerrainAround = (
 ): Effect.Effect<void> =>
   Effect.forEach(chunkCoordsAround(centre, radius * CHUNK_SIZE_XZ), (coord) => Effect.orDie(store.load(coord)), { discard: true })
 
+/** The physics sums each tick's descent, which can put an exact three block drop a hair over three. */
+const FALL_DISTANCE_PRECISION = 1e9
+
 /**
  * Keep the terrain around the player resident and apply fall damage on landing.
  * `runtime.bed` keeps the unwrapped tick: a sleeping player neither moves nor falls.
  */
-/** The physics sums each tick's descent, which can put an exact three block drop a hair over three. */
-const FALL_DISTANCE_PRECISION = 1e9
-
 export const withTerrainStreaming = (
   runtime: HeadlessRuntime,
   stores: ChunkStoreRegistryApi,
