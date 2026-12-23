@@ -14,18 +14,18 @@ const block = (name: 'dirt' | 'stone' | 'cobblestone' | 'water') => Option.getOr
 const stack = (item: 'stone_pickaxe' | 'cobblestone', count: number) => Result.getOrThrow(itemStack(item, StackCount(count)))
 const kit = emptySlots().map((slot, index) => index === 0 ? stack('stone_pickaxe', 1) : index === 1 ? stack('cobblestone', 8) : slot)
 
-type Terrain = Readonly<{ fill: 'dirt' | 'stone'; from?: number; size?: 'chunk' | 'platform' | 'strip'; inventory?: typeof kit; ticks?: number; edits?: ReadonlyArray<readonly [string, BlockId | undefined]> }>
+type Terrain = Readonly<{ fill: 'dirt' | 'stone'; from?: number; size?: 'chunk' | 'platform' | 'field'; inventory?: typeof kit; ticks?: number; edits?: ReadonlyArray<readonly [string, BlockId | undefined]> }>
 
 /** Flat ground with its surface at y 63. A platform is the single column under the player and its walls. */
 const open = ({ fill, from = 59, size = 'chunk', inventory, ticks, edits = [] }: Terrain) => Effect.gen(function* () {
   const blocks = new Map<string, BlockId>()
-  const [xs, zs] = size === 'chunk' ? [[0, 15], [0, 15]] : size === 'platform' ? [[7, 9], [7, 9]] : [[0, 31], [7, 9]]
-  for (let x = xs[0]!; x <= xs[1]!; x += 1) for (let z = zs[0]!; z <= zs[1]!; z += 1) for (let y = from; y <= 63; y += 1) blocks.set(`${x},${y},${z}`, block(fill))
+  const [low, high] = size === 'chunk' ? [0, 15] : size === 'platform' ? [7, 9] : [-32, 47]
+  for (let x = low; x <= high; x += 1) for (let z = low; z <= high; z += 1) for (let y = from; y <= 63; y += 1) blocks.set(`${x},${y},${z}`, block(fill))
   for (const [key, value] of edits) {
     if (value === undefined) blocks.delete(key)
     else blocks.set(key, value)
   }
-  const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: size === 'strip' ? ['0,0', '1,0'] : ['0,0'] }, spawnPose: { feetPosition: position(PositionAxis(8.5), PositionAxis(64), PositionAxis(8.5)), yawRadians: 0, pitchRadians: 0 }, ...(inventory === undefined ? {} : { inventory }) })
+  const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: size === 'field' ? [-2, -1, 0, 1, 2].flatMap((x) => [-2, -1, 0, 1, 2].map((z) => `${x},${z}`)) : ['0,0'] }, spawnPose: { feetPosition: position(PositionAxis(8.5), PositionAxis(64), PositionAxis(8.5)), yawRadians: 0, pitchRadians: 0 }, ...(inventory === undefined ? {} : { inventory }) })
   if (ticks !== undefined) yield* world.time.restore({ ticks, dayLengthTicks: 24000 })
   const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
   return { world, runtime, store: world.chunkStore }
@@ -85,9 +85,10 @@ it.effect('does not dig a column that opens onto water', () => Effect.gen(functi
 }))
 
 it.effect('walks past water-logged ground to a dry column', () => Effect.gen(function* () {
-  // Water every third block below ground up to x 18 rules out every column of the strip up to x 19.
-  const wet = [0, 3, 6, 9, 12, 15, 18].map((x) => [`${x},61,8`, block('water')] as const)
-  const { result } = yield* build({ fill: 'stone', size: 'strip', inventory: kit, edits: wet })
+  // Water every third block below ground, up to x 18, rules out every column up to x 19.
+  const every = (from: number, to: number) => Array.from({ length: Math.floor((to - from) / 3) + 1 }, (_, index) => from + index * 3)
+  const wet = every(-30, 18).flatMap((x) => every(-30, 45).map((z) => [`${x},61,${z}`, block('water')] as const))
+  const { result } = yield* build({ fill: 'stone', size: 'field', inventory: kit, edits: wet })
   expect(result.status, result.reason).toBe('closed')
   if (result.status !== 'closed') return
   expect(result.position.x).toBeGreaterThanOrEqual(20)

@@ -15,7 +15,7 @@ type Cell = Readonly<{ x: number; y: number; z: number }>
 
 const MAX_ATTEMPTS = 3
 /** Walks to a column or to a new viewpoint before the search gives up. */
-const MAX_APPROACHES = 48
+const MAX_APPROACHES = 128
 /** Columns this far from the ones already ruled out are tried first. */
 const SPACING = 3
 /** Where to look next once nothing in sight will do, as offsets from the start. */
@@ -73,12 +73,16 @@ const inspectedCells = ({ x, y, z }: Cell): ReadonlyArray<Cell> => [
 ]
 
 /** The look down taken on the spot, before digging: no fluid or cavity, and no gap that cannot be filled from inside. */
-const isDiggable = (store: ChunkStoreApi, stand: Cell) => Effect.gen(function* () {
+const isDiggable = (store: ChunkStoreApi, stand: Cell, fluids: Set<string>) => Effect.gen(function* () {
   const { x, y, z } = stand
+  let dry = true
   for (const cell of inspectedCells(stand)) {
     const reading = yield* readCell(store, cell.x, cell.y, cell.z)
-    if (reading === 'fluid' || reading === 'unknown') return false
+    // Remembered, so that neighbouring columns facing the same fluid are not walked to.
+    if (reading === 'fluid') fluids.add(cellKey(cell.x, cell.y, cell.z))
+    dry &&= reading !== 'fluid' && reading !== 'unknown'
   }
+  if (!dry) return false
   for (let level = y - DEPTH; level < y; level += 1) if ((yield* readCell(store, x, level, z)) !== 'full') return false
   if (!isFull(yield* readCell(store, x, y - DEPTH - 1, z))) return false
   for (const [dx, dz] of CORNERS) if (!isFull(yield* readCell(store, x + dx, y - DEPTH, z + dz))) return false
@@ -90,7 +94,7 @@ const isDiggable = (store: ChunkStoreApi, stand: Cell) => Effect.gen(function* (
  * The column to walk to next, chosen from what has been seen: a full block with room to stand on it,
  * no fluid already seen around its shaft, and no earlier shaft in the way.
  */
-const chooseColumn = (seen: ReadonlyMap<string, Reading>, feet: Cell, ruledOut: ReadonlyMap<string, Cell>, shafts: ReadonlyMap<string, number>): Cell | undefined => {
+const chooseColumn = (seen: ReadonlyMap<string, Reading>, fluids: ReadonlySet<string>, feet: Cell, ruledOut: ReadonlyMap<string, Cell>, shafts: ReadonlyMap<string, number>): Cell | undefined => {
   const origin = feetCell(feet)
   const covered = (x: number, y: number, z: number) => { const reading = seen.get(cellKey(x, y, z)); return reading === 'full' || reading === 'unbreakable' || reading === 'fluid' }
   const stands: Cell[] = [origin]
@@ -108,7 +112,7 @@ const chooseColumn = (seen: ReadonlyMap<string, Reading>, feet: Cell, ruledOut: 
   }
   const crowded = (stand: Cell) => [...ruledOut.values()].some((other) => Math.hypot(other.x - stand.x, other.z - stand.z) < SPACING)
   return stands
-    .filter((stand) => !ruledOut.has(columnKey(stand)) && !inspectedCells(stand).some((cell) => seen.get(cellKey(cell.x, cell.y, cell.z)) === 'fluid') && !crossesShaft(stand))
+    .filter((stand) => !ruledOut.has(columnKey(stand)) && !inspectedCells(stand).some((cell) => { const key = cellKey(cell.x, cell.y, cell.z); return fluids.has(key) || seen.get(key) === 'fluid' }) && !crossesShaft(stand))
     .map((stand) => ({ stand, crowded: crowded(stand), distance: Math.hypot(stand.x + 0.5 - feet.x, stand.z + 0.5 - feet.z) }))
     .sort((a, b) => Number(a.crowded) - Number(b.crowded) || a.distance - b.distance)[0]?.stand
 }
@@ -141,8 +145,14 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi)
       const { x, y, z } = current.pose.feetPosition
       const dx = stand.x + 0.5 - x, dz = stand.z + 0.5 - z
       const distance = Math.hypot(dx, dz)
-      if (distance <= CENTERED && atHeight(y, stand.y) && current.grounded) return true
-      const blocked = tick > 0 && Math.hypot(current.velocity.x, current.velocity.z) < 0.1
+      const speed = Math.hypot(current.velocity.x, current.velocity.z)
+      if (distance <= CENTERED && atHeight(y, stand.y) && current.grounded) {
+        // Momentum would carry the player's edge onto the next column, which then holds them up.
+        if (speed < 0.1) return true
+        current = yield* step(idle, 'move')
+        continue
+      }
+      const blocked = tick > 0 && speed < 0.1
       current = yield* step({
         ...idle,
         movement: { forward: Math.min(1, distance / WALK_BLOCKS_PER_TICK), strafe: 0 },
@@ -236,6 +246,8 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi)
     return (yield* isShelterSealed(store, position)) ? position : 'shelter shell is not closed'
   })
 
+  const ruledOut = new Map<string, Cell>()
+  const fluids = new Set<string>()
   /** Add what the bot can see from where it stands to what it remembers. */
   const seen = new Map<string, Reading>()
   const look = Effect.gen(function* () {
@@ -246,33 +258,36 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi)
     return view.pose.feetPosition
   })
 
+  /** Walk to a viewpoint, stopping as soon as a column worth trying comes into sight. False when stopped that way. */
   const walkTowards = (x: number, z: number) => Effect.gen(function* () {
     let current = yield* runtime.observe
     for (let tick = 0; tick < WALK_TICK_LIMIT && abandoned === undefined; tick += 1) {
       const dx = x - current.pose.feetPosition.x, dz = z - current.pose.feetPosition.z
-      if (Math.hypot(dx, dz) < 1) return
+      if (Math.hypot(dx, dz) < 1) break
+      // Flat ground is only visible a couple of blocks out, so looking on arrival alone would miss most of it.
+      if (tick % 3 === 2 && chooseColumn(seen, fluids, yield* look, ruledOut, shafts) !== undefined) return false
       const blocked = tick > 0 && Math.hypot(current.velocity.x, current.velocity.z) < 0.1
       current = yield* step({ ...idle, movement: { forward: 1, strafe: 0 }, jump: current.grounded && blocked, viewpoint: { yawRadians: Math.atan2(-dx, -dz), pitchRadians: 0 } }, 'move')
     }
+    return true
   })
 
   const start = (yield* runtime.observe).pose.feetPosition
   const viewpoints = VIEWPOINTS.map((offset) => ({ x: start.x + offset.x, z: start.z + offset.z }))
-  const ruledOut = new Map<string, Cell>()
   const reasons: string[] = []
   for (let approach = 0; approach < MAX_APPROACHES && columns.length < MAX_ATTEMPTS && abandoned === undefined; approach += 1) {
-    const stand = chooseColumn(seen, yield* look, ruledOut, shafts)
+    const stand = chooseColumn(seen, fluids, yield* look, ruledOut, shafts)
     if (stand === undefined) {
-      const viewpoint = viewpoints.shift()
+      const viewpoint = viewpoints[0]
       if (viewpoint === undefined) break
-      yield* walkTowards(viewpoint.x, viewpoint.z)
+      if (yield* walkTowards(viewpoint.x, viewpoint.z)) viewpoints.shift()
       yield* climbOut
       continue
     }
     const reached = yield* walkTo(stand)
     yield* climbOut
     ruledOut.set(columnKey(stand), stand)
-    if (!reached || abandoned !== undefined || !(yield* isDiggable(store, stand))) continue
+    if (!reached || abandoned !== undefined || !(yield* isDiggable(store, stand, fluids))) continue
     columns.push(stand)
     const result = yield* attempt(stand)
     if (typeof result !== 'string' && abandoned === undefined) return { status: 'closed' as const, reason: '', operations, columns, position: result }
