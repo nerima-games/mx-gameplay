@@ -19,8 +19,8 @@ type Terrain = Readonly<{ fill: 'dirt' | 'stone'; from?: number; size?: 'chunk' 
 /** Flat ground with its surface at y 63. A platform is the single column under the player and its walls. */
 const open = ({ fill, from = 59, size = 'chunk', inventory, ticks, edits = [] }: Terrain) => Effect.gen(function* () {
   const blocks = new Map<string, BlockId>()
-  const [low, high] = size === 'platform' ? [7, 9] : [0, 15]
-  for (let x = low; x <= (size === 'strip' ? 31 : high); x += 1) for (let z = low; z <= high; z += 1) for (let y = from; y <= 63; y += 1) blocks.set(`${x},${y},${z}`, block(fill))
+  const [xs, zs] = size === 'chunk' ? [[0, 15], [0, 15]] : size === 'platform' ? [[7, 9], [7, 9]] : [[0, 31], [7, 9]]
+  for (let x = xs[0]!; x <= xs[1]!; x += 1) for (let z = zs[0]!; z <= zs[1]!; z += 1) for (let y = from; y <= 63; y += 1) blocks.set(`${x},${y},${z}`, block(fill))
   for (const [key, value] of edits) {
     if (value === undefined) blocks.delete(key)
     else blocks.set(key, value)
@@ -85,8 +85,8 @@ it.effect('does not dig a column that opens onto water', () => Effect.gen(functi
 }))
 
 it.effect('walks past water-logged ground to a dry column', () => Effect.gen(function* () {
-  // Water every third block below ground up to x 18 rules out every column within 11 blocks of the player.
-  const wet = [0, 3, 6, 9, 12, 15, 18].flatMap((x) => [0, 3, 6, 9, 12, 15].map((z) => [`${x},61,${z}`, block('water')] as const))
+  // Water every third block below ground up to x 18 rules out every column of the strip up to x 19.
+  const wet = [0, 3, 6, 9, 12, 15, 18].map((x) => [`${x},61,8`, block('water')] as const)
   const { result } = yield* build({ fill: 'stone', size: 'strip', inventory: kit, edits: wet })
   expect(result.status, result.reason).toBe('closed')
   if (result.status !== 'closed') return
@@ -98,6 +98,9 @@ it.effect('gives up after three failed attempts', () => Effect.gen(function* () 
   const { result } = yield* build({ fill: 'stone', from: 40 })
   expect(result.status).toBe('unmeasurable')
   expect(result.reason.split('; ')).toHaveLength(3)
+  if (result.status !== 'unmeasurable') return
+  expect(result.reason).toBe('could not dig shelter; could not dig shelter; could not dig shelter')
+  expect(new Set(result.columns.map((column) => `${column.x},${column.z}`)).size).toBe(3)
 }))
 
 it.effect('fails when night begins before the shelter is closed', () => Effect.gen(function* () {

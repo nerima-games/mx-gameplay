@@ -1,13 +1,16 @@
 import { describe, expect, it } from '@effect/vitest'
-import { BlockAxis, EntityHealthPoints, InterpolationFraction, blockIdOf, blockPosition } from '@nerima-games/mc-kernel'
-import { EntityKind } from '@nerima-games/mc-sim'
-import { Effect, Option, Ref } from 'effect'
+import { BlockAxis, ChunkAxis, EntityHealthPoints, InterpolationFraction, RandomSeed, StackCount, blockIdOf, blockPosition, chunkCoord } from '@nerima-games/mc-kernel'
+import { EntityKind, itemStack } from '@nerima-games/mc-sim'
+import { Effect, Option, Ref, Result } from 'effect'
 import { runShelterPolicy } from '../../apps/progression-bot/night-branches.js'
 import { observeNight } from '../../scripts/balance/observation.js'
 import { constructShelter, isShelterSealed } from '../../scripts/balance/shelter.js'
-import { initialBehaviourOfKind } from '../../src/domain/entities/mob-frame.js'
+import { initialBehaviourOfKind, type MobBehaviour } from '../../src/domain/entities/mob-frame.js'
+import { makeGeneratedWorld } from '../../src/domain/in-memory-world.js'
+import { makeHeadlessRuntime } from '../../src/headless/runtime.js'
+import { emptySlots } from '../support/inventory-service-double.js'
 import { position } from '../support/coordinate-fixtures.js'
-import { openPlainsWorld } from '../support/plains-flat-source.js'
+import { openPlainsWorld, plainsFlatSource } from '../support/plains-flat-source.js'
 import { idle, spawn, type World } from '../support/night-shelter-reach.js'
 
 /** Jumps from dusk to just before dawn, so a test does not simulate a whole night. */
@@ -21,7 +24,54 @@ const shortNight = (world: World): World => {
   }) } }
 }
 
+/** Stone ground, so the shelter is roofed and plugged with the cobblestone the player carries. */
+const openStoneWorld = (holes: ReadonlyArray<readonly [number, number]> = []) => Effect.gen(function* () {
+  const stone = Option.getOrThrow(blockIdOf('stone')) as unknown as number
+  const { source, surface } = plainsFlatSource(1)
+  const chunkSource: typeof source = (coord) => Effect.map(source(coord), (chunk) => ({ ...chunk, blocks: chunk.blocks.map((block) => block === 0 ? 0 : stone) }))
+  const inventory = emptySlots().map((slot, index) => index === 0 ? Result.getOrThrow(itemStack('stone_pickaxe', StackCount(1))) : index === 1 ? Result.getOrThrow(itemStack('cobblestone', StackCount(8))) : slot)
+  const generated = yield* makeGeneratedWorld<MobBehaviour>({ seed: 1, chunkSource, inventory })
+  for (let x = -3; x <= 2; x += 1) for (let z = -3; z <= 2; z += 1) yield* generated.chunkStore.load(chunkCoord(ChunkAxis(x), ChunkAxis(z)))
+  const stores = { forDimension: () => generated.chunkStore }
+  const runtime = yield* makeHeadlessRuntime(generated, RandomSeed(1), stores)
+  const feet = (yield* runtime.observe).pose.feetPosition
+  // Offsets are from the cell under the player: [sideways, below the surface].
+  for (const [dx, depth] of holes) yield* generated.chunkStore.setBlock(blockPosition(BlockAxis(Math.floor(feet.x) + dx), BlockAxis(surface + 1 - depth), BlockAxis(Math.floor(feet.z))), Option.getOrThrow(blockIdOf('air')))
+  return { world: generated, runtime, stores, store: generated.chunkStore }
+})
+
+/** A pocket behind the shaft wall, from one to three cells east, two cells high at the bottom. */
+const POCKET = [1, 2, 3].flatMap((dx) => [[dx, 2], [dx, 3]] as const)
+
 describe('shelter reach', () => {
+  for (const [kind, dx] of [['zombie', 3], ['skeleton', 10], ['creeper', 1], ['spider', 3]] as const) {
+    it.effect(`keeps ${kind} at offset ${dx} from getting through a cobblestone roof`, () => Effect.gen(function* () {
+      const world = yield* openStoneWorld()
+      const shelter = yield* constructShelter(world.runtime, world.store)
+      if (shelter.status !== 'closed') return yield* Effect.fail(new Error(shelter.reason))
+      const p = shelter.position
+      expect(yield* world.store.getBlock(blockPosition(BlockAxis(p.x), BlockAxis(p.y + 2), BlockAxis(p.z)))).toMatchObject({ block: Option.getOrThrow(blockIdOf('cobblestone')) })
+      yield* world.world.time.setTimeOfDay(InterpolationFraction(0.6))
+      yield* spawn(world, { kind: EntityKind(kind), feetPosition: position(p.x + dx + 0.5, p.y + 3, p.z + 0.5), healthPoints: EntityHealthPoints(20), behaviour: initialBehaviourOfKind(EntityKind(kind)) })
+      for (let i = 0; i < 400; i += 1) yield* world.runtime.tick(idle)
+      expect(yield* Ref.get(world.runtime.state.playerDamages)).toHaveLength(0)
+      expect(yield* isShelterSealed(world.store, p)).toBe(true)
+    }), 900_000)
+  }
+  for (const kind of ['zombie', 'skeleton', 'spider'] as const) {
+    it.effect(`keeps ${kind} behind a plugged wall from reaching the player`, () => Effect.gen(function* () {
+      const world = yield* openStoneWorld(POCKET)
+      const shelter = yield* constructShelter(world.runtime, world.store)
+      if (shelter.status !== 'closed') return yield* Effect.fail(new Error(shelter.reason))
+      const p = shelter.position
+      for (const level of [p.y, p.y + 1]) expect(yield* world.store.getBlock(blockPosition(BlockAxis(p.x + 1), BlockAxis(level), BlockAxis(p.z)))).toMatchObject({ block: Option.getOrThrow(blockIdOf('cobblestone')) })
+      yield* world.world.time.setTimeOfDay(InterpolationFraction(0.6))
+      yield* spawn(world, { kind: EntityKind(kind), feetPosition: position(p.x + 2.5, p.y, p.z + 0.5), healthPoints: EntityHealthPoints(20), behaviour: initialBehaviourOfKind(EntityKind(kind)) })
+      for (let i = 0; i < 400; i += 1) yield* world.runtime.tick(idle)
+      expect(yield* Ref.get(world.runtime.state.playerDamages)).toHaveLength(0)
+      expect(yield* isShelterSealed(world.store, p)).toBe(true)
+    }), 900_000)
+  }
   for (const [kind, dx] of [['zombie', 0], ['zombie', 3], ['skeleton', 10], ['creeper', 1]] as const) {
     it.effect(`keeps ${kind} at offset ${dx} from reaching the player`, () => Effect.gen(function* () {
       const world = yield* openPlainsWorld(1)
