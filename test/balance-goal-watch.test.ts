@@ -14,7 +14,8 @@ const stone = Option.getOrThrow(blockIdOf('stone'))
 const log = Option.getOrThrow(blockIdOf('oak_log'))
 const idle = { movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, sprint: false } as const
 
-const open = (clock = 0, withLog = false) => Effect.gen(function* () {
+/** 7200 is where a new world starts: morning. */
+const open = (clock = 7200, withLog = false) => Effect.gen(function* () {
   const blocks = new Map<string, typeof stone>([['2,63,4', stone]])
   if (withLog) blocks.set('2,65,3', log)
   const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,0'] }, spawnPose: { feetPosition: position(PositionAxis(2.5), PositionAxis(64), PositionAxis(4.5)), yawRadians: 0, pitchRadians: 0 } })
@@ -68,7 +69,7 @@ describe('goal watch', () => {
   }))
 
   it.effect('records an item at the end of the tick that produced it', () => Effect.gen(function* () {
-    const watch = yield* makeGoalWatch(yield* open(0, true))
+    const watch = yield* makeGoalWatch(yield* open(7200, true))
     let acquired: number | undefined
     for (let step = 0; step < 120 && acquired === undefined; step += 1) {
       yield* watch.runtime.tick({ ...idle, mine: true, viewpoint: { yawRadians: 0, pitchRadians: 0 } })
