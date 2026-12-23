@@ -68,7 +68,8 @@ export const makeSave = (cells: ReadonlyArray<Cell>, dimension: Dimension = 'ove
     const persistence = yield* makeChunkPersistence({ worldId: 'bucket-scene', dimension }).pipe(
       Effect.provideService(StoragePort, storage),
     )
-    yield* persistence.save(chunk)
+    // The in-memory source generates no biomes, and the save format requires them.
+    yield* persistence.save({ ...chunk, biomes: Array.from({ length: 256 }, () => 'PLAINS' as const) })
     return storage
   })
 
