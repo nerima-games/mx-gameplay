@@ -5358,22 +5358,29 @@ export const makeInteractionsStage = (context: GameplayStageContext): StageRegis
                   publishFoodResult(false, 0, outcome)
                   break itemUseAction
                 }
-                const consumedCandidate = candidateForPlayerStorageItemUse(
-                  commit.playerStorageOwnerId,
-                  storageSnapshot.success.state,
-                  heldItem,
-                  'consume',
+                const consumedInventory = Result.getOrUndefined(
+                  request.action === 'EatPotato'
+                    ? Result.map(
+                      removeInventoryItem(storageSnapshot.success.state.inventory, heldItem, 1),
+                      (removal) => removal.removed === 1 ? removal.inventory : undefined,
+                    )
+                    : Result.map(
+                      removeItemAt(storageSnapshot.success.state.inventory, request.slot.slotIndex, heldItem, 1),
+                      (removal) => removal.result._tag === 'Removed' ? removal.inventory : undefined,
+                    ),
                 )
-                if (consumedCandidate === undefined) {
+                if (consumedInventory === undefined) {
                   publishFoodResult(false, 0, { _tag: 'missingItem' })
                   break itemUseAction
                 }
-                let storageCandidate = consumedCandidate
+                let storageCandidate: ReplicatedOwnerCandidate = {
+                  ownerId: commit.playerStorageOwnerId,
+                  state: Result.getOrThrow(withInventory(storageSnapshot.success.state, consumedInventory)),
+                }
                 let droppedItemsCandidate: ReplicatedOwnerCandidate | undefined
                 const remainder = useRemainderComponentOf(heldItem)
                 if (remainder !== undefined) {
-                  const removed = Result.getOrThrow(removeInventoryItem(storageSnapshot.success.state.inventory, heldItem, 1))
-                  const added = Result.getOrThrow(addInventoryItem(removed.inventory, remainder.item, remainder.count))
+                  const added = Result.getOrThrow(addInventoryItem(consumedInventory, remainder.item, remainder.count))
                   storageCandidate = {
                     ownerId: commit.playerStorageOwnerId,
                     state: Result.getOrThrow(withInventory(storageSnapshot.success.state, added.inventory)),

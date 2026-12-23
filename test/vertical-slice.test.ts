@@ -3684,7 +3684,7 @@ describe('the potato farming slice: host input reaches farming rules', () => {
         healthPoints: EntityHealthPoints(20),
         hungerPoints: HungerPoints(10),
         maxHungerPoints: HungerPoints(20),
-      })
+      }, { _tag: 'Inventory', slotIndex: 0 })
       yield* runFrame(stages, STRIDE)
 
       expect(yield* drainItemUseResults(state)).toStrictEqual([

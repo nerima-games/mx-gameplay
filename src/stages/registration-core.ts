@@ -1715,6 +1715,7 @@ export type FarmingItemUseRequest =
       readonly heldItem: ItemType
       readonly vitals: FoodUseRequest['vitals']
       readonly effectRoll: number
+      readonly slot: Extract<StorageLocation, { readonly _tag: 'Inventory' }>
     }
 
 export type FurnaceItemUseRequest = {
@@ -3800,12 +3801,13 @@ export const requestPotatoHarvest = (
   return Ref.update(state.pendingItemUses, (pending) => [...pending, request])
 }
 
-/** Resolve eating for any kernel item, drawing one deterministic status-effect roll. */
+/** Eat one item from the given inventory slot, drawing one deterministic status-effect roll. */
 export const requestFoodUse = (
   state: GameplayFrameState,
   requestId: ItemUseRequestId,
   heldItem: ItemType,
   vitals: FoodUseRequest['vitals'],
+  slot: Extract<StorageLocation, { readonly _tag: 'Inventory' }>,
 ): Effect.Effect<void> =>
   Effect.gen(function* () {
     const seed = yield* Ref.get(state.rollSeed)
@@ -3821,6 +3823,7 @@ export const requestFoodUse = (
       heldItem,
       vitals,
       effectRoll: sampled.effectRoll,
+      slot,
     }
     yield* Ref.update(state.pendingItemUses, (pending) => [...pending, request])
   })
