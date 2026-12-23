@@ -80,6 +80,14 @@ describe('natural spawns in a fortress', () => {
     expect([...kinds].sort()).toEqual(['blaze', 'wither_skeleton'])
   }))
 
+  it.effect('stands a natural spawn at the centre of its block, not the corner', () => Effect.gen(function* () {
+    const found = yield* searchFortressSpawnCandidates(fortressStore(), at(-24, 64, 8), NOON, RandomSeed(1))
+    const [attempt] = found.attempts
+    expect(attempt).toBeDefined()
+    expect(attempt!.feetPosition.x - Math.floor(attempt!.feetPosition.x)).toBe(0.5)
+    expect(attempt!.feetPosition.z - Math.floor(attempt!.feetPosition.z)).toBe(0.5)
+  }))
+
   it.effect('offers nothing without a marker or without a floor', () => Effect.gen(function* () {
     for (const store of [fortressStore({ marker: false }), fortressStore({ floor: false })]) {
       const found = yield* searchFortressSpawnCandidates(store, at(-24, 64, 8), NOON, RandomSeed(1))

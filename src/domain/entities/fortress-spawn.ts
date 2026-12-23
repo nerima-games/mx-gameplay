@@ -147,7 +147,7 @@ const standingCellAt = (
     return {
       chunk,
       groundBlock: BlockId(ground),
-      feetPosition: position(PositionAxis(cell.x), PositionAxis(floorY + 1), PositionAxis(cell.z)),
+      feetPosition: position(PositionAxis(cell.x + 0.5), PositionAxis(floorY + 1), PositionAxis(cell.z + 0.5)),
     }
   })
 
