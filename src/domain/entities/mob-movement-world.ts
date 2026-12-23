@@ -21,7 +21,7 @@ import {
   type MobPathCell,
   type MobPathProfile,
 } from '@nerima-games/mc-sim'
-import { Result, Schema } from 'effect'
+import { Equal, Result, Schema } from 'effect'
 import { entityMovementDimensionsOf } from './entity-dimensions.js'
 import { chunkWindowChunkLookup, type ChunkWindow } from '../chunk-window.js'
 import type { ReadonlyChunk } from '@nerima-games/mc-worldgen'
@@ -207,6 +207,46 @@ export const stepVolumetricMobMovement = (
   return Result.succeed(next)
 }
 
+/**
+ * One tick of physics for a walker that has nowhere to step: it keeps its
+ * vertical speed and drops the horizontal one. Returns `state` itself at rest.
+ */
+export const stepMobWithoutPath = (
+  state: MobMovementState,
+  world: MobMovementWorldAdapter,
+): Result.Result<MobMovementState, Readonly<{ _tag: 'PathlessPhysicsFailure' }>> => {
+  const stepped = stepBody({ ...state.body, vx: BlocksPerSecond(0), vz: BlocksPerSecond(0) }, DeltaTimeSecs(0.05), {
+    ...world.physics,
+    halfWidth: BlockLength(state.profile.width / 2),
+    halfHeight: HalfHeight(state.profile.height / 2),
+    stepHeight: BlockLength(1),
+  })
+  if (Result.isFailure(stepped)) return Result.fail({ _tag: 'PathlessPhysicsFailure' })
+  const { body, isGrounded } = stepped.success
+  return Result.succeed(isGrounded === state.isGrounded && Equal.equals(body, state.body) ? state : { ...state, body, isGrounded })
+}
+
+/** Whether a walker of this size can end a path at `cell`, by mc-sim's rule. */
+export const mobCanStandAt = (
+  world: MobMovementWorldAdapter,
+  cell: MobPathCell,
+  { width, height }: Readonly<{ width: BlockLength; height: BlockLength }>,
+): boolean => {
+  const first = (axis: number) => Math.floor(axis + 0.5 - width / 2 + 1e-10)
+  const last = (axis: number) => Math.floor(axis + 0.5 + width / 2 - 1e-10)
+  const safe = (at: MobPathCell) => world.hazardAt(at) === null
+  for (let x = first(cell.x); x <= last(cell.x); x += 1) {
+    for (let z = first(cell.z); z <= last(cell.z); z += 1) {
+      const at = (y: number): MobPathCell => ({ x: BlockAxis(x), y: BlockAxis(y), z: BlockAxis(z) })
+      for (let y: number = cell.y; y < cell.y + Math.ceil(height); y += 1) {
+        if (!world.isPassable(at(y)) || !safe(at(y))) return false
+      }
+      if (!world.hasSupport(at(cell.y - 1)) || !safe(at(cell.y - 1))) return false
+    }
+  }
+  return true
+}
+
 export const movementStateForGoal = (
   state: MobMovementState,
   goal: Position,
@@ -333,12 +373,13 @@ export const mobMovementWorldFromChunkWindow = (
     const { x, y, z } = state.body
     const halfWidth = state.profile.width / 2
     const halfHeight = state.profile.height / 2
+    // Near the safe-integer limit the half extents round away; the body still occupies its lower cell.
     const minX = Math.floor(x - halfWidth)
-    const maxX = Math.ceil(x + halfWidth) - 1
+    const maxX = Math.max(minX, Math.ceil(x + halfWidth) - 1)
     const minY = Math.floor(y - halfHeight)
-    const maxY = Math.ceil(y + halfHeight) - 1
+    const maxY = Math.max(minY, Math.ceil(y + halfHeight) - 1)
     const minZ = Math.floor(z - halfWidth)
-    const maxZ = Math.ceil(z + halfWidth) - 1
+    const maxZ = Math.max(minZ, Math.ceil(z + halfWidth) - 1)
     if (![minX, maxX, minY, maxY, minZ, maxZ].every(Number.isSafeInteger)) {
       return Result.fail({
         _tag: 'EntityWorldInvalidCell',

@@ -350,6 +350,22 @@ const wanderGoal = (kind: EntityKind, self: Position, phase: number, radius: num
   return position(PositionAxis(self.x + Math.cos(direction) * radius), PositionAxis(y), PositionAxis(self.z + Math.sin(direction) * radius))
 }
 
+const WANDER_HEADINGS = 8
+
+/**
+ * Where a wandering walker may head, starting with `goal` itself. Empty when
+ * `goal` is not this tick's wander goal or the kind does not walk.
+ */
+export const wanderHeadings = (kind: EntityKind, state: EcosystemMobState, self: Position, goal: Position): ReadonlyArray<Position> => {
+  const policy = movementPolicyFor(kind)
+  if (policy?._tag !== 'FleeOrWander' || kind === SQUID_KIND || kind === BAT_KIND) return []
+  const phase = motionPhaseTicks(state.motionPhase)
+  const headings = Array.from({ length: WANDER_HEADINGS }, (_, turn) =>
+    wanderGoal(kind, self, phase + turn * WANDER_TURN_INTERVAL_TICKS, policy.wanderRadius))
+  const current = headings[0]!
+  return current.x === goal.x && current.y === goal.y && current.z === goal.z ? headings : []
+}
+
 export const movementGoalForEcosystemMob = (
   kind: EntityKind,
   state: EcosystemMobState,
