@@ -4,7 +4,7 @@
  * A cell is the block the player's feet are in. Blocks that were never seen are
  * taken to be empty, so only a seen floor or seen water makes a cell standable.
  */
-import { BlockAxis, blockPosition, blockPositionKeyOf, blockTypeOfId, decodeBlockPositionKey, resolvedBlockOfId, type BlockId, type BlockPosition, type BlockPositionKey, type Position } from '@nerima-games/mc-kernel'
+import { BlockAxis, blockPosition, blockPositionKeyOf, blockTypeOfId, resolvedBlockOfId, type BlockId, type BlockPosition, type BlockPositionKey, type Position } from '@nerima-games/mc-kernel'
 import type { ChunkStoreApi } from '@nerima-games/mc-worldgen'
 import { Effect, Result } from 'effect'
 import { EYE_LEVEL_OFFSET } from '../domain/in-memory-player.js'
@@ -103,9 +103,9 @@ const kindOf = (block: BlockId): Kind => {
 }
 
 type Point = Readonly<{ x: number; y: number; z: number }>
-type Terrain = ReadonlyMap<string, Kind>
+type Terrain = ReadonlyMap<BlockPositionKey, Kind>
 
-const pointKey = (x: number, y: number, z: number): string => `${x},${y},${z}`
+const pointKey = (x: number, y: number, z: number): BlockPositionKey => blockPositionKeyOf(cellAt(x, y, z))
 
 const standable = (terrain: Terrain, x: number, y: number, z: number): 'land' | 'water' | undefined => {
   const at = (dx: number, dy: number, dz: number) => terrain.get(pointKey(x + dx, y + dy, z + dz)) ?? 'open'
@@ -157,22 +157,18 @@ export const nextStep = (
   walked: ReadonlyArray<BlockPosition>,
 ): BlockPosition | undefined => {
   // Classify each seen block once; the search asks about the same cells many times.
-  const terrain = new Map<string, Kind>()
-  for (const [key, block] of known) {
-    const at = decodeBlockPositionKey(key)
-    if (at !== undefined) terrain.set(pointKey(at.x, at.y, at.z), kindOf(block))
-  }
-  const visits = new Map<string, number>()
+  const terrain = new Map([...known].map(([key, block]) => [key, kindOf(block)] as const))
+  const visits = new Map<BlockPositionKey, number>()
   for (const { x, y, z } of walked) visits.set(pointKey(x, y, z), (visits.get(pointKey(x, y, z)) ?? 0) + 1)
   const costs = new Map<string, number>([[pointKey(from.x, from.y, from.z), 0]])
   const queue: Array<Readonly<{ cell: Point; cost: number; first: Point | undefined }>> = [{ cell: from, cost: 0, first: undefined }]
   let edge: Readonly<{ step: Point; score: number }> | undefined
   let nearest: Readonly<{ step: Point; score: number }> | undefined
+  // Entering a cell costs the same from every side and cells leave the queue cheapest first, so no queued cost is ever beaten.
   while (queue.length > 0) {
     queue.sort((a, b) => b.cost - a.cost)
     const { cell, cost, first } = queue.pop()!
     const key = pointKey(cell.x, cell.y, cell.z)
-    if (cost > costs.get(key)!) continue
     if (first !== undefined) {
       if (cell.x === Math.floor(destination.x) && cell.z === Math.floor(destination.z)) return cellAt(first.x, first.y, first.z)
       const score = cost + Math.hypot(destination.x - (cell.x + 0.5), destination.z - (cell.z + 0.5)) + VISIT_COST * (visits.get(key) ?? 0)

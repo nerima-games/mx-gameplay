@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@effect/vitest'
-import { blockIdOf, blockPositionKeyOf, RandomSeed, type BlockId, type BlockPositionKey } from '@nerima-games/mc-kernel'
-import { Effect, Option } from 'effect'
+import { blockIdOf, BlockIdSchema, blockPositionKeyOf, RandomSeed, type BlockId, type BlockPositionKey } from '@nerima-games/mc-kernel'
+import { Effect, Option, Schema } from 'effect'
 import { walkHeadless } from '../../apps/progression-bot/walk.js'
 import { nextStep } from '../../src/autopilot/navigate.js'
 import type { MobBehaviour } from '../../src/domain/entities/mob-frame.js'
@@ -80,11 +80,41 @@ describe('local path', () => {
     expect(nextStep(ledge(62), from, position(9, 64, 4.5), [])).not.toMatchObject({ x: 5 })
   })
 
-  it('keeps a block between itself and lava', () => {
-    const known = terrain((x, z) => x === 6 && z === 4 ? [[63, lava]] : [[63, stone]])
-    const step = nextStep(known, blockPosition(4, 64, 4), position(9.5, 64, 4.5), [])
-    expect(step).toBeDefined()
-    expect(step).not.toEqual({ x: 5, y: 64, z: 4 })
+  /** A floor one block wide along z = 4, so the only choices are on or back. */
+  const corridor = (floor: (x: number) => number = () => 63, extra: ReadonlyArray<readonly [number, number, number, BlockId]> = []) => {
+    const blocks = terrain((x, z) => z === 4 ? [[floor(x), stone]] : [])
+    for (const [x, y, z, block] of extra) blocks.set(blockPositionKeyOf(blockPosition(x, y, z)), block)
+    return blocks
+  }
+  const stepOn = (known: Map<BlockPositionKey, BlockId>, from: readonly [number, number, number]) => nextStep(known, blockPosition(...from), position(9.5, 64, 4.5), [])
+
+  it('walks through blocks that nothing collides with', () => {
+    for (const block of [id('torch'), Schema.decodeSync(BlockIdSchema)(65535)]) {
+      expect(stepOn(corridor(undefined, [[5, 64, 4, block]]), [4, 64, 4])).toEqual({ x: 5, y: 64, z: 4 })
+    }
+  })
+
+  it('does not jump under a low ceiling', () => {
+    const rise = (x: number) => x === 5 ? 64 : 63
+    expect(stepOn(corridor(rise), [4, 64, 4])).toEqual({ x: 5, y: 65, z: 4 })
+    expect(stepOn(corridor(rise, [[4, 66, 4, stone]]), [4, 64, 4])).toEqual({ x: 3, y: 64, z: 4 })
+  })
+
+  it('does not walk off a ledge into a block above the landing', () => {
+    const ledge = (x: number) => x <= 4 ? 65 : 63
+    expect(stepOn(corridor(ledge), [4, 66, 4])).toEqual({ x: 5, y: 64, z: 4 })
+    expect(stepOn(corridor(ledge, [[5, 66, 4, stone]]), [4, 66, 4])).toEqual({ x: 3, y: 66, z: 4 })
+  })
+
+  it('does not stand beside lava', () => {
+    expect(stepOn(corridor(), [5, 64, 4])).toEqual({ x: 6, y: 64, z: 4 })
+    expect(stepOn(corridor(undefined, [[6, 63, 5, lava]]), [5, 64, 4])).toEqual({ x: 4, y: 64, z: 4 })
+  })
+
+  it('closes in on the destination inside a walled pen, and reports no step without a neighbour', () => {
+    const pen = terrain((x, z) => x >= 3 && x <= 5 && z === 4 ? [[63, stone]] : x >= 2 && x <= 6 && z >= 3 && z <= 5 ? column(66).slice(3) : [])
+    expect(stepOn(pen, [4, 64, 4])).toEqual({ x: 5, y: 64, z: 4 })
+    expect(stepOn(terrain((x, z) => x === 4 && z === 4 ? [[63, stone]] : []), [4, 64, 4])).toBeUndefined()
   })
 
   it('crosses water only when the way around costs more', () => {
