@@ -373,12 +373,13 @@ export const mobMovementWorldFromChunkWindow = (
     const { x, y, z } = state.body
     const halfWidth = state.profile.width / 2
     const halfHeight = state.profile.height / 2
+    // Near the safe-integer limit the half extents round away; the body still occupies its lower cell.
     const minX = Math.floor(x - halfWidth)
-    const maxX = Math.ceil(x + halfWidth) - 1
+    const maxX = Math.max(minX, Math.ceil(x + halfWidth) - 1)
     const minY = Math.floor(y - halfHeight)
-    const maxY = Math.ceil(y + halfHeight) - 1
+    const maxY = Math.max(minY, Math.ceil(y + halfHeight) - 1)
     const minZ = Math.floor(z - halfWidth)
-    const maxZ = Math.ceil(z + halfWidth) - 1
+    const maxZ = Math.max(minZ, Math.ceil(z + halfWidth) - 1)
     if (![minX, maxX, minY, maxY, minZ, maxZ].every(Number.isSafeInteger)) {
       return Result.fail({
         _tag: 'EntityWorldInvalidCell',
