@@ -1,4 +1,4 @@
-import { blockTypeOfId, position as worldPosition, PositionAxis, type BlockPosition, type Dimension } from '@nerima-games/mc-kernel'
+import { blockTypeOfId, position as worldPosition, PositionAxis, type BlockPosition, type Dimension, type ItemType } from '@nerima-games/mc-kernel'
 import { collectFurnaceOutput, emptyFurnaceState, matchSmeltingRecipe, PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, transferToFurnace, VANILLA_FUEL_RULES, withInventory, type FurnaceCollectionResult, type FurnaceFailure, type FurnaceState, type FurnaceTransferResult, type WorldCommitCoordinatorApi, type WorldCommitCoordinatorError } from '@nerima-games/mc-sim'
 import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { Effect, Result, Semaphore, type Schema } from 'effect'
