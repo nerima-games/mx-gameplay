@@ -2942,10 +2942,8 @@ const damageFrom = (
 
     // The `Damage` carries its cause all the way in, and `applyMobDamage` records it
     // on the killing blow. See the module header on where it then goes.
-    const applied = Result.flatMap(damage, (hit) => applyMobDamage(
-      vitals ?? { healthPoints: entity.healthPoints, lastDeathCause: undefined },
-      hit,
-    ))
+    const before = vitals ?? { healthPoints: entity.healthPoints, lastDeathCause: undefined }
+    const applied = Result.flatMap(damage, (hit) => applyMobDamage(before, hit))
     if (Result.isFailure(applied)) return Result.fail(applied.failure)
     vitals = applied.success
   }
