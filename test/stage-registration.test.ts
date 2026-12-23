@@ -6,6 +6,7 @@
  * invisible to the type checker and to `pnpm check:deps`, because both are
  * violated with STRINGS rather than with imports.
  */
+import { cropCellAbove } from '../src/domain/interactions/plant-crop.js'
 import { describe, expect, it } from '@effect/vitest'
 import { getGoalProgressView } from '../src/stages/goal-observation.js'
 import { SkyLightLevel } from '../src/domain/mob/hostile-spawn'
@@ -160,6 +161,7 @@ import {
   requestTargetedBlockPlacement,
   requestTargetedBlockUse,
   requestTargetedPotatoPlanting,
+  requestTargetedCropPlanting,
   requestTargetedSoilTill,
   requestVillagerTrade,
   restoreFireLifecycle,
@@ -3898,6 +3900,11 @@ describe('the targeted-block family resolves through the same raycast as placeme
     }
   }
 
+  const cropTargetingContextFor = (commit: GameplayStageCommitServices) => ({
+    ...targetingContextFor(commit),
+    cropOwnerId: GAMEPLAY_CROPS_OWNER_ID,
+  })
+
   const commitPlayerPose = (
     context: GameplayTargetingSnapshotContext,
     pose: PlayerPose,
@@ -4458,6 +4465,82 @@ describe('the targeted-block family resolves through the same raycast as placeme
 
       expect(yield* Ref.get(state.pendingItemUses)).toStrictEqual([])
       expect(yield* Ref.get(state.pendingBlockUses)).toStrictEqual([])
+    }),
+  )
+
+  it.effect.each([
+    { seed: 'potato', soil: 'farmland' },
+    { seed: 'wheat_seeds', soil: 'farmland' },
+    { seed: 'nether_wart', soil: 'soul_sand' },
+  ] as const)('requestTargetedCropPlanting enqueues $seed against $soil', ({ seed, soil }) =>
+    Effect.gen(function* () {
+      const { state, store, commit } = yield* aimingAt(Option.getOrThrow(blockIdOf(soil)))
+
+      const target = yield* requestTargetedCropPlanting(state, store.api, cropTargetingContextFor(commit), 'plant', seed)
+
+      expect(Option.isSome(target)).toBe(true)
+      expect(yield* Ref.get(state.pendingItemUses)).toMatchObject([
+        { action: 'PlantCrop', requestId: 'plant', heldItem: seed },
+      ])
+    }),
+  )
+
+  it.effect.each([
+    { label: 'the wrong soil', seed: 'potato', block: 'stone' },
+    { label: 'farmland for nether wart', seed: 'nether_wart', block: 'farmland' },
+    { label: 'an item that is not a seed', seed: 'bread', block: 'farmland' },
+  ] as const)('requestTargetedCropPlanting returns none and enqueues nothing for $label', ({ seed, block }) =>
+    Effect.gen(function* () {
+      const { state, store, commit } = yield* aimingAt(Option.getOrThrow(blockIdOf(block)))
+
+      const target = yield* requestTargetedCropPlanting(state, store.api, cropTargetingContextFor(commit), 'plant', seed)
+
+      expect(Option.isNone(target)).toBe(true)
+      expect(yield* Ref.get(state.pendingItemUses)).toStrictEqual([])
+    }),
+  )
+
+  it.effect('requestTargetedCropPlanting enqueues nothing without a target or a readable crop cell', () =>
+    Effect.gen(function* () {
+      const { state, store, commit } = yield* aimingAt(Option.getOrThrow(blockIdOf('farmland')))
+      const targeting = cropTargetingContextFor(commit)
+      const soilOnly = (other: BlockReading): ChunkStoreApi => ({
+        ...store.api,
+        getBlock: (position) => position.y === AIMED_AT.y ? store.api.getBlock(position) : Effect.succeed(other),
+      })
+      const nothing: ChunkStoreApi = { ...store.api, getBlock: () => Effect.succeed({ _tag: 'ChunkNotLoaded' }) }
+
+      for (const chunks of [nothing, soilOnly({ _tag: 'ChunkNotLoaded' })]) {
+        const target = yield* requestTargetedCropPlanting(state, chunks, targeting, 'plant', 'potato')
+        expect(Option.isNone(target)).toBe(true)
+      }
+      expect(yield* Ref.get(state.pendingItemUses)).toStrictEqual([])
+    }),
+  )
+
+  it.effect('requestTargetedCropPlanting returns none for a cell that still has a crop record', () =>
+    Effect.gen(function* () {
+      const { state, store, commit } = yield* aimingAt(Option.getOrThrow(blockIdOf('farmland')))
+      yield* commit.coordinator.commit({
+        expectedRevision: yield* commit.coordinator.revision,
+        expectedDimensions: [],
+        changes: [{
+          ownerId: GAMEPLAY_CROPS_OWNER_ID,
+          state: {
+            crops: [{
+              dimension: 'overworld',
+              position: Result.getOrThrow(cropCellAbove(AIMED_AT)),
+              crop: 'wheat_crop',
+              growthSecs: 0,
+            }],
+          },
+        }],
+      })
+
+      const target = yield* requestTargetedCropPlanting(state, store.api, cropTargetingContextFor(commit), 'plant', 'potato')
+
+      expect(Option.isNone(target)).toBe(true)
+      expect(yield* Ref.get(state.pendingItemUses)).toStrictEqual([])
     }),
   )
 

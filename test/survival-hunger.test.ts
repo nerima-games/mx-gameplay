@@ -50,6 +50,26 @@ import { makeSurvivalHungerStage } from '../src/stages/survival-hunger-stage'
 import { makeChunkStoreDouble } from './support/chunk-store-double'
 import { makeEntityManagerDouble } from './support/entity-manager-double'
 import { FrameServicesLayer } from './support/frame-services'
+import { StackCount } from '@nerima-games/mc-kernel'
+import { PlayerStorageSnapshotSchema, itemStack } from '@nerima-games/mc-sim'
+import { Stream } from 'effect'
+import {
+  GAMEPLAY_DROPPED_ITEMS_OWNER_ID,
+  GAMEPLAY_PLAYER_STORAGE_OWNER_ID,
+  GAMEPLAY_VITALS_OWNER_ID,
+} from '../src/stages/gameplay-owner-registrations'
+import { DroppedItemOwnerSnapshotSchema } from '../src/domain/entities/dropped-item'
+import {
+  drainItemUseResults,
+  gameplayStages,
+  makeGameplayFrameStateForOwner,
+  requestFoodUse,
+} from '../src/stages/registration'
+import { emptySlots, makeInventoryDouble } from './support/inventory-service-double'
+import { makePlayerServiceDouble } from './support/player-service-double'
+import { runFrame } from './support/frame-runner'
+import { makeGameplayCommitServices, makeTransactionalChunkStoreDouble } from './support/transactional-stage-doubles'
+import { world } from './support/chunk-store-double'
 
 const vitals = (overrides: Partial<PlayerVitals> = {}): PlayerVitals => ({
   healthPoints: EntityHealthPoints(20),
@@ -936,3 +956,78 @@ describe('survival hunger', () => {
     }),
   )
 })
+
+describe('eating food that leaves a container', () => {
+  const stackOf = (item: Parameters<typeof itemStack>[0], count = 1) =>
+    Result.getOrThrow(itemStack(item, StackCount(count)))
+
+  const eat = (held: Parameters<typeof itemStack>[0], slots: ReturnType<typeof emptySlots>) =>
+    Effect.gen(function* () {
+      const store = yield* makeTransactionalChunkStoreDouble(world([]), ['0,0'])
+      const roster = yield* makeEntityManagerDouble<MobBehaviour>()
+      const inventory = yield* makeInventoryDouble(slots)
+      const player = yield* makePlayerServiceDouble()
+      const time = yield* makeTimeService()
+      const commit = {
+        ...(yield* makeGameplayCommitServices(store.api, inventory.api, { vitals: vitals({ hungerPoints: HungerPoints(10) }) })),
+        eventBus: { publish: () => Effect.void, events: Stream.empty },
+      }
+      const state = yield* makeGameplayFrameStateForOwner({
+        coordinator: commit.coordinator,
+        vitalsOwnerId: GAMEPLAY_VITALS_OWNER_ID,
+      })
+      const stages = gameplayStages(state, store.api, roster.api, inventory.api, player.api, time, undefined, {}, commit)
+
+      yield* requestFoodUse(state, 'eat', held, {
+        healthPoints: EntityHealthPoints(20),
+        hungerPoints: HungerPoints(10),
+        maxHungerPoints: HungerPoints(20),
+      })
+      yield* runFrame(stages, DeltaTimeSecs(0))
+
+      const storage = yield* commit.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)
+      const dropped = yield* commit.coordinator.snapshot(GAMEPLAY_DROPPED_ITEMS_OWNER_ID, DroppedItemOwnerSnapshotSchema)
+      return {
+        results: yield* drainItemUseResults(state),
+        slots: storage.state.inventory.slots.flatMap((slot) => slot === undefined || slot === null ? [] : [[slot.item, Number(slot.count)]]),
+        dropped: dropped.state,
+      }
+    })
+
+  it.effect.each(['mushroom_stew', 'rabbit_stew', 'beetroot_soup'] as const)('returns a bowl after %s', (stew) =>
+    Effect.gen(function* () {
+      const slots = [...emptySlots()]
+      slots[0] = stackOf(stew)
+
+      const eaten = yield* eat(stew, slots)
+
+      expect(eaten.results).toMatchObject([{ action: 'EatFood', success: true, consumedCount: 1 }])
+      expect(eaten.slots).toStrictEqual([['bowl', 1]])
+    }),
+  )
+
+  it.effect('returns a glass bottle next to the remaining honey', () =>
+    Effect.gen(function* () {
+      const slots = [...emptySlots()]
+      slots[0] = stackOf('honey_bottle', 2)
+
+      const eaten = yield* eat('honey_bottle', slots)
+
+      expect(eaten.slots).toStrictEqual([['honey_bottle', 1], ['glass_bottle', 1]])
+    }),
+  )
+
+  it.effect('drops the glass bottle when the inventory has no room for it', () =>
+    Effect.gen(function* () {
+      const slots = Array.from({ length: emptySlots().length }, () => stackOf('dirt', 64))
+      slots[0] = stackOf('honey_bottle', 2)
+
+      const eaten = yield* eat('honey_bottle', slots)
+
+      expect(eaten.results).toMatchObject([{ action: 'EatFood', success: true, consumedCount: 1 }])
+      expect(eaten.slots.filter(([item]) => item === 'glass_bottle')).toStrictEqual([])
+      expect(JSON.stringify(eaten.dropped)).toContain('glass_bottle')
+    }),
+  )
+})
+
