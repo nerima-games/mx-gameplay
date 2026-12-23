@@ -12,7 +12,9 @@ import { hashGameplayState } from './state-hash.js'
 
 const idle = { movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, sprint: false }
 
-export const runNight = (seed: number, ticks: number, remember: boolean) => Effect.gen(function* () {
+export type NightRun = Readonly<{ trace: ReadonlyArray<string>; kinds: ReadonlySet<string>; remembered: number }>
+
+export const runNight = (seed: number, ticks: number, remember: boolean): Effect.Effect<NightRun, unknown> => Effect.gen(function* () {
   const world = yield* makeGeneratedWorld<MobBehaviour>({ seed })
   for (let cx = -3; cx <= 2; cx += 1) {
     for (let cz = -3; cz <= 2; cz += 1) yield* world.chunkStore.load(chunkCoord(ChunkAxis(cx), ChunkAxis(cz)))

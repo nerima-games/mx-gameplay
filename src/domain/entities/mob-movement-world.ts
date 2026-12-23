@@ -273,16 +273,16 @@ export const mobMovementWorldFromChunkWindow = (
     firstFailure ??= failure
   }
   const cells = new Map<string, Result.Result<MobMovementWorldCell, MobMovementWorldFailure>>()
-  let minX = Infinity
-  let maxX = -Infinity
-  let minZ = Infinity
-  let maxZ = -Infinity
+  let readMinX = Infinity
+  let readMaxX = -Infinity
+  let readMinZ = Infinity
+  let readMaxZ = -Infinity
   const cellAt: MobMovementWorldAdapter['cellAt'] = (cell) => {
     // Recorded before the cache lookup: a cell an earlier mob read is still a cell this one depends on.
-    minX = Math.min(minX, cell.x)
-    maxX = Math.max(maxX, cell.x)
-    minZ = Math.min(minZ, cell.z)
-    maxZ = Math.max(maxZ, cell.z)
+    readMinX = Math.min(readMinX, cell.x)
+    readMaxX = Math.max(readMaxX, cell.x)
+    readMinZ = Math.min(readMinZ, cell.z)
+    readMaxZ = Math.max(readMaxZ, cell.z)
     const key = `${Number(cell.x)},${Number(cell.y)},${Number(cell.z)}`
     const cached = cells.get(key)
     if (cached !== undefined) return cached
@@ -384,15 +384,15 @@ export const mobMovementWorldFromChunkWindow = (
   if (chunkAt !== undefined) {
     readTrackers.set(adapter, {
       restart: () => {
-        minX = Infinity
-        maxX = -Infinity
-        minZ = Infinity
-        maxZ = -Infinity
+        readMinX = Infinity
+        readMaxX = -Infinity
+        readMinZ = Infinity
+        readMaxZ = -Infinity
       },
       footprint: () => {
         const columns: Array<MobMovementReadFootprint[number]> = []
-        for (let cx = Math.floor(minX / CHUNK_SIZE_XZ); cx <= Math.floor(maxX / CHUNK_SIZE_XZ); cx += 1) {
-          for (let cz = Math.floor(minZ / CHUNK_SIZE_XZ); cz <= Math.floor(maxZ / CHUNK_SIZE_XZ); cz += 1) {
+        for (let cx = Math.floor(readMinX / CHUNK_SIZE_XZ); cx <= Math.floor(readMaxX / CHUNK_SIZE_XZ); cx += 1) {
+          for (let cz = Math.floor(readMinZ / CHUNK_SIZE_XZ); cz <= Math.floor(readMaxZ / CHUNK_SIZE_XZ); cz += 1) {
             const coord = chunkCoord(ChunkAxis(cx), ChunkAxis(cz))
             columns.push({ coord, chunk: chunkAt(coord) })
           }

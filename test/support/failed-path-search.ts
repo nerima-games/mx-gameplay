@@ -39,20 +39,30 @@ export const rosterOf = (mobs: ReadonlyArray<Readonly<{ kind: string; feet: Cell
   nextSerial: EntitySerial(mobs.length),
 })
 
+export type TickSearches = Readonly<{ withRecords: number; without: number }>
+
+export type Lockstep = Readonly<{
+  roster: () => MobRoster
+  records: () => FailedMobPathSearches
+  retarget: (index: number, goal: Cell) => void
+  /** One tick on both sides; returns how many searches each side really ran. */
+  step: (coords: ReadonlyArray<ChunkCoord>) => Effect.Effect<TickSearches>
+}>
+
 export const lockstep = (
   store: ChunkStoreApi,
   initial: MobRoster,
   counter: SearchCounter,
   wrap: (adapter: MobMovementWorldAdapter) => MobMovementWorldAdapter = (adapter) => adapter,
-) => {
+): Lockstep => {
   let remembering = initial
   let searching = initial
   let records: FailedMobPathSearches = new Map()
   let tick = 0
   return {
-    roster: (): MobRoster => remembering,
-    records: (): FailedMobPathSearches => records,
-    retarget: (index: number, goal: Cell): void => {
+    roster: () => remembering,
+    records: () => records,
+    retarget: (index, goal) => {
       const move = (roster: MobRoster): MobRoster => ({
         ...roster,
         entities: roster.entities.map((entity, at) => at !== index || entity.behaviour?._tag !== 'EcosystemMob' ? entity : {
@@ -63,8 +73,7 @@ export const lockstep = (
       remembering = move(remembering)
       searching = move(searching)
     },
-    /** One tick on both sides; returns how many searches each side really ran. */
-    step: (coords: ReadonlyArray<ChunkCoord>) => Effect.gen(function* () {
+    step: (coords) => Effect.gen(function* () {
       tick += 1
       const window = yield* openChunkWindow(store, coords)
       const run = (roster: MobRoster, previous: FailedMobPathSearches) => {
