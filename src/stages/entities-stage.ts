@@ -142,6 +142,7 @@ import {
   type MobExplosionHit,
   type MobAttackEvent,
   type MobMovementRosterFault,
+  type FailedMobPathSearches,
   type MobProjectilePendingImpact,
   type ShulkerBulletTracking,
   type MobSpawnAttempt,
@@ -2090,10 +2091,17 @@ const runMobSimulation = (
   const followingRoster = applyAnimalFollowing(teleportRoster, playerPosition,
     selectedSlot === undefined ? undefined : heldStorage?.state.inventory.slots[selectedSlot]?.item)
   const courtshipRoster = applyCourtshipGoals(followingRoster, courtship.ongoing)
+  const failedPathSearches = yield* Ref.get(state.failedPathSearches)
   const movement = movementWorld === undefined
-    ? { roster: courtshipRoster, faults: [] as ReadonlyArray<MobMovementRosterFault> }
+    ? {
+        roster: courtshipRoster,
+        faults: [] as ReadonlyArray<MobMovementRosterFault>,
+        failedSearches: new Map() as FailedMobPathSearches,
+      }
     : Result.getOrThrow(planMobMovementRoster(courtshipRoster, playerPosition, movementWorld, stageTick, dimension,
-      { target: endermanTarget, looking: endermanLooking, visible: endermanVisible }))
+      { target: endermanTarget, looking: endermanLooking, visible: endermanVisible }, failedPathSearches))
+  // No rollback if the commit below fails: every record is re-checked against the world before use.
+  yield* Ref.set(state.failedPathSearches, movement.failedSearches)
   const movementFaultEntityIds = new Set(movement.faults.map(({ entityId }) => entityId))
   for (const fault of movement.faults) {
     yield* recordMobMovementRosterFault(state, fault)
