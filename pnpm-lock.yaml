@@ -197,8 +197,8 @@ importers:
         specifier: 0.6.0
         version: 0.6.0
       '@nerima-games/mc-sim':
-        specifier: 0.18.1
-        version: 0.18.1
+        specifier: 0.18.2
+        version: 0.18.2
       '@nerima-games/mc-worldgen':
         specifier: 0.11.0
         version: 0.11.0
@@ -926,8 +926,8 @@ packages:
     resolution: {integrity: sha512-z15WOznf2T/kJnOiws7ANThVoJEv8Ps9L1M9dDahlk+PBRgAgY5JC7jKMwyApKPX9KOWuP8Jgflu5P7L+8owzg==, tarball: https://npm.pkg.github.com/download/@nerima-games/mc-save/0.8.0/e281e006eac7c117a4e06a33136629da958f2625}
     engines: {node: '>=24.0.0', pnpm: '>=11.24.0'}
 
-  '@nerima-games/mc-sim@0.18.1':
-    resolution: {integrity: sha512-IPf5sk1lPORB6vEhHnQjvWfeP4NWarswQTFKzO3/FfeHUIeLK3HoGRW090KGsnPMrqf8+3ojs+4E3+MXu80gsQ==, tarball: https://npm.pkg.github.com/download/@nerima-games/mc-sim/0.18.1/0801d6aadb5fb7b1a0301e94cb759b376ea73053}
+  '@nerima-games/mc-sim@0.18.2':
+    resolution: {integrity: sha512-Oqlz1Pj3tWumOwkDYpATRq0DP62YSsmgDjCnK6gpJFybFLvKpqZxHy9pK5aV1N08O33HrDFiFRXTVpe5Fvy4kA==, tarball: https://npm.pkg.github.com/download/@nerima-games/mc-sim/0.18.2/000f64bbdbb6b2f322f4d598a4d288c71eca9074}
     engines: {node: '>=24.0.0', pnpm: '>=11.24.0'}
 
   '@nerima-games/mc-worldgen@0.11.0':
@@ -2935,7 +2935,7 @@ snapshots:
       '@nerima-games/mc-kernel': 0.20.0
       effect: 4.0.5
 
-  '@nerima-games/mc-sim@0.18.1':
+  '@nerima-games/mc-sim@0.18.2':
     dependencies:
       '@nerima-games/mc-kernel': 0.20.0
       '@nerima-games/mc-physics': 0.6.0
