@@ -18,6 +18,8 @@ import {
 import { Effect, Option, Ref, Result } from 'effect'
 import {
   drainFluidUpdates,
+  drainItemUseResults,
+  requestBucketUse,
   drainGameplayEntityStageFaults,
   drainPortalTravels,
   drainBlockUseResults,
@@ -136,7 +138,7 @@ describe('registration-core typed world faults', () => {
     }),
   )
 
-  for (const cell of [blockPosition(0, Number.MIN_SAFE_INTEGER, 0), blockPosition(Number.MAX_SAFE_INTEGER, 64, 0)]) {
+  for (const cell of [blockPosition(0, Number.MIN_SAFE_INTEGER, 0), blockPosition(Number.MAX_SAFE_INTEGER, 64, 0), blockPosition(0, Number.MAX_SAFE_INTEGER, 0)]) {
     it.effect(`records fluid neighbor overflow at ${cell.x},${cell.y},${cell.z} and still processes later work`, () =>
       Effect.gen(function* () {
         const harness = yield* makeHarness(world([]))
@@ -149,7 +151,7 @@ describe('registration-core typed world faults', () => {
         }])
         expect(yield* drainFluidUpdates(harness.state)).toStrictEqual([invalidNeighbour, later])
         expect(yield* Ref.get(harness.state.fluidFrontier)).toContainEqual({
-          ...invalidNeighbour, level: 0, source: true, falling: false, deferred: 1,
+          ...invalidNeighbour, deferred: 1,
         })
         expect(yield* harness.commit.coordinator.revision).toBe(0)
       }),
@@ -350,9 +352,6 @@ describe('registration-core typed world faults', () => {
       const work: FluidWorkItem = {
         key: blockPositionKeyOf(fluidCell),
         kind: 'water',
-        level: 0,
-        source: true,
-        falling: false,
       }
       yield* Ref.set(harness.state.fluidFrontier, [work])
       const store: ChunkStoreApi = {
@@ -384,9 +383,6 @@ describe('registration-core typed world faults', () => {
       const work: FluidWorkItem = {
         key: blockPositionKeyOf(fluidCell),
         kind: 'water',
-        level: 0,
-        source: true,
-        falling: false,
         deferred: 8,
       }
       yield* Ref.set(harness.state.fluidFrontier, [work])
@@ -422,9 +418,6 @@ describe('registration-core typed world faults', () => {
       const work: FluidWorkItem = {
         key: blockPositionKeyOf(fluidCell),
         kind: 'water',
-        level: 0,
-        source: true,
-        falling: false,
       }
       yield* Ref.set(harness.state.fluidFrontier, [work])
       const reads = yield* Ref.make<ReadonlyArray<BlockPosition>>([])
@@ -468,6 +461,103 @@ describe('registration-core typed world faults', () => {
     }),
   )
 
+  for (const unreadable of [blockPosition(0, 65, 0), blockPosition(0, 63, 0)]) {
+    it.effect(`retries a fluid cell without writing when y=${String(unreadable.y)} cannot be read`, () =>
+      Effect.gen(function* () {
+        const fluidCell = blockPosition(0, 64, 0)
+        const harness = yield* makeHarness(world([[fluidCell, Option.getOrThrow(blockIdOf('water'))]]))
+        const work: FluidWorkItem = { key: blockPositionKeyOf(fluidCell), kind: 'water' }
+        yield* Ref.set(harness.state.fluidFrontier, [work])
+        const store: ChunkStoreApi = {
+          ...harness.store.api,
+          getBlock: (queryPosition) => sameCell(queryPosition, unreadable)
+            ? Effect.succeed({ _tag: 'Block', block: unknownBlockId })
+            : harness.store.api.getBlock(queryPosition),
+        }
+
+        yield* stageFor(harness, GAMEPLAY_STAGE_IDS.fluids, store)
+          .run(DeltaTimeSecs(0.016))
+          .pipe(Effect.provide(FrameServicesLayer))
+
+        expect(yield* Ref.get(harness.state.fluidFrontier)).toStrictEqual([{ ...work, deferred: 1 }])
+        expect(yield* harness.commit.coordinator.revision).toBe(0)
+      }),
+    )
+  }
+
+  const stateFailure = { _tag: 'BlockStateCodecFailure', reason: 'invalid-state' } as const
+
+  it.effect('records an unreadable fluid state as a world data fault and retries within the limit', () =>
+    Effect.gen(function* () {
+      const fluidCell = blockPosition(0, 64, 0)
+      const harness = yield* makeHarness(world([[fluidCell, Option.getOrThrow(blockIdOf('water'))]]))
+      const key = blockPositionKeyOf(fluidCell)
+      yield* Ref.set(harness.state.fluidFrontier, [{ key, kind: 'water' }])
+      const store: ChunkStoreApi = {
+        ...harness.store.api,
+        getBlockWithState: () => Effect.fail(stateFailure),
+      }
+      const fluids = stageFor(harness, GAMEPLAY_STAGE_IDS.fluids, store)
+
+      yield* fluids.run(DeltaTimeSecs(0.016)).pipe(Effect.provide(FrameServicesLayer))
+      expect(yield* Ref.get(harness.state.fluidFrontier)).toStrictEqual([{ key, kind: 'water', deferred: 1 }])
+      expect(yield* drainGameplayEntityStageFaults(harness.state)).toStrictEqual([{
+        _tag: 'WorldDataFailure', source: 'Fluid', operation: 'ReadBlockState', position: fluidCell, reason: stateFailure,
+      }])
+
+      yield* Ref.set(harness.state.fluidFrontier, [{ key, kind: 'water', deferred: 8 }])
+      yield* fluids.run(DeltaTimeSecs(0.016)).pipe(Effect.provide(FrameServicesLayer))
+      expect(yield* Ref.get(harness.state.fluidFrontier)).toStrictEqual([])
+      expect(yield* harness.commit.coordinator.revision).toBe(0)
+    }),
+  )
+
+  it.effect('defers a fluid cell whose chunk unloads between the block and state reads', () =>
+    Effect.gen(function* () {
+      const fluidCell = blockPosition(0, 64, 0)
+      const harness = yield* makeHarness(world([[fluidCell, Option.getOrThrow(blockIdOf('water'))]]))
+      const key = blockPositionKeyOf(fluidCell)
+      yield* Ref.set(harness.state.fluidFrontier, [{ key, kind: 'water' }])
+      const store: ChunkStoreApi = {
+        ...harness.store.api,
+        getBlockWithState: () => Effect.succeed({ _tag: 'ChunkNotLoaded' }),
+      }
+
+      yield* stageFor(harness, GAMEPLAY_STAGE_IDS.fluids, store)
+        .run(DeltaTimeSecs(0.016))
+        .pipe(Effect.provide(FrameServicesLayer))
+
+      expect(yield* Ref.get(harness.state.fluidFrontier)).toStrictEqual([{ key, kind: 'water', deferred: 1 }])
+      expect(yield* harness.commit.coordinator.revision).toBe(0)
+    }),
+  )
+
+  it.effect('records an unreadable bucket target state as a world data fault without retrying', () =>
+    Effect.gen(function* () {
+      const fluidCell = blockPosition(0, 64, 0)
+      const harness = yield* makeHarness(world([[fluidCell, Option.getOrThrow(blockIdOf('water'))]]))
+      yield* harness.inventory.api.add('bucket', 1)
+      const commit = yield* makeGameplayCommitServices(harness.store.api, harness.inventory.api, {
+        playerPose: SPAWN_POSE,
+      })
+      const store: ChunkStoreApi = {
+        ...harness.store.api,
+        getBlockWithState: () => Effect.fail(stateFailure),
+      }
+      yield* requestBucketUse(harness.state, 'unreadable-state', fluidCell, 'bucket', 'overworld')
+
+      yield* stageFor({ ...harness, commit }, GAMEPLAY_STAGE_IDS.interactions, store)
+        .run(DeltaTimeSecs(0))
+        .pipe(Effect.provide(FrameServicesLayer))
+
+      expect(yield* drainGameplayEntityStageFaults(harness.state)).toStrictEqual([{
+        _tag: 'WorldDataFailure', source: 'ItemUse', operation: 'ReadBlockState', position: fluidCell, reason: stateFailure,
+      }])
+      expect(yield* drainItemUseResults(harness.state)).toStrictEqual([])
+      expect(yield* commit.coordinator.revision).toBe(0)
+    }),
+  )
+
   it.effect('spreads a supported water source into its open horizontal neighbors', () =>
     Effect.gen(function* () {
       const fluidCell = blockPosition(0, 64, 0)
@@ -481,9 +571,6 @@ describe('registration-core typed world faults', () => {
       const work: FluidWorkItem = {
         key: blockPositionKeyOf(fluidCell),
         kind: 'water',
-        level: 0,
-        source: true,
-        falling: false,
       }
       yield* Ref.set(harness.state.fluidFrontier, [work])
 

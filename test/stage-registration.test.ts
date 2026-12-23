@@ -1396,14 +1396,9 @@ describe('stage behaviour', () => {
       expect(yield* store.blockAt(fixtureBlockPosition(0, 63, 0))).toBe(WATER)
       expect(yield* store.blockAt(fixtureBlockPosition(-1, 64, 0))).toBeUndefined()
       expect(yield* store.blockAt(fixtureBlockPosition(1, 64, 0))).toBeUndefined()
-      expect(yield* Ref.get(state.fluidFrontier)).toContainEqual({
-        key: '0,63,0',
-        kind: 'water',
-        level: 0,
-        source: false,
-        parent: '0,64,0',
-        falling: true,
-      })
+      expect(yield* Ref.get(state.fluidFrontier)).toContainEqual({ key: '0,63,0', kind: 'water' })
+      expect(yield* store.api.getBlockWithState(fixtureBlockPosition(0, 63, 0)))
+        .toStrictEqual({ _tag: 'Block', block: WATER, state: { level: 8 } })
     }).pipe(Effect.provide(FrameServicesLayer)),
   )
 
@@ -1426,9 +1421,6 @@ describe('stage behaviour', () => {
       expect(yield* Ref.get(state.fluidFrontier)).toContainEqual({
         key: '0,64,0',
         kind: 'water',
-        level: 0,
-        source: true,
-        falling: false,
         deferred: 1,
       })
       expect(yield* drainGameplayEntityStageFaults(state)).toContainEqual(expect.objectContaining({
@@ -6407,46 +6399,23 @@ describe('additional fluid propagation branches', () => {
     }).pipe(Effect.provide(FrameServicesLayer)),
   )
 
-  it.effect('a freshly-arrived non-source item stays supported by a live parent already in the runtime', () =>
+  it.effect('keeps a flow that the world alone shows to be fed by a closer neighbour', () =>
     Effect.gen(function* () {
-      const origin = fixtureBlockPosition(0, 64, 0)
-      const grandchild = fixtureBlockPosition(2, 64, 0)
+      const flow = fixtureBlockPosition(2, 64, 0)
       const { state, store, stages } = yield* builtStagesInWorld(
         world([
-          [origin, WATER],
           [fixtureBlockPosition(0, 63, 0), STONE],
-          // `parent` ({1,64,0}) starts as air, so tick 1's ordinary spread
-          // places real water there and registers it in the runtime's
-          // `cells` map. `grandchild` starts as real water so its own probe
-          // reads `same-fluid` the moment it's evaluated in tick 2.
-          [grandchild, WATER],
+          [fixtureBlockPosition(2, 63, 0), STONE],
         ]),
       )
+      yield* store.api.setBlock(fixtureBlockPosition(1, 64, 0), WATER, { level: 1 })
+      yield* store.api.setBlock(flow, WATER, { level: 2 })
       const fluids = stages.find((stage) => stage.id === GAMEPLAY_STAGE_IDS.fluids)!
 
-      // Tick 1: register `origin` (source) and `parent` (flowing, parented on
-      // origin) in the runtime's `cells` map by actually propagating one step.
-      yield* Ref.set(state.fluidFrontier, [{ key: positionKey('0,64,0'), kind: 'water' }])
-      yield* fluids.run(DeltaTimeSecs(0.016))
-      expect(
-        (yield* Ref.get(state.fluidFrontier)).some((item) => item.key === positionKey('1,64,0')),
-      ).toBe(true)
-
-      // Tick 2: `grandchild` arrives FRESH (never in `cells` before) carrying
-      // `source: false` and `parent: parent's key`, which IS already
-      // registered as `kind: 'water'`. It must survive rather than being
-      // retracted as an unsupported flowing cell.
-      yield* Ref.set(state.fluidFrontier, [
-        {
-          key: positionKey('2,64,0'),
-          kind: 'water',
-          source: false,
-          parent: positionKey('1,64,0'),
-        },
-      ])
+      yield* Ref.set(state.fluidFrontier, [{ key: positionKey('2,64,0'), kind: 'water' }])
       yield* fluids.run(DeltaTimeSecs(0.016))
 
-      expect(yield* store.blockAt(grandchild)).toBe(WATER)
+      expect(yield* store.blockAt(flow)).toBe(WATER)
     }).pipe(Effect.provide(FrameServicesLayer)),
   )
 })

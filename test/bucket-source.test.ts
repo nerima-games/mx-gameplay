@@ -1,7 +1,12 @@
 import { describe, expect, it } from '@effect/vitest'
-import { Effect } from 'effect'
+import { StoragePort, defineFormat, saveTo, type StorageService } from '@nerima-games/mc-save'
+import { CHUNK_FORMAT, chunkSaveKey } from '@nerima-games/mc-worldgen'
+import { Effect, Option, Ref, Result, Schema } from 'effect'
+import * as FastCheck from 'fast-check'
+import { cellKey } from '../src/domain/in-memory-world'
+import { isBucketCollectTarget } from '../src/domain/interactions/use-bucket'
 import { blockPosition } from './support/coordinate-fixtures'
-import { floor, id, makeSave, open } from './support/bucket-scene'
+import { COORD, floor, id, makeSave, open } from './support/bucket-scene'
 
 const SOURCE = blockPosition(8, 64, 8)
 const NEIGHBOUR = blockPosition(9, 64, 8)
@@ -39,5 +44,219 @@ describe('an empty bucket takes sources only', () => {
         yield* reloaded.tick(1200)
         expect(yield* reloaded.cellsOf(id(fluid))).toStrictEqual([])
       }))
+  }
+})
+
+describe('fluid levels and drainage', () => {
+  const RULES = [
+    { dimension: 'overworld', fluid: 'water', bucket: 'water_bucket', step: 1, reach: 7 },
+    { dimension: 'overworld', fluid: 'lava', bucket: 'lava_bucket', step: 2, reach: 3 },
+    { dimension: 'nether', fluid: 'lava', bucket: 'lava_bucket', step: 1, reach: 7 },
+  ] as const
+
+  for (const { dimension, fluid, bucket, step, reach } of RULES) {
+    it.effect(`writes ${dimension} ${fluid} levels by distance and drains them with the source`, () =>
+      Effect.gen(function* () {
+        const scene = yield* open(yield* makeSave(floor(), dimension), dimension)
+        yield* scene.useBucket(SOURCE, bucket)
+        yield* scene.tick(600)
+
+        const cells = yield* scene.cellsOf(id(fluid))
+        for (const { position, level } of cells) {
+          expect(level).toBe((Math.abs(position.x - SOURCE.x) + Math.abs(position.z - SOURCE.z)) * step)
+        }
+        let diamond = 0
+        for (let x = 0; x < 16; x += 1) {
+          for (let z = 0; z < 16; z += 1) {
+            if (Math.abs(x - SOURCE.x) + Math.abs(z - SOURCE.z) <= reach) diamond += 1
+          }
+        }
+        expect(cells).toHaveLength(diamond)
+
+        expect((yield* scene.useBucket(SOURCE, 'bucket'))._tag).toBe('Collected')
+        yield* scene.tick(1200)
+        expect(yield* scene.cellsOf(id(fluid))).toStrictEqual([])
+        expect(yield* Ref.get(scene.state.fluidFrontier)).toStrictEqual([])
+      }))
+
+    it.effect(`writes falling ${dimension} ${fluid} levels from the cell above`, () =>
+      Effect.gen(function* () {
+        const pillar = [blockPosition(8, 64, 8), blockPosition(8, 65, 8)].map(
+          (position) => [position, id('stone')] as const,
+        )
+        const scene = yield* open(yield* makeSave([...floor(), ...pillar], dimension), dimension)
+        yield* scene.useBucket(blockPosition(8, 66, 8), bucket)
+        yield* scene.tick(600)
+
+        const levels = new Map(
+          (yield* scene.cellsOf(id(fluid))).map(({ position, level }) => [cellKey(position), level]),
+        )
+        expect([
+          blockPosition(8, 66, 8),
+          blockPosition(9, 66, 8),
+          blockPosition(9, 65, 8),
+          blockPosition(9, 64, 8),
+          blockPosition(10, 64, 8),
+        ].map((position) => levels.get(cellKey(position)))).toStrictEqual([0, step, 8 + step, 8 + step, 2 * step])
+      }))
+  }
+
+  for (const { fluid, bucket } of FLUIDS) {
+    it.effect(`keeps ${fluid} flows uncollectable after a reload`, () =>
+      Effect.gen(function* () {
+        const storage = yield* makeSave(floor())
+        const first = yield* open(storage)
+        yield* first.useBucket(SOURCE, bucket)
+        yield* first.tick(300)
+        yield* first.save
+
+        const reloaded = yield* open(storage)
+        expect((yield* reloaded.useBucket(NEIGHBOUR, 'bucket'))._tag).toBe('WrongTarget')
+      }))
+  }
+
+  it.effect('wakes water flows when lava replaces their collected source before the next fluid tick', () =>
+    Effect.gen(function* () {
+      const scene = yield* open(yield* makeSave(floor()))
+      yield* scene.useBucket(SOURCE, 'water_bucket')
+      yield* scene.tick(300)
+
+      yield* scene.useBucket(SOURCE, 'bucket')
+      expect((yield* scene.useBucket(SOURCE, 'lava_bucket'))._tag).toBe('Placed')
+      yield* scene.tick(1200)
+
+      expect(yield* scene.cellsOf(id('water'))).toStrictEqual([])
+    }))
+
+  it.effect('turns a reloaded lava source into obsidian and a reloaded flow into cobblestone', () =>
+    Effect.gen(function* () {
+      const storage = yield* makeSave(floor())
+      const first = yield* open(storage)
+      yield* first.useBucket(SOURCE, 'lava_bucket')
+      yield* first.tick(300)
+      yield* first.save
+
+      const reloaded = yield* open(storage)
+      const front = blockPosition(SOURCE.x + 3, 64, SOURCE.z)
+      yield* reloaded.useBucket(blockPosition(front.x + 1, 64, front.z), 'water_bucket')
+      yield* reloaded.tick(1)
+      expect(yield* reloaded.store.getBlock(front)).toStrictEqual({ _tag: 'Block', block: id('cobblestone') })
+
+      yield* reloaded.useBucket(blockPosition(SOURCE.x, 65, SOURCE.z), 'water_bucket')
+      yield* reloaded.tick(1)
+      expect(yield* reloaded.store.getBlock(SOURCE)).toStrictEqual({ _tag: 'Block', block: id('obsidian') })
+    }))
+})
+
+describe('saves written before flows carried a level', () => {
+  const POOL = Array.from({ length: 9 }, (_, index) => blockPosition(7 + (index % 3), 64, 7 + Math.floor(index / 3)))
+
+  const downgrade = (storage: StorageService, version: 1 | 2) =>
+    Effect.gen(function* () {
+      const key = chunkSaveKey({ worldId: 'bucket-scene', dimension: 'overworld' }, COORD)
+      const envelope = Option.getOrThrow(yield* storage.get(key))
+      const {
+        blockStates: _states,
+        blockStateCodecVersion: _codec,
+        integrity: _integrity,
+        ...current
+      } = envelope.payload as Record<string, unknown>
+      const narrow = (blocks: string): string =>
+        Buffer.from(Buffer.from(blocks, 'base64').filter((_, index) => index % 2 === 0)).toString('base64')
+      const format = Result.getOrThrow(defineFormat({ name: CHUNK_FORMAT.name, schema: Schema.Unknown, version }))
+      yield* saveTo(
+        format,
+        key,
+        version === 1 ? { ...current, blocks: narrow(current['blocks'] as string) } : current,
+      ).pipe(Effect.provideService(StoragePort, storage))
+    })
+
+  for (const version of [1, 2, 3] as const) {
+    for (const { fluid, bucket } of FLUIDS) {
+      it.effect(`treats every ${fluid} cell of a v${String(version)} save as a source`, () =>
+        Effect.gen(function* () {
+          const storage = yield* makeSave([...floor(), ...POOL.map((position) => [position, id(fluid)] as const)])
+          if (version !== 3) yield* downgrade(storage, version)
+          const scene = yield* open(storage)
+          yield* scene.tick(100)
+          const cells = yield* scene.cellsOf(id(fluid))
+          expect(cells).toHaveLength(POOL.length)
+          for (const { position } of cells) {
+            const reading = yield* scene.store.getBlockWithState(position)
+            expect(reading._tag === 'Block' && isBucketCollectTarget(reading.block, reading.state)).toBe(true)
+          }
+
+          expect(yield* scene.useBucket(SOURCE, 'bucket')).toMatchObject({ _tag: 'Collected', fluid })
+          yield* scene.tick(100)
+          expect(yield* scene.cellsOf(id(fluid))).toHaveLength(POOL.length - 1)
+          expect(bucket).toBe(`${fluid}_bucket`)
+        }))
+    }
+  }
+})
+
+describe('drainage over random terrain', () => {
+  // A walled arena, so that no flow has an unloaded neighbour.
+  const interior = FastCheck.integer({ min: 1, max: 14 })
+  const terrain = FastCheck.array(
+    FastCheck.record({ x: interior, z: interior, height: FastCheck.integer({ min: 1, max: 3 }) }),
+    { maxLength: 40 },
+  )
+  const sources = FastCheck.uniqueArray(FastCheck.record({ x: interior, z: interior }), {
+    minLength: 2,
+    maxLength: 2,
+    selector: ({ x, z }) => `${String(x)},${String(z)}`,
+  })
+
+  for (const { fluid, bucket } of FLUIDS) {
+    it.effect.prop(
+      `leaves no unsupported ${fluid} flow while two sources are removed one at a time`,
+      [terrain, sources],
+      ([columns, pair]) =>
+        Effect.gen(function* () {
+          const heights = new Map<string, number>()
+          for (const { x, z, height } of columns) heights.set(`${String(x)},${String(z)}`, height)
+          for (let edge = 0; edge < 16; edge += 1) {
+            for (const key of [`0,${String(edge)}`, `15,${String(edge)}`, `${String(edge)},0`, `${String(edge)},15`]) {
+              heights.set(key, 5)
+            }
+          }
+          const solid = [...heights].flatMap(([key, height]) => {
+            const [x = 0, z = 0] = key.split(',').map(Number)
+            return Array.from({ length: height }, (_, y) => [blockPosition(x, 64 + y, z), id('stone')] as const)
+          })
+          const scene = yield* open(yield* makeSave([...floor(), ...solid]))
+          const positions = pair.map(({ x, z }) =>
+            blockPosition(x, 64 + (heights.get(`${String(x)},${String(z)}`) ?? 0), z))
+
+          const settle = Effect.gen(function* () {
+            for (let attempt = 0; attempt < 100; attempt += 1) {
+              yield* scene.tick(16)
+              if ((yield* Ref.get(scene.state.fluidFrontier)).length === 0) break
+            }
+            expect(yield* Ref.get(scene.state.fluidFrontier)).toStrictEqual([])
+            const cells = yield* scene.cellsOf(id(fluid))
+            const levels = new Map(cells.map(({ position, level }) => [cellKey(position), Number(level)]))
+            const unsupported = cells.filter(({ position: { x, y, z }, level }) =>
+              Number(level) !== 0 &&
+              !levels.has(cellKey(blockPosition(x, y + 1, z))) &&
+              !(Number(level) < 8 && [[x - 1, z], [x + 1, z], [x, z - 1], [x, z + 1]].some(([nx = 0, nz = 0]) => {
+                const neighbour = levels.get(cellKey(blockPosition(nx, y, nz)))
+                return neighbour !== undefined && neighbour % 8 < Number(level)
+              })))
+            expect(unsupported).toStrictEqual([])
+            return cells
+          })
+
+          for (const position of positions) yield* scene.useBucket(position, bucket)
+          yield* settle
+          for (const position of positions) {
+            expect((yield* scene.useBucket(position, 'bucket'))._tag).toBe('Collected')
+            yield* settle
+          }
+          expect(yield* scene.cellsOf(id(fluid))).toStrictEqual([])
+        }),
+      { fastCheck: { numRuns: 12 }, timeout: 60_000 },
+    )
   }
 })

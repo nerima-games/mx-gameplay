@@ -24,10 +24,17 @@ import { blockPosition, blockPositionKeyOf, type ItemType } from '@nerima-games/
 import { chunkCoordOf } from '../chunk-window.js'
 import {
   enqueueFluidDisturbance,
+  fluidLevelOf,
+  isFluidSource,
   type FluidKind,
   type FluidWorkItem,
 } from '../fluid-frontier.js'
-import type { ChunkStoreApi, Dimension } from '@nerima-games/mc-worldgen'
+import type {
+  BlockStateCodecFailure,
+  BlockStateValues,
+  ChunkStoreApi,
+  Dimension,
+} from '@nerima-games/mc-worldgen'
 
 export const BUCKET_ITEM_TYPES = ['bucket', 'water_bucket', 'lava_bucket'] as const
 export type BucketItemType = (typeof BUCKET_ITEM_TYPES)[number]
@@ -70,7 +77,6 @@ export type BucketUseOutcome =
   | { readonly _tag: 'ChunkNotLoaded' }
   | { readonly _tag: 'OutOfWorld' }
   | { readonly _tag: 'WorldChanged' }
-  | { readonly _tag: 'CommitContextMissing' }
 
 type BucketPlan = {
   readonly action: 'collect' | 'place'
@@ -86,28 +92,28 @@ const FLUID_BLOCK_IDS: Readonly<Record<FluidKind, BlockId>> = {
 
 const fluidBlockId = (fluid: FluidKind): BlockId => FLUID_BLOCK_IDS[fluid]
 
-const planBucketUse = (heldItem: BucketItemType, block: BlockId): BucketPlan | undefined => {
-  const waterBlock = fluidBlockId('water')
-  const lavaBlock = fluidBlockId('lava')
+/**
+ * Whether an empty bucket takes this cell: a water or lava source. The bucket
+ * rule and a host's bucket targeting both ask this.
+ */
+export const isBucketCollectTarget = (block: BlockId, state: BlockStateValues | undefined): boolean =>
+  (block === fluidBlockId('water') || block === fluidBlockId('lava')) &&
+  isFluidSource(fluidLevelOf(state))
 
+const planBucketUse = (
+  heldItem: BucketItemType,
+  block: BlockId,
+  state: BlockStateValues | undefined,
+): BucketPlan | undefined => {
   if (heldItem === 'bucket') {
-    if (block === waterBlock) {
-      return {
-        action: 'collect',
-        fluid: 'water',
-        nextBlock: AIR_BLOCK_ID,
-        nextItem: 'water_bucket',
-      }
+    if (!isBucketCollectTarget(block, state)) return undefined
+    const fluid: FluidKind = block === fluidBlockId('water') ? 'water' : 'lava'
+    return {
+      action: 'collect',
+      fluid,
+      nextBlock: AIR_BLOCK_ID,
+      nextItem: fluid === 'water' ? 'water_bucket' : 'lava_bucket',
     }
-    if (block === lavaBlock) {
-      return {
-        action: 'collect',
-        fluid: 'lava',
-        nextBlock: AIR_BLOCK_ID,
-        nextItem: 'lava_bucket',
-      }
-    }
-    return undefined
   }
 
   if (block !== AIR_BLOCK_ID) {
@@ -128,31 +134,19 @@ const planBucketUse = (heldItem: BucketItemType, block: BlockId): BucketPlan | u
  * Exchange one bucket item and one world cell through one C4/C7 commit.
  *
  * The coordinator observation is authoritative for both storage and the target
- * block. The fluid frontier is updated only after the owner and block commit.
+ * block; `store` supplies the block state the observation lacks. The fluid
+ * frontier is updated only after the owner and block commit.
  */
-type LegacyBucketUseRequest = Omit<BucketUseRequest, 'playerStorageOwnerId'>
-
-type LegacyBucketUseArguments = readonly [
+export const useBucket = (
+  coordinator: WorldCommitCoordinatorApi,
   store: ChunkStoreApi,
-  inventory: InventoryServiceApi,
-  fluidFrontier: Ref.Ref<ReadonlyArray<FluidWorkItem>>,
-  request: LegacyBucketUseRequest,
-]
-
-type CoordinatedBucketUseArguments = readonly [
-  coordinator: WorldCommitCoordinatorApi,
-  fluidFrontier: Ref.Ref<ReadonlyArray<FluidWorkItem>>,
-  request: BucketUseRequest,
-]
-
-const useBucketWithCommit = (
-  coordinator: WorldCommitCoordinatorApi,
   fluidFrontier: Ref.Ref<ReadonlyArray<FluidWorkItem>>,
   request: BucketUseRequest,
 ): Effect.Effect<
   BucketUseOutcome,
   | WorldCommitCoordinatorError
   | Schema.SchemaError
+  | BlockStateCodecFailure
 > =>
   Effect.gen(function* () {
     if (request.activeDimension !== request.targetDimension) {
@@ -183,7 +177,21 @@ const useBucketWithCommit = (
       return target.reading
     }
 
-    const plan = planBucketUse(request.heldItem, target.reading.block)
+    // Both revisions predate the state read, so a later write fails the commit.
+    const expectedDimensionRevision = yield* coordinator.dimensionRevision(dimension)
+    let state: BlockStateValues | undefined
+    if (
+      request.heldItem === 'bucket' &&
+      (target.reading.block === fluidBlockId('water') || target.reading.block === fluidBlockId('lava'))
+    ) {
+      const reading = yield* store.getBlockWithState(request.position)
+      if (reading._tag !== 'Block' || reading.block !== target.reading.block) {
+        return { _tag: 'WorldChanged' }
+      }
+      state = reading.state
+    }
+
+    const plan = planBucketUse(request.heldItem, target.reading.block, state)
     if (plan === undefined) {
       return request.heldItem === 'bucket'
         ? { _tag: 'WrongTarget', block: target.reading.block }
@@ -197,7 +205,6 @@ const useBucketWithCommit = (
 
     const candidate: PlayerStorage = Result.getOrThrow(withInventory(observation.state, added.inventory))
 
-    const expectedDimensionRevision = yield* coordinator.dimensionRevision(dimension)
     const blockWrite: WorldWriteBatch = {
       world: observation.world,
       expectedWorldRevision: observation.revision,
@@ -230,31 +237,3 @@ const useBucketWithCommit = (
       chunk: chunkCoordOf(request.position),
     }
   })
-
-export function useBucket(...args: LegacyBucketUseArguments): Effect.Effect<BucketUseOutcome>
-export function useBucket(
-  ...args: CoordinatedBucketUseArguments
-): Effect.Effect<
-  BucketUseOutcome,
-  WorldCommitCoordinatorError | Schema.SchemaError
->
-export function useBucket(
-  ...args: LegacyBucketUseArguments | CoordinatedBucketUseArguments
-): Effect.Effect<
-  BucketUseOutcome,
-  WorldCommitCoordinatorError | Schema.SchemaError
-> {
-  if (args.length === 4) {
-    const request = args[3]
-    return Effect.succeed(
-      request.activeDimension !== request.targetDimension
-        ? {
-            _tag: 'WrongDimension' as const,
-            activeDimension: request.activeDimension,
-            targetDimension: request.targetDimension,
-          }
-        : { _tag: 'CommitContextMissing' as const },
-    )
-  }
-  return useBucketWithCommit(...args)
-}
