@@ -684,6 +684,8 @@ const projectileWorldFor = (
     // voxelRaycast never tests its origin cell, so a shape ray tests it here.
     const obstructedAtOrigin = (): boolean => {
       const cell = { x: Math.floor(from.x), y: Math.floor(from.y), z: Math.floor(from.z) }
+      // voxelRaycast reports an origin that is no block coordinate.
+      if (Object.values(cell).some((axis) => Result.isFailure(BlockAxis.result(axis)))) return false
       if (!isBlocking(cell.x, cell.y, cell.z)) return false
       const shape = shapes.get(`${cell.x},${cell.y},${cell.z}`)
       // No shape means the read failed, which is reported below.
