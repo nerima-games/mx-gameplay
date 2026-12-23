@@ -1,12 +1,15 @@
 import { describe, expect, it } from '@effect/vitest'
 import { blockIdOf, BlockIdSchema, blockPositionKeyOf, RandomSeed, type BlockId, type BlockPositionKey } from '@nerima-games/mc-kernel'
-import { Effect, Option, Schema } from 'effect'
+import { itemStack, PlayerStorageSnapshotSchema } from '@nerima-games/mc-sim'
+import { Effect, Option, Result, Schema } from 'effect'
 import { walkHeadless } from '../../apps/progression-bot/walk.js'
 import { nextStep, seeFooting } from '../../src/autopilot/navigate.js'
+import { appendDroppedItemSpawns, DroppedItemOwnerSnapshotSchema, droppedItemSpawnMetadataFromStack } from '../../src/domain/entities/dropped-item.js'
 import type { MobBehaviour } from '../../src/domain/entities/mob-frame.js'
 import { makeInMemoryWorld } from '../../src/domain/in-memory-world.js'
 import { makeHeadlessRuntime } from '../../src/headless/runtime.js'
 import { ChunkRadius, withTerrainStreaming } from '../../src/headless/streaming.js'
+import { GAMEPLAY_DROPPED_ITEMS_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../../src/stages/gameplay-owner-registrations.js'
 import { blockPosition, position } from '../support/coordinate-fixtures.js'
 
 const id = (name: Parameters<typeof blockIdOf>[0]) => Option.getOrThrow(blockIdOf(name))
@@ -25,8 +28,8 @@ const terrain = (fill: Fill): Map<BlockPositionKey, BlockId> => {
 const column = (top: number): ReadonlyArray<readonly [number, BlockId]> =>
   Array.from({ length: top - 59 }, (_, index) => [60 + index, stone] as const)
 
-/** Walk from the first point towards the second, and report every outcome with where the player ended. */
-const walk = (fill: Fill, from: readonly [number, number, number], to: readonly [number, number, number]) => Effect.gen(function* () {
+/** Walk from the first point towards the second, again after each time out, and report the last outcome with where the player ended. */
+const walk = (fill: Fill, from: readonly [number, number, number], to: readonly [number, number, number], walks = 1) => Effect.gen(function* () {
   const world = yield* makeInMemoryWorld<MobBehaviour>({
     world: { blocks: terrain(fill), loaded: ['0,0'] },
     spawnPose: { feetPosition: position(...from), yawRadians: 0, pitchRadians: 0 },
@@ -34,7 +37,9 @@ const walk = (fill: Fill, from: readonly [number, number, number], to: readonly 
   const stores = { forDimension: () => world.chunkStore }
   // Streaming is what applies fall damage.
   const runtime = withTerrainStreaming(yield* makeHeadlessRuntime(world, RandomSeed(1), stores), stores, { radius: ChunkRadius(1) })
-  const outcome = yield* walkHeadless(runtime, stores, { _tag: 'Walk', destination: position(...to) })
+  const intent = { _tag: 'Walk', destination: position(...to) } as const
+  let outcome = yield* walkHeadless(runtime, stores, intent)
+  for (let done = 1; done < walks && outcome._tag === 'TimedOut'; done += 1) outcome = yield* walkHeadless(runtime, stores, intent)
   const after = yield* runtime.observe
   const health = (yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints
   return { outcome: outcome._tag, feet: after.pose.feetPosition, grounded: after.grounded, health }
@@ -45,6 +50,12 @@ describe('local path', () => {
     const result = yield* walk((x) => column(x >= 5 ? 64 : 63), [2.5, 64, 4.5], [7.5, 65, 4.5])
     expect(result).toMatchObject({ outcome: 'Completed', grounded: true, health: 20 })
     expect(result.feet.y).toBeCloseTo(65)
+  }))
+
+  it.effect('walks on a floor whose height the physics rounds just below a whole number', () => Effect.gen(function* () {
+    // The top of a floor at y = 15 comes out as 15.999999999999998.
+    const result = yield* walk(() => [[15, stone]], [2.5, 16, 4.5], [7.5, 16, 4.5])
+    expect(result).toMatchObject({ outcome: 'Completed', grounded: true })
   }))
 
   it.effect('drops three blocks without damage and completes only after landing', () => Effect.gen(function* () {
@@ -90,6 +101,64 @@ describe('local path', () => {
     expect(seen.has(blockPositionKeyOf(blockPosition(16, 63, 4)))).toBe(false)
   }))
 
+  it.effect('walks over a meadow to a cell that holds a plant', () => Effect.gen(function* () {
+    // What grows on the floor hides it from a ray that stops at anything but air.
+    for (const plant of ['tall_grass', 'poppy'] as const) {
+      const result = yield* walk(() => [...column(63), [64, id(plant)]], [2.5, 64, 4.5], [9.5, 64, 4.5])
+      expect(result, plant).toMatchObject({ outcome: 'Completed', grounded: true })
+    }
+  }))
+
+  it.effect('sees floor under plants far off and below a ledge', () => Effect.gen(function* () {
+    const blocks = terrain((x) => x <= 4 ? column(66) : [...column(63), [64, id('poppy')]])
+    const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,0'] } })
+    const onLedge = yield* seeFooting(world.chunkStore.getBlock, position(4.5, 67, 4.5))
+    expect(onLedge.has(blockPositionKeyOf(blockPosition(5, 63, 4)))).toBe(true)
+    const inMeadow = yield* seeFooting(world.chunkStore.getBlock, position(8.5, 64, 4.5))
+    expect(inMeadow.has(blockPositionKeyOf(blockPosition(11, 63, 4)))).toBe(true)
+  }))
+
+  it.effect('walks into a lit portal whose floor lies under it', () => Effect.gen(function* () {
+    const portal = id('nether_portal'), obsidian = id('obsidian')
+    const result = yield* walk((x, z) => {
+      if (z !== 4 || x < 6 || x > 9) return column(63)
+      const frame = x === 6 || x === 9
+      return [...column(62), [63, obsidian], ...[64, 65, 66].map((y) => [y, frame ? obsidian : portal] as const), [67, obsidian]]
+    }, [7.5, 64, 8.5], [7.5, 64, 4.5])
+    expect(result).toMatchObject({ outcome: 'Completed', grounded: true })
+  }))
+
+  it.effect('crosses a river although unexplored land lies behind', () => Effect.gen(function* () {
+    const result = yield* walk((x) => x >= 8 && x <= 9 ? [[62, stone], [63, water]] : column(63), [6.5, 64, 8.5], [14.5, 64, 8.5], 3)
+    expect(result).toMatchObject({ outcome: 'Completed', grounded: true })
+  }))
+
+  it.effect('picks up what lies where the walk ends', () => Effect.gen(function* () {
+    const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks: terrain(() => column(63)), loaded: ['0,0'] }, spawnPose: { feetPosition: position(2.5, 64, 4.5), yawRadians: 0, pitchRadians: 0 } })
+    const stores = { forDimension: () => world.chunkStore }
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
+    const drops = yield* runtime.coordinator.snapshot(GAMEPLAY_DROPPED_ITEMS_OWNER_ID, DroppedItemOwnerSnapshotSchema)
+    const stack = Result.getOrThrow(itemStack('oak_log', 1))
+    const metadata = Result.getOrThrow(droppedItemSpawnMetadataFromStack(stack, null))
+    const state = Result.getOrThrow(appendDroppedItemSpawns(drops.state, [{ item: stack.item, count: stack.count, at: position(9.5, 64, 4.5), dimension: 'overworld', ...metadata }], drops.revision))
+    yield* runtime.coordinator.commit({ expectedRevision: drops.revision, expectedDimensions: [], changes: [{ ownerId: GAMEPLAY_DROPPED_ITEMS_OWNER_ID, state }] })
+    expect(yield* walkHeadless(runtime, stores, { _tag: 'Walk', destination: position(9.5, 64, 4.5) })).toEqual({ _tag: 'Completed' })
+    const storage = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)
+    expect(storage.state.inventory.slots.some((slot) => slot?.item === 'oak_log')).toBe(true)
+  }))
+
+  it.effect('holds jump in deep water and surfaces within one walk', () => Effect.gen(function* () {
+    // Buoyancy alone lifts about ten blocks in the ticks of a walk, and this is nineteen.
+    const deep: ReadonlyArray<readonly [number, BlockId]> = [[43, stone], ...Array.from({ length: 20 }, (_, index) => [44 + index, water] as const)]
+    const result = yield* walk((x, z) => z !== 4 ? [] : x >= 4 && x <= 5 ? deep : column(63), [4.5, 44, 4.5], [7.5, 64, 4.5])
+    expect(result.feet.y).toBeGreaterThan(63)
+  }))
+
+  it.effect('takes two drops of three in a row without turning back over the edge', () => Effect.gen(function* () {
+    const result = yield* walk((x, z) => z !== 4 ? [] : column(x <= 4 ? 66 : x === 5 ? 63 : 60), [2.6, 67, 4.5], [8.5, 61, 4.5])
+    expect(result).toMatchObject({ outcome: 'Completed', grounded: true, health: 20 })
+  }))
+
   it('takes a drop of three but not of four', () => {
     const ledge = (bottom: number) => terrain((x) => x === 4 ? [[66, stone]] : x === 5 ? [[bottom, stone]] : [])
     const from = blockPosition(4, 67, 4)
@@ -123,9 +192,21 @@ describe('local path', () => {
     expect(stepOn(corridor(ledge, [[5, 67, 4, stone]]), [4, 66, 4])).toEqual({ x: 3, y: 66, z: 4 })
   })
 
-  it('does not stand beside lava', () => {
+  it('does not stand beside lava or fire', () => {
     expect(stepOn(corridor(), [5, 64, 4])).toEqual({ x: 6, y: 64, z: 4 })
     expect(stepOn(corridor(undefined, [[6, 63, 5, lava]]), [5, 64, 4])).toEqual({ x: 4, y: 64, z: 4 })
+    expect(stepOn(corridor(undefined, [[6, 64, 5, id('fire')]]), [5, 64, 4])).toEqual({ x: 4, y: 64, z: 4 })
+  })
+
+  it('turns back from a cell already stood on', () => {
+    const pen = terrain((x, z) => x >= 3 && x <= 5 && z === 4 ? [[63, stone]] : x >= 2 && x <= 6 && z >= 3 && z <= 5 ? column(66).slice(3) : [])
+    expect(nextStep(pen, blockPosition(4, 64, 4), position(9.5, 64, 4.5), [blockPosition(5, 64, 4)])).toEqual({ x: 3, y: 64, z: 4 })
+  })
+
+  it('heads for unseen ground before a closer cell that shows nothing more', () => {
+    // Walled on the east, open to unseen columns on the west.
+    const alley = terrain((x, z) => z === 4 && x >= 1 && x <= 5 ? [[63, stone]] : x >= 1 && x <= 6 && z >= 3 && z <= 5 ? column(66).slice(3) : [])
+    expect(stepOn(alley, [4, 64, 4])).toEqual({ x: 3, y: 64, z: 4 })
   })
 
   it('closes in on the destination inside a walled pen, and reports no step without a neighbour', () => {

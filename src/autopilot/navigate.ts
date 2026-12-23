@@ -27,6 +27,14 @@ const TOP_FACE = 0.999
 
 const cellAt = (x: number, y: number, z: number): BlockPosition => blockPosition(BlockAxis(x), BlockAxis(y), BlockAxis(z))
 
+/** Sight for footing passes what a body passes through, except fluids; otherwise a plant or a portal hides the floor it stands on. */
+const seeThrough = (block: BlockId | undefined): boolean => {
+  if (block === undefined) return false
+  if (block === 0) return true
+  const properties = Result.getOrUndefined(resolvedBlockOfId(block))?.properties
+  return properties?.collisionShape === 'none' && properties.fluid === 'none'
+}
+
 /**
  * The blocks within sight whose centre or top face the eyes can reach. The top face
  * counts because a floor is walked on from above: its centre is hidden by the nearer
@@ -66,13 +74,13 @@ export const seeFooting = (getBlock: ChunkStoreApi['getBlock'], feet: Position):
       const t = step / steps
       const x = Math.floor(eye.x + dx * t), y = Math.floor(eye.y + dy * t), z = Math.floor(eye.z + dz * t)
       if (x === cell.x && y === cell.y && z === cell.z) break
-      if (blockAt(x, y, z) !== 0) return false
+      if (!seeThrough(blockAt(x, y, z))) return false
     }
     return true
   }
-  // A block with no air beside it cannot be seen, so it needs no ray.
-  const exposed = ({ x, y, z }: BlockPosition) => blockAt(x, y + 1, z) === 0 || blockAt(x, y - 1, z) === 0
-    || DIRECTIONS.some(([dx, dz]) => blockAt(x + dx, y, z + dz) === 0)
+  // A block with nothing to see through beside it cannot be seen, so it needs no ray.
+  const exposed = ({ x, y, z }: BlockPosition) => seeThrough(blockAt(x, y + 1, z)) || seeThrough(blockAt(x, y - 1, z))
+    || DIRECTIONS.some(([dx, dz]) => seeThrough(blockAt(x + dx, y, z + dz)))
   const seen = new Map<BlockPositionKey, BlockId>()
   for (const cell of occupied) {
     if (exposed(cell) && (reaches(cell, TOP_FACE) || reaches(cell, 0.5))) seen.set(blockPositionKeyOf(cell), blockAt(cell.x, cell.y, cell.z)!)
@@ -83,10 +91,8 @@ export const seeFooting = (getBlock: ChunkStoreApi['getBlock'], feet: Position):
     for (let below = 0; below <= DEEPEST_STEP; below += 1) {
       const block = blockAt(x + dx, y - below, z + dz)
       if (block === undefined) break
-      if (block !== 0) {
-        seen.set(blockPositionKeyOf(cellAt(x + dx, y - below, z + dz)), block)
-        break
-      }
+      if (block !== 0) seen.set(blockPositionKeyOf(cellAt(x + dx, y - below, z + dz)), block)
+      if (!seeThrough(block)) break
     }
   }
   return seen
@@ -147,7 +153,8 @@ const bordersUnseen = (terrain: Terrain, { x, y, z }: Point): boolean =>
 /**
  * The first step of the path over seen cells: the cheapest path to the destination's
  * column when one is known, otherwise towards the edge of what has been seen that looks
- * closest to it. `walked` holds the cells stood on so far, which are worth less each time.
+ * closest to it. An edge nearer the destination than any cell stood on comes first, or
+ * land never seen behind would keep winning over water that has to be crossed. `walked` holds the cells stood on so far, which are worth less each time.
  * Returns undefined when no neighbouring cell can be stood on.
  */
 export const nextStep = (
@@ -160,9 +167,11 @@ export const nextStep = (
   const terrain = new Map([...known].map(([key, block]) => [key, kindOf(block)] as const))
   const visits = new Map<BlockPositionKey, number>()
   for (const { x, y, z } of walked) visits.set(pointKey(x, y, z), (visits.get(pointKey(x, y, z)) ?? 0) + 1)
+  const remaining = ({ x, z }: Point) => Math.hypot(destination.x - (x + 0.5), destination.z - (z + 0.5))
+  const closest = Math.min(...[from, ...walked].map(remaining))
   const costs = new Map<string, number>([[pointKey(from.x, from.y, from.z), 0]])
   const queue: Array<Readonly<{ cell: Point; cost: number; first: Point | undefined }>> = [{ cell: from, cost: 0, first: undefined }]
-  let edge: Readonly<{ step: Point; score: number }> | undefined
+  let edge: Readonly<{ step: Point; score: number; gains: boolean }> | undefined
   let nearest: Readonly<{ step: Point; score: number }> | undefined
   // Entering a cell costs the same from every side and cells leave the queue cheapest first, so no queued cost is ever beaten.
   while (queue.length > 0) {
@@ -171,9 +180,11 @@ export const nextStep = (
     const key = pointKey(cell.x, cell.y, cell.z)
     if (first !== undefined) {
       if (cell.x === Math.floor(destination.x) && cell.z === Math.floor(destination.z)) return cellAt(first.x, first.y, first.z)
-      const score = cost + Math.hypot(destination.x - (cell.x + 0.5), destination.z - (cell.z + 0.5)) + VISIT_COST * (visits.get(key) ?? 0)
+      const score = cost + remaining(cell) + VISIT_COST * (visits.get(key) ?? 0)
       if (nearest === undefined || score < nearest.score) nearest = { step: first, score }
-      if ((edge === undefined || score < edge.score) && bordersUnseen(terrain, cell)) edge = { step: first, score }
+      const gains = remaining(cell) < closest
+      const better = edge === undefined || (gains === edge.gains ? score < edge.score : gains)
+      if (better && bordersUnseen(terrain, cell)) edge = { step: first, score, gains }
     }
     for (const next of neighbours(terrain, cell)) {
       const total = cost + next.cost
