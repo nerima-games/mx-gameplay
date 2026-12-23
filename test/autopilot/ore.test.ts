@@ -1,4 +1,4 @@
-import { describe, expect, it } from '@effect/vitest'
+import { beforeEach, describe, expect, it } from '@effect/vitest'
 import { BlockAxis, RandomSeed, blockIdOf, blockPosition, blockTypeOfId, type BlockId } from '@nerima-games/mc-kernel'
 import { PlayerStorageSnapshotSchema } from '@nerima-games/mc-sim'
 import { Effect, Option, Result } from 'effect'
@@ -10,6 +10,11 @@ import { makeInMemoryWorld } from '../../src/domain/in-memory-world.js'
 import { makeHeadlessRuntime } from '../../src/headless/runtime.js'
 import { GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../../src/stages/gameplay-owner-registrations.js'
 import { position } from '../support/coordinate-fixtures.js'
+
+beforeEach(() => {
+  const startedAt = performance.now()
+  return () => console.log(`ore-probe ${expect.getState().currentTestName} ${Math.round(performance.now() - startedAt)}ms`)
+})
 
 type BlockName = Parameters<typeof blockIdOf>[0]
 type Cell = readonly [number, number, number]
