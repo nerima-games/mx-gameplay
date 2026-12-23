@@ -2,4 +2,4 @@
 '@nerima-games/mx-gameplay': patch
 ---
 
-The progression bot now walks cell by cell over the blocks it has seen: it climbs one block, drops up to three, goes around walls, water and lava, and reports arrival only once it is standing.
+The progression bot no longer walks in a straight line toward its destination. It picks a route one cell at a time over the blocks it has seen: it can climb up to one block and drop up to three, goes around walls, water and lava, and reports arrival only when standing or swimming at the destination. Around a filled End portal frame it now stops at eight fixed points every 45 degrees, so that it sees every frame and then the portal inside.

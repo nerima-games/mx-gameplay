@@ -293,6 +293,8 @@ describe('group D stage decisions', () => {
     const walking = decideAutopilot(memory('insert-eye'), { ...base, blocks: ring }, undefined)
     expect(walking).toMatchObject({ _tag: 'Continue', intent: { _tag: 'Walk' } })
     expect(walking).toMatchObject({ intent: { destination: { x: 2.5 + Math.cos(Math.PI / 4) * 4, z: 6.5 + Math.sin(Math.PI / 4) * 4 } } })
+    const eastward = { ...base, pose: { ...base.pose, feetPosition: { ...base.pose.feetPosition, x: PositionAxis(6.5), z: PositionAxis(7.5) } } }
+    expect(decideAutopilot(memory('insert-eye'), { ...eastward, blocks: ring }, undefined)).toMatchObject({ intent: { destination: { x: 2.5 + Math.cos(Math.PI / 4) * 4, z: 6.5 + Math.sin(Math.PI / 4) * 4 } } })
     const withBearing = memory('insert-eye', { end: { bearing: { x: PositionAxis(0), z: PositionAxis(-1) }, origin: { x: PositionAxis(2.5), z: PositionAxis(6.5) } } })
     expect(decideAutopilot(withBearing, { ...base, blocks: [] }, undefined)).toMatchObject({ intent: { _tag: 'Walk', destination: { x: 2.5, y: 64, z: -17.5 } } })
   }))
