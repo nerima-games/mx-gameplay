@@ -3,7 +3,6 @@ import {
   removeItem,
   withInventory,
   PlayerStorageSnapshotSchema,
-  type InventoryServiceApi,
   type PlayerStorage,
   type ReplicatedOwnerId,
   type WorldCommitCoordinatorApi,

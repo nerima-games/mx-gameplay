@@ -196,7 +196,7 @@ describe('saves written before flows carried a level', () => {
 })
 
 describe('drainage over random terrain', () => {
-  // A walled arena, so that no flow has an unloaded neighbour.
+  // A walled arena, so that no flow reaches an unloaded chunk and stays deferred.
   const interior = FastCheck.integer({ min: 1, max: 14 })
   const terrain = FastCheck.array(
     FastCheck.record({ x: interior, z: interior, height: FastCheck.integer({ min: 1, max: 3 }) }),
@@ -209,11 +209,11 @@ describe('drainage over random terrain', () => {
   })
 
   for (const { fluid, bucket } of FLUIDS) {
-    it.effect.prop(
+    it(
       `leaves no unsupported ${fluid} flow while two sources are removed one at a time`,
-      [terrain, sources],
-      ([columns, pair]) =>
-        Effect.gen(function* () {
+      async () => {
+        await FastCheck.assert(FastCheck.asyncProperty(terrain, sources, (columns, pair) =>
+          Effect.runPromise(Effect.gen(function* () {
           const heights = new Map<string, number>()
           for (const { x, z, height } of columns) heights.set(`${String(x)},${String(z)}`, height)
           for (let edge = 0; edge < 16; edge += 1) {
@@ -255,8 +255,9 @@ describe('drainage over random terrain', () => {
             yield* settle
           }
           expect(yield* scene.cellsOf(id(fluid))).toStrictEqual([])
-        }),
-      { fastCheck: { numRuns: 12 }, timeout: 60_000 },
+          }))), { numRuns: 12 })
+      },
+      60_000,
     )
   }
 })

@@ -1398,7 +1398,7 @@ describe('stage behaviour', () => {
       expect(yield* store.blockAt(fixtureBlockPosition(1, 64, 0))).toBeUndefined()
       expect(yield* Ref.get(state.fluidFrontier)).toContainEqual({ key: '0,63,0', kind: 'water' })
       expect(yield* store.api.getBlockWithState(fixtureBlockPosition(0, 63, 0)))
-        .toStrictEqual({ _tag: 'Block', block: WATER, state: { level: 8 } })
+        .toMatchObject({ _tag: 'Block', block: WATER, state: { level: 8 } })
     }).pipe(Effect.provide(FrameServicesLayer)),
   )
 

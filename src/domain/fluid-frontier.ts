@@ -49,11 +49,17 @@ export type FluidWorkItem = {
   readonly deferred?: number
 }
 
+/** The kernel `level` block state: 0 is a source, 1-7 horizontal, 8-15 falling. */
+export type FluidLevel = NonNullable<BlockStateValues['level']>
+
+/** How much one horizontal step adds to a level. */
+export type FluidLevelStep = 1 | 2
+
 /** A fluid cell as the world holds it. `level` is the kernel block state. */
 export type FluidCell = {
   readonly key: BlockPositionKey
   readonly kind: FluidKind
-  readonly level: number
+  readonly level: FluidLevel
 }
 
 export type FluidProbeState =
@@ -68,7 +74,7 @@ export type FluidProbe =
   | {
       readonly key: BlockPositionKey
       readonly state: 'same-fluid' | 'opposite-fluid'
-      readonly level: number
+      readonly level: FluidLevel
     }
   | {
       readonly key: BlockPositionKey
@@ -100,46 +106,37 @@ export const MAX_FLUID_DEFERRED_ATTEMPTS = 8
 /** A falling cell's level is this plus the flow depth of the cell above it. */
 const FALLING_FLUID_LEVEL = 8
 
-/**
- * The kernel `level` of a fluid cell: 0 is a source, 1-7 a horizontal flow and
- * 8-15 a falling one. A write without state stores the default, 0.
- */
-export const fluidLevelOf = (state: BlockStateValues | undefined): number => {
-  const level = state?.['level']
-  return typeof level === 'number' ? level : 0
-}
+/** A write without state stores the default level, 0. */
+export const fluidLevelOf = (state: BlockStateValues | undefined): FluidLevel => state?.level ?? 0
 
-export const isFluidSource = (level: number): boolean => level === 0
+export const isFluidSource = (level: FluidLevel): boolean => level === 0
 
-const fluidFlowDepth = (level: number): number => level % FALLING_FLUID_LEVEL
+const fluidFlowDepth = (level: FluidLevel): number => level % FALLING_FLUID_LEVEL
 
 /** How much one horizontal step adds. Meshing needs lava's 3 cells at 2, 4, 6. */
-export const fluidLevelStep = (kind: FluidKind, dimension: Dimension): number =>
+export const fluidLevelStep = (kind: FluidKind, dimension: Dimension): FluidLevelStep =>
   kind === 'lava' && dimension !== 'nether' ? 2 : 1
 
-export const maximumFluidLevel = (kind: FluidKind, dimension: Dimension): number =>
-  (kind === 'water'
+export const maximumFluidLevel = (kind: FluidKind, dimension: Dimension): FluidLevel =>
+  // Every range times its step is at most 7.
+  ((kind === 'water'
     ? DEFAULT_FLUID_HORIZONTAL_RANGE.water
-    : DEFAULT_FLUID_HORIZONTAL_RANGE.lava[dimension]) * fluidLevelStep(kind, dimension)
+    : DEFAULT_FLUID_HORIZONTAL_RANGE.lava[dimension]) * fluidLevelStep(kind, dimension)) as FluidLevel
 
 /**
  * Whether the world still feeds a fluid cell. Support comes from above or from a
  * horizontal neighbour strictly closer to a source, so flows cannot hold each
- * other up. An unloaded neighbour may be that support, so it keeps the cell.
+ * other up.
  */
 const isFluidSupported = (
-  level: number,
+  level: FluidLevel,
   above: FluidProbe,
   horizontal: ReadonlyArray<FluidProbe>,
 ): boolean =>
   isFluidSource(level) ||
   above.state === 'same-fluid' ||
   (level < FALLING_FLUID_LEVEL &&
-    horizontal.some(
-      (probe) =>
-        probe.state === 'unloaded' ||
-        (probe.state === 'same-fluid' && fluidFlowDepth(probe.level) < level),
-    ))
+    horizontal.some((probe) => probe.state === 'same-fluid' && fluidFlowDepth(probe.level) < level))
 
 /** Decide one cell's propagation without performing world IO. */
 export const transitionFluidCell = (input: {
@@ -148,8 +145,8 @@ export const transitionFluidCell = (input: {
   readonly above: FluidProbe
   readonly below: FluidProbe
   readonly horizontal: ReadonlyArray<FluidProbe>
-  readonly levelStep: number
-  readonly maximumHorizontalLevel: number
+  readonly levelStep: FluidLevelStep
+  readonly maximumHorizontalLevel: FluidLevel
 }): FluidTransition => {
   const { cell, current, above, below, horizontal } = input
 
@@ -162,7 +159,7 @@ export const transitionFluidCell = (input: {
   }
 
   const contacts = [below, ...horizontal].filter(
-    (probe) => probe.state === 'opposite-fluid',
+    (probe): probe is Extract<FluidProbe, { readonly level: FluidLevel }> => probe.state === 'opposite-fluid',
   )
   if (cell.kind === 'lava' && contacts.length > 0) {
     return {
@@ -189,7 +186,7 @@ export const transitionFluidCell = (input: {
       cell: {
         key: below.key,
         kind: cell.kind,
-        level: FALLING_FLUID_LEVEL + fluidFlowDepth(cell.level),
+        level: (FALLING_FLUID_LEVEL + fluidFlowDepth(cell.level)) as FluidLevel,
       },
     })
     return { changes, defer: false }
@@ -202,7 +199,7 @@ export const transitionFluidCell = (input: {
       if (probe.state !== 'air') continue
       changes.push({
         _tag: 'PlaceFluid',
-        cell: { key: probe.key, kind: cell.kind, level },
+        cell: { key: probe.key, kind: cell.kind, level: level as FluidLevel },
       })
     }
   }

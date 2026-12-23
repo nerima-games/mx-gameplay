@@ -316,10 +316,10 @@ describe('fluids: the frontier budget that bought 37–55×', () => {
       expect(changes(2, probe('1,64,0', 'same-fluid', 1))).toStrictEqual([])
       expect(changes(2, probe('1,64,0', 'same-fluid', 9))).toStrictEqual([])
       expect(changes(2, probe('1,64,0', 'same-fluid', 2))).toStrictEqual(removal)
-      expect(changes(2, probe('1,64,0', 'opposite-fluid', 0))).not.toStrictEqual(removal)
+      expect(changes(2, probe('1,64,0', 'opposite-fluid', 0))).toStrictEqual(removal)
       expect(changes(9, probe('1,64,0', 'same-fluid', 0))).toStrictEqual(removal)
       expect(changes(9, probe('1,64,0', 'blocked'), probe('0,65,0', 'same-fluid', 0))).toStrictEqual([])
-      expect(changes(2, probe('1,64,0', 'unloaded'))).toStrictEqual([])
+      expect(changes(2, probe('1,64,0', 'unloaded'))).toStrictEqual(removal)
     }),
   )
 

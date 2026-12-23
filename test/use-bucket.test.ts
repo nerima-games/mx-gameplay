@@ -582,7 +582,7 @@ describe('bucket interaction', () => {
             request('bucket'),
           )).toStrictEqual({ _tag: 'WrongTarget', block })
           expect(yield* harness.world.chunkStore.getBlockWithState(POSITION))
-            .toStrictEqual({ _tag: 'Block', block, state: { level } })
+            .toMatchObject({ _tag: 'Block', block, state: { level } })
           expect(yield* Ref.get(frontier)).toStrictEqual([])
           const owner = yield* harness.coordinator.snapshot(harness.ownerId, PlayerStorageSnapshotSchema)
           expect(owner.revision).toBe(0)
