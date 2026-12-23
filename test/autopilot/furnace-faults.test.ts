@@ -23,13 +23,13 @@ describe('headless furnace commit failures', () => {
     const error = new ReplicatedOwnerUnknown({ ownerId: GAMEPLAY_PLAYER_OWNER_ID })
     const action = { _tag: 'Smelt' as const, station, operation: { _tag: 'InsertInput' as const, item: 'raw_iron' as const, count: StackCount(1) } }
     const brokenPlayer = { ...runtime.coordinator, snapshot: () => Effect.fail(error) }
-    const first = makeHeadlessFurnacePort(brokenPlayer, stores)
+    const first = makeHeadlessFurnacePort(brokenPlayer, stores, () => Effect.void)
     expect((yield* first.port.operate(action))._tag).toBe('Failed')
     const brokenStorage = { ...runtime.coordinator, snapshot: (owner: Parameters<typeof runtime.coordinator.snapshot>[0], schema: Parameters<typeof runtime.coordinator.snapshot>[1]) => owner === GAMEPLAY_PLAYER_STORAGE_OWNER_ID ? Effect.fail(error) : runtime.coordinator.snapshot(owner, schema) }
-    const second = makeHeadlessFurnacePort(brokenStorage, stores)
+    const second = makeHeadlessFurnacePort(brokenStorage, stores, () => Effect.void)
     expect((yield* second.port.operate(action))._tag).toBe('Failed')
     const brokenCommit = { ...runtime.coordinator, commit: () => Effect.fail(error) }
-    const third = makeHeadlessFurnacePort(brokenCommit, stores)
+    const third = makeHeadlessFurnacePort(brokenCommit, stores, () => Effect.void)
     expect(yield* third.port.operate(action)).toEqual({ _tag: 'Failed', cause: error })
     expect(yield* third.port.snapshot).toEqual([])
     expect((yield* runtime.furnace.operate(action))._tag).toBe('Transferred')

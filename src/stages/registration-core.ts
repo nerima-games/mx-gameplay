@@ -1326,6 +1326,7 @@ const gameplayEntityStageFaultKey = Brand.nominal<GameplayEntityStageFaultKey>()
 
 export type GameplayFrameState = {
   readonly goalProgress: Ref.Ref<import('../domain/goal-catalog.js').GoalProgress>
+  readonly goalFacts: Ref.Ref<ReadonlySet<import('./goal-progress-stage.js').GoalFact>>
   readonly enderDragonEncounter: EnderDragonEncounterStageApi
   readonly survivalHunger: SurvivalHungerRuntimeApi
   readonly operationFailures: Ref.Ref<ReadonlyArray<GameplayStageOperationFailure>>
@@ -1704,17 +1705,12 @@ export type FarmingItemUseRequest =
       readonly roll: number
     }
   | {
-      readonly action: 'EatPotato'
-      readonly requestId: ItemUseRequestId
-      readonly heldItem: 'potato'
-      readonly vitals: FoodUseRequest['vitals']
-    }
-  | {
       readonly action: 'EatFood'
       readonly requestId: ItemUseRequestId
       readonly heldItem: ItemType
       readonly vitals: FoodUseRequest['vitals']
       readonly effectRoll: number
+      readonly slot: Extract<StorageLocation, { readonly _tag: 'Inventory' }>
     }
 
 export type FurnaceItemUseRequest = {
@@ -2004,17 +2000,6 @@ export type FarmingItemUseResult =
       readonly positionKey: BlockPositionKey
       readonly success: boolean
       readonly outcome: CropDropOutcome | GameplayStageItemUseWorldFailure | ItemUseWorldReadRefusal
-    }
-  | {
-      readonly action: 'EatPotato'
-      readonly requestId: ItemUseRequestId
-      readonly heldItem: 'potato'
-      readonly success: boolean
-      readonly consumedCount: 0 | 1
-      readonly outcome:
-        | FoodUseOutcome
-        | InvalidFoodItemId
-        | { readonly _tag: 'missingItem' }
     }
   | {
       readonly action: 'EatFood'
@@ -2566,6 +2551,8 @@ export type EntityWorldDataFaultSource =
   | 'EndermanTeleport'
   | 'EndermanGaze'
   | 'ProjectileLineOfSight'
+  | 'CreeperSight'
+  | 'BlastExposure'
   | 'ProjectileStep'
   | 'TntExplosion'
   | 'MobSpawnSearch'
@@ -2937,8 +2924,10 @@ const makeGameplayFrameStateWithOptions = (
   const portalDwell = yield* Ref.make<PortalDwell>(OUTSIDE_PORTAL)
 
   const goalProgress = yield* Ref.make<import('../domain/goal-catalog.js').GoalProgress>({})
+  const goalFacts = yield* Ref.make<ReadonlySet<import('./goal-progress-stage.js').GoalFact>>(new Set())
   const state: GameplayFrameState = {
     goalProgress,
+    goalFacts,
     enderDragonEncounter,
     survivalHunger,
     operationFailures,
@@ -3798,12 +3787,13 @@ export const requestPotatoHarvest = (
   return Ref.update(state.pendingItemUses, (pending) => [...pending, request])
 }
 
-/** Resolve eating for any kernel item, drawing one deterministic status-effect roll. */
+/** Eat one item from the given inventory slot, drawing one deterministic status-effect roll. */
 export const requestFoodUse = (
   state: GameplayFrameState,
   requestId: ItemUseRequestId,
   heldItem: ItemType,
   vitals: FoodUseRequest['vitals'],
+  slot: Extract<StorageLocation, { readonly _tag: 'Inventory' }>,
 ): Effect.Effect<void> =>
   Effect.gen(function* () {
     const seed = yield* Ref.get(state.rollSeed)
@@ -3819,23 +3809,10 @@ export const requestFoodUse = (
       heldItem,
       vitals,
       effectRoll: sampled.effectRoll,
+      slot,
     }
     yield* Ref.update(state.pendingItemUses, (pending) => [...pending, request])
   })
-
-export const requestPotatoFoodUse = (
-  state: GameplayFrameState,
-  requestId: ItemUseRequestId,
-  vitals: FoodUseRequest['vitals'],
-): Effect.Effect<void> => {
-  const request: FarmingItemUseRequest = {
-    action: 'EatPotato',
-    requestId,
-    heldItem: 'potato',
-    vitals,
-  }
-  return Ref.update(state.pendingItemUses, (pending) => [...pending, request])
-}
 
 /** Plan bounded progress for a host-owned furnace snapshot. */
 export const requestFurnaceAdvance = (

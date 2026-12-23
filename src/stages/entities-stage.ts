@@ -62,6 +62,7 @@ import {
   type Position,
   type ProjectileId,
   type WorldWriteBatch,
+  ExplosionExposure,
 } from '@nerima-games/mc-kernel'
 import {
   DamageAmount,
@@ -152,6 +153,7 @@ import {
   isDroppedItemBehaviour,
   isHostileMobSnapshot,
   isMobBehaviourRepairFault,
+  CREEPER_KIND,
 } from '../domain/entities/mob-frame.js'
 import { chunkCoordsAround, openChunkWindow } from '../domain/chunk-window.js'
 import {
@@ -179,7 +181,9 @@ import {
 } from '../domain/mob/hostile-combat.js'
 import { prepareArmorHit, type ArmorHitResolution } from '../domain/combat/armor.js'
 import { disturb } from '../domain/falling-block.js'
-import { TNT_EXPLOSION_POWER, type Explosion } from '../domain/mob/explosion.js'
+import { explosionRadius, TNT_EXPLOSION_POWER, type Explosion } from '../domain/mob/explosion.js'
+import { explosionExposure } from '../domain/mob/blast-exposure.js'
+import { CREEPER_IGNITION_RANGE_BLOCKS } from '../domain/mob/creeper-fuse.js'
 import { PRIMED_TNT_KIND } from '../domain/entities/mob-frame.js'
 import { SkyLightLevel, hostileSpawnSearchDue } from '../domain/mob/hostile-spawn.js'
 import {
@@ -550,8 +554,48 @@ const segmentEntryFraction = (
   return Math.max(0, entry)
 }
 
+const playerBoundsAt = (feet: Position): ProjectileWorld['entities'][number]['bounds'] =>
+  projectileAabb(feet, PLAYER_DIMENSIONS.width, PLAYER_DIMENSIONS.width, PLAYER_DIMENSIONS.height)
+
+const mobBoundsOf = (entity: MobRoster['entities'][number]): ProjectileWorld['entities'][number]['bounds'] => {
+  const dimensions = entityDimensionsOf(entity.kind)
+  const snapshot = isHostileMobSnapshot(entity.behaviour) ? entity.behaviour : undefined
+  const behaviour = snapshot?.behaviour ?? entity.behaviour
+  const scale = behaviour?._tag === 'EcosystemMob' && (behaviour.animal?.growthTicks ?? 0) > 0 ? 0.5 : 1
+  const width = BlockLength(dimensions.width * scale)
+  return projectileAabb(entity.feetPosition, width, width, BlockLength(dimensions.height * scale))
+}
+
+// Whether a ray passes through a cell-local box for a positive length, so that leaving a face it starts on does not count.
+const rayPassesThrough = (
+  from: Position,
+  to: Position,
+  distance: BlockLength,
+  cell: Readonly<{ x: number; y: number; z: number }>,
+  shape: NonNullable<ProjectileBlockShape>,
+): boolean => {
+  const length = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z)
+  let near = 0
+  let far: number = distance
+  for (const [origin, delta, min, max] of [
+    [from.x, to.x - from.x, cell.x + shape.minX, cell.x + shape.maxX],
+    [from.y, to.y - from.y, cell.y + shape.minY, cell.y + shape.maxY],
+    [from.z, to.z - from.z, cell.z + shape.minZ, cell.z + shape.maxZ],
+  ] as const) {
+    if (delta === 0) {
+      if (origin <= min || origin >= max) return false
+      continue
+    }
+    const toMin = (min - origin) * length / delta
+    const toMax = (max - origin) * length / delta
+    near = Math.max(near, Math.min(toMin, toMax))
+    far = Math.min(far, Math.max(toMin, toMax))
+  }
+  return near < far
+}
+
 const projectileWorldFor = (
-  roster: GameplayEntityRoster,
+  roster: MobRoster,
   player: Position,
   dimension: Dimension,
   window: import('../domain/chunk-window.js').ChunkWindow,
@@ -569,20 +613,12 @@ const projectileWorldFor = (
     maxZ: projectileAxis((Math.max(...chunksZ) + 1) * CHUNK_SIZE_XZ),
   }
   const entities: ProjectileWorld['entities'][number][] = []
-  const playerBounds = projectileAabb(player, PLAYER_DIMENSIONS.width, PLAYER_DIMENSIONS.width, PLAYER_DIMENSIONS.height)
-  entities.push({ id: PLAYER_BLAST_ENTITY_ID, bounds: playerBounds })
+  entities.push({ id: PLAYER_BLAST_ENTITY_ID, bounds: playerBoundsAt(player) })
   for (const entity of roster.entities) {
     if (entity.dimension !== undefined && entity.dimension !== dimension) continue
     if (isMobBehaviourRepairFault(entity.behaviour)) continue
     if (isDroppedItemBehaviour(entity.behaviour)) continue
-    const dimensions = entityDimensionsOf(entity.kind)
-    const snapshot = isHostileMobSnapshot(entity.behaviour) ? entity.behaviour : undefined
-    const behaviour = snapshot?.behaviour ?? entity.behaviour
-    const scale = behaviour?._tag === 'EcosystemMob' && (behaviour.animal?.growthTicks ?? 0) > 0 ? 0.5 : 1
-    const width = BlockLength(dimensions.width * scale)
-    const height = BlockLength(dimensions.height * scale)
-    const entityBounds = projectileAabb(entity.feetPosition, width, width, height)
-    entities.push({ id: entity.id, bounds: entityBounds })
+    entities.push({ id: entity.id, bounds: mobBoundsOf(entity) })
   }
 
   let firstFailure: EntityWorldQueryFailure | undefined
@@ -644,6 +680,19 @@ const projectileWorldFor = (
       if (surface === null) return false
       shapes.set(`${x},${y},${z}`, surface.shape)
       return true
+    }
+    // voxelRaycast never tests its origin cell, so a shape ray tests it here.
+    const obstructedAtOrigin = (): boolean => {
+      const cell = { x: Math.floor(from.x), y: Math.floor(from.y), z: Math.floor(from.z) }
+      // voxelRaycast reports an origin that is no block coordinate.
+      if (Object.values(cell).some((axis) => Result.isFailure(BlockAxis.result(axis)))) return false
+      if (!isBlocking(cell.x, cell.y, cell.z)) return false
+      const shape = shapes.get(`${cell.x},${cell.y},${cell.z}`)
+      // No shape means the read failed, which is reported below.
+      return shape === undefined || rayPassesThrough(from, to, distance, cell, shape)
+    }
+    if (mode === 'shape' && obstructedAtOrigin()) {
+      if (rayFailure.value === undefined && rayUnavailable === undefined) return Result.succeed(false)
     }
     const ray = mode === 'voxel'
       ? raycastArrowBlock(from, to, isBlocking)
@@ -748,6 +797,23 @@ const projectileWorldFor = (
     unloadedEntryFraction: () => firstUnloadedEntryFraction,
   }
 }
+
+// Rays stop short of their end so a blast centre lying on a block face is not hidden by that block.
+const RAY_END_EPSILON = 1e-6
+
+const clearPath = (
+  world: ProjectileWorldAdapter,
+  from: Position,
+  to: Position,
+): Result.Result<boolean, ProjectileLineOfSightFailure> => {
+  const length = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z)
+  return length <= RAY_END_EPSILON
+    ? Result.succeed(true)
+    : world.lineOfSight(from, to, 'shape', BlockLength(length - RAY_END_EPSILON))
+}
+
+// Widest body half-width (the ghast's two blocks) plus the cell holding it.
+const BLAST_TARGET_REACH_BLOCKS = 3
 
 const mobProjectileId = (source: string, tick: number, kind: 'fireball' | 'ghast-fireball' | 'arrow' | 'potion' | 'shulker-bullet-guided'): string =>
   `mx-gameplay:mob:${kind}:${source}:${tick}`
@@ -1999,6 +2065,34 @@ const runMobSimulation = (
       if (gaze) endermanLooking.add(entity.id)
     }
   }
+  const eyeOf = (feet: Position): Position => position(
+    PositionAxis(feet.x), PositionAxis(feet.y + PLAYER_DIMENSIONS.eyeHeight), PositionAxis(feet.z),
+  )
+  const obscuredCreepers = new Set<import('@nerima-games/mc-sim').EntityId>()
+  const nearbyCreepers = tickRoster.entities.filter((entity) =>
+    entity.kind === CREEPER_KIND &&
+    (entity.dimension === undefined || entity.dimension === dimension) &&
+    Math.hypot(
+      entity.feetPosition.x - playerPosition.x,
+      entity.feetPosition.y - playerPosition.y,
+      entity.feetPosition.z - playerPosition.z,
+    ) <= CREEPER_IGNITION_RANGE_BLOCKS)
+  if (nearbyCreepers.length > 0) {
+    const coords = chunkCoordsAround(playerPosition, CREEPER_IGNITION_RANGE_BLOCKS + 1)
+    const window = yield* openChunkWindow(store, coords)
+    const sightWorld = projectileWorldFor(tickRoster, playerPosition, dimension, window, coords)
+    for (const entity of nearbyCreepers) {
+      const sight = clearPath(sightWorld, eyeOf(entity.feetPosition), eyeOf(playerPosition))
+      if (Result.isSuccess(sight)) {
+        if (!sight.success) obscuredCreepers.add(entity.id)
+      } else if (sight.failure._tag === 'ProjectilePathUnavailable') {
+        obscuredCreepers.add(entity.id)
+      } else {
+        yield* recordEntityWorldDataFault(state, 'CreeperSight', sight.failure, entity.id)
+        faultedEntities.set(entity.id, entity)
+      }
+    }
+  }
   tickRoster = { ...tickRoster, entities: tickRoster.entities.filter(({ id }) => !faultedEntities.has(id)) }
   const hasMovableMob = hasMobMovementCandidates(tickRoster, dimension, playerPosition) ||
     endermanLooking.size > 0
@@ -2051,6 +2145,7 @@ const runMobSimulation = (
     endermanGaze: { target: endermanTarget, looking: endermanLooking, visible: endermanVisible },
     dt,
     undeadDaylight: daylightFacts,
+    obscuredCreepers,
   }, RandomSeed(seed))
   const sweepFaultEntityIds = new Set(sweep.faults.map(({ entityId }) => entityId))
   for (const fault of sweep.faults) {
@@ -2136,7 +2231,23 @@ const runMobSimulation = (
     yield* unsupportedMobSimulation(state, 'OwnerRegistrationUnavailable')
     return
   }
-  const blast = planMobBlastRoster(movementRoster, activeBlastEvents, stageTick)
+  const exposureFailures: EntityWorldQueryFailure[] = []
+  let blastExposure: ((at: Position, bounds: ProjectileWorld['entities'][number]['bounds']) => ExplosionExposure) | undefined
+  if (activeBlastEvents.length > 0) {
+    const coords = [...new Map(activeBlastEvents.flatMap(({ at, explosion }) =>
+      chunkCoordsAround(at, Result.getOrThrow(explosionRadius(explosion.power)) + BLAST_TARGET_REACH_BLOCKS),
+    ).map((coord) => [`${coord.cx},${coord.cz}`, coord])).values()]
+    const window = yield* openChunkWindow(store, coords)
+    const blastWorld = projectileWorldFor(movementRoster, playerPosition, dimension, window, coords)
+    blastExposure = (at, bounds) => explosionExposure(bounds, (sample) => {
+      const path = clearPath(blastWorld, sample, at)
+      if (Result.isSuccess(path)) return path.success
+      if (path.failure._tag !== 'ProjectilePathUnavailable') exposureFailures.push(path.failure)
+      return false
+    })
+  }
+  const blast = planMobBlastRoster(movementRoster, activeBlastEvents, stageTick,
+    blastExposure && (({ at }, target) => blastExposure(at, mobBoundsOf(target))))
   const blastFaultEntityIds = new Set(blast.faults.map(({ entityId }) => entityId))
   for (const fault of blast.faults) yield* recordGameplayEntityStageFault(state, fault)
   for (const entity of tickRoster.entities) {
@@ -2245,7 +2356,11 @@ const runMobSimulation = (
   ))
   // A contact whose damage attempt fails below drops its cooldown so it can retry.
   const contact = { damages: contactResolution.damages, cooldowns: new Map(contactResolution.cooldowns) }
-  const playerBlasts = Result.getOrThrow(resolvePlayerBlastDamage(activeBlastEvents, playerPosition, difficulty))
+  const playerBlasts = Result.getOrThrow(resolvePlayerBlastDamage(
+    activeBlastEvents, playerPosition, difficulty,
+    blastExposure && (({ at }) => blastExposure(at, playerBoundsAt(playerPosition))),
+  ))
+  for (const failure of exposureFailures) yield* recordEntityWorldDataFault(state, 'BlastExposure', failure)
   type HostileDamageEvent = Extract<PlayerDamageEvent, { readonly _tag: 'HostileContact' | 'Explosion' }>
   type HostileDamageInput = Readonly<{
     event: HostileDamageEvent

@@ -6,7 +6,7 @@ import { makeInMemoryWorld } from '../src/domain/in-memory-world.js'
 import { ExperienceOrbVitalsOwnerSnapshotSchema } from '../src/domain/entities/xp-orb.js'
 import type { MobBehaviour } from '../src/domain/entities/mob-frame.js'
 import { makeHeadlessRuntime } from '../src/headless/runtime.js'
-import { GAMEPLAY_END_DRAGON_OWNER_ID, GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID, GAMEPLAY_VITALS_OWNER_ID } from '../src/stages/gameplay-owner-registrations.js'
+import { GAMEPLAY_END_DRAGON_OWNER_ID, GAMEPLAY_ENTITIES_OWNER_ID, GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID, GAMEPLAY_VITALS_OWNER_ID } from '../src/stages/gameplay-owner-registrations.js'
 import { getGoalProgressView, GoalProgressViewSchema } from '../src/stages/goal-observation.js'
 import { makeGoalProgressStage } from '../src/stages/goal-progress-stage.js'
 import { drainItemUseResults, requestFoodUse } from '../src/stages/registration-core.js'
@@ -51,7 +51,7 @@ describe('goal progress stage', () => {
     yield* runtime.coordinator.commit({ expectedRevision: snapshot.revision, expectedDimensions: [], changes: [
       { ownerId: GAMEPLAY_VITALS_OWNER_ID, state: { ...snapshot.state, vitals } },
     ] })
-    yield* requestFoodUse(runtime.state, 'goal-eat-meat', 'cooked_beef', vitals)
+    yield* requestFoodUse(runtime.state, 'goal-eat-meat', 'cooked_beef', vitals, { _tag: 'Inventory', slotIndex: 0 })
     yield* runtime.tick(idle)
     expect(yield* drainItemUseResults(runtime.state)).toMatchObject([{ action: 'EatFood', success: true }])
     expect((yield* getGoalProgressView(runtime.state, 'goal.3')).completed).toContain('eat-meat')
@@ -90,6 +90,24 @@ describe('goal progress stage', () => {
     yield* stage.run(DeltaTimeSecs(0)).pipe(Effect.provide(FrameServicesLayer))
     expect((yield* getGoalProgressView(runtime.state, 'goal.1')).completed).toContain('logs')
     expect(yield* Ref.get(runtime.state.operationFailures)).toContainEqual(expect.objectContaining({ operation: 'OwnerSnapshot', requestId: 'goal-progress-dragon' }))
+  }))
+
+  it.effect('records a failed player or entity owner read instead of observing the surroundings', () => Effect.gen(function* () {
+    const world = yield* makeInMemoryWorld<MobBehaviour>()
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
+    for (const failing of [GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_ENTITIES_OWNER_ID]) {
+      const snapshot: WorldCommitCoordinatorApi['snapshot'] = (owner, schema) => owner === failing
+        ? Effect.fail(new ReplicatedOwnerUnknown({ ownerId: owner }))
+        : runtime.coordinator.snapshot(owner, schema)
+      const stage = makeGoalProgressStage({
+        state: runtime.state, store: world.chunkStore, roster: world.entities, time: world.time, options: {}, vehicles: undefined, blockStateWorld: undefined,
+        commit: { coordinator: { ...runtime.coordinator, snapshot }, playerOwnerId: GAMEPLAY_PLAYER_OWNER_ID, playerStorageOwnerId: GAMEPLAY_PLAYER_STORAGE_OWNER_ID, entitiesOwnerId: GAMEPLAY_ENTITIES_OWNER_ID },
+      })
+      yield* stage.run(DeltaTimeSecs(0)).pipe(Effect.provide(FrameServicesLayer))
+    }
+    const failures = yield* Ref.get(runtime.state.operationFailures)
+    expect(failures).toContainEqual(expect.objectContaining({ operation: 'OwnerSnapshot', requestId: 'goal-progress-player' }))
+    expect(failures).toContainEqual(expect.objectContaining({ operation: 'OwnerSnapshot', requestId: 'goal-progress-animals' }))
   }))
 
   it.effect('observes destroyed crystals and dragon defeat from the encounter owner', () => Effect.gen(function* () {

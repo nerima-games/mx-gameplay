@@ -961,7 +961,7 @@ describe('eating food that leaves a container', () => {
   const stackOf = (item: Parameters<typeof itemStack>[0], count = 1) =>
     Result.getOrThrow(itemStack(item, StackCount(count)))
 
-  const eat = (held: Parameters<typeof itemStack>[0], slots: ReturnType<typeof emptySlots>) =>
+  const eat = (held: Parameters<typeof itemStack>[0], slots: ReturnType<typeof emptySlots>, slotIndex = 0) =>
     Effect.gen(function* () {
       const store = yield* makeTransactionalChunkStoreDouble(world([]), ['0,0'])
       const roster = yield* makeEntityManagerDouble<MobBehaviour>()
@@ -982,7 +982,7 @@ describe('eating food that leaves a container', () => {
         healthPoints: EntityHealthPoints(20),
         hungerPoints: HungerPoints(10),
         maxHungerPoints: HungerPoints(20),
-      })
+      }, { _tag: 'Inventory', slotIndex })
       yield* runFrame(stages, DeltaTimeSecs(0))
 
       const storage = yield* commit.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)
@@ -1029,5 +1029,28 @@ describe('eating food that leaves a container', () => {
       expect(JSON.stringify(eaten.dropped)).toContain('glass_bottle')
     }),
   )
-})
 
+  it.effect.each([0, 20])('takes the food from the eating slot %i', (slotIndex) =>
+    Effect.gen(function* () {
+      const slots = [...emptySlots()]
+      slots[0] = stackOf('bread', 3)
+      slots[20] = stackOf('bread', 3)
+
+      const eaten = yield* eat('bread', slots, slotIndex)
+
+      expect(eaten.slots).toStrictEqual([['bread', slotIndex === 0 ? 2 : 3], ['bread', slotIndex === 20 ? 2 : 3]])
+    }),
+  )
+
+  it.effect('eats nothing when the eating slot no longer holds the food', () =>
+    Effect.gen(function* () {
+      const slots = [...emptySlots()]
+      slots[1] = stackOf('bread', 3)
+
+      const eaten = yield* eat('bread', slots, 0)
+
+      expect(eaten.results).toMatchObject([{ success: false, consumedCount: 0, outcome: { _tag: 'missingItem' } }])
+      expect(eaten.slots).toStrictEqual([['bread', 3]])
+    }),
+  )
+})

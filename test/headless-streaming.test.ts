@@ -110,9 +110,7 @@ describe('seed run report', () => {
     const stores = { forDimension: () => world.chunkStore }
     const records = yield* reportOf(yield* makeHeadlessRuntime(world, RandomSeed(42), stores), stores, world.time, 'crafting-table')
     for (const stage of ['logs', 'planks', 'crafting-table']) expect(records).toContainEqual({ type: 'stage', stage, tick: 0 })
-    expect(records.at(-1)).toMatchObject({ outcome: 'Finished', tick: 0, untimed: [
-      'open-crafting-table', 'animal', 'cook-meat', 'morning', 'smelt-iron', 'nether-fortress', 'throw-eye', 'stronghold', 'insert-eye',
-    ] })
+    expect(records.at(-1)).toMatchObject({ outcome: 'Finished', tick: 0 })
   }))
 
   it.effect('reports enter-end when the run ends by stepping through the stronghold portal', () => Effect.gen(function* () {

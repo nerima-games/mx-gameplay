@@ -253,7 +253,7 @@ import type { BlockPosition } from '@nerima-games/mc-kernel'
 import { entityWorldBlockDataAt, type EntityWorldQueryFailure } from './entity-world-cell.js'
 import { drawRolls, nextRoll, type FrameRollFailure } from '../frame-rolls.js'
 import { carveExplosionCrater } from '../interactions/explosion-crater.js'
-import type { BlockPositionKey } from '@nerima-games/mc-kernel'
+import type { BlockPositionKey, ExplosionExposure } from '@nerima-games/mc-kernel'
 import { CREEPER_FUSE_SECS, DORMANT_FUSE, stepCreeperFuse, type CreeperFuse, type CreeperSenses } from '../mob/creeper-fuse.js'
 import {
   ENDERMAN_TELEPORT_ATTEMPTS,
@@ -1388,6 +1388,8 @@ export type MobFrameSenses = {
   readonly difficulty?: HostileDifficulty
   /** Stage-computed exposure facts; absence fails closed and preserves the burn timer. */
   readonly undeadDaylight?: ReadonlyMap<EntityId, Readonly<{ exposed: boolean; inWater: boolean }>>
+  /** Creepers with no clear sight of `target`; to their fuse it is as good as absent. */
+  readonly obscuredCreepers?: ReadonlySet<EntityId>
 }
 
 /**
@@ -1746,7 +1748,7 @@ const makeMobFrameSweep = (senses: MobFrameSenses, seed: number): MobFrameSweep 
         }
 
         if (entity.kind === CREEPER_KIND && isFuse(behaviour)) {
-          creeperScratch.distanceToTargetBlocks = distance
+          creeperScratch.distanceToTargetBlocks = senses.obscuredCreepers?.has(entity.id) === true ? undefined : distance
           const fuseStep = stepCreeperFuse(behaviour, creeperScratch, MOB_TICK_DELTA_SECS)
 
           if (fuseStep.explosion !== undefined) {
@@ -2558,11 +2560,15 @@ const applyMobDamage = (
   })
 }
 
+/** The fraction, in `[0, 1]`, of a target that a blast can reach. See `../mob/blast-exposure`. */
+export type MobBlastExposure = (blast: Blast, target: Entity<MobBehaviour>) => ExplosionExposure
+
 /** Apply blast damage to a roster snapshot without writing through EntityManager. */
 export const planMobBlastRoster = (
   roster: MobRoster,
   blasts: ReadonlyArray<Blast>,
   deathTick: SimulationTickValue,
+  exposureOf?: MobBlastExposure,
 ): MobBlastRosterResolution => {
   if (blasts.length === 0) return { roster, casualties: NO_CASUALTIES, faults: [] }
 
@@ -2572,7 +2578,7 @@ export const planMobBlastRoster = (
       return IGNORED
     }
 
-    const result = damageFrom(blasts, entity)
+    const result = damageFrom(blasts, entity, exposureOf)
     if (Result.isFailure(result)) {
       faults.push({ _tag: 'MobRosterDamageFault', entityId: entity.id, failure: result.failure })
       return IGNORED
@@ -2976,22 +2982,26 @@ const bruise = (behaviour: MobBehaviour, kind: EntityKind): MobBehaviour =>
 const damageFrom = (
   blasts: ReadonlyArray<Blast>,
   entity: Entity<MobBehaviour>,
+  exposureOf?: MobBlastExposure,
 ): Result.Result<Vitals | undefined, DamageApplicationFailure | ExplosionInputFailure> => {
   let vitals: Vitals | undefined
 
   for (const blast of blasts) {
-    const damage = explosionDamageAt(blast.explosion, distanceBetween(entity.feetPosition, blast.at))
-    if (Result.isFailure(damage)) return Result.fail(damage.failure)
-    if (damage.success.amount <= 0) {
+    const distance = distanceBetween(entity.feetPosition, blast.at)
+    const reach = explosionDamageAt(blast.explosion, distance)
+    if (Result.isFailure(reach)) return Result.fail(reach.failure)
+    if (reach.success.amount <= 0) {
       continue
     }
+    // Asked only inside the radius: exposure reads the world, which is loaded no further than that.
+    const damage = exposureOf === undefined
+      ? reach
+      : explosionDamageAt(blast.explosion, distance, exposureOf(blast, entity))
 
     // The `Damage` carries its cause all the way in, and `applyMobDamage` records it
     // on the killing blow. See the module header on where it then goes.
-    const applied = applyMobDamage(
-      vitals ?? { healthPoints: entity.healthPoints, lastDeathCause: undefined },
-      damage.success,
-    )
+    const before = vitals ?? { healthPoints: entity.healthPoints, lastDeathCause: undefined }
+    const applied = Result.flatMap(damage, (hit) => applyMobDamage(before, hit))
     if (Result.isFailure(applied)) return Result.fail(applied.failure)
     vitals = applied.success
   }

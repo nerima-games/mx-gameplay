@@ -5258,7 +5258,7 @@ export const makeInteractionsStage = (context: GameplayStageContext): StageRegis
                 disturbed.push(request.positionKey)
                 break itemUseAction
               }
-              else if (request.action === 'EatPotato' || request.action === 'EatFood') {
+              else if (request.action === 'EatFood') {
                 if (commit === undefined || commit.vitalsOwnerId === undefined) {
                   yield* recordGameplayUnsupportedOperation(state, {
                     _tag: 'Unsupported',
@@ -5270,8 +5270,6 @@ export const makeInteractionsStage = (context: GameplayStageContext): StageRegis
                   })
                   break itemUseAction
                 }
-                const heldItem = request.action === 'EatPotato' ? 'potato' : request.heldItem
-                const effectRoll = request.action === 'EatPotato' ? 1 : request.effectRoll
                 const storageSnapshot = yield* Effect.result(commit.coordinator.snapshot(
                   commit.playerStorageOwnerId,
                   PlayerStorageSnapshotSchema,
@@ -5313,13 +5311,13 @@ export const makeInteractionsStage = (context: GameplayStageContext): StageRegis
                 }
                 const vitals = eatenVitalsSnapshot.success.state.vitals
                 const foodResolution = resolveFoodUse({
-                  held: heldItem,
+                  held: request.heldItem,
                   vitals: {
                     healthPoints: vitals.healthPoints,
                     hungerPoints: vitals.hungerPoints,
                     maxHungerPoints: vitals.maxHungerPoints,
                   },
-                  effectRoll,
+                  effectRoll: request.effectRoll,
                 })
                 const publishFoodResult = (
                   success: boolean,
@@ -5329,25 +5327,14 @@ export const makeInteractionsStage = (context: GameplayStageContext): StageRegis
                     | InvalidFoodItemId
                     | { readonly _tag: 'missingItem' },
                 ) => {
-                  if (request.action === 'EatPotato') {
-                    itemUseResults.push({
-                      action: 'EatPotato',
-                      requestId: request.requestId,
-                      heldItem: 'potato',
-                      success,
-                      consumedCount,
-                      outcome: finalOutcome,
-                    })
-                  } else {
-                    itemUseResults.push({
-                      action: 'EatFood',
-                      requestId: request.requestId,
-                      heldItem: request.heldItem,
-                      success,
-                      consumedCount,
-                      outcome: finalOutcome,
-                    })
-                  }
+                  itemUseResults.push({
+                    action: 'EatFood',
+                    requestId: request.requestId,
+                    heldItem: request.heldItem,
+                    success,
+                    consumedCount,
+                    outcome: finalOutcome,
+                  })
                 }
                 if (Result.isFailure(foodResolution)) {
                   publishFoodResult(false, 0, foodResolution.failure)
@@ -5358,22 +5345,22 @@ export const makeInteractionsStage = (context: GameplayStageContext): StageRegis
                   publishFoodResult(false, 0, outcome)
                   break itemUseAction
                 }
-                const consumedCandidate = candidateForPlayerStorageItemUse(
-                  commit.playerStorageOwnerId,
-                  storageSnapshot.success.state,
-                  heldItem,
-                  'consume',
-                )
-                if (consumedCandidate === undefined) {
+                const consumedInventory = Result.getOrUndefined(Result.map(
+                  removeItemAt(storageSnapshot.success.state.inventory, request.slot.slotIndex, request.heldItem, 1),
+                  (removal) => removal.result._tag === 'Removed' ? removal.inventory : undefined,
+                ))
+                if (consumedInventory === undefined) {
                   publishFoodResult(false, 0, { _tag: 'missingItem' })
                   break itemUseAction
                 }
-                let storageCandidate = consumedCandidate
+                let storageCandidate: ReplicatedOwnerCandidate = {
+                  ownerId: commit.playerStorageOwnerId,
+                  state: Result.getOrThrow(withInventory(storageSnapshot.success.state, consumedInventory)),
+                }
                 let droppedItemsCandidate: ReplicatedOwnerCandidate | undefined
-                const remainder = useRemainderComponentOf(heldItem)
+                const remainder = useRemainderComponentOf(request.heldItem)
                 if (remainder !== undefined) {
-                  const removed = Result.getOrThrow(removeInventoryItem(storageSnapshot.success.state.inventory, heldItem, 1))
-                  const added = Result.getOrThrow(addInventoryItem(removed.inventory, remainder.item, remainder.count))
+                  const added = Result.getOrThrow(addInventoryItem(consumedInventory, remainder.item, remainder.count))
                   storageCandidate = {
                     ownerId: commit.playerStorageOwnerId,
                     state: Result.getOrThrow(withInventory(storageSnapshot.success.state, added.inventory)),

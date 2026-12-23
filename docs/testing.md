@@ -12,7 +12,7 @@ plan.md §3.11:
 
 ### 1-1. `pnpm verify` の 3 ゲート（依存境界は `no-restricted-imports` で検査）
 
-`pnpm verify` = `typecheck && lint && test`。CI（`.github/workflows/ci.yaml`）もこの 3 つを実行し、coverage は `pnpm test` と並列の別 job で検査する。`tests` job は両方が成功したときだけ成功する。
+`pnpm verify` = `typecheck && lint && test`。CI（`.github/workflows/ci.yaml`）もこの 3 つを実行し、coverage は `pnpm test` と並列に、`coverage-shard` job (4 分割と、遅い `night-branch-seed1` 専用の 1 つ) で計測して `coverage` job で合算し、検査する。`tests` job は両方が成功したときだけ成功する。
 
 **`pnpm preview` と `pnpm preview:browser` はここに入らない。** プレビューは完成条件（§3）であってゲートではない。
 型検査と lint は適用するが、CI はプレビューを実行しない。Playwright の `pnpm test:browser` も verify / CI とは別に実行する。
@@ -664,9 +664,9 @@ thresholds: { branches: 100, functions: 100, lines: 100, statements: 100 },
 `stages/` は 2 つのミラーサービスにそれらを配線する 5 つの stage を持つ。
 パーセンテージがようやく**実装の挙動についての主張**になった。
 
-`vitest.config.ts` の 100% 閾値は、CI ワークフローの `Coverage` ステップから `pnpm test:coverage` を実行して確認する。
-閾値は `vitest.config.ts` にしか書かない —— `vitest run --coverage` が自力で非ゼロ終了するので
-CI に追加のフラグは要らず、そうしておけば手元と CI が同じ判定をする。
+`vitest.config.ts` の 100% 閾値は、CI では `coverage` job の `Coverage` ステップが `--merge-reports` で全 shard を合算して確認する。
+閾値の値は `vitest.config.ts` にしか書かない。`coverage-shard` job はスイートの一部しか見ないので
+閾値を 0 に上書きし、判定は合算後の 1 回だけが行う。手元の `pnpm test:coverage` は同じ閾値を全体に掛ける。
 **「push して初めて落ちるゲート」を作らないための配置**である。
 なお `pnpm verify` はカバレッジを含まない（`pnpm test` であって `pnpm test:coverage` ではない）。
 

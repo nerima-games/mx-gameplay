@@ -1,4 +1,4 @@
-import { blockTypeOfId, position as worldPosition, PositionAxis, type BlockPosition, type Dimension } from '@nerima-games/mc-kernel'
+import { blockTypeOfId, position as worldPosition, PositionAxis, type BlockPosition, type Dimension, type ItemType } from '@nerima-games/mc-kernel'
 import { collectFurnaceOutput, emptyFurnaceState, matchSmeltingRecipe, PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, transferToFurnace, VANILLA_FUEL_RULES, withInventory, type FurnaceCollectionResult, type FurnaceFailure, type FurnaceState, type FurnaceTransferResult, type WorldCommitCoordinatorApi, type WorldCommitCoordinatorError } from '@nerima-games/mc-sim'
 import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { Effect, Result, Semaphore, type Schema } from 'effect'
@@ -18,7 +18,11 @@ type FurnaceRuntime = Readonly<{
   advance: (seconds: Parameters<typeof planFurnaceAdvance>[1]) => Effect.Effect<void, FurnaceFailure | WorldCommitCoordinatorError | Schema.SchemaError | DroppedItemSpawnError>
 }>
 
-export const makeHeadlessFurnacePort = (coordinator: WorldCommitCoordinatorApi, stores: ChunkStoreRegistryApi): FurnaceRuntime => {
+export const makeHeadlessFurnacePort = (
+  coordinator: WorldCommitCoordinatorApi,
+  stores: ChunkStoreRegistryApi,
+  onSmelted: (item: ItemType) => Effect.Effect<void>,
+): FurnaceRuntime => {
   const entries = new Map<string, FurnaceEntry>()
   const mutex = Semaphore.makeUnsafe(1)
   const snapshot = mutex.withPermits(1)(Effect.sync((): ReadonlyArray<FurnaceEntry> => [...entries.values()]))
@@ -78,6 +82,7 @@ export const makeHeadlessFurnacePort = (coordinator: WorldCommitCoordinatorApi, 
       if (entry.state.input === undefined) continue
       const plan = yield* Effect.fromResult(planFurnaceAdvance(entry.state, seconds))
       entries.set(id, { ...entry, state: plan.after })
+      if (plan.smeltedCount > 0 && plan.after.output !== undefined) yield* onSmelted(plan.after.output.item)
     }
   }))
   return { port: { operate, snapshot }, advance }
