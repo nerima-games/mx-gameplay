@@ -1138,7 +1138,8 @@ const runFluidPropagation = (
           ...Result.getOrThrow(horizontalBlockNeighbours(cell)),
         ]) {
           const probe = yield* fluidProbeAt(state, store, neighbour, kind)
-          if (probe?.state === 'same-fluid' && !isFluidSource(probe.level)) {
+          // An unloaded neighbour may hold a flow, so it is revisited rather than skipped.
+          if (probe?.state === 'unloaded' || (probe?.state === 'same-fluid' && !isFluidSource(probe.level))) {
             enqueue({ key: probe.key, kind })
           }
         }

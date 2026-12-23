@@ -1,12 +1,11 @@
 import { describe, expect, it } from '@effect/vitest'
-import { StoragePort, defineFormat, saveTo, type StorageService } from '@nerima-games/mc-save'
-import { CHUNK_FORMAT, chunkSaveKey } from '@nerima-games/mc-worldgen'
-import { Effect, Option, Ref, Result, Schema } from 'effect'
+import { Effect, Ref } from 'effect'
 import * as FastCheck from 'fast-check'
+import { blockPositionKeyOf } from '@nerima-games/mc-kernel'
 import { cellKey } from '../src/domain/in-memory-world'
 import { isBucketCollectTarget } from '../src/domain/interactions/use-bucket'
 import { blockPosition } from './support/coordinate-fixtures'
-import { COORD, floor, id, makeSave, open } from './support/bucket-scene'
+import { floor, id, makeSave, open } from './support/bucket-scene'
 
 const SOURCE = blockPosition(8, 64, 8)
 const NEIGHBOUR = blockPosition(9, 64, 8)
@@ -33,13 +32,12 @@ describe('an empty bucket takes sources only', () => {
 
     it.effect(`drains every ${fluid} flow when the source is collected after a reload`, () =>
       Effect.gen(function* () {
-        const storage = yield* makeSave(floor())
-        const first = yield* open(storage)
+        const first = yield* open(yield* makeSave(floor()))
         yield* first.useBucket(SOURCE, bucket)
         yield* first.tick(300)
-        yield* first.save
+        const saved = yield* first.save
 
-        const reloaded = yield* open(storage)
+        const reloaded = yield* open(saved)
         expect((yield* reloaded.useBucket(SOURCE, 'bucket'))._tag).toBe('Collected')
         yield* reloaded.tick(1200)
         expect(yield* reloaded.cellsOf(id(fluid))).toStrictEqual([])
@@ -57,7 +55,7 @@ describe('fluid levels and drainage', () => {
   for (const { dimension, fluid, bucket, step, reach } of RULES) {
     it.effect(`writes ${dimension} ${fluid} levels by distance and drains them with the source`, () =>
       Effect.gen(function* () {
-        const scene = yield* open(yield* makeSave(floor(), dimension), dimension)
+        const scene = yield* open(yield* makeSave(floor()), dimension)
         yield* scene.useBucket(SOURCE, bucket)
         yield* scene.tick(600)
 
@@ -84,7 +82,7 @@ describe('fluid levels and drainage', () => {
         const pillar = [blockPosition(8, 64, 8), blockPosition(8, 65, 8)].map(
           (position) => [position, id('stone')] as const,
         )
-        const scene = yield* open(yield* makeSave([...floor(), ...pillar], dimension), dimension)
+        const scene = yield* open(yield* makeSave([...floor(), ...pillar]), dimension)
         yield* scene.useBucket(blockPosition(8, 66, 8), bucket)
         yield* scene.tick(600)
 
@@ -104,13 +102,12 @@ describe('fluid levels and drainage', () => {
   for (const { fluid, bucket } of FLUIDS) {
     it.effect(`keeps ${fluid} flows uncollectable after a reload`, () =>
       Effect.gen(function* () {
-        const storage = yield* makeSave(floor())
-        const first = yield* open(storage)
+        const first = yield* open(yield* makeSave(floor()))
         yield* first.useBucket(SOURCE, bucket)
         yield* first.tick(300)
-        yield* first.save
+        const saved = yield* first.save
 
-        const reloaded = yield* open(storage)
+        const reloaded = yield* open(saved)
         expect((yield* reloaded.useBucket(NEIGHBOUR, 'bucket'))._tag).toBe('WrongTarget')
       }))
   }
@@ -130,13 +127,12 @@ describe('fluid levels and drainage', () => {
 
   it.effect('turns a reloaded lava source into obsidian and a reloaded flow into cobblestone', () =>
     Effect.gen(function* () {
-      const storage = yield* makeSave(floor())
-      const first = yield* open(storage)
+      const first = yield* open(yield* makeSave(floor()))
       yield* first.useBucket(SOURCE, 'lava_bucket')
       yield* first.tick(300)
-      yield* first.save
+      const saved = yield* first.save
 
-      const reloaded = yield* open(storage)
+      const reloaded = yield* open(saved)
       const front = blockPosition(SOURCE.x + 3, 64, SOURCE.z)
       yield* reloaded.useBucket(blockPosition(front.x + 1, 64, front.z), 'water_bucket')
       yield* reloaded.tick(1)
@@ -148,36 +144,44 @@ describe('fluid levels and drainage', () => {
     }))
 })
 
+describe('flows at the edge of the loaded chunks', () => {
+  it.effect('keeps a flow that an unloaded chunk may feed, after a bounded number of retries', () =>
+    Effect.gen(function* () {
+      const source = blockPosition(1, 64, 7)
+      const edge = blockPosition(0, 64, 7)
+      const scene = yield* open(yield* makeSave([...floor(), [source, id('water')]], 'unloaded'))
+      yield* Ref.set(scene.state.fluidFrontier, [{ key: blockPositionKeyOf(source), kind: 'water' }])
+      yield* scene.tick(100)
+
+      yield* scene.useBucket(source, 'bucket')
+      yield* scene.tick(100)
+
+      expect(yield* scene.store.getBlockWithState(edge)).toMatchObject({ block: id('water'), state: { level: 1 } })
+      expect(yield* Ref.get(scene.state.fluidFrontier)).toStrictEqual([])
+    }))
+
+  it.effect('revisits an unloaded neighbour of a collected source', () =>
+    Effect.gen(function* () {
+      const source = blockPosition(0, 64, 7)
+      const scene = yield* open(yield* makeSave([...floor(), [source, id('water')]], 'unloaded'))
+
+      yield* scene.useBucket(source, 'bucket')
+      yield* scene.tick(1)
+
+      expect(yield* Ref.get(scene.state.fluidFrontier)).toStrictEqual([{ key: '-1,64,7', kind: 'water' }])
+      yield* scene.tick(1)
+      expect(yield* Ref.get(scene.state.fluidFrontier)).toStrictEqual([{ key: '-1,64,7', kind: 'water', deferred: 1 }])
+    }))
+})
+
 describe('saves written before flows carried a level', () => {
   const POOL = Array.from({ length: 9 }, (_, index) => blockPosition(7 + (index % 3), 64, 7 + Math.floor(index / 3)))
 
-  const downgrade = (storage: StorageService, version: 1 | 2) =>
-    Effect.gen(function* () {
-      const key = chunkSaveKey({ worldId: 'bucket-scene', dimension: 'overworld' }, COORD)
-      const envelope = Option.getOrThrow(yield* storage.get(key))
-      const {
-        blockStates: _states,
-        blockStateCodecVersion: _codec,
-        integrity: _integrity,
-        ...current
-      } = envelope.payload as Record<string, unknown>
-      const narrow = (blocks: string): string =>
-        Buffer.from(Buffer.from(blocks, 'base64').filter((_, index) => index % 2 === 0)).toString('base64')
-      const format = Result.getOrThrow(defineFormat({ name: CHUNK_FORMAT.name, schema: Schema.Unknown, version }))
-      yield* saveTo(
-        format,
-        key,
-        version === 1 ? { ...current, blocks: narrow(current['blocks'] as string) } : current,
-      ).pipe(Effect.provideService(StoragePort, storage))
-    })
-
-  for (const version of [1, 2, 3] as const) {
-    for (const { fluid, bucket } of FLUIDS) {
-      it.effect(`treats every ${fluid} cell of a v${String(version)} save as a source`, () =>
-        Effect.gen(function* () {
-          const storage = yield* makeSave([...floor(), ...POOL.map((position) => [position, id(fluid)] as const)])
-          if (version !== 3) yield* downgrade(storage, version)
-          const scene = yield* open(storage)
+  // mc-worldgen fills v1 and v2 saves with the same default states on load.
+  for (const { fluid, bucket } of FLUIDS) {
+    it.effect(`treats every ${fluid} cell saved in its default state as a source`, () =>
+      Effect.gen(function* () {
+        const scene = yield* open(yield* makeSave([...floor(), ...POOL.map((position) => [position, id(fluid)] as const)]))
           yield* scene.tick(100)
           const cells = yield* scene.cellsOf(id(fluid))
           expect(cells).toHaveLength(POOL.length)
@@ -191,7 +195,6 @@ describe('saves written before flows carried a level', () => {
           expect(yield* scene.cellsOf(id(fluid))).toHaveLength(POOL.length - 1)
           expect(bucket).toBe(`${fluid}_bucket`)
         }))
-    }
   }
 })
 

@@ -93,8 +93,6 @@ export const environmentScenarios: ReadonlyArray<ScenarioDefinition> = [
       runBrowserDebugEffect(Ref.set(mounted.site.state.fluidFrontier, [{
         key: blockPositionKeyOf(source),
         kind: 'water',
-        level: 0,
-        source: true,
       }]))
       return mounted
     },

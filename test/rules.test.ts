@@ -35,6 +35,8 @@ import {
   type FluidCell,
   type FluidProbe,
   type FluidWorkItem,
+  type FluidLevel,
+  fluidLevelOf,
 } from '../src/domain/fluid-frontier'
 /**
  * These fixtures name cells `'a'`, `'interface'`, `'shared'` — scenario-graph
@@ -208,7 +210,7 @@ describe('fluids: the frontier budget that bought 37–55×', () => {
     kind: 'water',
     level: 0,
   }
-  const probe = (key: string, state: FluidProbe['state'], level = 0): FluidProbe =>
+  const probe = (key: string, state: FluidProbe['state'], level: FluidLevel = 0): FluidProbe =>
     state === 'same-fluid' || state === 'opposite-fluid'
       ? { key: positionKey(key), state, level }
       : { key: positionKey(key), state }
@@ -310,16 +312,20 @@ describe('fluids: the frontier budget that bought 37–55×', () => {
   it.effect('keeps a flow only while something closer to a source or above feeds it', () =>
     Effect.sync(() => {
       const removal = [{ _tag: 'RemoveFluid', key: cell.key }]
-      const changes = (level: number, neighbour: FluidProbe, above: FluidProbe = probe('0,65,0', 'air')) =>
+      const changes = (level: FluidLevel, neighbour: FluidProbe, above: FluidProbe = probe('0,65,0', 'air')) =>
         transition({ cell: { ...cell, level }, above, horizontal: [neighbour] }).changes
 
+      // A write that names other properties but no level is still a source.
+      expect(fluidLevelOf({})).toBe(0)
       expect(changes(2, probe('1,64,0', 'same-fluid', 1))).toStrictEqual([])
       expect(changes(2, probe('1,64,0', 'same-fluid', 9))).toStrictEqual([])
       expect(changes(2, probe('1,64,0', 'same-fluid', 2))).toStrictEqual(removal)
       expect(changes(2, probe('1,64,0', 'opposite-fluid', 0))).toStrictEqual(removal)
       expect(changes(9, probe('1,64,0', 'same-fluid', 0))).toStrictEqual(removal)
       expect(changes(9, probe('1,64,0', 'blocked'), probe('0,65,0', 'same-fluid', 0))).toStrictEqual([])
-      expect(changes(2, probe('1,64,0', 'unloaded'))).toStrictEqual(removal)
+      expect(changes(2, probe('1,64,0', 'unloaded'))).toStrictEqual([])
+      expect(transition({ cell: { ...cell, level: 2 }, horizontal: [probe('1,64,0', 'unloaded')] }).defer).toBe(true)
+      expect(changes(9, probe('1,64,0', 'unloaded'))).toStrictEqual(removal)
     }),
   )
 

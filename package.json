@@ -73,7 +73,6 @@
     "@changesets/changelog-github": "1.0.1",
     "@changesets/cli": "3.0.3",
     "@effect/vitest": "4.0.5",
-    "@nerima-games/mc-save": "0.8.0",
     "@playwright/test": "1.64.1",
     "@stryker-mutator/core": "10.1.1",
     "@stryker-mutator/vitest-runner": "10.1.1",

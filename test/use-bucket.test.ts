@@ -31,6 +31,7 @@ import {
   type BlockId,
   type BlockPositionKey,
   type BlockPosition,
+  DimensionRevisionSchema,
 } from '@nerima-games/mc-kernel'
 import type { ChunkStoreError, ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import {
@@ -572,7 +573,7 @@ describe('bucket interaction', () => {
         const block = fluid === 'water' ? WATER : LAVA
         const harness = yield* makeBucketHarness(block, true, inventoryWith([0, stack('bucket', 1)]))
         const frontier = yield* Ref.make<ReadonlyArray<FluidWorkItem>>([])
-        for (let level = 1; level <= 15; level += 1) {
+        for (const level of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] as const) {
           yield* harness.world.chunkStore.setBlock(POSITION, block, { level })
 
           expect(yield* useBucket(
@@ -597,7 +598,10 @@ describe('bucket interaction', () => {
       const frontier = yield* Ref.make<ReadonlyArray<FluidWorkItem>>([])
       const store = {
         ...harness.world.chunkStore,
-        getBlockWithState: () => Effect.succeed({ _tag: 'ChunkNotLoaded' as const }),
+        getBlockWithState: () => Effect.succeed({
+          _tag: 'ChunkNotLoaded' as const,
+          dimensionRevision: Schema.decodeUnknownSync(DimensionRevisionSchema)(0),
+        }),
       }
 
       expect(yield* useBucket(harness.coordinator, store, frontier, request('bucket')))

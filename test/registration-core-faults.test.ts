@@ -14,8 +14,9 @@ import {
   blockPositionKeyOf,
   position,
   type BlockPosition,
+  DimensionRevisionSchema,
 } from '@nerima-games/mc-kernel'
-import { Effect, Option, Ref, Result } from 'effect'
+import { Effect, Option, Ref, Result, Schema } from 'effect'
 import {
   drainFluidUpdates,
   drainItemUseResults,
@@ -520,7 +521,10 @@ describe('registration-core typed world faults', () => {
       yield* Ref.set(harness.state.fluidFrontier, [{ key, kind: 'water' }])
       const store: ChunkStoreApi = {
         ...harness.store.api,
-        getBlockWithState: () => Effect.succeed({ _tag: 'ChunkNotLoaded' }),
+        getBlockWithState: () => Effect.succeed({
+          _tag: 'ChunkNotLoaded',
+          dimensionRevision: Schema.decodeUnknownSync(DimensionRevisionSchema)(0),
+        }),
       }
 
       yield* stageFor(harness, GAMEPLAY_STAGE_IDS.fluids, store)

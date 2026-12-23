@@ -47,7 +47,7 @@
  * chunk arithmetic is real — `cx = floor(x / 16)`, which is what makes the
  * chunk-edge scenario show a genuine `ChunkNotLoaded`, not a drawn one.
  */
-import { Effect, Ref, Result } from 'effect'
+import { Effect, Ref, Result, Schema } from 'effect'
 import {
   AIR_BLOCK_ID,
   BlockAxis,
@@ -64,6 +64,7 @@ import {
   type ChunkCoord,
   type PlaceableItemType,
   localCoordOfBlock,
+  DimensionRevisionSchema,
 } from '@nerima-games/mc-kernel'
 import { CHUNK_HEIGHT, blockIndex } from '@nerima-games/mc-worldgen'
 import type {
@@ -573,16 +574,19 @@ export const makePreviewWorld = (spec: WorldSpec): Effect.Effect<PreviewWorld> =
         getBlockWithState: (position) =>
           Ref.modify(state, (doubles): readonly [BlockWithStateReading, Inner] => {
             doubles.reads += 1
+            const dimensionRevision = Schema.decodeUnknownSync(DimensionRevisionSchema)(
+              [...doubles.chunkRevisions.values()].reduce((sum, revision) => sum + revision, 0),
+            )
             if (position.y < 0 || position.y >= WORLD_HEIGHT) {
-              return [{ _tag: 'OutOfWorld' } as const, doubles] as const
+              return [{ _tag: 'OutOfWorld', dimensionRevision } as const, doubles] as const
             }
             if (!doubles.loadedChunks.has(chunkKeyOf(position))) {
-              return [{ _tag: 'ChunkNotLoaded' } as const, doubles] as const
+              return [{ _tag: 'ChunkNotLoaded', dimensionRevision } as const, doubles] as const
             }
             const block = doubles.blocks.get(blockKey(position)) ?? AIR_BLOCK_ID
             const blockState = doubles.states.get(blockKey(position))
             return [
-              { _tag: 'Block', block, ...(blockState === undefined ? {} : { state: blockState }) } as const,
+              { _tag: 'Block', block, dimensionRevision, ...(blockState === undefined ? {} : { state: blockState }) } as const,
               doubles,
             ] as const
           }),

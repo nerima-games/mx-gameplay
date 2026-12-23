@@ -39,7 +39,7 @@
 
 import type { BlockPositionKey } from '@nerima-games/mc-kernel'
 import type { BlockStateValues, Dimension } from '@nerima-games/mc-worldgen'
-import { Result } from 'effect'
+import { Array as Arr, Option, Result } from 'effect'
 
 export type FluidKind = 'water' | 'lava'
 
@@ -106,6 +106,11 @@ export const MAX_FLUID_DEFERRED_ATTEMPTS = 8
 /** A falling cell's level is this plus the flow depth of the cell above it. */
 const FALLING_FLUID_LEVEL = 8
 
+const FLUID_LEVELS: ReadonlyArray<FluidLevel> = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+
+/** Narrow level arithmetic, failing loudly on a value outside the block state. */
+const fluidLevel = (value: number): FluidLevel => Option.getOrThrow(Arr.get(FLUID_LEVELS, value))
+
 /** A write without state stores the default level, 0. */
 export const fluidLevelOf = (state: BlockStateValues | undefined): FluidLevel => state?.level ?? 0
 
@@ -118,10 +123,9 @@ export const fluidLevelStep = (kind: FluidKind, dimension: Dimension): FluidLeve
   kind === 'lava' && dimension !== 'nether' ? 2 : 1
 
 export const maximumFluidLevel = (kind: FluidKind, dimension: Dimension): FluidLevel =>
-  // Every range times its step is at most 7.
-  ((kind === 'water'
+  fluidLevel((kind === 'water'
     ? DEFAULT_FLUID_HORIZONTAL_RANGE.water
-    : DEFAULT_FLUID_HORIZONTAL_RANGE.lava[dimension]) * fluidLevelStep(kind, dimension)) as FluidLevel
+    : DEFAULT_FLUID_HORIZONTAL_RANGE.lava[dimension]) * fluidLevelStep(kind, dimension))
 
 /**
  * Whether the world still feeds a fluid cell. Support comes from above or from a
@@ -155,6 +159,10 @@ export const transitionFluidCell = (input: {
     return { changes: [{ _tag: 'ForgetFluid', key: cell.key }], defer: false }
   }
   if (!isFluidSupported(cell.level, above, horizontal)) {
+    // An unloaded neighbour may feed a horizontal flow; a falling one is fed only from above.
+    if (cell.level < FALLING_FLUID_LEVEL && horizontal.some((probe) => probe.state === 'unloaded')) {
+      return { changes: [], defer: true }
+    }
     return { changes: [{ _tag: 'RemoveFluid', key: cell.key }], defer: false }
   }
 
@@ -186,7 +194,7 @@ export const transitionFluidCell = (input: {
       cell: {
         key: below.key,
         kind: cell.kind,
-        level: (FALLING_FLUID_LEVEL + fluidFlowDepth(cell.level)) as FluidLevel,
+        level: fluidLevel(FALLING_FLUID_LEVEL + fluidFlowDepth(cell.level)),
       },
     })
     return { changes, defer: false }
@@ -199,7 +207,7 @@ export const transitionFluidCell = (input: {
       if (probe.state !== 'air') continue
       changes.push({
         _tag: 'PlaceFluid',
-        cell: { key: probe.key, kind: cell.kind, level: level as FluidLevel },
+        cell: { key: probe.key, kind: cell.kind, level: fluidLevel(level) },
       })
     }
   }

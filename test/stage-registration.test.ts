@@ -1478,7 +1478,7 @@ describe('stage behaviour', () => {
           [origin, WATER],
           [fixtureBlockPosition(0, 63, 0), STONE],
         ]),
-        ['0,0', '-1,0', '0,-1'],
+        ['0,0', '-1,0', '0,-1', '-1,-1'],
       )
       const fluids = stages.find((stage) => stage.id === GAMEPLAY_STAGE_IDS.fluids)!
 
@@ -3629,7 +3629,7 @@ describe('fluid propagation defers when a write finds its chunk unloaded', () =>
           [origin, WATER],
           [fixtureBlockPosition(0, 63, 0), STONE],
         ]),
-        ['0,0', '-1,0', '0,-1'],
+        ['0,0', '-1,0', '0,-1', '-1,-1'],
       )
       const fluids = stages.find((stage) => stage.id === GAMEPLAY_STAGE_IDS.fluids)!
 
@@ -3686,7 +3686,7 @@ describe('fluid propagation defers when a write finds its chunk unloaded', () =>
           [origin, WATER],
           [fixtureBlockPosition(0, 63, 0), STONE],
         ]),
-        ['0,0', '-1,0', '0,-1'],
+        ['0,0', '-1,0', '0,-1', '-1,-1'],
       )
       const fluids = stages.find((stage) => stage.id === GAMEPLAY_STAGE_IDS.fluids)!
 
