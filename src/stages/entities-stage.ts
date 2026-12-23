@@ -566,6 +566,34 @@ const mobBoundsOf = (entity: MobRoster['entities'][number]): ProjectileWorld['en
   return projectileAabb(entity.feetPosition, width, width, BlockLength(dimensions.height * scale))
 }
 
+// Whether a ray passes through a cell-local box for a positive length, so that leaving a face it starts on does not count.
+const rayPassesThrough = (
+  from: Position,
+  to: Position,
+  distance: BlockLength,
+  cell: Readonly<{ x: number; y: number; z: number }>,
+  shape: NonNullable<ProjectileBlockShape>,
+): boolean => {
+  const length = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z)
+  let near = 0
+  let far: number = distance
+  for (const [origin, delta, min, max] of [
+    [from.x, to.x - from.x, cell.x + shape.minX, cell.x + shape.maxX],
+    [from.y, to.y - from.y, cell.y + shape.minY, cell.y + shape.maxY],
+    [from.z, to.z - from.z, cell.z + shape.minZ, cell.z + shape.maxZ],
+  ] as const) {
+    if (delta === 0) {
+      if (origin <= min || origin >= max) return false
+      continue
+    }
+    const toMin = (min - origin) * length / delta
+    const toMax = (max - origin) * length / delta
+    near = Math.max(near, Math.min(toMin, toMax))
+    far = Math.min(far, Math.max(toMin, toMax))
+  }
+  return near < far
+}
+
 const projectileWorldFor = (
   roster: MobRoster,
   player: Position,
@@ -653,12 +681,16 @@ const projectileWorldFor = (
       shapes.set(`${x},${y},${z}`, surface.shape)
       return true
     }
-    // voxelRaycast never tests its origin cell, so an unloaded origin has to be deferred here.
-    if (mode === 'shape') {
-      const origin = cellAt(from)
-      if (Result.isSuccess(origin) && projectileRayMustDeferForCell(origin.success.cell)) {
-        return Result.fail({ _tag: 'ProjectilePathUnavailable', cell: origin.success.position })
-      }
+    // voxelRaycast never tests its origin cell, so a shape ray tests it here.
+    const obstructedAtOrigin = (): boolean => {
+      const cell = { x: Math.floor(from.x), y: Math.floor(from.y), z: Math.floor(from.z) }
+      if (!isBlocking(cell.x, cell.y, cell.z)) return false
+      const shape = shapes.get(`${cell.x},${cell.y},${cell.z}`)
+      // No shape means the read failed, which is reported below.
+      return shape === undefined || rayPassesThrough(from, to, distance, cell, shape)
+    }
+    if (mode === 'shape' && obstructedAtOrigin()) {
+      if (rayFailure.value === undefined && rayUnavailable === undefined) return Result.succeed(false)
     }
     const ray = mode === 'voxel'
       ? raycastArrowBlock(from, to, isBlocking)

@@ -7347,10 +7347,11 @@ describe('creeper line of sight and blast exposure', () => {
     fuse: Readonly<{ _tag: 'Dormant' }> | Readonly<{ _tag: 'Lit'; burnedSecs: number }>,
     blocks: ReadonlyArray<readonly [ReturnType<typeof blockPosition>, BlockId]>,
     bystanders: ReadonlyArray<MobEntity> = [],
+    { creeperFeet = at(2.5, 64, 2.5), playerFeet = at(0.5, 64, 2.5) } = {},
   ) => {
     const harness = await Effect.runPromise(makeHarness({
-      entities: [{ ...creeperAt(0, 64), feetPosition: at(2.5, 64, 2.5), behaviour: fuse }, ...bystanders],
-      playerPose: { ...INITIAL_PLAYER_POSE, feetPosition: at(0.5, 64, 2.5) },
+      entities: [{ ...creeperAt(0, 64), feetPosition: creeperFeet, behaviour: fuse }, ...bystanders],
+      playerPose: { ...INITIAL_PLAYER_POSE, feetPosition: playerFeet },
       blocks,
     }))
     await harness.run(makeDeltaTimeSecs(0.02))
@@ -7429,6 +7430,25 @@ describe('creeper line of sight and blast exposure', () => {
     const shielded = await scene({ _tag: 'Lit', burnedSecs: 1.49 }, wall(3, 3), [zombie])
     expect(open.entity('test:zombie')).toBeUndefined()
     expect(shielded.entity('test:zombie')?.healthPoints).toBe(19)
+  })
+
+  const SLAB = Option.getOrThrow(blockIdOf('stone_slab'))
+  const slabAt = (x: number, y: number, z: number) =>
+    [blockPosition(BlockAxis(x), BlockAxis(y), BlockAxis(z)), SLAB] as const
+
+  it('shields a mob standing on a slab floor from a blast below it', async () => {
+    const floor = [0, 1, 2, 3, 4, 5, 6].flatMap((x) => [0, 1, 2, 3, 4].map((z) => slabAt(x, 66, z)))
+    const above = { ...zombie, feetPosition: at(4.5, 66.5, 2.5) }
+    const shielded = await scene({ _tag: 'Lit', burnedSecs: 1.49 }, floor, [above])
+    expect(shielded.entity('test:zombie')?.healthPoints).toBe(19)
+  })
+
+  it('does not let the slab underfoot shield the player from a blast above it', async () => {
+    const raised = { creeperFeet: at(2.5, 65.5, 2.5), playerFeet: at(0.5, 64.5, 2.5) }
+    const open = await scene({ _tag: 'Lit', burnedSecs: 1.49 }, [], [], raised)
+    const standing = await scene({ _tag: 'Lit', burnedSecs: 1.49 }, [slabAt(0, 64, 2)], [], raised)
+    expect(open.playerHealth).toBeLessThan(20)
+    expect(standing.playerHealth).toBe(open.playerHealth)
   })
 
   it('records the fault when a blast exposure ray reads a corrupt chunk', async () => {
