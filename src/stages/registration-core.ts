@@ -1704,12 +1704,6 @@ export type FarmingItemUseRequest =
       readonly roll: number
     }
   | {
-      readonly action: 'EatPotato'
-      readonly requestId: ItemUseRequestId
-      readonly heldItem: 'potato'
-      readonly vitals: FoodUseRequest['vitals']
-    }
-  | {
       readonly action: 'EatFood'
       readonly requestId: ItemUseRequestId
       readonly heldItem: ItemType
@@ -2005,17 +1999,6 @@ export type FarmingItemUseResult =
       readonly positionKey: BlockPositionKey
       readonly success: boolean
       readonly outcome: CropDropOutcome | GameplayStageItemUseWorldFailure | ItemUseWorldReadRefusal
-    }
-  | {
-      readonly action: 'EatPotato'
-      readonly requestId: ItemUseRequestId
-      readonly heldItem: 'potato'
-      readonly success: boolean
-      readonly consumedCount: 0 | 1
-      readonly outcome:
-        | FoodUseOutcome
-        | InvalidFoodItemId
-        | { readonly _tag: 'missingItem' }
     }
   | {
       readonly action: 'EatFood'
@@ -3827,20 +3810,6 @@ export const requestFoodUse = (
     }
     yield* Ref.update(state.pendingItemUses, (pending) => [...pending, request])
   })
-
-export const requestPotatoFoodUse = (
-  state: GameplayFrameState,
-  requestId: ItemUseRequestId,
-  vitals: FoodUseRequest['vitals'],
-): Effect.Effect<void> => {
-  const request: FarmingItemUseRequest = {
-    action: 'EatPotato',
-    requestId,
-    heldItem: 'potato',
-    vitals,
-  }
-  return Ref.update(state.pendingItemUses, (pending) => [...pending, request])
-}
 
 /** Plan bounded progress for a host-owned furnace snapshot. */
 export const requestFurnaceAdvance = (

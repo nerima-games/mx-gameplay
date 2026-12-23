@@ -114,7 +114,6 @@ export {
   requestPotatoPlanting,
   requestPotatoHarvest,
   requestFoodUse,
-  requestPotatoFoodUse,
   requestFurnaceAdvance,
   drainItemUseResults,
   setPortalCandidates,

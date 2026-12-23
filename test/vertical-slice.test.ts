@@ -218,7 +218,6 @@ import {
   requestFishingReel,
   requestItemUse,
   requestBucketUse,
-  requestPotatoFoodUse,
   requestPotatoHarvest,
   requestPotatoPlanting,
   requestSoilTill,
@@ -3640,11 +3639,11 @@ describe('the potato farming slice: host input reaches farming rules', () => {
 
       yield* runFrame(stages, DeltaTimeSecs(480))
       yield* requestPotatoHarvest(state, 'harvest', crop, 0.5)
-      yield* requestPotatoFoodUse(state, 'eat', {
+      yield* requestFoodUse(state, 'eat', 'potato', {
         healthPoints: EntityHealthPoints(20),
         hungerPoints: HungerPoints(10),
         maxHungerPoints: HungerPoints(20),
-      })
+      }, { _tag: 'Inventory', slotIndex: 0 })
       yield* runFrame(stages, DeltaTimeSecs(0))
 
       expect(yield* store.blockAt(crop)).toBeUndefined()
@@ -3657,7 +3656,7 @@ describe('the potato farming slice: host input reaches farming rules', () => {
           outcome: { _tag: 'drops', drops: [{ item: 'potato', count: 4 }] },
         },
         {
-          action: 'EatPotato',
+          action: 'EatFood',
           requestId: 'eat',
           heldItem: 'potato',
           success: true,

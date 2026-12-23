@@ -152,7 +152,6 @@ import {
   requestItemUse,
   requestMeleeAttack,
   requestMobSpawn,
-  requestPotatoFoodUse,
   requestPotatoHarvest,
   requestPotatoPlanting,
   requestSoilTill,
@@ -8316,28 +8315,6 @@ describe('farming and food item uses through the full interactions stage', () =>
     }),
   )
 
-  it.effect('eating a potato while already full reports failure with nothing consumed', () =>
-    Effect.gen(function* () {
-      const { state, stages } = yield* builtStages
-      const interactions = stages.find((stage) => stage.id === GAMEPLAY_STAGE_IDS.interactions)!
-      const full = { healthPoints: EntityHealthPoints(20), hungerPoints: HungerPoints(20), maxHungerPoints: HungerPoints(20) }
-
-      yield* requestPotatoFoodUse(state, 'eat-potato-full', full)
-      yield* interactions.run(DeltaTimeSecs(0)).pipe(Effect.provide(FrameServicesLayer))
-
-      expect(yield* drainItemUseResults(state)).toStrictEqual([
-        {
-          action: 'EatPotato',
-          requestId: 'eat-potato-full',
-          heldItem: 'potato',
-          success: false,
-          consumedCount: 0,
-          outcome: { _tag: 'full' },
-        },
-      ])
-    }),
-  )
-
   it.effect('eating ordinary food while already full reports failure with nothing consumed', () =>
     Effect.gen(function* () {
       const { state, stages } = yield* builtStages
@@ -8395,15 +8372,15 @@ describe('farming and food item uses through the full interactions stage', () =>
       )
       const potatoInteractions = potatoHarness.stages.find((stage) => stage.id === GAMEPLAY_STAGE_IDS.interactions)!
 
-      yield* requestPotatoFoodUse(potatoHarness.state, 'eat-potato-owner-backed', {
+      yield* requestFoodUse(potatoHarness.state, 'eat-potato-owner-backed', 'potato', {
         healthPoints: lowVitals.healthPoints,
         hungerPoints: lowVitals.hungerPoints,
         maxHungerPoints: lowVitals.maxHungerPoints,
-      })
+      }, { _tag: 'Inventory', slotIndex: 0 })
       yield* potatoInteractions.run(DeltaTimeSecs(0)).pipe(Effect.provide(FrameServicesLayer))
 
       expect(yield* drainItemUseResults(potatoHarness.state)).toMatchObject([
-        { action: 'EatPotato', requestId: 'eat-potato-owner-backed', success: true, consumedCount: 1, outcome: { _tag: 'consume' } },
+        { action: 'EatFood', requestId: 'eat-potato-owner-backed', success: true, consumedCount: 1, outcome: { _tag: 'consume' } },
       ])
       const potatoStorage = yield* potatoHarness.commit.coordinator.snapshot(
         GAMEPLAY_PLAYER_STORAGE_OWNER_ID,
@@ -8507,11 +8484,11 @@ describe('farming and food item uses through the full interactions stage', () =>
       )
       const interactions = stages.find((stage) => stage.id === GAMEPLAY_STAGE_IDS.interactions)!
 
-      yield* requestPotatoFoodUse(harness.state, 'eat-potato-after-revision-race', {
+      yield* requestFoodUse(harness.state, 'eat-potato-after-revision-race', 'potato', {
         healthPoints: lowVitals.healthPoints,
         hungerPoints: lowVitals.hungerPoints,
         maxHungerPoints: lowVitals.maxHungerPoints,
-      })
+      }, { _tag: 'Inventory', slotIndex: 0 })
       const queuedIntent = yield* Ref.get(harness.state.pendingItemUses)
 
       yield* interactions.run(DeltaTimeSecs(0)).pipe(Effect.provide(FrameServicesLayer))
@@ -8538,7 +8515,7 @@ describe('farming and food item uses through the full interactions stage', () =>
       expect(yield* Ref.get(harness.state.pendingItemUses)).toStrictEqual([])
       expect(yield* drainItemUseResults(harness.state)).toMatchObject([
         {
-          action: 'EatPotato',
+          action: 'EatFood',
           requestId: 'eat-potato-after-revision-race',
           success: true,
           consumedCount: 1,
@@ -8628,16 +8605,16 @@ describe('farming and food item uses through the full interactions stage', () =>
       )
       const interactions = harness.stages.find((stage) => stage.id === GAMEPLAY_STAGE_IDS.interactions)!
 
-      yield* requestPotatoFoodUse(harness.state, 'potato-without-potato', {
+      yield* requestFoodUse(harness.state, 'potato-without-potato', 'potato', {
         healthPoints: lowVitals.healthPoints,
         hungerPoints: lowVitals.hungerPoints,
         maxHungerPoints: lowVitals.maxHungerPoints,
-      })
+      }, { _tag: 'Inventory', slotIndex: 0 })
       yield* interactions.run(DeltaTimeSecs(0)).pipe(Effect.provide(FrameServicesLayer))
 
       expect(yield* drainItemUseResults(harness.state)).toStrictEqual([
         {
-          action: 'EatPotato',
+          action: 'EatFood',
           requestId: 'potato-without-potato',
           heldItem: 'potato',
           success: false,
@@ -8869,7 +8846,6 @@ describe('interaction requests retain typed failures when no commit coordinator 
       yield* requestSoilTill(harness.state, 'till-without-coordinator', target, 'wooden_hoe')
       yield* requestPotatoPlanting(harness.state, 'plant-without-coordinator', target)
       yield* requestPotatoHarvest(harness.state, 'harvest-without-coordinator', target, 0.5)
-      yield* requestPotatoFoodUse(harness.state, 'eat-potato-without-coordinator', full)
       yield* requestFoodUse(harness.state, 'eat-food-without-coordinator', 'cod', full, { _tag: 'Inventory', slotIndex: 0 })
       yield* requestBucketUse(harness.state, 'bucket-without-coordinator', target, 'bucket', dimension)
       yield* requestItemUse(harness.state, 'tnt-without-coordinator', target, 'fire_charge')
@@ -8987,7 +8963,6 @@ describe('interaction requests retain typed failures when their owner is not reg
       yield* requestBoneMeal(harness.state, 'bone-meal-no-owner', target)
       yield* requestPotatoPlanting(harness.state, 'plant-no-owner', target)
       yield* requestPotatoHarvest(harness.state, 'harvest-no-owner', target, 0.5)
-      yield* requestPotatoFoodUse(harness.state, 'eat-no-vitals-owner', full)
       yield* requestFoodUse(harness.state, 'food-no-vitals-owner', 'cod', full, { _tag: 'Inventory', slotIndex: 0 })
       yield* requestBowShot(harness.state, 'bow-no-entity-owner', {
         origin: fixturePosition(0, 64, 0),
