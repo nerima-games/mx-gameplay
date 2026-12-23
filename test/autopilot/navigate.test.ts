@@ -6,6 +6,7 @@ import { nextStep } from '../../src/autopilot/navigate.js'
 import type { MobBehaviour } from '../../src/domain/entities/mob-frame.js'
 import { makeInMemoryWorld } from '../../src/domain/in-memory-world.js'
 import { makeHeadlessRuntime } from '../../src/headless/runtime.js'
+import { ChunkRadius, withTerrainStreaming } from '../../src/headless/streaming.js'
 import { blockPosition, position } from '../support/coordinate-fixtures.js'
 
 const id = (name: Parameters<typeof blockIdOf>[0]) => Option.getOrThrow(blockIdOf(name))
@@ -31,7 +32,8 @@ const walk = (fill: Fill, from: readonly [number, number, number], to: readonly 
     spawnPose: { feetPosition: position(...from), yawRadians: 0, pitchRadians: 0 },
   })
   const stores = { forDimension: () => world.chunkStore }
-  const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
+  // Streaming is what applies fall damage.
+  const runtime = withTerrainStreaming(yield* makeHeadlessRuntime(world, RandomSeed(1), stores), stores, { radius: ChunkRadius(1) })
   const outcome = yield* walkHeadless(runtime, stores, { _tag: 'Walk', destination: position(...to) })
   const after = yield* runtime.observe
   const health = (yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints
@@ -46,8 +48,15 @@ describe('local path', () => {
   }))
 
   it.effect('drops three blocks without damage and completes only after landing', () => Effect.gen(function* () {
-    const result = yield* walk((x) => column(x <= 4 ? 66 : 63), [2.5, 67, 4.5], [5.5, 64, 4.5])
+    // Falling from 65 to 62 sums to a hair over three blocks.
+    const result = yield* walk((x) => column(x <= 4 ? 64 : 61), [2.5, 65, 4.5], [5.5, 62, 4.5])
     expect(result).toMatchObject({ outcome: 'Completed', grounded: true, health: 20 })
+    expect(result.feet.y).toBeCloseTo(62)
+  }))
+
+  it.effect('lands before giving up a walk whose ticks run out in the air', () => Effect.gen(function* () {
+    const result = yield* walk(() => column(63), [4.5, 200, 4.5], [7.5, 64, 4.5])
+    expect(result).toMatchObject({ outcome: 'TimedOut', grounded: true })
     expect(result.feet.y).toBeCloseTo(64)
   }))
 

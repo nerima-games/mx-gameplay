@@ -11,6 +11,9 @@ import { GAMEPLAY_PLAYER_OWNER_ID } from '../../src/stages/gameplay-owner-regist
 const ARRIVAL_DISTANCE = 0.35
 /** Absorbs the float error of a player resting on a block. */
 const GROUND_EPSILON = 0.001
+const WALK_TICK_LIMIT = 100
+/** Extra ticks to finish a fall that is under way when the walk's ticks run out. */
+const LANDING_TICK_LIMIT = 200
 
 /** Walk to the destination one seen cell at a time, and report completion only once standing or swimming there. */
 const approach = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, intent: Extract<AutopilotIntent, { readonly _tag: 'Walk' }>): Effect.Effect<AutopilotOutcome> => Effect.gen(function* () {
@@ -19,7 +22,7 @@ const approach = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, inten
   const { destination } = intent
   const goal = { x: Math.floor(destination.x), z: Math.floor(destination.z) }
   let target: BlockPosition | undefined
-  for (let tick = 0; tick < 100; tick += 1) {
+  for (let tick = 0; tick < WALK_TICK_LIMIT + LANDING_TICK_LIMIT; tick += 1) {
     const frame = yield* runtime.observe
     const before = frame.pose.feetPosition
     const player = yield* Effect.result(runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema))
@@ -30,6 +33,8 @@ const approach = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, inten
     const swimming = feet._tag === 'Block' && Result.getOrUndefined(blockTypeOfId(feet.block)) === 'water'
     const supported = frame.grounded || swimming
     if (supported && Math.hypot(destination.x - before.x, destination.z - before.z) < ARRIVAL_DISTANCE) return { _tag: 'Completed' }
+    // Stopping in mid-air would leave the next walk with no cell to steer the fall into.
+    if (supported && tick >= WALK_TICK_LIMIT) break
 
     const reached = target !== undefined && supported && here.y === target.y && Math.hypot(target.x + 0.5 - before.x, target.z + 0.5 - before.z) < ARRIVAL_DISTANCE
     const strayed = target !== undefined && supported && Math.abs(target.x - here.x) + Math.abs(target.z - here.z) > 1

@@ -22,6 +22,9 @@ export const loadTerrainAround = (
  * Keep the terrain around the player resident and apply fall damage on landing.
  * `runtime.bed` keeps the unwrapped tick: a sleeping player neither moves nor falls.
  */
+/** The physics sums each tick's descent, which can put an exact three block drop a hair over three. */
+const FALL_DISTANCE_PRECISION = 1e9
+
 export const withTerrainStreaming = (
   runtime: HeadlessRuntime,
   stores: ChunkStoreRegistryApi,
@@ -42,7 +45,7 @@ export const withTerrainStreaming = (
     yield* runtime.tick(input)
     const impact = yield* Ref.get(runtime.sim.landingImpact)
     if (Option.isNone(impact)) return
-    const damage = yield* Effect.orDie(Effect.fromResult(resolveFallDamage(impact.value.fallDistance)))
+    const damage = yield* Effect.orDie(Effect.fromResult(resolveFallDamage(Math.round(impact.value.fallDistance * FALL_DISTANCE_PRECISION) / FALL_DISTANCE_PRECISION)))
     if (damage !== undefined) yield* runtime.state.survivalHunger.damage(damage)
   })
   // A spread copy would freeze the `physics` getter at its current value.
