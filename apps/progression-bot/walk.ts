@@ -1,13 +1,60 @@
+import { BlockAxis, blockPosition, blockTypeOfId, type BlockId, EntityId, SimulationTick } from '@nerima-games/mc-kernel'
+import { PlayerServiceSnapshotSchema } from '@nerima-games/mc-sim'
+import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { Effect, Result } from 'effect'
 import type { AutopilotIntent, AutopilotOutcome } from '../../src/autopilot/intent.js'
+import { cellKey, nextStep, seeFooting, type Cell } from '../../src/autopilot/navigate.js'
 import type { HeadlessRuntime } from '../../src/headless/runtime.js'
+import { requestDroppedItemPickup } from '../../src/stages/registration-core.js'
+import { GAMEPLAY_PLAYER_OWNER_ID } from '../../src/stages/gameplay-owner-registrations.js'
 
-export const walkHeadless = (runtime: HeadlessRuntime, intent: Extract<AutopilotIntent, { readonly _tag: 'Walk' }>): Effect.Effect<AutopilotOutcome> => Effect.gen(function* () {
+const ARRIVAL_DISTANCE = 0.35
+/** Absorbs the float error of a player resting on a block. */
+const GROUND_EPSILON = 0.001
+
+/** Walk to the destination one seen cell at a time, and report completion only once standing or swimming there. */
+const approach = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, intent: Extract<AutopilotIntent, { readonly _tag: 'Walk' }>): Effect.Effect<AutopilotOutcome> => Effect.gen(function* () {
+  const known = new Map<string, BlockId>()
+  const visits = new Map<string, number>()
+  const { destination } = intent
+  const goal = { x: Math.floor(destination.x), z: Math.floor(destination.z) }
+  let target: Cell | undefined
   for (let tick = 0; tick < 100; tick += 1) {
-    const before = (yield* runtime.observe).pose.feetPosition
-    const dx = intent.destination.x - before.x, dz = intent.destination.z - before.z
-    if (Math.hypot(dx, dz) < 0.35) return { _tag: 'Completed' }
-    const stepped = yield* Effect.result(runtime.tick({ movement: { forward: 1, strafe: 0 }, jump: false, sneak: false, sprint: true, viewpoint: { yawRadians: Math.atan2(-dx, -dz), pitchRadians: 0 } }))
+    const frame = yield* runtime.observe
+    const before = frame.pose.feetPosition
+    const player = yield* Effect.result(runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema))
+    if (Result.isFailure(player)) return { _tag: 'Failed', reason: 'Unavailable', cause: player.failure }
+    const store = stores.forDimension(player.success.state.pose.feetPosition.dimension)
+    const here: Cell = { x: Math.floor(before.x), y: Math.floor(before.y + GROUND_EPSILON), z: Math.floor(before.z) }
+    const feet = yield* store.getBlock(blockPosition(BlockAxis(here.x), BlockAxis(here.y), BlockAxis(here.z)))
+    const swimming = feet._tag === 'Block' && Result.getOrUndefined(blockTypeOfId(feet.block)) === 'water'
+    const supported = frame.grounded || swimming
+    if (supported && Math.hypot(destination.x - before.x, destination.z - before.z) < ARRIVAL_DISTANCE) return { _tag: 'Completed' }
+
+    const reached = target !== undefined && supported && here.y === target.y && Math.hypot(target.x + 0.5 - before.x, target.z + 0.5 - before.z) < ARRIVAL_DISTANCE
+    const strayed = target !== undefined && supported && Math.abs(target.x - here.x) + Math.abs(target.z - here.z) > 1
+    if (supported && (target === undefined || reached || strayed)) {
+      if (here.x === goal.x && here.z === goal.z) target = here
+      else {
+        for (const [key, block] of yield* seeFooting(store.getBlock, before)) known.set(key, block)
+        visits.set(cellKey(here), (visits.get(cellKey(here)) ?? 0) + 1)
+        target = nextStep(known, here, destination, visits)
+        if (target === undefined) return { _tag: 'Failed', reason: 'Blocked' }
+      }
+    }
+
+    // In the destination's column, steer to the exact point; otherwise to the middle of the next cell.
+    const aim = target !== undefined && (target.x !== goal.x || target.z !== goal.z) ? { x: target.x + 0.5, z: target.z + 0.5 } : destination
+    const dx = aim.x - before.x, dz = aim.z - before.z
+    const rising = target !== undefined && target.y > here.y
+    const stepped = yield* Effect.result(runtime.tick({
+      movement: { forward: target === undefined || Math.hypot(dx, dz) < ARRIVAL_DISTANCE ? 0 : 1, strafe: 0 },
+      jump: swimming || (frame.grounded && rising),
+      sneak: false,
+      // A sprint off a ledge carries past the landing cell.
+      sprint: target === undefined || target.y >= here.y,
+      viewpoint: { yawRadians: Math.atan2(-dx, -dz), pitchRadians: 0 },
+    }))
     if (Result.isFailure(stepped)) return { _tag: 'Failed', reason: 'Blocked', cause: stepped.failure }
     const after = (yield* runtime.observe).pose.feetPosition
     const distance = Math.hypot(after.x - before.x, after.z - before.z)
@@ -17,4 +64,13 @@ export const walkHeadless = (runtime: HeadlessRuntime, intent: Extract<Autopilot
     }
   }
   return { _tag: 'TimedOut' }
+})
+
+/** Walk, then ask once for whatever was dropped nearby, however the walk ended. */
+export const walkHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, intent: Extract<AutopilotIntent, { readonly _tag: 'Walk' }>): Effect.Effect<AutopilotOutcome> => Effect.gen(function* () {
+  const outcome = yield* approach(runtime, stores, intent)
+  const frame = yield* runtime.observe
+  yield* requestDroppedItemPickup(runtime.state, { actor: EntityId('autopilot'), tick: SimulationTick(frame.tick), position: frame.pose.feetPosition })
+  const pickup = yield* Effect.result(runtime.tick({ movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, sprint: false }))
+  return Result.isFailure(pickup) ? { _tag: 'Failed', reason: 'Blocked', cause: pickup.failure } : outcome
 })

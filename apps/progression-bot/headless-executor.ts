@@ -49,7 +49,7 @@ export const executeHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegi
     if (Result.isFailure(ticked)) return { _tag: 'Failed', reason: 'Blocked', cause: ticked.failure } as const
     return { _tag: 'Completed' } as const
   }
-  if (intent._tag === 'Walk') return yield* walkHeadless(runtime, intent)
+  if (intent._tag === 'Walk') return yield* walkHeadless(runtime, stores, intent)
   if (intent._tag === 'UseBlock') return yield* useBlockHeadless(runtime, stores, intent, state.selected())
   if (intent._tag === 'Wait') {
     for (let tick = 0; tick < intent.ticks; tick += 1) {
