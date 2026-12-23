@@ -631,7 +631,7 @@ export const resolvePlayerBlastDamage = (
   ...options:
     | readonly []
     | readonly [SurvivalDifficulty]
-    | readonly [SurvivalDifficulty, (blast: PlayerBlast) => ExplosionExposure]
+    | readonly [SurvivalDifficulty, ((blast: PlayerBlast) => ExplosionExposure) | undefined]
 ): Result.Result<ReadonlyArray<PlayerExplosionDamageEvent>, PlayerBlastDamageFailure> => {
   const difficulty = options.length === 0 ? 'normal' : options[0]
   const exposureOf = options[1]

@@ -554,6 +554,18 @@ const segmentEntryFraction = (
   return Math.max(0, entry)
 }
 
+const playerBoundsAt = (feet: Position): ProjectileWorld['entities'][number]['bounds'] =>
+  projectileAabb(feet, PLAYER_DIMENSIONS.width, PLAYER_DIMENSIONS.width, PLAYER_DIMENSIONS.height)
+
+const mobBoundsOf = (entity: MobRoster['entities'][number]): ProjectileWorld['entities'][number]['bounds'] => {
+  const dimensions = entityDimensionsOf(entity.kind)
+  const snapshot = isHostileMobSnapshot(entity.behaviour) ? entity.behaviour : undefined
+  const behaviour = snapshot?.behaviour ?? entity.behaviour
+  const scale = behaviour?._tag === 'EcosystemMob' && (behaviour.animal?.growthTicks ?? 0) > 0 ? 0.5 : 1
+  const width = BlockLength(dimensions.width * scale)
+  return projectileAabb(entity.feetPosition, width, width, BlockLength(dimensions.height * scale))
+}
+
 const projectileWorldFor = (
   roster: MobRoster,
   player: Position,
@@ -573,20 +585,12 @@ const projectileWorldFor = (
     maxZ: projectileAxis((Math.max(...chunksZ) + 1) * CHUNK_SIZE_XZ),
   }
   const entities: ProjectileWorld['entities'][number][] = []
-  const playerBounds = projectileAabb(player, PLAYER_DIMENSIONS.width, PLAYER_DIMENSIONS.width, PLAYER_DIMENSIONS.height)
-  entities.push({ id: PLAYER_BLAST_ENTITY_ID, bounds: playerBounds })
+  entities.push({ id: PLAYER_BLAST_ENTITY_ID, bounds: playerBoundsAt(player) })
   for (const entity of roster.entities) {
     if (entity.dimension !== undefined && entity.dimension !== dimension) continue
     if (isMobBehaviourRepairFault(entity.behaviour)) continue
     if (isDroppedItemBehaviour(entity.behaviour)) continue
-    const dimensions = entityDimensionsOf(entity.kind)
-    const snapshot = isHostileMobSnapshot(entity.behaviour) ? entity.behaviour : undefined
-    const behaviour = snapshot?.behaviour ?? entity.behaviour
-    const scale = behaviour?._tag === 'EcosystemMob' && (behaviour.animal?.growthTicks ?? 0) > 0 ? 0.5 : 1
-    const width = BlockLength(dimensions.width * scale)
-    const height = BlockLength(dimensions.height * scale)
-    const entityBounds = projectileAabb(entity.feetPosition, width, width, height)
-    entities.push({ id: entity.id, bounds: entityBounds })
+    entities.push({ id: entity.id, bounds: mobBoundsOf(entity) })
   }
 
   let firstFailure: EntityWorldQueryFailure | undefined
@@ -2187,26 +2191,22 @@ const runMobSimulation = (
     return
   }
   const exposureFailures: EntityWorldQueryFailure[] = []
-  let blastExposure: ((at: Position, targetId: import('@nerima-games/mc-sim').EntityId) => ExplosionExposure) | undefined
+  let blastExposure: ((at: Position, bounds: ProjectileWorld['entities'][number]['bounds']) => ExplosionExposure) | undefined
   if (activeBlastEvents.length > 0) {
     const coords = [...new Map(activeBlastEvents.flatMap(({ at, explosion }) =>
       chunkCoordsAround(at, Result.getOrThrow(explosionRadius(explosion.power)) + BLAST_TARGET_REACH_BLOCKS),
     ).map((coord) => [`${coord.cx},${coord.cz}`, coord])).values()]
     const window = yield* openChunkWindow(store, coords)
     const blastWorld = projectileWorldFor(movementRoster, playerPosition, dimension, window, coords)
-    const boundsById = new Map(blastWorld.world.entities.map(({ id, bounds }) => [id, bounds]))
-    blastExposure = (at, targetId) => {
-      const bounds = boundsById.get(targetId)
-      return bounds === undefined ? ExplosionExposure(1) : explosionExposure(bounds, (sample) => {
-        const path = clearPath(blastWorld, sample, at)
-        if (Result.isSuccess(path)) return path.success
-        if (path.failure._tag !== 'ProjectilePathUnavailable') exposureFailures.push(path.failure)
-        return false
-      })
-    }
+    blastExposure = (at, bounds) => explosionExposure(bounds, (sample) => {
+      const path = clearPath(blastWorld, sample, at)
+      if (Result.isSuccess(path)) return path.success
+      if (path.failure._tag !== 'ProjectilePathUnavailable') exposureFailures.push(path.failure)
+      return false
+    })
   }
   const blast = planMobBlastRoster(movementRoster, activeBlastEvents, stageTick,
-    blastExposure && (({ at }, targetId) => blastExposure(at, targetId)))
+    blastExposure && (({ at }, target) => blastExposure(at, mobBoundsOf(target))))
   const blastFaultEntityIds = new Set(blast.faults.map(({ entityId }) => entityId))
   for (const fault of blast.faults) yield* recordGameplayEntityStageFault(state, fault)
   for (const entity of tickRoster.entities) {
@@ -2317,7 +2317,7 @@ const runMobSimulation = (
   const contact = { damages: contactResolution.damages, cooldowns: new Map(contactResolution.cooldowns) }
   const playerBlasts = Result.getOrThrow(resolvePlayerBlastDamage(
     activeBlastEvents, playerPosition, difficulty,
-    ({ at }) => blastExposure?.(at, PLAYER_BLAST_ENTITY_ID) ?? ExplosionExposure(1),
+    blastExposure && (({ at }) => blastExposure(at, playerBoundsAt(playerPosition))),
   ))
   for (const failure of exposureFailures) yield* recordEntityWorldDataFault(state, 'BlastExposure', failure)
   type HostileDamageEvent = Extract<PlayerDamageEvent, { readonly _tag: 'HostileContact' | 'Explosion' }>

@@ -7408,6 +7408,21 @@ describe('creeper line of sight and blast exposure', () => {
     expect(shielded.entity('test:zombie')?.healthPoints).toBe(19)
   })
 
+  it('records the fault when a blast exposure ray reads a corrupt chunk', async () => {
+    const harness = await Effect.runPromise(makeHarness({
+      entity: null, projectileService: true, shortChunkBuffer: true,
+      playerPose: { ...INITIAL_PLAYER_POSE, feetPosition: at(9.5, 64, 8) },
+    }))
+    await seedPendingMobProjectileImpact(harness.coordinator, { kind: GHAST_KIND, point: at(8, 64, 8) })
+    await harness.run(makeDeltaTimeSecs(0.05))
+    expect(await Effect.runPromise(drainGameplayEntityStageFaults(harness.state))).toContainEqual(
+      expect.objectContaining({
+        _tag: 'EntityWorldDataFault', source: 'BlastExposure',
+        failure: expect.objectContaining({ _tag: 'EntityWorldCorruptBuffer' }),
+      }),
+    )
+  })
+
   it('leaves a mob outside the radius unread and unharmed', async () => {
     const distant = { ...zombieAt(0, 64), feetPosition: at(40.5, 64, 2.5) }
     const blasted = await scene({ _tag: 'Lit', burnedSecs: 1.49 }, [], [distant])

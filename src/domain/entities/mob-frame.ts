@@ -2503,7 +2503,7 @@ const applyMobDamage = (
 }
 
 /** The fraction, in `[0, 1]`, of a target that a blast can reach. See `../mob/blast-exposure`. */
-export type MobBlastExposure = (blast: Blast, targetId: EntityId) => ExplosionExposure
+export type MobBlastExposure = (blast: Blast, target: Entity<MobBehaviour>) => ExplosionExposure
 
 /** Apply blast damage to a roster snapshot without writing through EntityManager. */
 export const planMobBlastRoster = (
@@ -2938,7 +2938,7 @@ const damageFrom = (
     // Asked only inside the radius: exposure reads the world, which is loaded no further than that.
     const damage = exposureOf === undefined
       ? reach
-      : explosionDamageAt(blast.explosion, distance, exposureOf(blast, entity.id))
+      : explosionDamageAt(blast.explosion, distance, exposureOf(blast, entity))
 
     // The `Damage` carries its cause all the way in, and `applyMobDamage` records it
     // on the killing blow. See the module header on where it then goes.
