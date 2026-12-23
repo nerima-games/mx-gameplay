@@ -2045,11 +2045,12 @@ const standingGoalFor = (
 ): Position => {
   const { width, height } = entityMovementDimensionsOf(entity.kind)
   const scale = ecosystem.animal !== undefined && ecosystem.animal.growthTicks > 0 ? 0.5 : 1
+  const size = { width: BlockLength(width * scale), height: BlockLength(height * scale) }
   for (const heading of wanderHeadings(entity.kind, ecosystem, entity.feetPosition, goal)) {
     const column = mobMovementCell(heading)
     if (column === undefined) continue
     for (const offset of WANDER_HEIGHT_OFFSETS) {
-      if (!mobCanStandAt(world, { ...column, y: BlockAxis(column.y + offset) }, width * scale, height * scale)) continue
+      if (!mobCanStandAt(world, { ...column, y: BlockAxis(column.y + offset) }, size)) continue
       return offset === 0 ? heading : kernelPosition(heading.x, PositionAxis(column.y + offset), heading.z)
     }
   }
@@ -2105,7 +2106,8 @@ export const planMobMovementRoster = (
     const wanted = movementGoalFor(entity, ecosystem, target)
     if (!movementGoalDiffers(entity, wanted) && !movementHasMomentum(previous)) continue
     world.resetQueryFailure()
-    const goal = standingGoalFor(entity, ecosystem, wanted, world)
+    // A world that throws here is left to mc-sim, which rejects it and names the failure.
+    const goal = Result.getOrElse(Result.try(() => standingGoalFor(entity, ecosystem, wanted, world)), () => wanted)
     const goalFailure = world.queryFailure()
     if (goalFailure !== undefined) {
       faults.push({ _tag: 'MobMovementRosterFailure', reason: 'world-query-failed', entityId: entity.id, worldFailure: goalFailure })

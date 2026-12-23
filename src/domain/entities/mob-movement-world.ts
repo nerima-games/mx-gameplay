@@ -227,14 +227,18 @@ export const stepMobWithoutPath = (
 }
 
 /** Whether a walker of this size can end a path at `cell`, by mc-sim's rule. */
-export const mobCanStandAt = (world: MobMovementWorldAdapter, cell: MobPathCell, width: number, height: number): boolean => {
+export const mobCanStandAt = (
+  world: MobMovementWorldAdapter,
+  cell: MobPathCell,
+  { width, height }: Readonly<{ width: BlockLength; height: BlockLength }>,
+): boolean => {
   const first = (axis: number) => Math.floor(axis + 0.5 - width / 2 + 1e-10)
   const last = (axis: number) => Math.floor(axis + 0.5 + width / 2 - 1e-10)
   const safe = (at: MobPathCell) => world.hazardAt(at) === null
   for (let x = first(cell.x); x <= last(cell.x); x += 1) {
     for (let z = first(cell.z); z <= last(cell.z); z += 1) {
       const at = (y: number): MobPathCell => ({ x: BlockAxis(x), y: BlockAxis(y), z: BlockAxis(z) })
-      for (let y = cell.y; y < cell.y + Math.ceil(height); y += 1) {
+      for (let y: number = cell.y; y < cell.y + Math.ceil(height); y += 1) {
         if (!world.isPassable(at(y)) || !safe(at(y))) return false
       }
       if (!world.hasSupport(at(cell.y - 1)) || !safe(at(cell.y - 1))) return false
