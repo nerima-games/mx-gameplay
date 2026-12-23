@@ -1,13 +1,14 @@
 import { expect, it } from '@effect/vitest'
 import { Effect, Option, Ref, Result } from 'effect'
 import { BlockAxis, EntityHealthPoints, PositionAxis, RandomSeed, StackCount, blockIdOf, blockPosition, position, type BlockId } from '@nerima-games/mc-kernel'
-import { emptySlots, itemStack } from '@nerima-games/mc-sim'
+import { itemStack } from '@nerima-games/mc-sim'
 import { makeInMemoryWorld } from '../src/domain/in-memory-world.js'
 import { hostileMobSnapshot, type MobBehaviour } from '../src/domain/entities/mob-frame.js'
 import { ZOMBIE_KIND } from '../src/domain/mob/hostile-combat.js'
 import { GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema } from '../src/stages/gameplay-owner-registrations.js'
 import { makeHeadlessRuntime } from '../src/headless/runtime.js'
 import { constructShelter, isShelterSealed } from '../scripts/balance/shelter.js'
+import { emptySlots } from './support/inventory-service-double.js'
 
 const block = (name: 'dirt' | 'stone' | 'cobblestone' | 'water') => Option.getOrThrow(blockIdOf(name))
 const stack = (item: 'stone_pickaxe' | 'cobblestone', count: number) => Result.getOrThrow(itemStack(item, StackCount(count)))

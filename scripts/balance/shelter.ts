@@ -1,5 +1,5 @@
 import { BlockAxis, blockPosition, blockTypeOfId, resolvedBlockOfId, type PlaceableItemType } from '@nerima-games/mc-kernel'
-import { PlayerStorageSnapshotSchema, isNight, type StorageLocation } from '@nerima-games/mc-sim'
+import { PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, isNight, type StorageLocation } from '@nerima-games/mc-sim'
 import type { ChunkStoreApi } from '@nerima-games/mc-worldgen'
 import { Effect, Option, Result } from 'effect'
 import { EYE_LEVEL_OFFSET } from '../../src/domain/in-memory-player.js'
@@ -21,10 +21,11 @@ const DIG_TICK_LIMIT = 300
 const CENTERED = 0.15
 const WALK_BLOCKS_PER_TICK = 0.2
 /** Full cubes that stay where they are put; sand and gravel fall out of a roof. */
-const BUILDING_ITEMS: ReadonlyArray<PlaceableItemType> = ['dirt', 'cobblestone', 'cobbled_deepslate', 'stone', 'deepslate', 'andesite', 'diorite', 'granite', 'netherrack']
+const BUILDING_ITEMS: ReadonlyArray<PlaceableItemType> = ['dirt', 'cobblestone', 'stone', 'deepslate', 'andesite', 'diorite', 'granite', 'netherrack']
 const PICKAXES: ReadonlyArray<string> = ['diamond_pickaxe', 'iron_pickaxe', 'stone_pickaxe', 'wooden_pickaxe']
 const SIDES = [[-1, 0], [1, 0], [0, -1], [0, 1]] as const
 const CORNERS = [[-1, -1], [-1, 1], [1, -1], [1, 1]] as const
+const atHeight = (y: number, level: number): boolean => Math.abs(y - level) < 0.01
 const idle: HeadlessInput = { movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, sprint: false }
 
 type Reading = 'full' | 'open' | 'fluid' | 'unbreakable' | 'unknown'
@@ -81,7 +82,7 @@ const gapsAround = (store: ChunkStoreApi, stand: Cell) => Effect.gen(function* (
 
 /** The nearest columns to dig, fewest gaps first. The player's own column counts from where they stand. */
 const findColumns = (store: ChunkStoreApi, feet: Cell) => Effect.gen(function* () {
-  const originX = Math.floor(feet.x), originY = Math.floor(feet.y), originZ = Math.floor(feet.z)
+  const originX = Math.floor(feet.x), originY = Math.floor(feet.y + 0.01), originZ = Math.floor(feet.z)
   const columns: Array<{ stand: Cell; gaps: number; distance: number }> = []
   for (let x = originX - SEARCH_RADIUS; x <= originX + SEARCH_RADIUS; x += 1) {
     for (let z = originZ - SEARCH_RADIUS; z <= originZ + SEARCH_RADIUS; z += 1) {
@@ -120,7 +121,7 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi)
       const { x, y, z } = current.pose.feetPosition
       const dx = stand.x + 0.5 - x, dz = stand.z + 0.5 - z
       const distance = Math.hypot(dx, dz)
-      if (distance <= CENTERED && Math.floor(y) === stand.y && current.grounded) return true
+      if (distance <= CENTERED && atHeight(y, stand.y) && current.grounded) return true
       const blocked = tick > 0 && Math.hypot(current.velocity.x, current.velocity.z) < 0.1
       current = yield* step({
         ...idle,
@@ -133,20 +134,21 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi)
   })
 
   const dig = (stand: Cell, tool: StorageLocation | undefined) => Effect.gen(function* () {
+    const { dimension } = (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)).state.pose.feetPosition
     let ticks = 0
     for (let level = stand.y - 1; level >= stand.y - DEPTH; level -= 1) {
       const target = blockPosition(BlockAxis(stand.x), BlockAxis(level), BlockAxis(stand.z))
       while ((yield* readCell(store, stand.x, level, stand.z)) === 'full') {
         if (ticks >= DIG_TICK_LIMIT || abandoned !== undefined) return false
-        yield* requestBlockMining(runtime.state, { position: target, dimension: (yield* runtime.observe).pose.feetPosition.dimension, ...(tool === undefined ? {} : { toolLocation: tool }) })
+        yield* requestBlockMining(runtime.state, { position: target, dimension, ...(tool === undefined ? {} : { toolLocation: tool }) })
         yield* step({ ...idle, viewpoint: { yawRadians: 0, pitchRadians: -Math.PI / 2 } }, 'mine')
         ticks += 1
       }
     }
     yield* requestBlockMining(runtime.state, null)
     let current = yield* runtime.observe
-    for (let tick = 0; tick < 20 && !(current.grounded && current.pose.feetPosition.y < stand.y - DEPTH + 0.01) && abandoned === undefined; tick += 1) current = yield* step(idle, 'fall')
-    return Math.floor(current.pose.feetPosition.y) === stand.y - DEPTH
+    for (let tick = 0; tick < 20 && !(current.grounded && atHeight(current.pose.feetPosition.y, stand.y - DEPTH)) && abandoned === undefined; tick += 1) current = yield* step(idle, 'fall')
+    return atHeight(current.pose.feetPosition.y, stand.y - DEPTH)
   })
 
   /** Fill one cell by aiming at whichever neighbouring face places into it. */
