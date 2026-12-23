@@ -1,6 +1,6 @@
 /**
- * A headless run on generated terrain that starts before dusk and lasts into the
- * night, with the record of failed searches either kept or cleared every tick.
+ * A headless run on generated terrain that starts 200 ticks before night falls and
+ * ends in it, with the record of failed searches either kept or cleared every tick.
  */
 import { ChunkAxis, RandomSeed, chunkCoord } from '@nerima-games/mc-kernel'
 import { Effect, Ref } from 'effect'
@@ -12,7 +12,7 @@ import { hashGameplayState } from './state-hash.js'
 
 const idle = { movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, sprint: false }
 
-export type NightRun = Readonly<{ trace: ReadonlyArray<string>; kinds: ReadonlySet<string>; remembered: number }>
+export type NightRun = Readonly<{ trace: ReadonlyArray<string>; kinds: ReadonlySet<string>; remembered: number; dayTicks: number; nightTicks: number }>
 
 export const runNight = (seed: number, ticks: number, remember: boolean): Effect.Effect<NightRun, unknown> => Effect.gen(function* () {
   const world = yield* makeGeneratedWorld<MobBehaviour>({ seed })
@@ -20,17 +20,19 @@ export const runNight = (seed: number, ticks: number, remember: boolean): Effect
     for (let cz = -3; cz <= 2; cz += 1) yield* world.chunkStore.load(chunkCoord(ChunkAxis(cx), ChunkAxis(cz)))
   }
   const runtime = yield* makeHeadlessRuntime(world, RandomSeed(seed), { forDimension: () => world.chunkStore })
-  yield* world.time.restore({ ticks: 12_900, dayLengthTicks: 24_000 })
+  yield* world.time.restore({ ticks: 17_800, dayLengthTicks: 24_000 })
   const trace: Array<string> = []
   const kinds = new Set<string>()
   let remembered = 0
+  let nightTicks = 0
   for (let tick = 0; tick < ticks; tick += 1) {
     if (!remember) yield* Ref.set(runtime.state.failedPathSearches, new Map())
     yield* runtime.tick(idle)
+    if (yield* world.time.isNight) nightTicks += 1
     const { state } = yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)
     for (const entity of state.entities) kinds.add(entity.kind)
     remembered = Math.max(remembered, (yield* Ref.get(runtime.state.failedPathSearches)).size)
     trace.push(hashGameplayState({ entities: state.entities, observation: yield* runtime.observe }))
   }
-  return { trace, kinds, remembered }
+  return { trace, kinds, remembered, dayTicks: ticks - nightTicks, nightTicks }
 })

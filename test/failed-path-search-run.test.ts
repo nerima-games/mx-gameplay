@@ -24,10 +24,12 @@ const searched = (remember: boolean) => Effect.gen(function* () {
 })
 
 describe('skipping a failed path search in a headless run', () => {
-  it.effect('leaves every tick of a run across the hostile spawn time unchanged', () => Effect.gen(function* () {
+  it.effect('leaves every tick of a run from day into night unchanged', () => Effect.gen(function* () {
     const kept = yield* searched(true)
     const cleared = yield* searched(false)
     expect(kept.trace).toStrictEqual(cleared.trace)
+    expect(kept.dayTicks).toBeGreaterThan(0)
+    expect(kept.nightTicks).toBeGreaterThan(0)
     expect(kept.kinds).toContain('zombie')
     expect(kept.remembered).toBeGreaterThan(0)
     expect(kept.searches).toBeLessThan(cleared.searches)
