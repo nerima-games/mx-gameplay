@@ -1,8 +1,9 @@
-import { DeltaTimeSecs, EntityId, WorldIdSchema, WorldPositionSchema } from '@nerima-games/mc-kernel'
+import { ChunkAxis, DeltaTimeSecs, EntityId, WorldIdSchema, WorldPositionSchema } from '@nerima-games/mc-kernel'
 import { makeWorldCommitCoordinator, ReplicatedOwnerUnknown } from '@nerima-games/mc-sim'
+import { generateEndChunkAt, NoiseSeed } from '@nerima-games/mc-worldgen'
 import { describe, expect, it } from '@effect/vitest'
 import { Effect, Result, Schema } from 'effect'
-import { destroyEndCrystal, EndDragonOwnerSnapshotSchema, healEnderDragon, initialEndDragonOwner, registerEndCrystals } from '../src/domain/mob/end-crystals.js'
+import { destroyEndCrystal, endCrystalsForSeed, EndDragonOwnerSnapshotSchema, healEnderDragon, initialEndDragonOwner, registerEndCrystals } from '../src/domain/mob/end-crystals.js'
 import { enderDragonBreathHits, initialEnderDragonEncounter } from '../src/domain/mob/ender-dragon-encounter.js'
 import { GAMEPLAY_END_DRAGON_OWNER_ID, GAMEPLAY_OWNER_REGISTRATIONS } from '../src/stages/gameplay-owner-registrations.js'
 import { makeReplicatedEnderDragonEncounterRuntime } from '../src/stages/ender-dragon-encounter-stage.js'
@@ -14,7 +15,53 @@ const crystal = (id: string, x = 0, y = 0, z = 0) => ({
   id: EntityId(id), position: position(x, y, z), caged: false, destroyed: false,
 })
 
+// Every chunk within 64 blocks of the centre, which holds all End spikes.
+const markedCrystalCells = (seed: NoiseSeed) => {
+  const cells: Array<{ x: number; y: number; z: number }> = []
+  for (let cx = -4; cx < 4; cx++) {
+    for (let cz = -4; cz < 4; cz++) {
+      const chunk = Result.getOrThrow(generateEndChunkAt(seed, ChunkAxis(cx), ChunkAxis(cz)))
+      for (const marker of chunk.endFeatureMarkers) {
+        if (marker.kind === 'end-crystal') cells.push({ x: marker.at.x, y: marker.at.y, z: marker.at.z })
+      }
+    }
+  }
+  return cells
+}
+
 describe('End crystals', () => {
+  it.each([206, 42])('places one uncaged crystal on every generated End spike for seed %s', (value) => {
+    const seed = NoiseSeed(value)
+    const crystals = endCrystalsForSeed(seed)
+    const cells = markedCrystalCells(seed)
+    expect(cells).toHaveLength(10)
+    const byId = (left: { id: string }, right: { id: string }) => left.id.localeCompare(right.id)
+    expect([...crystals].sort(byId)).toEqual(cells.map(({ x, y, z }) => ({
+      id: `end-crystal:${x}:${z}`,
+      position: { dimension: 'end', x: x + 0.5, y, z: z + 0.5 },
+      caged: false,
+    })).sort(byId))
+    expect(new Set(crystals.map(({ id }) => id)).size).toBe(10)
+    expect(endCrystalsForSeed(seed)).toEqual(crystals)
+  })
+
+  it.effect('keeps a destroyed seeded crystal destroyed when the seed is registered again', () =>
+    Effect.gen(function* () {
+      const coordinator = yield* makeWorldCommitCoordinator({
+        world: Schema.decodeUnknownSync(WorldIdSchema)('dragon-seeded-crystals'),
+        owners: [{ ownerId: GAMEPLAY_END_DRAGON_OWNER_ID, schema: EndDragonOwnerSnapshotSchema, initialState: initialEndDragonOwner() }],
+      })
+      const runtime = yield* makeReplicatedEnderDragonEncounterRuntime(coordinator)
+      const crystals = endCrystalsForSeed(NoiseSeed(206))
+      expect(yield* runtime.registerEndCrystals(crystals)).toEqual({ _tag: 'Applied' })
+      const first = crystals[0]!.id
+      expect(yield* runtime.destroyEndCrystal(first)).toEqual({ _tag: 'Applied' })
+      expect(yield* runtime.registerEndCrystals(endCrystalsForSeed(NoiseSeed(206)))).toEqual({ _tag: 'Applied' })
+      const { state } = yield* coordinator.snapshot(GAMEPLAY_END_DRAGON_OWNER_ID, EndDragonOwnerSnapshotSchema)
+      expect(state.crystals).toEqual(crystals.map((entry) => ({ ...entry, destroyed: entry.id === first })))
+    }),
+  )
+
   it('keeps destroyed crystals destroyed when registration is repeated', () => {
     const initial = [crystal('first')]
     const destroyed = destroyEndCrystal(initial, EntityId('first'))
