@@ -6,6 +6,8 @@ import { hostileMobSnapshot, type MobBehaviour } from '../src/domain/entities/mo
 import { ZOMBIE_KIND } from '../src/domain/mob/hostile-combat.js'
 import { makeHeadlessRuntime } from '../src/headless/runtime.js'
 import { exploreForFirstLog, observeNight } from '../scripts/balance/observation.js'
+import type { Trial } from '../scripts/balance/progression.js'
+import { aggregatePolicyShards, type PolicyShard } from '../scripts/balance/shards.js'
 
 const stone = Option.getOrThrow(blockIdOf('stone'))
 const log = Option.getOrThrow(blockIdOf('oak_log'))
@@ -116,4 +118,46 @@ it.effect('reports death when exploration reaches zero health', () => Effect.gen
   const result = yield* exploreForFirstLog(runtime, world.chunkStore, 1)
   expect((yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints).toBe(0)
   expect(result.firstLog.status).toBe('death')
+}))
+
+it.effect('follows the clock past a death at night to the end of the night, and counts nothing else', () => Effect.gen(function* () {
+  const blocks = new Map<string, typeof stone>([['2,63,4', stone]])
+  const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,0'] }, spawnPose: { feetPosition: position(PositionAxis(2.5), PositionAxis(64), PositionAxis(4.5)), yawRadians: 0, pitchRadians: 0 } })
+  yield* world.time.restore({ ticks: 17999, dayLengthTicks: 24000 })
+  const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
+  let ticks = 0
+  const controlled = { ...runtime, tick: (input: Parameters<typeof runtime.tick>[0]) => Effect.gen(function* () {
+    yield* runtime.tick(input)
+    ticks += 1
+    if (ticks === 3) yield* runtime.state.survivalHunger.damage({ amount: 20, cause: 'generic' })
+    if (ticks === 4) yield* Effect.orDie(world.time.restore({ ticks: 29998, dayLengthTicks: 24000 }))
+  }) }
+  const result = yield* observeNight(controlled, 100, undefined, undefined, true)
+  expect(result.nightDeath).toEqual({ status: 'observed', value: true })
+  expect(result.nightEnd.status).toBe('observed')
+  expect(result.operations).toHaveLength(3)
+  expect(ticks).toBeLessThan(10)
+}))
+
+it.effect('judges bed when a shelter trial died at night but its night end was observed', () => Effect.sync(() => {
+  const observed = <T>(value: T) => ({ status: 'observed' as const, value })
+  const sample: Trial = {
+    seed: 0, trialId: 'seed-0', complete: true,
+    goals: { 'first-log': observed(1), 'wooden-pickaxe': observed(1), 'stone-tools': observed(1), 'first-cooked-food': observed(1), 'first-night': observed(10000), 'first-iron': observed(1), bed: observed(1) },
+    nightEndTick: observed(20000), damageBeforeDusk: observed(0), shelterDeath: observed(false), exposedDeath: observed(false), shelterOrigin: 'initial', exposedOrigin: 'initial', operations: [],
+  }
+  const bed = (nightEndTick: Trial['nightEndTick']) => {
+    const shards = (['shelter', 'exposed'] as const).map((policy): PolicyShard => ({
+      schemaVersion: 1, policy, start: 0, end: 10000, complete: true,
+      trials: Array.from({ length: 10000 }, (_, seed) => {
+        const died = policy === 'shelter' && seed === 0
+        return { seed, status: died ? 'dead' as const : 'measured' as const, observation: { ...sample, seed, trialId: `seed-${seed}`, ...(died ? { shelterDeath: observed(true), nightEndTick } : {}) } }
+      }),
+    }))
+    const bots = Array.from({ length: 20 }, (_, seed) => ({ ...sample, seed, trialId: `bot-${seed}` }))
+    const result = aggregatePolicyShards(0, 10000, shards, bots)
+    return result.ok ? result.results.bed.verdict : result.error
+  }
+  expect(bed(observed(20000))).toBe('pass')
+  expect(bed({ status: 'unobserved', reason: 'night did not end' })).toBe('unmeasurable')
 }))

@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@effect/vitest'
-import { RandomSeed } from '@nerima-games/mc-kernel'
+import { InterpolationFraction, RandomSeed } from '@nerima-games/mc-kernel'
 import { isNight } from '@nerima-games/mc-sim'
 import { Effect } from 'effect'
 import { runProgressionBot } from '../../apps/progression-bot/main.js'
@@ -67,10 +67,19 @@ describe('night branch prefix', () => {
 })
 
 describe('night branches', () => {
-  it.effect('rejects an open shelter corner', () => Effect.gen(function* () {
+  it.effect('digs elsewhere when the column under the player has an open corner', () => Effect.gen(function* () {
     const world = yield* openPlainsWorld(1, { openCorner: true })
-    const result = yield* runShelterPolicy(world)
-    expect(result.death).toEqual({ status: 'unmeasurable', reason: 'shelter corner open' })
+    let ticks = 0
+    const tick = (input: Parameters<typeof world.runtime.tick>[0]) => Effect.gen(function* () {
+      yield* world.runtime.tick(input)
+      ticks += 1
+      if (ticks === 200) yield* Effect.orDie(world.world.time.setTimeOfDay(InterpolationFraction(0.749)))
+      if (ticks === 230) yield* Effect.orDie(world.world.time.setTimeOfDay(InterpolationFraction(0.249)))
+    })
+    const result = yield* runShelterPolicy({ ...world, runtime: { ...world.runtime, tick } })
+    expect(result.shelter?.closedAtEnd).toBe(true)
+    expect([result.shelter?.position.x, result.shelter?.position.z]).not.toEqual([0, 0])
+    expect(result.nightEnd?.status).toBe('observed')
   }), 900_000)
   it.effect('exposes a reused runtime by its changed fork tick', () => Effect.gen(function* () {
     const world = yield* openPlainsWorld(1, { logs: true })
