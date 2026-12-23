@@ -1,13 +1,13 @@
 import { describe, expect, it } from '@effect/vitest'
-import { BlockAxis, BlockStateIndex, BlockStateLength, SimulationTick, blockPosition } from '@nerima-games/mc-kernel'
+import { BlockAxis, BlockStateIndex, BlockStateLength, EntitySerial, SimulationTick, blockPosition, type BlockRegistryResolutionFailure } from '@nerima-games/mc-kernel'
 import { EntityId } from '@nerima-games/mc-sim'
 import { Effect, Result } from 'effect'
 import { openChunkWindow } from '../src/domain/chunk-window.js'
 import { planMobMovementRoster, type MobBehaviour, type MobRoster } from '../src/domain/entities/mob-frame.js'
 import { mobMovementWorldFromChunkWindow, type MobMovementWorldAdapter } from '../src/domain/entities/mob-movement-world.js'
 import { makeInMemoryWorld } from '../src/domain/in-memory-world.js'
-import { movementGoalForEcosystemMob } from '../src/domain/mob/mob-ecosystem.js'
-import { chunkCoord } from './support/coordinate-fixtures.js'
+import { initialEcosystemMobState, movementGoalForEcosystemMob } from '../src/domain/mob/mob-ecosystem.js'
+import { chunkCoord, position } from './support/coordinate-fixtures.js'
 import { STONE_ID, rosterOf, type Cell } from './support/failed-path-search.js'
 
 type Blocks = Map<string, typeof STONE_ID>
@@ -122,8 +122,9 @@ describe('mobs after a failed path search', () => {
 describe('mob movement failures around a failed path search', () => {
   it.effect('reports a physics failure while dropping a mob with no path', () => Effect.gen(function* () {
     const planned = yield* planOnFloor(stranded(), (world) => {
-      const fail = () => Result.fail(failure)
-      return { ...world, physics: { environment: { blockAt: fail, blockShapeAt: fail }, blockPropertiesAt: fail, blockShapeAt: fail } }
+      const lookupFailure = { _tag: 'BlockPropertyFailure', reason: 'type', message: 'unreadable' } satisfies BlockRegistryResolutionFailure
+      const fail = () => Result.fail(lookupFailure)
+      return { ...world, physics: { environment: { blockAt: fail }, blockPropertiesAt: fail } }
     })
     expect(planned.faults).toMatchObject([{ reason: 'step-failed', failure: { reason: 'step-body-failed' } }])
   }))
@@ -156,10 +157,13 @@ describe('mob movement failures around a failed path search', () => {
     }
   }))
 
-  it.effect('rejects a wander goal outside the block coordinates', () => Effect.gen(function* () {
-    const far = Number.MAX_SAFE_INTEGER + 1
-    const roster = wandering(rosterOf([mob('pig', { x: far, y: 64, z: 2 }, { x: far, y: 64, z: 2 })]))
+  it.effect('passes over a wander heading outside the block coordinates', () => Effect.gen(function* () {
+    // At motion phase 60 the goal and the next heading stay in range beside this pig; the third does not.
+    const pig = rosterOf([mob('pig', { x: 0, y: 64, z: 2 }, { x: 0, y: 64, z: 2 })]).entities[0]!
+    const feetPosition = position(Number.MAX_SAFE_INTEGER - 1, 64, 2.5)
+    const behaviour = { ...initialEcosystemMobState(), motionPhase: 60 }
+    const roster = wandering({ entities: [{ ...pig, feetPosition, behaviour }], nextSerial: EntitySerial(1) })
     const planned = yield* planOnFloor(roster, (world) => world)
-    expect(planned.faults).toMatchObject([{ reason: 'invalid-state' }])
+    expect(planned.roster.entities[0]!.feetPosition).toEqual(feetPosition)
   }))
 })
