@@ -202,6 +202,88 @@ describe('held tool stage', () => {
     expect((yield* getSpyglassUse(state)).active).toBe(false)
   }))
 
+  it.effect('raises an offhand shield while use is held and lowers it on release or death', () => Effect.gen(function* () {
+    const { state, commit } = yield* spyglassHarness
+    const store = yield* makeTransactionalChunkStoreDouble(world([]), ['0,0'])
+    const roster = yield* makeEntityManagerDouble<MobBehaviour>()
+    const inventory = yield* makeInventoryDouble([...emptySlots()])
+    const time = yield* makeTimeService()
+    const equipped = yield* Ref.make(false)
+    // The installed mc-sim catalog cannot equip a shield yet, so the snapshot carries one.
+    const coordinator: WorldCommitCoordinatorApi = { ...commit.coordinator,
+      snapshot: (ownerId, schema) => Effect.gen(function* () {
+        const snapshot = yield* commit.coordinator.snapshot(ownerId, schema)
+        if (ownerId !== commit.playerStorageOwnerId || !(yield* Ref.get(equipped))) return snapshot
+        const current = (yield* commit.coordinator.snapshot(ownerId, PlayerStorageSnapshotSchema)).state
+        const offhand = { ...Result.getOrThrow(itemStack('shield', 1)), durability: { current: 336, max: 336 } }
+        return Object.assign({}, snapshot, { state: { ...current, equipment: { ...current.equipment,
+          slots: { ...current.equipment.slots, offhand } } } })
+      }),
+    }
+    const stage = gameplayStages(state, store.api, roster.api, inventory.api, undefined, time, undefined, {}, { ...commit, coordinator })
+      .find((entry) => entry.id === GAMEPLAY_STAGE_IDS.interactions)!
+    const frame = () => stage.run(DeltaTimeSecs(0)).pipe(Effect.provide(FrameServicesLayer))
+    const intents = Ref.getAndSet(state.pendingShieldBlocking, [])
+
+    yield* setUseHeld(state, true)
+    yield* setUseHeld(state, false)
+    yield* frame()
+    expect(yield* intents).toStrictEqual([])
+
+    yield* Ref.set(equipped, true)
+    const raised = { actor: EntityId('mx-gameplay:player-avatar'), raisedAt: SimulationTick(0) }
+    yield* Ref.set(state.shieldBlocking, raised)
+    yield* setUseHeld(state, true)
+    yield* setUseHeld(state, false)
+    yield* frame()
+    expect(yield* intents).toStrictEqual([])
+    yield* Ref.set(state.shieldBlocking, null)
+
+    yield* setUseHeld(state, true)
+    yield* setUseHeld(state, false)
+    yield* frame()
+    expect((yield* intents).map(({ blocking }) => blocking)).toStrictEqual([true, false])
+
+    yield* setUseHeld(state, true)
+    yield* frame()
+    expect((yield* intents).map(({ blocking }) => blocking)).toStrictEqual([true])
+    const unreadableVitals = { ...state, survivalHunger: { ...state.survivalHunger,
+      snapshot: Effect.fail(new ReplicatedOwnerUnknown({ ownerId: commit.vitalsOwnerId! })) } }
+    const failingStage = gameplayStages(unreadableVitals, store.api, roster.api, inventory.api, undefined, time, undefined, {}, { ...commit, coordinator })
+      .find((entry) => entry.id === GAMEPLAY_STAGE_IDS.interactions)!
+    yield* setUseHeld(state, false)
+    yield* failingStage.run(DeltaTimeSecs(0)).pipe(Effect.provide(FrameServicesLayer))
+    expect((yield* intents).map(({ blocking }) => blocking)).toStrictEqual([false])
+
+    yield* setUseHeld(state, true)
+    yield* frame()
+    expect((yield* intents).map(({ blocking }) => blocking)).toStrictEqual([true])
+    yield* frame()
+    expect(yield* intents).toStrictEqual([])
+    yield* setPlayerDead(state, true)
+    yield* frame()
+    expect((yield* intents).map(({ blocking }) => blocking)).toStrictEqual([false])
+  }))
+
+  it.effect('reports a storage read failure when use is pressed', () => Effect.gen(function* () {
+    const { state, commit } = yield* spyglassHarness
+    const store = yield* makeTransactionalChunkStoreDouble(world([]), ['0,0'])
+    const roster = yield* makeEntityManagerDouble<MobBehaviour>()
+    const inventory = yield* makeInventoryDouble([...emptySlots()])
+    const time = yield* makeTimeService()
+    const coordinator: WorldCommitCoordinatorApi = { ...commit.coordinator,
+      snapshot: (ownerId, schema) => ownerId === commit.playerStorageOwnerId
+        ? Effect.fail(new ReplicatedOwnerUnknown({ ownerId }))
+        : commit.coordinator.snapshot(ownerId, schema),
+    }
+    const stage = gameplayStages(state, store.api, roster.api, inventory.api, undefined, time, undefined, {}, { ...commit, coordinator })
+      .find((entry) => entry.id === GAMEPLAY_STAGE_IDS.interactions)!
+    yield* setUseHeld(state, true)
+    yield* stage.run(DeltaTimeSecs(0)).pipe(Effect.provide(FrameServicesLayer))
+    expect(yield* Ref.get(state.pendingShieldBlocking)).toStrictEqual([])
+    expect(yield* Ref.get(state.operationFailures)).toMatchObject([{ operation: 'OwnerSnapshot', subject: 'ItemUse' }])
+  }))
+
   it.effect('commits instant potion healing with consumption', () => Effect.gen(function* () {
     const slots = [...emptySlots()]
     slots[0] = Result.getOrThrow(itemStack('potion_of_healing', 1))

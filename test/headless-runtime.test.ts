@@ -1,7 +1,7 @@
 import { describe, expect, it } from '@effect/vitest'
 import { BlockAxis, BlockId, EntityHealthPoints, RandomSeed, StackCount, WorldIdSchema, blockIdOf, blockPosition, defaultBlockState, enchantmentsComponent, itemComponents } from '@nerima-games/mc-kernel'
 import { Effect, Option, Ref, Result, Schema } from 'effect'
-import { WorldCommitCoordinator, PlayerStorageSnapshotSchema, durability, equipmentItem, itemStack, makeWorldCommitCoordinator } from '@nerima-games/mc-sim'
+import { WorldCommitCoordinator, PlayerStorageSnapshotSchema, CropSnapshotSchema, durability, equipmentItem, itemStack, makeWorldCommitCoordinator } from '@nerima-games/mc-sim'
 import { vi } from 'vitest'
 
 const headlessStageRosters = vi.hoisted(() => new WeakMap<object, ReadonlyArray<{ readonly id: string }>>())
@@ -36,13 +36,13 @@ vi.mock('@nerima-games/mc-sim', async (importOriginal) => {
     },
   }
 })
-import { GAMEPLAY_OWNER_REGISTRATIONS, GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID, GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema } from '../src/stages/gameplay-owner-registrations.js'
+import { GAMEPLAY_OWNER_REGISTRATIONS, GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID, GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema, GAMEPLAY_CROPS_OWNER_ID } from '../src/stages/gameplay-owner-registrations.js'
 import { makeOwnerPlayer } from '../src/headless/owner-player.js'
 import { runtimeBlockStateWorld } from '../src/headless/world.js'
 import { makeInMemoryWorld } from '../src/domain/in-memory-world.js'
 import { hostileMobSnapshot, type MobBehaviour } from '../src/domain/entities/mob-frame.js'
 import { ZOMBIE_KIND } from '../src/domain/mob/hostile-combat.js'
-import { getGoalProgressView, makeHeadlessRuntime, requestBlockMining, requestEnderPearlThrow, requestTargetedBlockBreak } from '../src/index.js'
+import { getGoalProgressView, makeHeadlessRuntime, requestBlockMining, requestEnderPearlThrow, requestTargetedBlockBreak, requestBoneMeal } from '../src/index.js'
 import { position as fixturePosition } from './support/coordinate-fixtures.js'
 import { FrameServicesLayer } from './support/frame-services.js'
 import { injectRawBlockId } from './support/transactional-stage-doubles.js'
@@ -606,6 +606,30 @@ describe('headless runtime', () => {
     expect(yield* port.write([{ position: unloaded, block: crop, state }])).toEqual({ _tag: 'Unsupported', operation: 'writeState' })
     expect((yield* Effect.exit(port.write([])))._tag).toBe('Failure')
     expect((yield* port.read(position))._tag).toBe('Found')
+  }))
+
+  it.effect('ages the crop block and consumes the bone meal in one tick', () => Effect.gen(function* () {
+    const position = blockPosition(BlockAxis(2), BlockAxis(64), BlockAxis(4))
+    const world = yield* makeInMemoryWorld<MobBehaviour>({ world: contents(), spawnPose })
+    yield* world.chunkStore.setBlock(position, Option.getOrThrow(blockIdOf('wheat_crop')))
+    yield* world.inventory.add('bone_meal', 1)
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
+    yield* runtime.coordinator.commit({ expectedRevision: yield* runtime.coordinator.revision, expectedDimensions: [], changes: [
+      { ownerId: GAMEPLAY_CROPS_OWNER_ID, state: Schema.decodeUnknownSync(CropSnapshotSchema)({
+        crops: [{ dimension: 'overworld', position, crop: 'wheat_crop', growthSecs: 60 }],
+      }) },
+    ] })
+
+    yield* requestBoneMeal(runtime.state, 'grow-visible', position)
+    yield* runtime.tick({ ...input, movement: { forward: 0, strafe: 0 } })
+
+    const crops = yield* runtime.coordinator.snapshot(GAMEPLAY_CROPS_OWNER_ID, CropSnapshotSchema)
+    const storage = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)
+    const block = yield* world.chunkStore.getBlockWithState(position)
+    // 60 to start, 30 from the bone meal and 1/20 from the tick itself.
+    expect(crops.state.crops[0]?.growthSecs).toBeCloseTo(90.05, 9)
+    expect(storage.state.inventory.slots.some((slot) => slot?.item === 'bone_meal')).toBe(false)
+    expect(block._tag === 'Block' ? block.state?.['age'] : undefined).toBe(1)
   }))
 
   it.effect('applies the first drowning damage as two health points', () => Effect.gen(function* () {

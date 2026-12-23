@@ -335,12 +335,13 @@ headless runtime の `tick` はネザーの門を通過した後、到着先の�
 | `makeGameplayFrameStateForOwner` | **契約（state handle の生成用途）** | `{ coordinator, vitalsOwnerId, statusEffectsOwnerId? }` から state を作る。`statusEffectsOwnerId` を渡すと survival-hunger の starvation と `damage` にも Absorption を適用し、省略すると吸収しない。ホストはこの handle を stage 構築と fault 回収に保持する |
 | `makeGameplayFrameState` | 内部(可視) | 再入可能な初期化。テストが 2 つ作って独立性を検査する（DN-GP-6） |
 | `GameplayFrameState` | **契約（handle 型のみ）** | stage 構築と fault 回収に渡す handle。内部は一時状態でありセーブ対象ではない。文書化された受信箱以外の内部Refへの直接書き込みは契約に含めない |
-| `HeldInventorySlotIndex` / `HeldInventorySlotIndexSchema` | **契約** | 手に持つ stack の player storage index。0〜8 または 27〜35 を受け付け、配置はホストが決める。Drop・PickBlock の `HotbarInventoryContext` は引き続き 27〜35 に限る |
-| `setUseHeld` / `getSpyglassUse` | **契約** | ホストは `selectedHotbarSlot` に `HeldInventorySlotIndex` または `undefined` を毎 frame 設定し、`setUseHeld` で使用ボタンの押下・解放を積む。選択 item は動物の誘導にも使う。`getSpyglassUse` は望遠鏡の使用状態を返す |
+| `HeldInventorySlotIndex` / `HeldInventorySlotIndexSchema` | **契約** | 手に持つ stack の player storage index。0〜8 または 27〜35 を受け付け、配置はホストが決める。Drop・PickBlock の `HotbarInventoryContext` も同じ slot を受け付ける |
+| `setUseHeld` / `getSpyglassUse` | **契約** | ホストは `selectedHotbarSlot` に `HeldInventorySlotIndex` または `undefined` を毎 frame 設定し、`setUseHeld` で使用ボタンの押下・解放を積む。選択 item は動物の誘導にも使う。`getSpyglassUse` は望遠鏡の使用状態を返す。`offhand` が盾なら押下で構え、解放と死亡で下ろす。盾が無効化されたあとは押し直すまで構えない。mc-sim の装備一覧に盾が入るまで、offhand に盾は置けない |
 | `getHeldToolView` | **契約** | ホストが `heldSlotIndex` を含む同一 tick の snapshot と地図・初期地点の取得手段を port に渡し、選択中の道具の表示状態を取得する |
 | `getMiningView` | **契約** | 採掘進捗と同一 tick の選択 item から必要な道具、採取可能か、残り秒を取得する。採掘中でなければ `null`、破壊不能なら残り秒は `null` |
 | `getAnimalsView` | **契約** | 同じ revision のプレイヤーと動物を読み、同じ次元の指定半径内にいる生存中の牛・豚・羊・鶏・ハチの種類、年齢、恋と繁殖待ちの残り tick を返す。羊には毛刈り状態も返す。半径は非負の有限値として検証する。旧データの動物状態が無い場合は成体で残り tick は 0 とする |
-| `requestAnimalItemUse` | **契約** | 指定した対象への給餌または毛刈りを要求し、結果を `drainItemUseResults` で取得する。実行時に 3 ブロックを超える対象と別次元の対象は `InvalidTarget` で拒否する |
+| `requestAnimalItemUse` | **契約** | 指定した対象への給餌または毛刈りを要求し、結果を `drainItemUseResults` で取得する。実行時に 3 ブロックを超える対象と別次元の対象は `InvalidTarget` で拒否する。手持ちの `slotIndex` は `HeldInventorySlotIndex` で、捨てる操作と pick block も同じ。pick block はその番号が 0〜8 なら hotbar を 0〜8、27〜35 なら 27〜35 とみなす |
+| `isAnimalFood` | **契約** | 手持ちの品がその動物の餌かを返す。右クリックを餌と他の使用に振り分けるために使う |
 | `requestTargetedAnimalItemUse` | **契約** | 照準の最初のエンティティに対して給餌または毛刈りを要求する。対象が動物でなければ拒否される。ブロックが手前にある場合や対象が無い場合は要求しない。結果は `drainItemUseResults` で取得する |
 | `getFishingView` | **契約** | coordinator の釣り owner から actor の浮き ID と `cast` / `bite` を読む。釣りをしていなければ `null`。owner の読取失敗は Effect のエラーとして返す |
 | `getRidingView` | **契約** | 車両 service から乗員の車両を読む。乗っていなければ `null` |
@@ -363,7 +364,7 @@ headless runtime の `tick` はネザーの門を通過した後、到着先の�
 | `requestBlockUse` / `drainBlockUseResults` | **契約** | `requestId` で相関したレバー操作と作業台を開く操作の結果の enqueue/drain。結果は 1 回だけ drain される |
 | `BlockUseRequestId` / `BlockUseRequest` / `BlockUseResult` | **契約** | 成否を入力イベントへ返す相関付きプロトコル。結果は 1 回だけ drain される |
 | `BlockStateRuleRequest` / `BlockStateRuleResult` / `requestBlockStateRule` / `drainBlockStateRuleResults` | **契約** | ドア・階段・redstone 部品の配置、repeater の遅延、comparator のモード、作物・苗木・骨粉のブロック状態規則を相関 ID 付きで enqueue/drain する。`gameplay:block-state-rules` stage が `GameplayBlockStateWorld` の port で状態を読み書きし、port が無い構成では結果が `PortUnavailable` になる。階段の配置はクリックした面と側面上の命中高さを使う。小麦とジャガイモは速度レベルから成長確率を求め、ネザーウォートは random tick ごとに固定 10% で成長する。要求の乱数・速度レベル・骨粉の段数・命中高さは brand 型で、ホストは下の `domain/interactions/block-state-rules.ts` の Schema で decode して作る。範囲外の値は要求を作る時点で弾かれるので、結果の `InvalidInput` は速度レベルの欠落（`cropSpeedLevel`）と最大値を超える作物 age（`cropAge`）だけである。木の生成と植生の拡散は型付きの `Unsupported` を返す |
-| `requestBoneMeal` | **契約** | 相関 ID 付きの骨粉 use を enqueue する。この item use 経路は `GameplayBlockStateWorld` ではなく、パッケージ外に出していない chunk store 用の adapter で状態を読むので、作物に対しては item を消費する前に型付きの `stateUnsupported`（chunk 未ロード等なら `stateUnavailable`）を返す |
+| `requestBoneMeal` | **契約** | 相関 ID 付きの骨粉 use を enqueue する。小麦とジャガイモの作物の記録を `advanceCropByBoneMeal` で進め、骨粉 1 個の消費と同じ commit にする。記録が無ければ `cropOwnerMismatch`、成熟していれば `mature` を返し、どちらも消費しない |
 | `LAVA_TICK_INTERVAL` | 内部(可視) | 暫定値。プレビューで測って決める |
 
 ### stages/gameplay-owner-registrations.ts

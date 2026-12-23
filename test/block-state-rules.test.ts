@@ -1280,6 +1280,16 @@ describe('block state rules', () => {
     }),
   )
 
+  it.effect('the worldgen adapter reports an unloaded read as unavailable', () =>
+    Effect.gen(function* () {
+      const store = {
+        getBlock: () => Effect.succeed({ _tag: 'ChunkNotLoaded' } as const),
+      } as unknown as ChunkStoreApi
+      expect(yield* blockStateWorldPortForChunkStore(store).read(position))
+        .toStrictEqual({ _tag: 'Unavailable', reason: 'ChunkNotLoaded' })
+    }),
+  )
+
   it.effect('the registered state stage reports an out-of-world read as unavailable', () =>
     Effect.gen(function* () {
       const state = yield* makeGameplayFrameState

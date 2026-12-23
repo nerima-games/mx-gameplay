@@ -94,6 +94,7 @@ describe('public API surface', () => {
         'setPlayerDead',
         'setUseHeld',
         'getSpyglassUse',
+        'isAnimalFood',
         'getHeldToolView',
         'bowDrawView',
         'getMiningView',

@@ -344,7 +344,7 @@ import { hostileSpawnsAllowed, type DayNightInputFailure } from '../domain/day-n
 import { HOSTILE_SPAWN_SETTINGS, type HostileSpawnInputFailure } from '../domain/mob/hostile-spawn.js'
 import {
   entityManagerTag,
-  type EntityId,
+  EntityId,
   type EntityManager,
   type EntityManagerApi,
   type MobMovementFailure,
@@ -1369,6 +1369,7 @@ export type GameplayFrameState = {
   readonly playerDamages: Ref.Ref<ReadonlyArray<PlayerDamageEvent>>
   readonly pendingShieldBlocking: Ref.Ref<ReadonlyArray<ShieldBlockingIntent>>
   readonly shieldBlocking: Ref.Ref<ShieldBlockingState | null>
+  readonly useRaisedShield: Ref.Ref<boolean>
   readonly damageImmunity: Ref.Ref<DamageImmunityState | null>
   readonly playerHeals: Ref.Ref<ReadonlyArray<PlayerHealingEvent>>
   readonly playerMovementSpeedMultiplier: Ref.Ref<number>
@@ -1808,6 +1809,9 @@ export const CollectBrewingBottleRequestSchema: Schema.ConstraintDecoder<Collect
   bottleIndex: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 2 })),
 }))
 
+/** The stages' actor id for the single player. */
+export const PLAYER_BLAST_ENTITY_ID: EntityId = EntityId('mx-gameplay:player-avatar')
+
 /** Player storage index of the held stack; the host chooses the layout. */
 export type HeldInventorySlotIndex = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 27 | 28 | 29 | 30 | 31 | 32 | 33 | 34 | 35
 
@@ -1816,12 +1820,12 @@ export const HeldInventorySlotIndexSchema: Schema.Codec<HeldInventorySlotIndex, 
   ((value >= 0 && value < HOTBAR_SIZE) || (value >= HOTBAR_START && value < HOTBAR_START + HOTBAR_SIZE)))
 
 type HotbarInventoryContext = InteractionInventoryContext & Readonly<{
-  slotIndex: 27 | 28 | 29 | 30 | 31 | 32 | 33 | 34 | 35
+  slotIndex: HeldInventorySlotIndex
 }>
 
 const HotbarInventoryContextSchema: Schema.ConstraintDecoder<HotbarInventoryContext> = strictCodec(Schema.Struct({
   mode: Schema.Literals(['survival', 'creative']),
-  slotIndex: Schema.Literals([27, 28, 29, 30, 31, 32, 33, 34, 35]),
+  slotIndex: HeldInventorySlotIndexSchema,
 }))
 
 export { GameplayPickBlockTargetSchema }
@@ -2860,6 +2864,7 @@ const makeGameplayFrameStateWithOptions = (
   const playerDamages = yield* Ref.make<ReadonlyArray<PlayerDamageEvent>>([])
   const pendingShieldBlocking = yield* Ref.make<ReadonlyArray<ShieldBlockingIntent>>([])
   const shieldBlocking = yield* Ref.make<ShieldBlockingState | null>(null)
+  const useRaisedShield = yield* Ref.make(false)
   const damageImmunity = yield* Ref.make<DamageImmunityState | null>(null)
   const playerHeals = yield* Ref.make<ReadonlyArray<PlayerHealingEvent>>([])
   const playerMovementSpeedMultiplier = yield* Ref.make(1)
@@ -2972,6 +2977,7 @@ const makeGameplayFrameStateWithOptions = (
     playerDamages,
     pendingShieldBlocking,
     shieldBlocking,
+    useRaisedShield,
     damageImmunity,
     playerHeals,
     playerMovementSpeedMultiplier,

@@ -6,6 +6,7 @@ export const BONE_MEAL_CROPS: ReadonlyArray<BlockType> = ['wheat_crop', 'potato_
 
 export type BoneMealOutcome =
   | { readonly _tag: 'applied'; readonly at: BlockPosition }
+  | { readonly _tag: 'mature'; readonly at: BlockPosition }
   | { readonly _tag: 'notCrop'; readonly at: BlockPosition; readonly block: BlockType | undefined }
   | {
       readonly _tag: 'stateUnsupported'

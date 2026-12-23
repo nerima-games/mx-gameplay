@@ -100,7 +100,7 @@ const makeScenario = (soilId = DIRT) =>
   })
 
 describe('farming through registered gameplay stages', () => {
-  it.effect('tills and plants, reports unsupported bone meal state, then harvests timed growth through frames', () =>
+  it.effect('tills and plants, applies bone meal, then harvests timed growth through frames', () =>
     Effect.gen(function* () {
       const { store, state, commit, stages } = yield* makeScenario()
 
@@ -124,13 +124,13 @@ describe('farming through registered gameplay stages', () => {
         {
           action: 'ApplyBoneMeal',
           requestId: 'bone-meal-potato',
-          success: false,
-          consumedCount: 0,
-          outcome: { _tag: 'stateUnsupported', block: 'potato_crop', operation: 'readState' },
+          success: true,
+          consumedCount: 1,
+          outcome: { _tag: 'applied', at: crop },
         },
       ])
       const afterBoneMeal = yield* commit.coordinator.snapshot(GAMEPLAY_CROPS_OWNER_ID, CropSnapshotSchema)
-      expect(afterBoneMeal.state.crops[0]?.growthSecs).toBe(0)
+      expect(afterBoneMeal.state.crops[0]?.growthSecs).toBeGreaterThan(0)
 
       yield* runFrame(stages, DeltaTimeSecs(POTATO_MATURITY_SECS))
       const mature = yield* commit.coordinator.snapshot(GAMEPLAY_CROPS_OWNER_ID, CropSnapshotSchema)
@@ -155,7 +155,7 @@ describe('farming through registered gameplay stages', () => {
         GAMEPLAY_PLAYER_STORAGE_OWNER_ID,
         PlayerStorageSnapshotSchema,
       )
-      expect(storageOwner.state.inventory.slots[2]?.item).toBe('bone_meal')
+      expect(storageOwner.state.inventory.slots.some((slot) => slot?.item === 'bone_meal')).toBe(false)
       const harvestedPotatoes = storageOwner.state.inventory.slots.reduce(
         (count, slot) => count + (slot?.item === 'potato' ? slot.count : 0),
         0,
