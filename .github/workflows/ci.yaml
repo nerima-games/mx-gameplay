@@ -219,7 +219,7 @@ jobs:
     timeout-minutes: 20
     outputs:
       content_checks: ${{ needs.coverage.outputs.content_checks }}
-      status_checks: ${{ needs.coverage.outputs.status_checks }}
+      status_checks: ${{ needs.unit-tests.result == 'success' && needs.coverage.outputs.status_checks || '' }}
 
     steps:
       - name: Require both suites to succeed
