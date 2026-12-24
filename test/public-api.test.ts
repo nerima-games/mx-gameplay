@@ -432,6 +432,7 @@ describe('public API surface', () => {
         // bucket use — atomic world/inventory exchange plus fluid disturbance
         'BUCKET_ITEM_TYPES',
         'isBucketItem',
+        'isBucketCollectTarget',
         'useBucket',
         // death — the cause travels to the message
         'DEATH_MESSAGES',

@@ -5616,6 +5616,7 @@ export const makeInteractionsStage = (context: GameplayStageContext): StageRegis
                 if (position === undefined) break itemUseAction
                 const bucketResult = yield* Effect.result(useBucket(
                   commit.coordinator,
+                  store,
                   state.fluidFrontier,
                   {
                     activeDimension: request.activeDimension,
@@ -5626,6 +5627,16 @@ export const makeInteractionsStage = (context: GameplayStageContext): StageRegis
                   },
                 ))
                 if (Result.isFailure(bucketResult)) {
+                  if (bucketResult.failure._tag === 'BlockStateCodecFailure') {
+                    yield* recordGameplayEntityStageFault(state, {
+                      _tag: 'WorldDataFailure',
+                      source: 'ItemUse',
+                      operation: 'ReadBlockState',
+                      position,
+                      reason: bucketResult.failure,
+                    })
+                    break itemUseAction
+                  }
                   yield* recordGameplayStageFailure(state, {
                     _tag: 'Failed',
                     operation: 'WorldCommit',

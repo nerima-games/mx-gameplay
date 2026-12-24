@@ -618,8 +618,20 @@ kernel 監査 §4.9 が `solid` への統合を禁じている理由がその行
 | export | 種別 | 備考 |
 | --- | --- | --- |
 | `splitBudget` / `carryOver` | 内部(可視) | 2 つに分けてあるのが要点（DN-GP-2） |
-| `FluidKind` / `FluidWorkItem` / `FluidBudgetSplit` | 内部(可視) | |
+| `FluidKind` / `FluidWorkItem` / `FluidBudgetSplit` | 内部(可視) | 作業項目は `key`、`kind`、`deferred` だけを持つ |
+| `transitionFluidCell` / `FluidCell` / `FluidProbe` | 内部(可視) | 1 セルの伝播。入力は世界から読んだ `level` で、`above` と `levelStep` を取る |
+| `fluidLevelOf` / `isFluidSource` / `fluidLevelStep` / `maximumFluidLevel` | 内部(可視) | kernel の `level` の読み方と、横に広がる段の幅 |
 | `DEFAULT_FLUID_FRONTIER_BUDGET` | 内部(可視) | 64。暫定値 |
+
+流体が水源か流れかは block state の `level` だけで決まる。0 は水源、横の流れは
+water と nether の lava が 1 ずつ最大 7、overworld と end の lava が 2、4、6、落下は
+8 + 上のセルの `level % 8` である。水源でないセルは、真上に同じ流体があるか、
+落下でなければ横の隣に `level % 8` が小さい同じ流体がある間だけ残る。落下でない
+セルに支えが見つからず未ロードの隣があるときは、消さずに延期する。延期が上限に
+達した項目は frontier から落ち、セルは残る。セルが消えるか固まると、下と横の同じ
+流体の流れと、未ロードの隣を frontier に積む。水源は積まない。
+
+`level` を持つ前に保存した流れは `level` 0 で入っているので、水源として扱う。
 
 次 tick の frontier は `carryOver(frontier, split)` の戻り値だけを再投入する。
 評価済み判定の identity は `(position key, fluid kind)` で、水と溶岩が同じ座標にある場合も区別する。
@@ -627,6 +639,13 @@ kernel 監査 §4.9 が `solid` への統合を禁じている理由がその行
 流体ステージが適用した更新は `drainFluidUpdates` でホストへ渡す。この操作は
 outbox を空にする破壊的な読み出しで、同一プロセス内では **at-most-once** である。
 永続化や配送確認を含む end-to-end の exactly-once 境界ではない。
+
+### domain/interactions/use-bucket.ts
+
+| export | 種別 | 備考 |
+| --- | --- | --- |
+| `useBucket(coordinator, store, fluidFrontier, request)` | **契約** | 持ち物と world cell を 1 回の commit で交換する。`store` は対象次元の `ChunkStoreApi` で、`level` の読み取りに使う。流れには `WrongTarget` を返し、何も変えない。読んだ block が observe と違えば `WorldChanged` |
+| `isBucketCollectTarget(block, state)` | **契約** | 空の bucket が汲めるのは `level` 0 の water と lava だけ。host の照準もこれを使う |
 
 ### domain/interactions/break-block.ts
 

@@ -130,11 +130,8 @@ describe('environment gameplay scenarios through registered stages', () => {
       expect(yield* Ref.get(state.fluidFrontier)).toContainEqual({
         key: blockPositionKeyOf(blockPosition(0, 63, 0)),
         kind: 'water',
-        level: 0,
-        source: false,
-        parent: blockPositionKeyOf(origin),
-        falling: true,
       })
+      expect(yield* store.api.getBlockWithState(blockPosition(0, 63, 0))).toMatchObject({ state: { level: 8 } })
     }),
   )
 

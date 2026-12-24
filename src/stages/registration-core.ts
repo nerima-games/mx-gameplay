@@ -371,12 +371,16 @@ import {
 } from '../domain/falling-block.js'
 import {
   carryOver,
-  DEFAULT_FLUID_HORIZONTAL_RANGE,
   enqueueFluidDisturbance,
+  fluidLevelOf,
+  fluidLevelStep,
+  isFluidSource,
+  maximumFluidLevel,
   MAX_FLUID_DEFERRED_ATTEMPTS,
   splitBudget,
   transitionFluidCell,
   type FluidCell,
+  type FluidKind,
   type FluidProbe,
   type FluidWorkItem,
 } from '../domain/fluid-frontier.js'
@@ -942,7 +946,6 @@ type PendingBlockBreakRequestQueue = {
 type FluidRuntimeState = {
   readonly frontier: ReadonlyArray<FluidWorkItem>
   readonly updates: ReadonlyArray<FluidWorkItem>
-  readonly cells: ReadonlyMap<BlockPositionKey, FluidCell>
 }
 
 const makeFluidStateRef = (
@@ -1026,59 +1029,43 @@ const validFluidPosition = (
   Number.isSafeInteger(position.y) &&
   Number.isSafeInteger(position.z)
 
-const fluidWorkItemOf = (cell: FluidCell, deferred?: number): FluidWorkItem => ({
-  key: cell.key,
-  kind: cell.kind,
-  level: cell.level,
-  source: cell.source,
-  ...(cell.parent === undefined ? {} : { parent: cell.parent }),
-  falling: cell.falling,
-  ...(deferred === undefined ? {} : { deferred }),
-})
-
+/** Read one cell as `kind` sees it. A failed read is recorded and yields nothing. */
 const fluidProbeAt = (
+  state: GameplayFrameState,
   store: ChunkStoreApi,
   position: BlockPosition,
-  kind: FluidCell['kind'],
-  cells: ReadonlyMap<BlockPositionKey, FluidCell>,
-): Effect.Effect<Result.Result<FluidProbe, EntityWorldQueryFailure>> => {
-  const key = blockPositionKeyOf(toKernelPosition(position))
-  return Effect.gen(function* () {
+  kind: FluidKind,
+): Effect.Effect<FluidProbe | undefined> =>
+  Effect.gen(function* () {
+    const key = blockPositionKeyOf(toKernelPosition(position))
     const reading = yield* store.getBlock(position)
-    if (reading._tag === 'ChunkNotLoaded') {
-      return Result.succeed({ key, state: 'unloaded' } satisfies FluidProbe)
-    }
-    if (reading._tag === 'OutOfWorld') {
-      return Result.succeed({ key, state: 'out-of-world' } satisfies FluidProbe)
-    }
+    if (reading._tag === 'ChunkNotLoaded') return { key, state: 'unloaded' } satisfies FluidProbe
+    if (reading._tag === 'OutOfWorld') return { key, state: 'out-of-world' } satisfies FluidProbe
 
     const block = entityWorldBlockTypeAt(position, reading.block)
-    if (Result.isFailure(block)) return Result.fail(block.failure)
-    if (block.success === 'air') {
-      return Result.succeed({ key, state: 'air' } satisfies FluidProbe)
+    if (Result.isFailure(block)) {
+      yield* recordGameplayEntityWorldDataFault(state, 'Fluid', block.failure)
+      return undefined
     }
-    if (block.success === kind) {
-      return Result.succeed({
-        key,
-        state: 'same-fluid',
-        source: cells.get(key)?.source ?? true,
-      } satisfies FluidProbe)
+    if (block.success === 'air') return { key, state: 'air' } satisfies FluidProbe
+    if (block.success !== 'water' && block.success !== 'lava') {
+      return { key, state: 'blocked' } satisfies FluidProbe
     }
-    if (block.success === (kind === 'water' ? 'lava' : 'water')) {
-      return Result.succeed({
-        key,
-        state: 'opposite-fluid',
-        source: cells.get(key)?.source ?? true,
-      } satisfies FluidProbe)
-    }
-    return Result.succeed({ key, state: 'blocked' } satisfies FluidProbe)
-  })
-}
 
-const maximumFluidLevel = (kind: FluidCell['kind'], dimension: Dimension): number =>
-  kind === 'water'
-    ? DEFAULT_FLUID_HORIZONTAL_RANGE.water
-    : DEFAULT_FLUID_HORIZONTAL_RANGE.lava[dimension]
+    const stateful = yield* Effect.result(store.getBlockWithState(position))
+    if (Result.isFailure(stateful)) {
+      yield* recordGameplayEntityStageFault(state, {
+        _tag: 'WorldDataFailure', source: 'Fluid', operation: 'ReadBlockState', position, reason: stateful.failure,
+      })
+      return undefined
+    }
+    if (stateful.success._tag !== 'Block') return { key, state: 'unloaded' } satisfies FluidProbe
+    return {
+      key,
+      state: block.success === kind ? 'same-fluid' : 'opposite-fluid',
+      level: fluidLevelOf(stateful.success.state),
+    } satisfies FluidProbe
+  })
 
 type GameplayBlockWriteBatchFailure = Readonly<{
   _tag: 'InvalidGameplayBlockWriteBatch'
@@ -1135,18 +1122,28 @@ const runFluidPropagation = (
   }>,
 ): Effect.Effect<void> =>
   Effect.gen(function* () {
-    const snapshot = yield* Ref.get(runtime)
-    const cells = new Map(snapshot.cells)
     let generated: ReadonlyArray<FluidWorkItem> = []
 
     const enqueue = (item: FluidWorkItem): void => {
       generated = enqueueFluidDisturbance(generated, item)
     }
-    const enqueueDependents = (parent: BlockPositionKey): void => {
-      for (const candidate of cells.values()) {
-        if (candidate.parent === parent) enqueue(fluidWorkItemOf(candidate))
-      }
-    }
+    // A cell that stopped holding `kind` may have fed the flows below and beside
+    // it. Sources are never woken: that would refill a collected lake cell.
+    const wakeFlows = (position: BlockPosition, kind: FluidKind) =>
+      Effect.gen(function* () {
+        // Every caller passes an evaluated cell or one of its probed neighbours.
+        const cell = toKernelPosition(position)
+        for (const neighbour of [
+          Result.getOrThrow(adjacentBlockPosition(cell, 'down')),
+          ...Result.getOrThrow(horizontalBlockNeighbours(cell)),
+        ]) {
+          const probe = yield* fluidProbeAt(state, store, neighbour, kind)
+          // An unloaded neighbour may hold a flow, so it is revisited rather than skipped.
+          if (probe?.state === 'unloaded' || (probe?.state === 'same-fluid' && !isFluidSource(probe.level))) {
+            enqueue({ key: probe.key, kind })
+          }
+        }
+      })
 
     for (const item of work) {
       // Legacy callers have historically used opaque diagnostic keys. Decode
@@ -1158,25 +1155,17 @@ const runFluidPropagation = (
 
       const expectedRevision = yield* context.coordinator.revision
       const expectedDimensionRevision = yield* context.coordinator.dimensionRevision(context.dimension)
-      const cell: FluidCell = cells.get(item.key) ?? {
-        key: item.key,
-        kind: item.kind,
-        level: Math.max(0, Math.trunc(item.level ?? 0)),
-        source: item.source ?? true,
-        ...(item.parent === undefined ? {} : { parent: item.parent }),
-        falling: item.falling ?? false,
-      }
       const retryCurrent = () => {
         const deferred = item.deferred ?? 0
-        if (deferred < MAX_FLUID_DEFERRED_ATTEMPTS) enqueue(fluidWorkItemOf(cell, deferred + 1))
+        if (deferred < MAX_FLUID_DEFERRED_ATTEMPTS) {
+          enqueue({ key: item.key, kind: item.kind, deferred: deferred + 1 })
+        }
       }
-      const currentResult = yield* fluidProbeAt(store, position, cell.kind, cells)
-      if (Result.isFailure(currentResult)) {
-        yield* recordGameplayEntityWorldDataFault(state, 'Fluid', currentResult.failure)
+      const current = yield* fluidProbeAt(state, store, position, item.kind)
+      if (current === undefined) {
         retryCurrent()
         continue
       }
-      const current = currentResult.success
       const belowResult = adjacentBlockPosition(toKernelPosition(position), 'down')
       if (Result.isFailure(belowResult)) {
         yield* recordGameplayEntityStageFault(state, {
@@ -1185,7 +1174,6 @@ const runFluidPropagation = (
         retryCurrent()
         continue
       }
-      const belowPosition = belowResult.success
       const horizontalResult = horizontalBlockNeighbours(toKernelPosition(position))
       if (Result.isFailure(horizontalResult)) {
         yield* recordGameplayEntityStageFault(state, {
@@ -1194,58 +1182,58 @@ const runFluidPropagation = (
         retryCurrent()
         continue
       }
-      const horizontalPositions = horizontalResult.success
-      let belowProbe: FluidProbe = { key: blockPositionKeyOf(toKernelPosition(belowPosition)), state: 'blocked' }
-      let horizontalProbes: ReadonlyArray<FluidProbe> = horizontalPositions.map((candidate) => ({
-        key: blockPositionKeyOf(toKernelPosition(candidate)),
-        state: 'blocked' as const,
-      }))
+      const aboveResult = adjacentBlockPosition(toKernelPosition(position), 'up')
+      if (Result.isFailure(aboveResult)) {
+        yield* recordGameplayEntityStageFault(state, {
+          _tag: 'FluidNeighbourPositionFault', cell: toKernelPosition(position), reason: aboveResult.failure.reason,
+        })
+        retryCurrent()
+        continue
+      }
+      let aboveProbe: FluidProbe = { key: blockPositionKeyOf(toKernelPosition(aboveResult.success)), state: 'blocked' }
+      let belowProbe: FluidProbe = { key: blockPositionKeyOf(toKernelPosition(belowResult.success)), state: 'blocked' }
+      const horizontalProbes: Array<FluidProbe> = []
 
       if (current.state === 'same-fluid') {
-        cells.set(cell.key, cell)
-        const belowProbeResult = yield* fluidProbeAt(store, belowPosition, cell.kind, cells)
-        const horizontalResults = yield* Effect.forEach(horizontalPositions, (candidate) =>
-          fluidProbeAt(store, candidate, cell.kind, cells),
-        )
-        const neighborFailures: EntityWorldQueryFailure[] = []
-        if (Result.isSuccess(belowProbeResult)) belowProbe = belowProbeResult.success
-        else neighborFailures.push(belowProbeResult.failure)
-        const successfulHorizontalProbes: FluidProbe[] = []
-        for (const result of horizontalResults) {
-          if (Result.isSuccess(result)) successfulHorizontalProbes.push(result.success)
-          else neighborFailures.push(result.failure)
+        const above = yield* fluidProbeAt(state, store, aboveResult.success, item.kind)
+        const below = yield* fluidProbeAt(state, store, belowResult.success, item.kind)
+        for (const candidate of horizontalResult.success) {
+          const probe = yield* fluidProbeAt(state, store, candidate, item.kind)
+          if (probe !== undefined) horizontalProbes.push(probe)
         }
-        if (neighborFailures.length > 0) {
-          for (const failure of neighborFailures) {
-            yield* recordGameplayEntityWorldDataFault(state, 'Fluid', failure)
-          }
+        if (above === undefined || below === undefined || horizontalProbes.length < horizontalResult.success.length) {
           retryCurrent()
           continue
         }
-        horizontalProbes = successfulHorizontalProbes
+        aboveProbe = above
+        belowProbe = below
       }
 
+      const cell: FluidCell = {
+        key: item.key,
+        kind: item.kind,
+        level: current.state === 'same-fluid' ? current.level : 0,
+      }
       const transition = transitionFluidCell({
         cell,
         current,
+        above: aboveProbe,
         below: belowProbe,
         horizontal: horizontalProbes,
-        supported:
-          cell.source ||
-          (cell.parent !== undefined && cells.get(cell.parent)?.kind === cell.kind),
+        levelStep: fluidLevelStep(cell.kind, context.dimension),
         maximumHorizontalLevel: maximumFluidLevel(cell.kind, context.dimension),
       })
       let deferCurrent = transition.defer
+      let currentReplaced = false
       const pending = new Map<string, {
-        readonly change: (typeof transition.changes)[number]
+        readonly change: Exclude<(typeof transition.changes)[number], { readonly _tag: 'ForgetFluid' }>
         readonly position: BlockPosition
         readonly block: BlockId
       }>()
 
       for (const change of transition.changes) {
         if (change._tag === 'ForgetFluid') {
-          cells.delete(change.key)
-          enqueueDependents(change.key)
+          yield* wakeFlows(position, item.kind)
           continue
         }
 
@@ -1268,7 +1256,11 @@ const runFluidPropagation = (
           expectedWorldRevision: expectedRevision,
           dimension: Schema.decodeUnknownSync(DimensionIdSchema)(context.dimension),
           expectedDimensionRevision,
-          edits: operations.map(({ position: operationPosition, block }) => ({ position: operationPosition, block })),
+          edits: operations.map(({ change, position: operationPosition, block }) => ({
+            position: operationPosition,
+            block,
+            ...(change._tag === 'PlaceFluid' ? { state: { level: change.cell.level } } : {}),
+          })),
         }
         const committed = yield* Effect.result(context.coordinator.commit({
           expectedRevision,
@@ -1281,33 +1273,22 @@ const runFluidPropagation = (
           deferCurrent = deferCurrent || tag === 'WorldWriteChunkUnavailable' ||
             tag === 'WorldWriteStale' || tag === 'WorldRevisionConflict' ||
             tag === 'DimensionRevisionConflict' || tag === 'WorldCommitChunkStoreUnavailable'
-          if (!deferCurrent) {
-            for (const { change } of operations) {
-              if (change._tag === 'PlaceFluid') continue
-              cells.delete(change.key)
-              enqueueDependents(change.key)
-            }
-          }
         } else {
-          for (const { change } of operations) {
+          for (const { change, position: changed } of operations) {
             if (change._tag === 'PlaceFluid') {
-              cells.set(change.cell.key, change.cell)
-              enqueue(fluidWorkItemOf(change.cell))
-            } else {
-              cells.delete(change.key)
-              enqueueDependents(change.key)
+              enqueue({ key: change.cell.key, kind: change.cell.kind })
+              continue
             }
+            if (change.key === item.key) currentReplaced = true
+            // Only lava ever solidifies, whichever fluid was being evaluated.
+            yield* wakeFlows(changed, change._tag === 'Solidify' ? 'lava' : item.kind)
           }
         }
       }
 
       const deferred = item.deferred ?? 0
-      if (
-        deferCurrent &&
-        deferred < MAX_FLUID_DEFERRED_ATTEMPTS &&
-        (current.state === 'unloaded' || cells.has(cell.key))
-      ) {
-        enqueue(fluidWorkItemOf(cell, deferred + 1))
+      if (deferCurrent && deferred < MAX_FLUID_DEFERRED_ATTEMPTS && !currentReplaced) {
+        enqueue({ key: item.key, kind: item.kind, deferred: deferred + 1 })
       }
     }
 
@@ -1317,7 +1298,6 @@ const runFluidPropagation = (
       return {
         frontier,
         updates: [...current.updates, ...work],
-        cells,
       }
     })
   })
@@ -2917,7 +2897,6 @@ const makeGameplayFrameStateWithOptions = (
   const fluidState = yield* Ref.make<FluidRuntimeState>({
     frontier: [],
     updates: [],
-    cells: new Map(),
   })
   const fluidFrontier = makeFluidStateRef(fluidState, 'frontier')
   const fluidUpdates = makeFluidStateRef(fluidState, 'updates')

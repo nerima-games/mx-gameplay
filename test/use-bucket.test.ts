@@ -31,6 +31,7 @@ import {
   type BlockId,
   type BlockPositionKey,
   type BlockPosition,
+  DimensionRevisionSchema,
 } from '@nerima-games/mc-kernel'
 import type { ChunkStoreError, ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import {
@@ -53,7 +54,6 @@ import {
   type WorldInputFailure,
 } from '../src/domain/in-memory-world'
 import { emptySlots, makeInventoryDouble } from './support/inventory-service-double'
-import { makeChunkStoreDouble, world as sparseWorld } from './support/chunk-store-double'
 import { blockPosition as atBlockPosition } from './support/coordinate-fixtures'
 
 type ItemType = Parameters<InventoryServiceApi['add']>[0]
@@ -184,6 +184,7 @@ const assertUnchangedAfterFailure = (
     const outcome = yield* Effect.result(
       useBucket(
         coordinator,
+        harness.world.chunkStore,
         frontier,
         request(scenario === 'occupied' ? 'water_bucket' : 'bucket', {
           targetDimension: scenario === 'wrong-dimension' ? 'nether' : 'overworld',
@@ -243,6 +244,7 @@ describe('bucket interaction', () => {
 
         const outcome = yield* useBucket(
           harness.coordinator,
+          harness.world.chunkStore,
           frontier,
           request('bucket'),
         )
@@ -288,6 +290,7 @@ describe('bucket interaction', () => {
 
         const outcome = yield* useBucket(
           harness.coordinator,
+          harness.world.chunkStore,
           frontier,
           request(scenario.filled),
         )
@@ -351,6 +354,7 @@ describe('bucket interaction', () => {
                 }
                 const outcome = yield* useBucket(
                   coordinator,
+                  harness.world.chunkStore,
                   frontier,
                   request(heldItem),
                 )
@@ -431,6 +435,7 @@ describe('bucket interaction', () => {
 
       expect(yield* useBucket(
         harness.coordinator,
+        harness.world.chunkStore,
         frontier,
         request('bucket'),
       )).toMatchObject({ _tag: 'Collected', fluid: 'water' })
@@ -471,6 +476,7 @@ describe('bucket interaction', () => {
 
       expect(yield* useBucket(
         coordinator,
+        harness.world.chunkStore,
         frontier,
         request('bucket'),
       )).toStrictEqual({ _tag: 'WorldChanged' })
@@ -513,6 +519,7 @@ describe('bucket interaction', () => {
 
       const firstFrame = yield* Effect.result(useBucket(
         coordinator,
+        harness.world.chunkStore,
         frontier,
         request('bucket'),
       ))
@@ -534,6 +541,7 @@ describe('bucket interaction', () => {
 
       const nextFrame = yield* useBucket(
         coordinator,
+        harness.world.chunkStore,
         frontier,
         request('bucket'),
       )
@@ -559,47 +567,47 @@ describe('bucket interaction', () => {
     }),
   )
 
-  it.effect('requires commit context for legacy callers without reading or writing state', () =>
+  for (const fluid of ['water', 'lava'] as const) {
+    it.effect(`refuses every flowing and falling ${fluid} level without mutation`, () =>
+      Effect.gen(function* () {
+        const block = fluid === 'water' ? WATER : LAVA
+        const harness = yield* makeBucketHarness(block, true, inventoryWith([0, stack('bucket', 1)]))
+        const frontier = yield* Ref.make<ReadonlyArray<FluidWorkItem>>([])
+        for (const level of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] as const) {
+          yield* harness.world.chunkStore.setBlock(POSITION, block, { level })
+
+          expect(yield* useBucket(
+            harness.coordinator,
+            harness.world.chunkStore,
+            frontier,
+            request('bucket'),
+          )).toStrictEqual({ _tag: 'WrongTarget', block })
+          expect(yield* harness.world.chunkStore.getBlockWithState(POSITION))
+            .toMatchObject({ _tag: 'Block', block, state: { level } })
+          expect(yield* Ref.get(frontier)).toStrictEqual([])
+          const owner = yield* harness.coordinator.snapshot(harness.ownerId, PlayerStorageSnapshotSchema)
+          expect(owner.revision).toBe(0)
+          expect(owner.state).toStrictEqual(harness.initialStorage)
+        }
+      }))
+  }
+
+  it.effect('reports a cell that no longer matches the observation as a changed world', () =>
     Effect.gen(function* () {
-      const initialInventory = inventoryWith([0, stack('bucket', 1)])
-      const initialFrontier = [{ key: positionKey('9,64,9'), kind: 'lava' }] as const
-      const store = yield* makeChunkStoreDouble(sparseWorld([[POSITION, WATER]]), ['0,0'])
-      const unreadableStore = {
-        ...store.api,
-        getBlock: () => Effect.die('legacy bucket call read the world'),
-        setBlock: () => Effect.die('legacy bucket call wrote the world'),
+      const harness = yield* makeBucketHarness(WATER, true, inventoryWith([0, stack('bucket', 1)]))
+      const frontier = yield* Ref.make<ReadonlyArray<FluidWorkItem>>([])
+      const store = {
+        ...harness.world.chunkStore,
+        getBlockWithState: () => Effect.succeed({
+          _tag: 'ChunkNotLoaded' as const,
+          dimensionRevision: Schema.decodeUnknownSync(DimensionRevisionSchema)(0),
+        }),
       }
-      const inventory = yield* makeInventoryDouble(initialInventory)
-      const unreadableInventory = {
-        ...inventory.api,
-        storageSnapshot: Effect.die('legacy bucket call read inventory'),
-      }
-      const frontier = yield* Ref.make<ReadonlyArray<FluidWorkItem>>(initialFrontier)
 
-      const outcome = yield* useBucket(unreadableStore, unreadableInventory, frontier, {
-        activeDimension: 'overworld',
-        targetDimension: 'overworld',
-        position: POSITION,
-        heldItem: 'bucket',
-      })
-
-      expect(outcome).toStrictEqual({ _tag: 'CommitContextMissing' })
-      expect(yield* useBucket(unreadableStore, unreadableInventory, frontier, {
-        activeDimension: 'overworld',
-        targetDimension: 'nether',
-        position: POSITION,
-        heldItem: 'bucket',
-      })).toStrictEqual({
-        _tag: 'WrongDimension',
-        activeDimension: 'overworld',
-        targetDimension: 'nether',
-      })
-      expect(yield* store.blockAt(POSITION)).toBe(WATER)
-      expect((yield* inventory.api.storageSnapshot).inventory.slots).toStrictEqual(initialInventory)
-      expect(yield* Ref.get(frontier)).toStrictEqual(initialFrontier)
-      expect(yield* store.calls).toMatchObject({ reads: 0, writes: 0 })
-    }),
-  )
+      expect(yield* useBucket(harness.coordinator, store, frontier, request('bucket')))
+        .toStrictEqual({ _tag: 'WorldChanged' })
+      expect(yield* Ref.get(frontier)).toStrictEqual([])
+    }))
 
   it.effect('property: every failed bucket operation preserves all four state holders', () =>
     Effect.sync(() => {
@@ -645,7 +653,7 @@ describe('isBucketItem', () => {
 })
 
 describe('fluid disturbance enqueue', () => {
-  it('keeps exactly one current fluid kind per position across varied frontiers', () => {
+  it('keeps exactly one entry per position and fluid across varied frontiers', () => {
     for (let size = 0; size < 80; size += 1) {
       const frontier: ReadonlyArray<FluidWorkItem> = Array.from({ length: size }, (_, index) => ({
         key: positionKey(`${String(index % 9)},64,0`),
@@ -656,8 +664,9 @@ describe('fluid disturbance enqueue', () => {
 
       const next = enqueueFluidDisturbance(frontier, { key, kind })
 
-      expect(next.filter((item) => item.key === key)).toStrictEqual([{ key, kind }])
-      expect(next.slice(0, -1)).toStrictEqual(frontier.filter((item) => item.key !== key))
+      const isSame = (item: FluidWorkItem): boolean => item.key === key && item.kind === kind
+      expect(next.filter(isSame)).toStrictEqual([{ key, kind }])
+      expect(next.slice(0, -1)).toStrictEqual(frontier.filter((item) => !isSame(item)))
     }
   })
 })

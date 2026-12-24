@@ -47,7 +47,7 @@
  * chunk arithmetic is real — `cx = floor(x / 16)`, which is what makes the
  * chunk-edge scenario show a genuine `ChunkNotLoaded`, not a drawn one.
  */
-import { Effect, Ref, Result } from 'effect'
+import { Effect, Ref, Result, Schema } from 'effect'
 import {
   AIR_BLOCK_ID,
   BlockAxis,
@@ -64,10 +64,12 @@ import {
   type ChunkCoord,
   type PlaceableItemType,
   localCoordOfBlock,
+  DimensionRevisionSchema,
 } from '@nerima-games/mc-kernel'
 import { CHUNK_HEIGHT, blockIndex } from '@nerima-games/mc-worldgen'
 import type {
   BlockReading,
+  BlockWithStateReading,
   LightReading,
   BlockWriteOutcome,
   ChunkBlockChange,
@@ -210,6 +212,7 @@ export type WriteRecord = {
 
 type Inner = {
   readonly blocks: Map<string, BlockId>
+  readonly states: Map<string, BlockState>
   readonly loadedChunks: Set<string>
   readonly chunkRevisions: Map<string, number>
   readonly chunkViews: Map<string, ChunkWithBlockStates>
@@ -222,7 +225,10 @@ type Inner = {
   writes: number
 }
 
+type BlockState = NonNullable<ChunkBlockEdit['state']>
+
 type PreparedPreviewWrite = Readonly<{
+  readonly states: ReadonlyArray<readonly [string, BlockState | undefined]>
   readonly changes: ReadonlyArray<ChunkBlockChange>
   readonly revisions: ReadonlyMap<string, number>
 }>
@@ -277,6 +283,7 @@ export const makePreviewWorld = (spec: WorldSpec): Effect.Effect<PreviewWorld> =
           [blockKey(blockPosition(BlockAxis(x), BlockAxis(y), BlockAxis(spec.z))), id] as const,
         ),
       ),
+      states: new Map<string, BlockState>(),
       loadedChunks: new Set(spec.loadedChunks),
       chunkRevisions: new Map([...new Set(spec.loadedChunks)].map((key) => [key, 0] as const)),
       chunkViews: new Map(),
@@ -424,6 +431,7 @@ export const makePreviewWorld = (spec: WorldSpec): Effect.Effect<PreviewWorld> =
 
             const changes: Array<ChunkBlockChange> = []
             const revisions = new Map<string, number>()
+            const states: Array<readonly [string, BlockState | undefined]> = []
             for (const edit of edits) {
               if (!doubles.loadedChunks.has(chunkKeyOf(edit.position))) {
                 return [{
@@ -432,6 +440,8 @@ export const makePreviewWorld = (spec: WorldSpec): Effect.Effect<PreviewWorld> =
                 }, doubles] as const
               }
               const previous = doubles.blocks.get(blockKey(edit.position)) ?? AIR_BLOCK_ID
+              const stateKey = blockKey(edit.position)
+              states.push([stateKey, edit.state])
               if (previous === edit.block) continue
               const chunkKey = chunkKeyOf(edit.position)
               if (!revisions.has(chunkKey)) {
@@ -450,7 +460,7 @@ export const makePreviewWorld = (spec: WorldSpec): Effect.Effect<PreviewWorld> =
               changes: Object.freeze(changes),
               [PREVIEW_STORE_ID]: storeIdentity,
             }) as unknown as PreparedChunkWrite
-            doubles.preparedWrites.set(prepared, { changes, revisions })
+            doubles.preparedWrites.set(prepared, { changes, revisions, states })
             return [{ _tag: 'Prepared' as const, prepared }, doubles] as const
           }),
           (result) => result._tag === 'Rejected'
@@ -493,6 +503,10 @@ export const makePreviewWorld = (spec: WorldSpec): Effect.Effect<PreviewWorld> =
               }
             }
 
+            for (const [key, blockState] of record.states) {
+              if (blockState === undefined) doubles.states.delete(key)
+              else doubles.states.set(key, blockState)
+            }
             for (const change of record.changes) {
               doubles.blocks.set(blockKey(change.position), change.next)
               invalidateChunkView(doubles, change.position)
@@ -557,7 +571,25 @@ export const makePreviewWorld = (spec: WorldSpec): Effect.Effect<PreviewWorld> =
               doubles,
             ] as const
           }),
-        getBlockWithState: () => notImplemented('getBlockWithState'),
+        getBlockWithState: (position) =>
+          Ref.modify(state, (doubles): readonly [BlockWithStateReading, Inner] => {
+            doubles.reads += 1
+            const dimensionRevision = Schema.decodeUnknownSync(DimensionRevisionSchema)(
+              [...doubles.chunkRevisions.values()].reduce((sum, revision) => sum + revision, 0),
+            )
+            if (position.y < 0 || position.y >= WORLD_HEIGHT) {
+              return [{ _tag: 'OutOfWorld', dimensionRevision } as const, doubles] as const
+            }
+            if (!doubles.loadedChunks.has(chunkKeyOf(position))) {
+              return [{ _tag: 'ChunkNotLoaded', dimensionRevision } as const, doubles] as const
+            }
+            const block = doubles.blocks.get(blockKey(position)) ?? AIR_BLOCK_ID
+            const blockState = doubles.states.get(blockKey(position))
+            return [
+              { _tag: 'Block', block, dimensionRevision, ...(blockState === undefined ? {} : { state: blockState }) } as const,
+              doubles,
+            ] as const
+          }),
 
         /**
          * SKY EXPOSURE ONLY, and it is a stand-in rather than a light engine.
@@ -627,6 +659,7 @@ export const makePreviewWorld = (spec: WorldSpec): Effect.Effect<PreviewWorld> =
             }
 
             doubles.blocks.set(blockKey(position), block)
+            doubles.states.delete(blockKey(position))
             invalidateChunkView(doubles, position)
             const chunkKey = chunkKeyOf(position)
             doubles.chunkRevisions.set(chunkKey, (doubles.chunkRevisions.get(chunkKey) ?? 0) + 1)
@@ -639,6 +672,7 @@ export const makePreviewWorld = (spec: WorldSpec): Effect.Effect<PreviewWorld> =
         subscribeDirtyScoped: Effect.acquireRelease(subscribe, (s) => s.unsubscribe),
         reset: Ref.update(state, (doubles) => {
           doubles.blocks.clear()
+          doubles.states.clear()
           doubles.chunkViews.clear()
           for (const [key, revision] of doubles.chunkRevisions) {
             doubles.chunkRevisions.set(key, revision + 1)
@@ -678,6 +712,7 @@ export const makePreviewWorld = (spec: WorldSpec): Effect.Effect<PreviewWorld> =
         },
         poke: (position, block) => {
           const doubles = inner()
+          doubles.states.delete(blockKey(position))
           if (block === AIR_BLOCK_ID) {
             doubles.blocks.delete(blockKey(position))
           } else {

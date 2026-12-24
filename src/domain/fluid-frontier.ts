@@ -38,27 +38,28 @@
  */
 
 import type { BlockPositionKey } from '@nerima-games/mc-kernel'
-import { Result } from 'effect'
+import type { BlockStateValues, Dimension } from '@nerima-games/mc-worldgen'
+import { Array as Arr, Option, Result } from 'effect'
 
 export type FluidKind = 'water' | 'lava'
 
 export type FluidWorkItem = {
   readonly key: BlockPositionKey
   readonly kind: FluidKind
-  readonly level?: number
-  readonly source?: boolean
-  readonly parent?: BlockPositionKey
-  readonly falling?: boolean
   readonly deferred?: number
 }
 
+/** The kernel `level` block state: 0 is a source, 1-7 horizontal, 8-15 falling. */
+export type FluidLevel = NonNullable<BlockStateValues['level']>
+
+/** How much one horizontal step adds to a level. */
+export type FluidLevelStep = 1 | 2
+
+/** A fluid cell as the world holds it. `level` is the kernel block state. */
 export type FluidCell = {
   readonly key: BlockPositionKey
   readonly kind: FluidKind
-  readonly level: number
-  readonly source: boolean
-  readonly parent?: BlockPositionKey
-  readonly falling: boolean
+  readonly level: FluidLevel
 }
 
 export type FluidProbeState =
@@ -69,11 +70,16 @@ export type FluidProbeState =
   | 'unloaded'
   | 'out-of-world'
 
-export type FluidProbe = {
-  readonly key: BlockPositionKey
-  readonly state: FluidProbeState
-  readonly source?: boolean
-}
+export type FluidProbe =
+  | {
+      readonly key: BlockPositionKey
+      readonly state: 'same-fluid' | 'opposite-fluid'
+      readonly level: FluidLevel
+    }
+  | {
+      readonly key: BlockPositionKey
+      readonly state: Exclude<FluidProbeState, 'same-fluid' | 'opposite-fluid'>
+    }
 
 export type FluidChange =
   | { readonly _tag: 'PlaceFluid'; readonly cell: FluidCell }
@@ -97,27 +103,71 @@ export const DEFAULT_FLUID_HORIZONTAL_RANGE = {
 
 export const MAX_FLUID_DEFERRED_ATTEMPTS = 8
 
+/** A falling cell's level is this plus the flow depth of the cell above it. */
+const FALLING_FLUID_LEVEL = 8
+
+const FLUID_LEVELS: ReadonlyArray<FluidLevel> = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+
+/** Narrow level arithmetic, failing loudly on a value outside the block state. */
+const fluidLevel = (value: number): FluidLevel => Option.getOrThrow(Arr.get(FLUID_LEVELS, value))
+
+/** A write without state stores the default level, 0. */
+export const fluidLevelOf = (state: BlockStateValues | undefined): FluidLevel => state?.level ?? 0
+
+export const isFluidSource = (level: FluidLevel): boolean => level === 0
+
+const fluidFlowDepth = (level: FluidLevel): number => level % FALLING_FLUID_LEVEL
+
+/** How much one horizontal step adds. Meshing needs lava's 3 cells at 2, 4, 6. */
+export const fluidLevelStep = (kind: FluidKind, dimension: Dimension): FluidLevelStep =>
+  kind === 'lava' && dimension !== 'nether' ? 2 : 1
+
+export const maximumFluidLevel = (kind: FluidKind, dimension: Dimension): FluidLevel =>
+  fluidLevel((kind === 'water'
+    ? DEFAULT_FLUID_HORIZONTAL_RANGE.water
+    : DEFAULT_FLUID_HORIZONTAL_RANGE.lava[dimension]) * fluidLevelStep(kind, dimension))
+
+/**
+ * Whether the world still feeds a fluid cell. Support comes from above or from a
+ * horizontal neighbour strictly closer to a source, so flows cannot hold each
+ * other up.
+ */
+const isFluidSupported = (
+  level: FluidLevel,
+  above: FluidProbe,
+  horizontal: ReadonlyArray<FluidProbe>,
+): boolean =>
+  isFluidSource(level) ||
+  above.state === 'same-fluid' ||
+  (level < FALLING_FLUID_LEVEL &&
+    horizontal.some((probe) => probe.state === 'same-fluid' && fluidFlowDepth(probe.level) < level))
+
 /** Decide one cell's propagation without performing world IO. */
 export const transitionFluidCell = (input: {
   readonly cell: FluidCell
   readonly current: FluidProbe
+  readonly above: FluidProbe
   readonly below: FluidProbe
   readonly horizontal: ReadonlyArray<FluidProbe>
-  readonly supported: boolean
-  readonly maximumHorizontalLevel: number
+  readonly levelStep: FluidLevelStep
+  readonly maximumHorizontalLevel: FluidLevel
 }): FluidTransition => {
-  const { cell, current, below, horizontal } = input
+  const { cell, current, above, below, horizontal } = input
 
   if (current.state === 'unloaded') return { changes: [], defer: true }
   if (current.state !== 'same-fluid') {
     return { changes: [{ _tag: 'ForgetFluid', key: cell.key }], defer: false }
   }
-  if (!cell.source && !input.supported) {
+  if (!isFluidSupported(cell.level, above, horizontal)) {
+    // An unloaded neighbour may feed a horizontal flow; a falling one is fed only from above.
+    if (cell.level < FALLING_FLUID_LEVEL && horizontal.some((probe) => probe.state === 'unloaded')) {
+      return { changes: [], defer: true }
+    }
     return { changes: [{ _tag: 'RemoveFluid', key: cell.key }], defer: false }
   }
 
   const contacts = [below, ...horizontal].filter(
-    (probe) => probe.state === 'opposite-fluid',
+    (probe): probe is Extract<FluidProbe, { readonly level: FluidLevel }> => probe.state === 'opposite-fluid',
   )
   if (cell.kind === 'lava' && contacts.length > 0) {
     return {
@@ -125,7 +175,7 @@ export const transitionFluidCell = (input: {
         {
           _tag: 'Solidify',
           key: cell.key,
-          block: cell.source ? 'obsidian' : 'cobblestone',
+          block: isFluidSource(cell.level) ? 'obsidian' : 'cobblestone',
         },
       ],
       defer: false,
@@ -135,7 +185,7 @@ export const transitionFluidCell = (input: {
   const changes: Array<FluidChange> = contacts.map((probe) => ({
     _tag: 'Solidify' as const,
     key: probe.key,
-    block: probe.source ? ('obsidian' as const) : ('cobblestone' as const),
+    block: isFluidSource(probe.level) ? ('obsidian' as const) : ('cobblestone' as const),
   }))
 
   if (below.state === 'air') {
@@ -144,29 +194,20 @@ export const transitionFluidCell = (input: {
       cell: {
         key: below.key,
         kind: cell.kind,
-        level: cell.level,
-        source: false,
-        parent: cell.key,
-        falling: true,
+        level: fluidLevel(FALLING_FLUID_LEVEL + fluidFlowDepth(cell.level)),
       },
     })
     return { changes, defer: false }
   }
   if (below.state === 'unloaded') return { changes, defer: true }
 
-  if (cell.level < input.maximumHorizontalLevel) {
+  const level = fluidFlowDepth(cell.level) + input.levelStep
+  if (level <= input.maximumHorizontalLevel) {
     for (const probe of horizontal) {
       if (probe.state !== 'air') continue
       changes.push({
         _tag: 'PlaceFluid',
-        cell: {
-          key: probe.key,
-          kind: cell.kind,
-          level: cell.level + 1,
-          source: false,
-          parent: cell.key,
-          falling: false,
-        },
+        cell: { key: probe.key, kind: cell.kind, level: fluidLevel(level) },
       })
     }
   }
@@ -180,15 +221,15 @@ export const transitionFluidCell = (input: {
 /**
  * Schedule a cell whose fluid state changed.
  *
- * A position may carry only one current fluid kind. Replacing an older entry
- * avoids spending tick budget on stale work after two interactions touch the
- * same cell before the next fluid stage runs.
+ * Replacing an older entry for the same position and fluid avoids spending tick
+ * budget on stale work. The other fluid's entry stays: evaluating it is what
+ * wakes the flows of a fluid that no longer holds the cell.
  */
 export const enqueueFluidDisturbance = (
   frontier: ReadonlyArray<FluidWorkItem>,
   item: FluidWorkItem,
 ): ReadonlyArray<FluidWorkItem> => [
-  ...frontier.filter((candidate) => candidate.key !== item.key),
+  ...frontier.filter((candidate) => candidate.key !== item.key || candidate.kind !== item.kind),
   item,
 ]
 

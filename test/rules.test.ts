@@ -35,6 +35,8 @@ import {
   type FluidCell,
   type FluidProbe,
   type FluidWorkItem,
+  type FluidLevel,
+  fluidLevelOf,
 } from '../src/domain/fluid-frontier'
 /**
  * These fixtures name cells `'a'`, `'interface'`, `'shared'` — scenario-graph
@@ -207,14 +209,16 @@ describe('fluids: the frontier budget that bought 37–55×', () => {
     key: positionKey('0,64,0'),
     kind: 'water',
     level: 0,
-    source: true,
-    falling: false,
   }
-  const probe = (key: string, state: FluidProbe['state']): FluidProbe => ({ key: positionKey(key), state })
+  const probe = (key: string, state: FluidProbe['state'], level: FluidLevel = 0): FluidProbe =>
+    state === 'same-fluid' || state === 'opposite-fluid'
+      ? { key: positionKey(key), state, level }
+      : { key: positionKey(key), state }
   const transition = (overrides: Partial<Parameters<typeof transitionFluidCell>[0]> = {}) =>
     transitionFluidCell({
       cell,
       current: probe(cell.key, 'same-fluid'),
+      above: probe('0,65,0', 'air'),
       below: probe('0,63,0', 'blocked'),
       horizontal: [
         probe('-1,64,0', 'air'),
@@ -222,7 +226,7 @@ describe('fluids: the frontier budget that bought 37–55×', () => {
         probe('0,64,-1', 'air'),
         probe('0,64,1', 'air'),
       ],
-      supported: true,
+      levelStep: 1,
       maximumHorizontalLevel: 7,
       ...overrides,
     })
@@ -236,10 +240,7 @@ describe('fluids: the frontier budget that bought 37–55×', () => {
           cell: {
             key: '0,63,0',
             kind: 'water',
-            level: 0,
-            source: false,
-            parent: '0,64,0',
-            falling: true,
+            level: 8,
           },
         },
       ])
@@ -253,7 +254,8 @@ describe('fluids: the frontier budget that bought 37–55×', () => {
           change._tag === 'PlaceFluid' ? change.cell.key : change.key,
         ),
       ).toStrictEqual(['-1,64,0', '1,64,0', '0,64,-1', '0,64,1'])
-      expect(transition({ cell: { ...cell, level: 7 } }).changes).toStrictEqual([])
+      const above = probe('0,65,0', 'same-fluid')
+      expect(transition({ cell: { ...cell, level: 7 }, above }).changes).toStrictEqual([])
     }),
   )
 
@@ -263,10 +265,7 @@ describe('fluids: the frontier budget that bought 37–55×', () => {
         horizontal: [probe('-1,64,0', 'blocked')],
       })
       expect(blocked.changes).toStrictEqual([])
-      const unsupported = transition({
-        cell: { ...cell, source: false, parent: positionKey('-1,64,0') },
-        supported: false,
-      })
+      const unsupported = transition({ cell: { ...cell, level: 1 } })
       expect(unsupported.changes).toStrictEqual([{ _tag: 'RemoveFluid', key: cell.key }])
     }),
   )
@@ -274,7 +273,7 @@ describe('fluids: the frontier budget that bought 37–55×', () => {
   it.effect('solidifies opposite-fluid contact and differentiates source lava', () =>
     Effect.sync(() => {
       const waterMeetingSourceLava = transition({
-        horizontal: [{ ...probe('1,64,0', 'opposite-fluid'), source: true }],
+        horizontal: [probe('1,64,0', 'opposite-fluid', 0)],
       })
       expect(waterMeetingSourceLava.changes[0]).toStrictEqual({
         _tag: 'Solidify',
@@ -283,7 +282,7 @@ describe('fluids: the frontier budget that bought 37–55×', () => {
       })
 
       const waterMeetingFlowingLava = transition({
-        horizontal: [{ ...probe('1,64,0', 'opposite-fluid'), source: false }],
+        horizontal: [probe('1,64,0', 'opposite-fluid', 2)],
       })
       expect(waterMeetingFlowingLava.changes[0]).toStrictEqual({
         _tag: 'Solidify',
@@ -300,12 +299,33 @@ describe('fluids: the frontier budget that bought 37–55×', () => {
       ])
 
       const flowingLava = transition({
-        cell: { ...cell, kind: 'lava', level: 1, source: false },
+        cell: { ...cell, kind: 'lava', level: 1 },
+        above: probe('0,65,0', 'same-fluid'),
         horizontal: [probe('1,64,0', 'opposite-fluid')],
       })
       expect(flowingLava.changes).toStrictEqual([
         { _tag: 'Solidify', key: cell.key, block: 'cobblestone' },
       ])
+    }),
+  )
+
+  it.effect('keeps a flow only while something closer to a source or above feeds it', () =>
+    Effect.sync(() => {
+      const removal = [{ _tag: 'RemoveFluid', key: cell.key }]
+      const changes = (level: FluidLevel, neighbour: FluidProbe, above: FluidProbe = probe('0,65,0', 'air')) =>
+        transition({ cell: { ...cell, level }, above, horizontal: [neighbour] }).changes
+
+      // A write that names other properties but no level is still a source.
+      expect(fluidLevelOf({})).toBe(0)
+      expect(changes(2, probe('1,64,0', 'same-fluid', 1))).toStrictEqual([])
+      expect(changes(2, probe('1,64,0', 'same-fluid', 9))).toStrictEqual([])
+      expect(changes(2, probe('1,64,0', 'same-fluid', 2))).toStrictEqual(removal)
+      expect(changes(2, probe('1,64,0', 'opposite-fluid', 0))).toStrictEqual(removal)
+      expect(changes(9, probe('1,64,0', 'same-fluid', 0))).toStrictEqual(removal)
+      expect(changes(9, probe('1,64,0', 'blocked'), probe('0,65,0', 'same-fluid', 0))).toStrictEqual([])
+      expect(changes(2, probe('1,64,0', 'unloaded'))).toStrictEqual([])
+      expect(transition({ cell: { ...cell, level: 2 }, horizontal: [probe('1,64,0', 'unloaded')] }).defer).toBe(true)
+      expect(changes(9, probe('1,64,0', 'unloaded'))).toStrictEqual(removal)
     }),
   )
 
