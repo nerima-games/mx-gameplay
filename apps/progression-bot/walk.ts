@@ -55,7 +55,10 @@ const approach = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, inten
     }
 
     // In the destination's column, steer to the exact point; otherwise to the middle of the next cell.
-    const aim = target !== undefined && (target.x !== goal.x || target.z !== goal.z) ? { x: target.x + 0.5, z: target.z + 0.5 } : destination
+    // Until the body has dropped there, the middle: nearer an edge it stays up on the neighbour.
+    const aim = target !== undefined && (target.x !== goal.x || target.z !== goal.z) ? { x: target.x + 0.5, z: target.z + 0.5 }
+      : dropping ? { x: goal.x + 0.5, z: goal.z + 0.5 }
+        : destination
     const dx = aim.x - before.x, dz = aim.z - before.z
     const rising = target !== undefined && target.y > here.y
     const stepped = yield* Effect.result(runtime.tick({

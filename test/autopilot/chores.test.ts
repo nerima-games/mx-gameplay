@@ -1,12 +1,13 @@
 import { describe, expect, it } from '@effect/vitest'
-import { blockIdOf, BlockIdSchema, InterpolationFraction, RandomSeed, StackCount } from '@nerima-games/mc-kernel'
+import { BlockAxis, blockIdOf, BlockIdSchema, InterpolationFraction, RandomSeed, StackCount } from '@nerima-games/mc-kernel'
 import { itemStack, PlayerStorageSnapshotSchema, ReplicatedPlayerPoseSchema, timeOfDay } from '@nerima-games/mc-sim'
 import { Effect, Option, Result, Schema } from 'effect'
-import { runFullRun } from '../../apps/progression-bot/full-run.js'
+import { interruptOf, runFullRun } from '../../apps/progression-bot/full-run.js'
 import { makeBotSession, runProgressionBot } from '../../apps/progression-bot/main.js'
-import { decideStockMeat, nextElementMemory } from '../../src/autopilot/chores.js'
+import { decideStockMeat, nextElementMemory, resumeElement } from '../../src/autopilot/chores.js'
 import { startAutopilot } from '../../src/autopilot/decide.js'
-import { startExploration } from '../../src/autopilot/explore.js'
+import { ExplorationCount, ExplorationKey, startExploration } from '../../src/autopilot/explore.js'
+import type { AutopilotObservation } from '../../src/autopilot/observation.js'
 import type { MobBehaviour } from '../../src/domain/entities/mob-frame.js'
 import { GoalStageId } from '../../src/domain/goal-catalog.js'
 import { makeInMemoryWorld } from '../../src/domain/in-memory-world.js'
@@ -66,24 +67,60 @@ describe('chores', () => {
     expect(calls).toBeGreaterThan(3)
   }))
 
-  it.effect('passes the first night in a shelter on flat dirt with no sheep, and climbs out', () => Effect.gen(function* () {
+  it.effect('keeps the staircase across an interruption, so a night underground stays ignored', () => Effect.gen(function* () {
+    const pose = Schema.decodeUnknownSync(ReplicatedPlayerPoseSchema)({ feetPosition: { x: 8.5, y: 20, z: 8.5, dimension: 'overworld' }, yawRadians: 0, pitchRadians: 0 })
+    const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks: new Map(), loaded: ['0,0'] } })
+    const real = yield* makeHeadlessRuntime(world, RandomSeed(1), { forDimension: () => world.chunkStore })
+    yield* world.time.setTimeOfDay(InterpolationFraction(0.8))
+    yield* real.tick({ movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, sprint: false })
+    const frame = yield* real.observe
+    const observation = { pose, time: frame.time, vitals: { healthPoints: 20, hungerPoints: 20 }, entities: [], storage: { inventory: { slots: [] } } } as unknown as AutopilotObservation
+    const stonePickaxe = { start: GoalStageId('stone-pickaxe'), end: GoalStageId('stone-pickaxe') }
+    const stairs = { top: BlockAxis(64), heading: 0 as const, refused: ExplorationCount(0) }
+    const exploration = { ...startExploration({ pose, tick: frame.tick }), stairs, visited: [ExplorationKey('seen')] }
+    const interrupted = { ...startAutopilot(stonePickaxe, RandomSeed(1)), exploration }
+    const resumed = nextElementMemory(resumeElement(interrupted, nextElementMemory(interrupted, cookMeat)), stonePickaxe)
+    expect(resumed.exploration?.stairs).toEqual(stairs)
+    expect(resumed.exploration?.visited).toEqual(['seen'])
+    expect(interruptOf(observation, resumed)).toBeUndefined()
+    expect(interruptOf(observation, nextElementMemory(interrupted, cookMeat))).toBe('night')
+  }))
+
+  it.effect('eats before going on when hungry', () => Effect.gen(function* () {
+    const world = yield* makeInMemoryWorld<MobBehaviour>({
+      world: { blocks: ground('stone'), loaded: ['0,0'] },
+      inventory: items([['stone_pickaxe', 1], ['cooked_beef', 8]]),
+      spawnPose: { feetPosition: position(8.5, 64, 8.5), yawRadians: 0, pitchRadians: 0 },
+    })
+    const stores = { forDimension: () => world.chunkStore }
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
+    // Sprinting empties the saturation and then the hunger bar; one report of it counts only so far.
+    for (let report = 0; report < 2; report += 1) {
+      yield* runtime.state.survivalHunger.submit({ _tag: 'sprint', distance: 400 })
+      for (let tick = 0; tick < 50; tick += 1) yield* runtime.tick({ movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, sprint: false })
+    }
+    expect((yield* runtime.state.survivalHunger.snapshot).vitals.hungerPoints).toBeLessThanOrEqual(14)
+    expect(yield* runFullRun(runtime, stores, RandomSeed(1), { through: GoalStageId('stone-pickaxe') })).toEqual({ _tag: 'Finished' })
+    expect((yield* runtime.state.survivalHunger.snapshot).vitals.hungerPoints).toBeGreaterThanOrEqual(18)
+  }))
+
+  for (const [name, startsAt] of [['before night', 0.71], ['after night has begun', 0.8]] as const) it.effect(`passes the first night in a shelter on flat dirt with no sheep, and climbs out, starting ${name}`, () => Effect.gen(function* () {
     const world = yield* makeInMemoryWorld<MobBehaviour>({
       world: { blocks: ground('dirt'), loaded: ['0,0'] },
       inventory: items([['stone_pickaxe', 1], ['stone_sword', 1], ['dirt', 16], ['cooked_beef', 1]]),
       spawnPose: { feetPosition: position(8.5, 64, 8.5), yawRadians: 0, pitchRadians: 0 },
     })
-    // Just inside the last minute before night.
-    yield* world.time.setTimeOfDay(InterpolationFraction(0.71))
+    yield* world.time.setTimeOfDay(InterpolationFraction(startsAt))
     const stores = { forDimension: () => world.chunkStore }
     const real = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
+    const records: Array<Readonly<Record<string, unknown>>> = []
     // Most of the night is skipped; nothing happens in a closed shelter.
     const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
       yield* real.tick(input)
       const fraction = timeOfDay(yield* world.time.snapshot)
-      if (fraction > 0.76) yield* world.time.setTimeOfDay(InterpolationFraction(0.24))
+      if (fraction > 0.76 && (startsAt < 0.76 || records.some((record) => record['type'] === 'shelter'))) yield* world.time.setTimeOfDay(InterpolationFraction(0.24))
     })
     const runtime: HeadlessRuntime = Object.create(real, { tick: { value: tick, enumerable: true } })
-    const records: Array<Readonly<Record<string, unknown>>> = []
     const result = yield* runFullRun(runtime, stores, RandomSeed(1), { through: 'first-night', note: (record) => { records.push(record) } })
     expect(result, JSON.stringify(result)).toEqual({ _tag: 'Finished' })
     expect(records.map((record) => record['type'])).toContain('shelter')

@@ -49,6 +49,17 @@ export const nextElementMemory = (memory: AutopilotMemory, objective: AutopilotO
   ...(memory.end === undefined ? {} : { end: memory.end }),
 })
 
+/**
+ * An interruption is a detour: the element goes on under its own objective, with
+ * the staircase it was using and the ground it had covered.
+ */
+export const resumeElement = (interrupted: AutopilotMemory, detour: AutopilotMemory): AutopilotMemory => {
+  const held = interrupted.exploration
+  if (held === undefined || detour.exploration === undefined) return { ...detour, objective: interrupted.objective }
+  const { visited, stairs, lowest } = held
+  return { ...detour, objective: interrupted.objective, exploration: { ...detour.exploration, visited, ...(stairs === undefined ? {} : { stairs }), ...(lowest === undefined ? {} : { lowest }) } }
+}
+
 const continueWith = (memory: AutopilotMemory, intent: AutopilotIntent): AutopilotDecision => ({ _tag: 'Continue', memory, intent })
 
 /** Select the item unless it is already in hand. */

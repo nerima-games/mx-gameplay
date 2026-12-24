@@ -7,7 +7,7 @@ import { isNight, PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, time
 import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { Effect } from 'effect'
 import { constructShelter } from '../../scripts/balance/shelter.js'
-import { decideEat, decideFlee, decideStockMeat, cookedMeat, FED_HUNGER, nextElementMemory, type Chore } from '../../src/autopilot/chores.js'
+import { decideEat, decideFlee, decideStockMeat, cookedMeat, FED_HUNGER, nextElementMemory, resumeElement, type Chore } from '../../src/autopilot/chores.js'
 import { startAutopilot, type AutopilotMemory, type AutopilotObjective } from '../../src/autopilot/decide.js'
 import { HEADINGS, stairStep, type Heading } from '../../src/autopilot/dig.js'
 import { startExploration } from '../../src/autopilot/explore.js'
@@ -115,7 +115,6 @@ const climbTo = (surface: number): Chore => {
 }
 
 export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, seed: RandomSeed, options: FullRunOptions): Effect.Effect<FullRunResult, RunError> => Effect.gen(function* () {
-  const note = options.note ?? (() => {})
   const session: BotSession = makeBotSession()
   const start = yield* runtime.observe
   const first = RUN_ELEMENTS[0] as GoalStageId
@@ -139,9 +138,9 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
   const meal = { start: stage('cook-meat'), end: stage('cook-meat') }
 
   const shelter = () => Effect.gen(function* () {
-    const built = yield* constructShelter(runtime, stores.forDimension('overworld'))
+    const built = yield* constructShelter(runtime, stores.forDimension('overworld'), { finishAfterDusk: true })
     if (built.status !== 'closed') return built.reason
-    note({ type: 'shelter', tick: (yield* runtime.observe).tick, position: built.position })
+    options.note?.({ type: 'shelter', tick: (yield* runtime.observe).tick, position: built.position })
     // The shelter picked up its own tool, so what was in hand is no longer known.
     const { selected: _selected, ...rest } = memory
     memory = rest
@@ -180,15 +179,19 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
       // A night met during an earlier element ends the hunt for wool as well.
       if (element === stage('shelter-or-bed') && nights > 0) { skipped = true; break }
       const { result, interrupt } = yield* attempt(objective, element === 'stock-meat' ? decideStockMeat : undefined, true)
+      const interrupted = memory
       if (interrupt === 'eat') {
         const eaten = yield* attempt(meal, decideEat, false)
         if (eaten.result._tag === 'GaveUp') return { _tag: 'GaveUp', reason: eaten.result.reason, element }
+        memory = resumeElement(interrupted, memory)
       } else if (interrupt === 'flee') {
         yield* attempt(meal, decideFlee(HOSTILE_KINDS), false)
+        memory = resumeElement(interrupted, memory)
       } else if (interrupt === 'night') {
         const failure = yield* passNight()
         if (failure !== undefined) return { _tag: 'GaveUp', reason: failure, element }
         nights += 1
+        memory = resumeElement(interrupted, memory)
         // The first night puts an end to the hunt for wool.
         if (element === stage('shelter-or-bed')) { skipped = true; break }
       } else if (result._tag === 'GaveUp') {
@@ -196,7 +199,7 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
         return { _tag: 'GaveUp', reason: result.reason, element, ...(result.reason === 'ActionFailed' ? { outcome: result.outcome } : {}) }
       } else if (result._tag === 'Finished') break
     }
-    note({ type: 'element', element, tick: (yield* runtime.observe).tick, ...(skipped ? { unmet: true } : {}) })
+    options.note?.({ type: 'element', element, tick: (yield* runtime.observe).tick, ...(skipped ? { unmet: true } : {}) })
     if (element === options.through) break
   }
   return { _tag: 'Finished' }
