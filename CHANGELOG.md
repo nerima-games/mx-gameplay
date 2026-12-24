@@ -1,5 +1,42 @@
 # @nerima-games/mx-gameplay
 
+## 0.22.0
+
+### Minor Changes
+
+- An empty bucket now takes water and lava sources only. Flowing and falling cells carry their kernel `level`, and whether a flow stays is read from the world, so collecting a source drains its flows even after a reload. Flows saved by earlier versions hold `level` 0 and behave as sources.
+  
+  Breaking: `useBucket` now takes `(coordinator, store, fluidFrontier, request)`, and the four-argument legacy form and the `CommitContextMissing` bucket outcome are removed. `FluidWorkItem` holds only `key`, `kind` and `deferred`; `FluidCell`, `FluidProbe` and the `transitionFluidCell` input describe cells by `level`. The frontier keeps one entry per position and fluid. New: `isBucketCollectTarget`.
+- Add seed-generic planting, return food containers, and add the void damage rule. Existing exports are unchanged.
+  
+  - `requestCropPlanting` and `requestTargetedCropPlanting` plant wheat seeds, potatoes and nether wart. The targeted request returns none and enqueues nothing when the held item cannot be planted there. Results use the `PlantCrop` action.
+  - Eating a stew, soup or honey bottle returns the bowl or glass bottle. It goes to the inventory, or drops at the player's feet when the inventory is full.
+  - `resolveVoidDamage` deals 4 `void` damage below y -64, at most once per 0.5 s, to game modes that take damage.
+- `requestFoodUse` now requires the inventory slot being eaten from as its fifth argument, `{ _tag: 'Inventory', slotIndex }`. Eating takes the item from that slot; before, it took it from the last slot holding the same item. A slot that no longer holds the item gives `missingItem` and changes nothing.
+- Animal item use, drop and pick block accept every held slot index, bone meal grows tracked crops, holding use raises an offhand shield (once mc-sim can equip one), and `isAnimalFood` is public.
+- - Redstone components are placed with a facing: `piston`, `sticky_piston`, `repeater`, `comparator`, `observer`, `dispenser`, `dropper`, `hopper`, and a `redstone_torch` clicked onto the side of a block that can hold it (otherwise it goes on the floor). Breaking that block removes the torch. Placing them now needs `PlacementRequest.targeting` and a block state world port. Right-clicking a repeater cycles its delay and a comparator its mode, so `BlockUseOutcome` has two new tags.
+  - Blazes and wither skeletons spawn naturally only inside Nether fortresses, and the fortress spawner spawns blazes. Fortress spawns take free hostile population slots before other mobs, and the spawner ignores the difficulty population cap: only its limit of six blazes nearby applies.
+  - `GeneratedWorldOptions.recipeTable` sets the crafting table of a generated world.
+  - `HostileMobSnapshot.heldItem`: a melee attack by a mob holding an axe disables the player's shield.
+- Add `endCrystalsForSeed(seed)`, the ten End crystals of a world seed, and `enderDragonPositionAt(snapshot, origin)`, the dragon's position for an encounter snapshot. No behaviour changes.
+- `requestPotatoFoodUse` and the `EatPotato` item use request and result are removed. This is a breaking change with no known caller; use `requestFoodUse(state, requestId, 'potato', vitals, slot)`.
+
+### Patch Changes
+
+- Sight and blast rays now test the block shape of the cell they start in. A blast below a slab floor no longer reaches the feet of a target standing on it.
+- A creeper no longer lights or keeps burning its fuse while a block with a collision shape, glass included, is between its eyes and the player. Creeper and ghast blasts now scale damage by how much of the target they can reach; a fully covered target takes 1 damage. TNT is unchanged.
+- Fortress spawners and natural spawns in a fortress now stand a mob at the centre of its block instead of the block corner.
+- Record completion for the goal stages nothing observed: animal, cook-meat, morning, smelt-iron, nether-fortress, throw-eye, stronghold and insert-eye.
+  
+  `throw-eye` and `insert-eye` are recorded only by the headless End port, so a host that runs its own End port does not complete them.
+- A mob path search that failed is no longer repeated while the mob's movement state and the chunks the search read are unchanged. Mob behaviour is identical; only the number of expanded path nodes drops.
+- Update mc-sim to 0.18.2, which reads stored player storage faster.
+- Validate each mob movement state object once instead of on every check.
+- The progression bot no longer walks in a straight line toward its destination. It picks a route one cell at a time over the blocks it has seen: it can climb up to one block and drop up to three, goes around walls, water and lava, and reports arrival only when standing or swimming at the destination. Around a filled End portal frame it now stops at eight fixed points every 45 degrees, so that it sees every frame and then the portal inside.
+  
+  A streamed headless runtime no longer deals damage for a drop of exactly three blocks that rounding error measured as slightly more.
+- Mobs no longer freeze when a path search fails: they keep falling, wander goals follow the terrain height, walkers that already have a path keep moving once the per-tick search budget is spent, the search budget is 1,024 nodes, and mobs spawn in the middle of a block column so that physics cannot push them into a neighbouring block.
+
 ## 0.21.0
 
 ### Minor Changes
