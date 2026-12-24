@@ -168,14 +168,23 @@ const validPosition = (value: unknown): value is Position => {
   return validAxis(candidate.x) && validAxis(candidate.y) && validAxis(candidate.z)
 }
 
+/**
+ * Successful validations by input object. Failures are never kept, so this is
+ * sound only while a movement state that passed is not mutated in place.
+ */
+const validatedMovementStates = new WeakMap<object, Result.Result<MobMovementState, MobStateRepairFailure>>()
+
 export const repairMobMovementState = (
   value: unknown,
 ): Result.Result<MobMovementState | undefined, MobStateRepairFailure> => {
   if (value === undefined) return Result.succeed(undefined)
+  const known = validatedMovementStates.get(value as object)
+  if (known !== undefined) return known
   const decoded = Schema.decodeUnknownResult(MobMovementStateSchema)(value)
-  return decoded._tag === 'Success'
-    ? Result.succeed(decoded.success)
-    : Result.fail({ _tag: 'MobMovementStateRepairFailure' })
+  if (decoded._tag !== 'Success') return Result.fail({ _tag: 'MobMovementStateRepairFailure' })
+  const validated = Result.succeed(decoded.success)
+  validatedMovementStates.set(value as object, validated)
+  return validated
 }
 
 export type EcosystemMobState = {
