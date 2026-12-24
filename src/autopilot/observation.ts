@@ -104,7 +104,6 @@ type DistantInput = Readonly<{
 
 /** Far sight passes water and whatever a body passes through, such as plants. */
 const passedBySight = (block: typeof BlockIdSchema.Type): boolean => {
-  if (block === 0) return true
   const properties = Result.getOrUndefined(resolvedBlockOfId(block))?.properties
   return properties?.collisionShape === 'none' || properties?.fluid === 'water'
 }

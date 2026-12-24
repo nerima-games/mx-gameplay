@@ -111,9 +111,8 @@ export const decideStockMeat: Chore = (memory, observation) => {
   const exploration = memory.exploration
   const batch = exploration?.batch
   if (memory.smeltPhase === undefined) {
-    const raw = RAW_MEATS.find((item) => count(observation, item) > 0)
-    // Too few animals gave too little: the loop above has already asked for more.
-    if (raw === undefined) return gaveUp('NoVisibleAnimal')
+    // Short of cooked meat yet not short of meat in all, so some of it is raw.
+    const raw = RAW_MEATS.find((item) => count(observation, item) > 0)!
     const load = count(observation, raw)
     const next: AutopilotMemory = { ...memory, smeltPhase: 'fuel', ...(exploration === undefined ? {} : { exploration: { ...exploration, batch: ExplorationCount(load) } }) }
     return continueWith(next, { _tag: 'Smelt', station, operation: { _tag: 'InsertInput', item: raw, count: StackCount(load) } })

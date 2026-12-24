@@ -80,7 +80,7 @@ export const startExploration = (observation: Pick<AutopilotObservation, 'pose' 
   progress: { mark: ExplorationKey(''), tick: observation.tick },
 })
 
-const typeOf = (block: Block): string => Result.getOrThrow(blockTypeOfId(block.block)) ?? 'air'
+const typeOf = (block: Block): string => String(Result.getOrThrow(blockTypeOfId(block.block)))
 const cellKey = ({ x, y, z }: Readonly<{ x: number; y: number; z: number }>): string => `${x},${y},${z}`
 const blockKey = (cell: Readonly<{ x: number; y: number; z: number }>): ExplorationKey => ExplorationKey(`block:${cellKey(cell)}`)
 const entityKey = (id: string): ExplorationKey => ExplorationKey(`entity:${id}`)
@@ -109,10 +109,9 @@ const withinReach = (observation: AutopilotObservation, cell: BlockPosition): bo
 const seenBy = (observation: AutopilotObservation, exploration: AutopilotExploration): AutopilotObservation => {
   const banned = (key: ExplorationKey) => (exploration.banned[key] ?? 0) > observation.tick
   const dimension = observation.pose.feetPosition.dimension
-  const stations = Object.entries(exploration.places).flatMap(([name, cell]) => {
-    const [at, type] = name.split(':')
-    const block = stationIds.get(type!)
-    return at !== dimension || block === undefined || observation.blocks.some((found) => found.block === block) ? [] : [{ position: cell, block }]
+  const stations = STATIONS.flatMap(({ type, block }) => {
+    const cell = exploration.places[ExplorationKey(`${dimension}:${type}`)]
+    return cell === undefined || observation.blocks.some((found) => found.block === block) ? [] : [{ position: cell, block }]
   })
   const distant = observation.distant === undefined ? {} : {
     distant: {
@@ -128,15 +127,14 @@ const seenBy = (observation: AutopilotObservation, exploration: AutopilotExplora
   }
 }
 
-const STATIONS = ['crafting_table', 'furnace'] as const
-const stationIds: ReadonlyMap<string, Block['block']> = new Map(STATIONS.map((type) => [type, Option.getOrThrow(blockIdOf(type))]))
+const STATIONS = (['crafting_table', 'furnace'] as const).map((type) => ({ type, block: Option.getOrThrow(blockIdOf(type)) }))
 
 const remember = (exploration: AutopilotExploration, observation: AutopilotObservation): AutopilotExploration['places'] => {
   const dimension = observation.pose.feetPosition.dimension
   const places = { ...exploration.places }
   for (const block of observation.blocks) {
-    const type = typeOf(block)
-    if (stationIds.has(type)) places[ExplorationKey(`${dimension}:${type}`)] = block.position
+    const station = STATIONS.find((candidate) => candidate.block === block.block)
+    if (station !== undefined) places[ExplorationKey(`${dimension}:${station.type}`)] = block.position
   }
   return places
 }
