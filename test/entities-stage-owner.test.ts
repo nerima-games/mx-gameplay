@@ -95,6 +95,8 @@ import {
   type ExperienceOrbOwnerSnapshot,
 } from '../src/domain/entities/xp-orb.js'
 import { entityStageFaultForMobMovement, makeEntitiesStage } from '../src/stages/entities-stage.js'
+import { makeFireStage } from '../src/stages/fire-stage.js'
+import { FIRE_TICK_INTERVAL_SECS } from '../src/domain/fire-lifecycle.js'
 import { SHEEP_GRAZING_ODDS } from '../src/domain/mob/animal-interaction.js'
 import { StatusEffectStateSchema } from '../src/domain/status-effect.js'
 import { nextRoll as nextRollResult } from '../src/domain/frame-rolls.js'
@@ -335,6 +337,7 @@ const makeHarness = (options: Readonly<{
   readonly projectileService?: boolean
   readonly statusEffects?: boolean
   readonly shortChunkBuffer?: boolean
+  readonly playerInvulnerable?: boolean
   readonly structureMarkers?: ReadonlyArray<Readonly<Record<string, unknown>>>
   readonly biome?: ChunkBiomeType
   readonly armSnapshotMismatchAfterProjectileSnapshot?: Readonly<{
@@ -544,7 +547,7 @@ const makeHarness = (options: Readonly<{
     roster,
     time,
     vehicles: undefined,
-    options: {},
+    options: options.playerInvulnerable === undefined ? {} : { playerInvulnerable: options.playerInvulnerable },
     commit: {
       coordinator,
       playerOwnerId: GAMEPLAY_PLAYER_OWNER_ID,
@@ -590,6 +593,7 @@ const makeHarness = (options: Readonly<{
 
 const makeMobBlastHarness = async (
   extraBlocks: ReadonlyArray<readonly [ReturnType<typeof blockPosition>, BlockId]> = [],
+  playerInvulnerable = false,
 ) => {
   const centre = blockPosition(BlockAxis(0), BlockAxis(64), BlockAxis(0))
   const creeper = {
@@ -606,6 +610,7 @@ const makeMobBlastHarness = async (
     entities: [creeper, zombie],
     playerPose,
     blocks: [[centre, STONE], ...extraBlocks],
+    playerInvulnerable,
   }))
   await Effect.runPromise(Ref.set(harness.state.rollSeed, 3))
   return { harness, zombie, centre }
@@ -7604,5 +7609,127 @@ describe('creeper line of sight and blast exposure', () => {
     const covered = await scene({ _tag: 'Lit', burnedSecs: 1.49 }, wall(1, 1))
     expect(covered.playerHealth).toBeGreaterThan(open.playerHealth)
     expect(covered.playerHealth).toBeLessThan(20)
+  })
+})
+
+describe('playerInvulnerable', () => {
+  const playerPose = {
+    ...INITIAL_PLAYER_POSE,
+    feetPosition: position(PositionAxis(0), PositionAxis(64), PositionAxis(0)),
+  }
+  type Harness = Awaited<ReturnType<typeof runMakeHarness>>
+  const runMakeHarness = (options: NonNullable<Parameters<typeof makeHarness>[0]>) =>
+    Effect.runPromise(makeHarness(options))
+  const playerState = (harness: Harness) => Effect.runPromise(Effect.all({
+    vitals: harness.coordinator.snapshot(GAMEPLAY_VITALS_OWNER_ID, ExperienceOrbVitalsOwnerSnapshotSchema),
+    storage: harness.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema),
+    damages: Ref.get(harness.state.playerDamages),
+    fire: Ref.get(harness.state.fireLifecycle),
+  }))
+  const expectDamagedUnless = (
+    playerInvulnerable: boolean,
+    before: Awaited<ReturnType<typeof playerState>>,
+    after: Awaited<ReturnType<typeof playerState>>,
+  ) => {
+    if (playerInvulnerable) {
+      expect(after.vitals.state).toStrictEqual(before.vitals.state)
+      expect(after.storage.state).toStrictEqual(before.storage.state)
+      expect(after.damages).toStrictEqual([])
+    } else {
+      expect(after.vitals.state.vitals.healthPoints).toBeLessThan(before.vitals.state.vitals.healthPoints)
+      expect(after.damages.length).toBeGreaterThan(0)
+    }
+  }
+
+  it.each([false, true])('mob contact, invulnerable=%s', async (playerInvulnerable) => {
+    const harness = await runMakeHarness({
+      entity: zombieAt(1, 64), playerPose, playerStorage: equippedIronHelmetStorage(), playerInvulnerable,
+    })
+    const before = await playerState(harness)
+
+    await harness.run(makeDeltaTimeSecs(0.25))
+
+    expectDamagedUnless(playerInvulnerable, before, await playerState(harness))
+  })
+
+  it.each([
+    [SKELETON_KIND, false], [SKELETON_KIND, true], [BLAZE_KIND, false], [BLAZE_KIND, true],
+  ] as const)('%s projectile impact, invulnerable=%s', async (kind, playerInvulnerable) => {
+    const harness = await runMakeHarness({
+      entity: null, projectileService: true, playerPose, playerStorage: equippedIronHelmetStorage(), playerInvulnerable,
+    })
+    const id = await seedPendingMobProjectileImpact(harness.coordinator, { kind })
+    const before = await playerState(harness)
+
+    await harness.run(makeDeltaTimeSecs(0.05))
+
+    const after = await playerState(harness)
+    expectDamagedUnless(playerInvulnerable, before, after)
+    expect((await Effect.runPromise(strictRoster(harness.coordinator))).state.pendingMobProjectileImpacts ?? [])
+      .not.toContainEqual(expect.objectContaining({ id }))
+    expect(after.fire.burningActors ?? []).toHaveLength(kind === BLAZE_KIND && !playerInvulnerable ? 1 : 0)
+  })
+
+  it.each([false, true])('witch potion, invulnerable=%s', async (playerInvulnerable) => {
+    const harness = await runMakeHarness({
+      entity: null, projectileService: true, statusEffects: true, playerPose, playerInvulnerable,
+    })
+    await seedPendingMobProjectileImpact(harness.coordinator, { kind: WITCH_KIND })
+
+    await harness.run(makeDeltaTimeSecs(0.05))
+
+    const status = await Effect.runPromise(
+      harness.coordinator.snapshot(GAMEPLAY_STATUS_EFFECTS_OWNER_ID, StatusEffectStateSchema),
+    )
+    expect(status.state.effects.map(({ type }) => type)).toStrictEqual(playerInvulnerable ? [] : ['poison'])
+  })
+
+  it.each([false, true])('creeper explosion, invulnerable=%s', async (playerInvulnerable) => {
+    const { harness } = await makeMobBlastHarness([], playerInvulnerable)
+    const before = await playerState(harness)
+
+    await harness.run(makeDeltaTimeSecs(0.02))
+
+    expectDamagedUnless(playerInvulnerable, before, await playerState(harness))
+  })
+
+  it.each([false, true])('TNT explosion, invulnerable=%s', async (playerInvulnerable) => {
+    const harness = await runMakeHarness({
+      entity: null,
+      playerPose,
+      playerStorage: equippedIronHelmetStorage(),
+      playerInvulnerable,
+      tnt: {
+        tnts: [{
+          id: EntityId('test:tnt-invulnerable'),
+          dimension: INITIAL_DIMENSION,
+          center: { x: 0, y: 64, z: 0 },
+          state: { kind: 'primed', remainingFuseSecs: 0 },
+        }],
+      },
+    })
+    const before = await playerState(harness)
+
+    await harness.run(makeDeltaTimeSecs(0.05))
+
+    expect(harness.tntCommits()).toBe(1)
+    expectDamagedUnless(playerInvulnerable, before, await playerState(harness))
+  })
+
+  it.each([false, true])('burning, invulnerable=%s', async (playerInvulnerable) => {
+    const harness = await runMakeHarness({ entity: null, playerPose, playerInvulnerable })
+    await Effect.runPromise(Ref.update(harness.state.fireLifecycle, (current) => ({
+      ...current,
+      burningActors: [{
+        id: 'player', kind: 'player' as const, position: { x: 0, y: 64, z: 0 },
+        remainingTicks: 100, damageCooldownTicks: 0,
+      }],
+    })))
+    const before = await playerState(harness)
+
+    await Effect.runPromise(makeFireStage(harness.context).run(makeDeltaTimeSecs(FIRE_TICK_INTERVAL_SECS))
+      .pipe(Effect.provide(FrameServicesLayer)))
+
+    expectDamagedUnless(playerInvulnerable, before, await playerState(harness))
   })
 })

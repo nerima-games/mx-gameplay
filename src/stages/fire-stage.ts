@@ -27,6 +27,7 @@ export const makeFireStage = (context: GameplayStageContext): StageRegistration 
           vitalsOwnerId: commit.vitalsOwnerId,
           entitiesOwnerId: commit.entitiesOwnerId,
           droppedItemsOwnerId: commit.droppedItemsOwnerId,
+          playerInvulnerable: context.options.playerInvulnerable === true,
         })
       })
     },

@@ -1234,7 +1234,9 @@ const resolveMobProjectileImpactsOnce = (
       actual: projectileSnapshot.revision,
     }))
   }
-  const playerImpacts = pendingImpacts.filter(({ kind, hit }) => kind === WITCH_KIND || (hit.kind === 'entity' && hit.entityId === PLAYER_BLAST_ENTITY_ID))
+  const playerImpacts = context.options.playerInvulnerable === true
+    ? []
+    : pendingImpacts.filter(({ kind, hit }) => kind === WITCH_KIND || (hit.kind === 'entity' && hit.entityId === PLAYER_BLAST_ENTITY_ID))
   const entityById = new Map(entitySnapshot.state.entities.map((entity) => [entity.id, entity]))
   const mobHits: MobDamageHit[] = pendingImpacts.flatMap((impact) => {
     if (impact.kind === WITCH_KIND || impact.hit.kind !== 'entity' || !entityById.has(impact.hit.entityId)) return []
@@ -1814,7 +1816,7 @@ const runTntSimulation = (
       let storage = storageSnapshot.state
       let vitals = vitalsSnapshot.state.vitals
       const modifiers = yield* Ref.get(state.playerStatusEffectModifiers)
-      if (modifiers.damageTakenMultiplier > 0) {
+      if (context.options.playerInvulnerable !== true && modifiers.damageTakenMultiplier > 0) {
         const armor = yield* Effect.fromResult(prepareArmorHit(
           storage.equipment,
           damageEvent.damage,
@@ -2408,7 +2410,7 @@ const runMobSimulation = (
   const axeHolders = new Set(spawnedRoster.entities.flatMap(({ id, behaviour }) =>
     isHostileMobSnapshot(behaviour) && behaviour.heldItem !== undefined &&
     miningToolForItem(behaviour.heldItem)?.category === 'axe' ? [id] : []))
-  const damageInputs: ReadonlyArray<HostileDamageInput> = [
+  const damageInputs: ReadonlyArray<HostileDamageInput> = context.options.playerInvulnerable === true ? [] : [
     ...activeAttacks.filter(({ mode }) => mode === 'melee').map((attack) => ({
       event: {
         _tag: 'HostileContact' as const,
