@@ -1,5 +1,15 @@
 # @nerima-games/mx-gameplay
 
+## 0.23.0
+
+### Minor Changes
+
+- Add the `playerInvulnerable` stage option so mob attacks, explosions and burning leave a creative player unharmed.
+
+### Patch Changes
+
+- Retire mob projectiles that fly out of the chunk window instead of leaving them frozen in the air.
+
 ## 0.22.0
 
 ### Minor Changes
