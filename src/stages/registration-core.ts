@@ -4554,6 +4554,7 @@ const stepFireTick = (
     vitalsOwnerId: ReplicatedOwnerId | undefined
     entitiesOwnerId: ReplicatedOwnerId | undefined
     droppedItemsOwnerId: ReplicatedOwnerId | undefined
+    playerInvulnerable: boolean
   }>,
 ): Effect.Effect<boolean> =>
   Effect.gen(function* () {
@@ -4882,7 +4883,7 @@ const stepFireTick = (
     const fireBlock = fire.value
     const statusModifiers = yield* Ref.get(state.playerStatusEffectModifiers)
     const playerDamages: ReadonlyArray<PlayerDamageEvent> = step.damages
-      .filter(() => !statusModifiers.fireResistance)
+      .filter(() => !context.playerInvulnerable && !statusModifiers.fireResistance)
       .map((damage) => ({
         ...damage,
         at: kernelPosition(
@@ -5048,6 +5049,7 @@ const stepFireLifecycle = (
     vitalsOwnerId: ReplicatedOwnerId | undefined
     entitiesOwnerId: ReplicatedOwnerId | undefined
     droppedItemsOwnerId: ReplicatedOwnerId | undefined
+    playerInvulnerable: boolean
   }>,
 ): Effect.Effect<void> =>
   Effect.gen(function* () {
@@ -5506,6 +5508,15 @@ export interface GameplayStageOptions {
    * dropped item. Defaults to `true`, unchanged from every other caller.
    */
   readonly droppedItemPickup?: boolean
+  /**
+   * Whether the player takes no harm from the world, as in creative mode.
+   *
+   * Mob contact, mob projectiles, explosions and burning then leave the
+   * player's vitals, equipment and projectile status effects unchanged and
+   * emit no player damage event. Projectiles and detonations still resolve,
+   * and blast knockback still moves the player. Defaults to `false`.
+   */
+  readonly playerInvulnerable?: boolean
 }
 export type GameplayStageCommitServices = Readonly<{
   readonly coordinator: WorldCommitCoordinatorApi
