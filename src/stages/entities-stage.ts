@@ -18,6 +18,7 @@ import {
   rollAt,
   searchSpawnCandidates,
   shieldCooldownsFor,
+  PLAYER_BLAST_ENTITY_ID,
   settled,
   takeBatch,
   drawRolls,
@@ -1577,7 +1578,6 @@ const explosionBlockReader = (
   })
 }
 
-const PLAYER_BLAST_ENTITY_ID = EntityId('mx-gameplay:player-avatar')
 const EMPTY_EXPLOSION_BLOCKS: ReadonlyMap<ExplosionBlockPosition, ExplosionBlock> = new Map()
 
 const runTntSimulation = (

@@ -1722,6 +1722,7 @@ describe('stage behaviour', () => {
         'tickCount',
         'timeOfDay',
         'unsupportedOperations',
+        'useRaisedShield',
         'usedItems',
         'villagerTradeResults',
         'weather',
@@ -7607,7 +7608,7 @@ describe('farming and food item uses through the full interactions stage', () =>
     }),
   )
 
-  it.effect('bone meal against a real crop reports unsupported state and consumes nothing', () =>
+  it.effect('bone meal grows the crop record and consumes one item when the chunk store has no block state', () =>
     Effect.gen(function* () {
       const wheatCrop = Option.getOrThrow(blockIdOf('wheat_crop'))
       const position = fixtureBlockPosition(0, 64, 0)
@@ -7629,9 +7630,9 @@ describe('farming and food item uses through the full interactions stage', () =>
           action: 'ApplyBoneMeal',
           requestId: 'bone-meal-success',
           heldItem: 'bone_meal',
-          success: false,
-          consumedCount: 0,
-          outcome: { _tag: 'stateUnsupported', at: position, block: 'wheat_crop', operation: 'readState' },
+          success: true,
+          consumedCount: 1,
+          outcome: { _tag: 'applied', at: position },
         },
       ])
       const cropOwner = yield* commit.coordinator.snapshot(GAMEPLAY_CROPS_OWNER_ID, CropSnapshotSchema)
@@ -7639,13 +7640,13 @@ describe('farming and food item uses through the full interactions stage', () =>
         GAMEPLAY_PLAYER_STORAGE_OWNER_ID,
         PlayerStorageSnapshotSchema,
       )
-      expect(cropOwner.state.crops[0]?.growthSecs).toBe(0)
-      expect(storageOwner.state.inventory.slots[0]?.item).toBe('bone_meal')
-      expect(yield* commit.coordinator.revision).toBe(0)
+      expect(cropOwner.state.crops[0]?.growthSecs).toBeGreaterThan(0)
+      expect(storageOwner.state.inventory.slots[0]).toBeUndefined()
+      expect(yield* commit.coordinator.revision).toBe(1)
     }),
   )
 
-  it.effect('bone meal leaves every crop unchanged when block state is unsupported', () =>
+  it.effect('bone meal grows only the targeted crop', () =>
     Effect.gen(function* () {
       const wheatBlock = Option.getOrThrow(blockIdOf('wheat_crop'))
       const potatoBlock = Option.getOrThrow(blockIdOf('potato_crop'))
@@ -7669,16 +7670,15 @@ describe('farming and food item uses through the full interactions stage', () =>
       yield* interactions.run(DeltaTimeSecs(0)).pipe(Effect.provide(FrameServicesLayer))
 
       const crops = yield* commit.coordinator.snapshot(GAMEPLAY_CROPS_OWNER_ID, CropSnapshotSchema)
-      expect(crops).toStrictEqual(cropsBefore)
-      expect(crops.state.crops[0]?.growthSecs).toBe(0)
+      expect(crops.state.crops[0]?.growthSecs).toBeGreaterThan(cropsBefore.state.crops[0]!.growthSecs)
       expect(crops.state.crops[1]?.growthSecs).toBe(0)
       expect(yield* drainItemUseResults(state)).toMatchObject([
         {
           action: 'ApplyBoneMeal',
           requestId: 'bone-meal-one-of-two',
-          success: false,
-          consumedCount: 0,
-          outcome: { _tag: 'stateUnsupported', operation: 'readState' },
+          success: true,
+          consumedCount: 1,
+          outcome: { _tag: 'applied' },
         },
       ])
     }),
@@ -7729,7 +7729,7 @@ describe('farming and food item uses through the full interactions stage', () =>
     }),
   )
 
-  it.effect('does not attempt a bone meal commit when the chunk store cannot read block state', () =>
+  it.effect('keeps the crop and the bone meal when the bone meal commit is rejected', () =>
     Effect.gen(function* () {
       const wheatCrop = Option.getOrThrow(blockIdOf('wheat_crop'))
       const position = fixtureBlockPosition(0, 64, 0)
@@ -7752,7 +7752,7 @@ describe('farming and food item uses through the full interactions stage', () =>
       yield* requestBoneMeal(harness.state, 'bone-meal-rejected', position)
       yield* interactions.run(DeltaTimeSecs(0)).pipe(Effect.provide(FrameServicesLayer))
 
-      expect(yield* Ref.get(harness.commitCalls)).toBe(0)
+      expect(yield* Ref.get(harness.commitCalls)).toBe(1)
       expect(yield* harness.commit.coordinator.revision).toBe(cropBefore.revision)
       expect(yield* harness.commit.coordinator.snapshot(GAMEPLAY_CROPS_OWNER_ID, CropSnapshotSchema))
         .toStrictEqual(cropBefore)
@@ -7761,14 +7761,11 @@ describe('farming and food item uses through the full interactions stage', () =>
         PlayerStorageSnapshotSchema,
       )).toStrictEqual(storageBefore)
       expect(yield* harness.store.api.getBlock(position)).toStrictEqual({ _tag: 'Block', block: wheatCrop })
-      expect(yield* Ref.get(harness.state.operationFailures)).toStrictEqual([])
-      expect(yield* drainItemUseResults(harness.state)).toMatchObject([{
-        action: 'ApplyBoneMeal',
-        requestId: 'bone-meal-rejected',
-        success: false,
-        consumedCount: 0,
-        outcome: { _tag: 'stateUnsupported', operation: 'readState' },
-      }])
+      expect(yield* Ref.get(harness.state.operationFailures)).toMatchObject([
+        { _tag: 'Failed', operation: 'WorldCommit', subject: 'ItemUse' },
+      ])
+      expect(yield* drainItemUseResults(harness.state)).toStrictEqual([])
+      expect(yield* Ref.get(harness.state.pendingItemUses)).toMatchObject([{ requestId: 'bone-meal-rejected' }])
     }),
   )
 
@@ -7838,7 +7835,7 @@ describe('farming and food item uses through the full interactions stage', () =>
     }),
   )
 
-  it.effect('does not read a crop owner revision after block state is reported unsupported', () =>
+  it.effect('requeues bone meal when the world moves after storage is observed', () =>
     Effect.gen(function* () {
       const wheatBlock = Option.getOrThrow(blockIdOf('wheat_crop'))
       const position = fixtureBlockPosition(0, 64, 0)
@@ -7896,14 +7893,11 @@ describe('farming and food item uses through the full interactions stage', () =>
       expect(injected).toBe(true)
       expect(after.revision).toBe(before.revision + 1)
       expect(after.state.crops[0]?.growthSecs).toBe(1)
-      expect(yield* Ref.get(harness.state.operationFailures)).toStrictEqual([])
-      expect(yield* drainItemUseResults(harness.state)).toMatchObject([{
-        action: 'ApplyBoneMeal',
-        requestId: 'bone-meal-revision-race',
-        success: false,
-        consumedCount: 0,
-        outcome: { _tag: 'stateUnsupported', operation: 'readState' },
-      }])
+      expect(yield* Ref.get(harness.state.operationFailures)).toMatchObject([
+        { _tag: 'Failed', operation: 'OwnerSnapshot', subject: 'ItemUse' },
+      ])
+      expect(yield* drainItemUseResults(harness.state)).toStrictEqual([])
+      expect(yield* Ref.get(harness.state.pendingItemUses)).toMatchObject([{ requestId: 'bone-meal-revision-race' }])
     }),
   )
 

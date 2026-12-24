@@ -1,5 +1,5 @@
 import { Brand } from 'effect'
-import { EYE_LEVEL_OFFSET, forwardVector, hotbarSlotIndex, HOTBAR_START, itemStack as makeHotbarStack } from '@nerima-games/mc-sim'
+import { EYE_LEVEL_OFFSET, forwardVector, HOTBAR_SIZE, HOTBAR_START, itemStack as makeHotbarStack } from '@nerima-games/mc-sim'
 import { entityMovementDimensionsOf } from '../domain/entities/entity-dimensions.js'
 import { itemStackEqualsIgnoringCount } from '@nerima-games/mc-kernel'
 import { itemForPickedBlock } from '../domain/interactions/pick-block-item.js'
@@ -11,6 +11,7 @@ import {
   GameplayBrewingItemUseResultSchema,
   GameplayFishingItemUseResultSchema,
   HeldInventorySlotIndexSchema,
+  PLAYER_BLAST_ENTITY_ID,
   BLOCK_LOOT_ROLLS,
   Effect,
   GAMEPLAY_STAGE_IDS,
@@ -112,7 +113,6 @@ import type {
   ItemUseResult,
   HotbarItemUseResult,
   PickBlockResult,
-  DropSelectedItemRequest,
   ItemUseWorldReadRefusal,
   FishingItemUseRequest,
   MeleeAttackRequest,
@@ -170,6 +170,7 @@ import {
   type WorldCommitPlanFragment,
   CropSnapshotSchema,
   advanceCrop,
+  advanceCropByBoneMeal,
   maturitySecsFor,
   isMatureCrop,
   isCropType,
@@ -210,7 +211,6 @@ import {
   BlockStateRandomRollSchema,
   CropGrowthSpeedLevelSchema,
   applyBlockStateRule,
-  blockStateWorldPortForChunkStore,
   type BlockStateRuleRequest,
   type BlockStateRuleOutcome,
   type SaplingTreeSpaceResult,
@@ -2287,6 +2287,37 @@ const processSpyglassUse = (
   return storageFailed
 })
 
+// Holding the use button raises an offhand shield; releasing it or dying lowers that shield, never one raised by request.
+const processShieldUse = (
+  state: GameplayFrameState,
+  commit: GameplayStageContext['commit'],
+  playerDead: boolean,
+  inputs: ReadonlyArray<boolean>,
+): Effect.Effect<void> => Effect.gen(function* () {
+  if (commit === undefined) return
+  const intent = (blocking: boolean) => Ref.update(state.pendingShieldBlocking, (pending) => [
+    ...pending, { _tag: 'SetShieldBlocking' as const, actor: PLAYER_BLAST_ENTITY_ID, blocking },
+  ])
+  for (const pressed of playerDead ? [false] : inputs) {
+    if (!pressed) {
+      if (yield* Ref.getAndSet(state.useRaisedShield, false)) yield* intent(false)
+      continue
+    }
+    const storage = yield* Effect.result(commit.coordinator.snapshot(commit.playerStorageOwnerId, PlayerStorageSnapshotSchema))
+    if (Result.isFailure(storage)) {
+      yield* recordGameplayStageFailure(state, {
+        _tag: 'Failed', operation: 'OwnerSnapshot', subject: 'ItemUse', error: storage.failure,
+      })
+      continue
+    }
+    if (storage.success.state.equipment.slots.offhand?.item !== 'shield') continue
+    const latest = (yield* Ref.get(state.pendingShieldBlocking)).at(-1)
+    if (latest?.blocking ?? (yield* Ref.get(state.shieldBlocking)) !== null) continue
+    yield* intent(true)
+    yield* Ref.set(state.useRaisedShield, true)
+  }
+})
+
 const processBrewingItemUse = (
   state: GameplayStageContext['state'],
   context: GameplayStageContext['commit'],
@@ -3794,9 +3825,6 @@ const THROWN_ITEM_ORIGIN_HEIGHT = 1.32
 const THROWN_ITEM_PICKUP_DELAY_FRAMES = 40
 type HotbarSelection = Extract<PickBlockResult, { success: true }>['selectedSlot']
 const HOTBAR_SELECTIONS: ReadonlyArray<HotbarSelection> = [0, 1, 2, 3, 4, 5, 6, 7, 8]
-const SELECTION_BY_INVENTORY_SLOT: Readonly<Record<DropSelectedItemRequest['inventory']['slotIndex'], HotbarSelection>> = {
-  27: 0, 28: 1, 29: 2, 30: 3, 31: 4, 32: 5, 33: 6, 34: 7, 35: 8,
-}
 
 type HotbarItemUsePlan =
   | Readonly<{ _tag: 'Immediate'; result: HotbarItemUseResult }>
@@ -3832,7 +3860,10 @@ const processHotbarItemUse = (
   let operation: 'OwnerSnapshot' | 'CandidateBuild' = 'OwnerSnapshot'
   const planned = yield* Effect.result(Effect.gen(function* () {
     const slotIndex = request.inventory.slotIndex
-    const selected = SELECTION_BY_INVENTORY_SLOT[slotIndex]
+    // The held slot tells which of the two supported layouts the host uses.
+    const hotbarStart = slotIndex < HOTBAR_SIZE ? 0 : HOTBAR_START
+    const selected = HOTBAR_SELECTIONS[slotIndex - hotbarStart]!
+    const isMainSlot = (index: number): boolean => index < hotbarStart || index >= hotbarStart + HOTBAR_SIZE
     const storage = yield* commit.coordinator.snapshot(commit.playerStorageOwnerId, PlayerStorageSnapshotSchema)
     const slots = storage.state.inventory.slots
     const held = slots[slotIndex]
@@ -3847,7 +3878,7 @@ const processHotbarItemUse = (
       operation = 'CandidateBuild'
       const pickedStack = yield* Effect.fromResult(makeHotbarStack(item, 1))
       const matchingHotbar = HOTBAR_SELECTIONS.find((selection) => {
-        const stack = slots[hotbarSlotIndex(selection)]
+        const stack = slots[hotbarStart + selection]
         return stack !== undefined && itemStackEqualsIgnoringCount(stack, pickedStack)
       })
       if (matchingHotbar !== undefined) {
@@ -3857,12 +3888,12 @@ const processHotbarItemUse = (
         } satisfies HotbarItemUsePlan
       }
       const matchingMain = slots.findIndex((stack, index) =>
-        index < HOTBAR_START && stack !== undefined && itemStackEqualsIgnoringCount(stack, pickedStack))
+        isMainSlot(index) && stack !== undefined && itemStackEqualsIgnoringCount(stack, pickedStack))
       const orderedSelections = HOTBAR_SELECTIONS.slice(selected).concat(HOTBAR_SELECTIONS.slice(0, selected))
-      const emptyHotbar = orderedSelections.find((selection) => slots[hotbarSlotIndex(selection)] === undefined)
+      const emptyHotbar = orderedSelections.find((selection) => slots[hotbarStart + selection] === undefined)
       let targetSelection = selected
       if (emptyHotbar !== undefined) targetSelection = emptyHotbar
-      const target = hotbarSlotIndex(targetSelection)
+      const target = hotbarStart + targetSelection
       let nextStorage: PlayerStorage
       let outcome: 'Swapped' | 'Created'
       if (matchingMain >= 0) {
@@ -3886,7 +3917,7 @@ const processHotbarItemUse = (
         const nextSlots = [...slots]
         nextSlots[target] = pickedStack
         const displaced = slots[target]
-        const emptyMain = slots.findIndex((stack, index) => index < HOTBAR_START && stack === undefined)
+        const emptyMain = slots.findIndex((stack, index) => isMainSlot(index) && stack === undefined)
         if (displaced !== undefined && emptyMain >= 0) nextSlots[emptyMain] = displaced
         const inserted = yield* Effect.fromResult(withInventory(storage.state, { slots: nextSlots }))
         nextStorage = displaced !== undefined && emptyMain >= 0
@@ -4091,6 +4122,7 @@ export const makeInteractionsStage = (context: GameplayStageContext): StageRegis
         const vitalsSnapshot = yield* Effect.result(state.survivalHunger.snapshot)
         if (Result.isFailure(vitalsSnapshot)) {
           yield* processSpyglassUse(state, undefined, true, useInputs)
+          yield* processShieldUse(state, commit, true, useInputs)
           yield* recordGameplayStageFailure(state, {
             _tag: 'Failed',
             operation: 'OwnerSnapshot',
@@ -4101,6 +4133,7 @@ export const makeInteractionsStage = (context: GameplayStageContext): StageRegis
         }
         const playerDead = vitalsSnapshot.success.vitals.healthPoints <= 0
         const spyglassStorageFailed = yield* processSpyglassUse(state, commit, playerDead, useInputs)
+        yield* processShieldUse(state, commit, playerDead, useInputs)
         yield* processEnchantmentTableRequests(
           state,
           enchantmentTableMailbox,
@@ -4752,6 +4785,54 @@ export const makeInteractionsStage = (context: GameplayStageContext): StageRegis
                   })
                   break itemUseAction
                 }
+                const cropSnapshot = yield* Effect.result(commit.coordinator.snapshot(
+                  commit.cropOwnerId,
+                  CropSnapshotSchema,
+                ))
+                if (Result.isFailure(cropSnapshot)) {
+                  yield* recordGameplayStageFailure(state, {
+                    _tag: 'Failed',
+                    operation: 'OwnerSnapshot',
+                    subject: 'ItemUse',
+                    error: cropSnapshot.failure,
+                  })
+                  break itemUseAction
+                }
+                if (cropSnapshot.success.revision !== observed.success.revision) {
+                  yield* recordGameplayStageFailure(state, {
+                    _tag: 'Failed',
+                    operation: 'OwnerSnapshot',
+                    subject: 'ItemUse',
+                    error: new WorldRevisionConflict({
+                      expected: observed.success.revision,
+                      actual: cropSnapshot.success.revision,
+                    }),
+                  })
+                  yield* requeueItemUsesFrom(itemUseIndex)
+                  break itemUseRequests
+                }
+                const publishBoneMealResult = (
+                  success: boolean,
+                  boneMealOutcome: import('../domain/interactions/bone-meal.js').BoneMealOutcome,
+                ) => itemUseResults.push({
+                  action: request.action,
+                  requestId: request.requestId,
+                  heldItem: request.heldItem,
+                  success,
+                  consumedCount: success ? 1 : 0,
+                  outcome: boneMealOutcome,
+                })
+                const crop = cropAt(cropSnapshot.success.state, dimension, position)
+                if (crop === undefined || crop.crop !== blockRead.blockType) {
+                  publishBoneMealResult(false, {
+                    _tag: 'cropOwnerMismatch', at: position, block: blockRead.blockType, registeredCrop: crop?.crop,
+                  })
+                  break itemUseAction
+                }
+                if (isMatureCrop(crop)) {
+                  publishBoneMealResult(false, { _tag: 'mature', at: position })
+                  break itemUseAction
+                }
                 const candidate = candidateForPlayerStorageItemUse(
                   commit.playerStorageOwnerId,
                   observed.success.state,
@@ -4759,38 +4840,37 @@ export const makeInteractionsStage = (context: GameplayStageContext): StageRegis
                   'consume',
                 )
                 if (candidate === undefined) {
-                  itemUseResults.push({
-                    action: request.action,
-                    requestId: request.requestId,
-                    heldItem: request.heldItem,
-                    success: false,
-                    consumedCount: 0,
-                    outcome,
-                  })
+                  publishBoneMealResult(false, outcome)
                   break itemUseAction
                 }
-                const stateRead = yield* blockStateWorldPortForChunkStore(store).read(position)
-                const stateOutcome = stateRead._tag === 'Unsupported'
-                  ? {
-                      _tag: 'stateUnsupported' as const,
-                      at: position,
-                      block: blockRead.blockType,
-                      operation: stateRead.operation,
-                    }
-                  : {
-                      _tag: 'stateUnavailable' as const,
-                      at: position,
-                      reason: stateRead.reason,
-                    }
-                itemUseResults.push({
-                  action: request.action,
-                  requestId: request.requestId,
-                  heldItem: request.heldItem,
-                  success: false,
-                  consumedCount: 0,
-                  outcome: stateOutcome,
-                })
-                break itemUseAction
+                const grown = advanceCropByBoneMeal(crop)
+                const changes = [candidate, cropCandidate(
+                  commit.cropOwnerId,
+                  cropSnapshot.success.state.crops.map((current) => current === crop ? grown : current),
+                )]
+                // The first age write carries the owner changes; growth that moves no age commits them alone.
+                let ownerWritePending = true
+                yield* projectCropAge(state, context.blockStateWorld, grown, () => {
+                  ownerWritePending = false
+                }, changes, observed.success.revision)
+                if (ownerWritePending) {
+                  const committed = yield* Effect.result(commit.coordinator.commit({
+                    expectedRevision: observed.success.revision,
+                    expectedDimensions: [],
+                    changes,
+                  }))
+                  if (Result.isFailure(committed)) {
+                    yield* recordGameplayStageFailure(state, {
+                      _tag: 'Failed',
+                      operation: 'WorldCommit',
+                      subject: 'ItemUse',
+                      error: committed.failure,
+                    })
+                    yield* requeueItemUsesFrom(itemUseIndex)
+                    break itemUseRequests
+                  }
+                }
+                publishBoneMealResult(true, outcome)
               }
               else if (request.action === 'TillSoil') {
                 const ground = yield* blockPositionForRequest(state, request.positionKey, 'ItemUse', request.requestId)

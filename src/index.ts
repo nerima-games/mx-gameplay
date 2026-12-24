@@ -89,6 +89,7 @@ export * from './domain/interactions/crop-drops.js'
 export * from './domain/interactions/interaction-intent.js'
 export * from './domain/interactions/plant-crop.js'
 export * from './domain/interactions/bone-meal.js'
+export { isAnimalFood } from './domain/mob/animal-interaction.js'
 // Only the state port a host implements, the request and result shapes it sends
 // or drains, and the brand schemas it needs to build those requests. The rule
 // functions stay internal to the module.
