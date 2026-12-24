@@ -134,10 +134,9 @@ export const explosionRadius = (power: number): Result.Result<number, ExplosionI
  *
  * `exposure` is the fraction of the blast that reaches the target — 1 is full
  * line of sight and is the reference's default (`computeExplosionDamageAt`,
- * `explosion-resolution.ts:30-35`). This repository has no occlusion rule and
- * therefore never passes anything else; the parameter is kept because dropping
- * it would silently change the curve for whoever ports raycast exposure, and
- * because `packages/entity/test/explosion.test.ts` pins a value at 0.5.
+ * `explosion-resolution.ts:30-35`). `./blast-exposure` supplies it for creeper
+ * and ghast blasts; TNT is planned by mc-sim. A fully covered target still
+ * takes the curve's `+ 1`.
  *
  * A finite non-negative distance, finite non-negative power and exposure in
  * [0, 1] produce the reference curve. A zero power has a zero radius.

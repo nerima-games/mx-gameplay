@@ -11,6 +11,7 @@ import { EYE_LEVEL_OFFSET } from '../domain/in-memory-player.js'
 import { meleeDamageForItem } from '../domain/interactions/melee-attack.js'
 import { advanceEyeOfEnder, initialEyeOfEnderRuntimeState, launchEyeOfEnder, type Position3 } from '../domain/interactions/use-eye-of-ender.js'
 import { GAMEPLAY_DROPPED_ITEMS_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID, GAMEPLAY_VITALS_OWNER_ID } from '../stages/gameplay-owner-registrations.js'
+import { recordGoalFact } from '../stages/goal-progress-stage.js'
 import type { GameplayFrameState } from '../stages/registration-core.js'
 
 export type HeadlessEndFailureReason = 'Unavailable' | 'MissingItems' | 'OutOfReach' | 'Blocked'
@@ -77,6 +78,7 @@ export const makeHeadlessEndPort = ({ coordinator, stores, player, state, worldS
     const roll = yield* Effect.orDie(Effect.fromResult(nextRoll(yield* Ref.get(state.rollSeed))))
     yield* Ref.set(state.rollSeed, roll.seed)
     eyes = launchEyeOfEnder(eyes, { dimension: 'overworld', position: { ...pose.feetPosition, y: pose.feetPosition.y + EYE_LEVEL_OFFSET }, target: { x: site.value.x, y: pose.feetPosition.y, z: site.value.z }, breaks: roll.roll < 0.2 })
+    yield* recordGoalFact(state, 'EyeThrown')
     return completed
   })
   const insertEye: HeadlessEndPort['insertEye'] = (target, selected) => Effect.gen(function* () {
@@ -107,6 +109,7 @@ export const makeHeadlessEndPort = ({ coordinator, stores, player, state, worldS
     }, 'overworld', center)
     const edits = [{ position: target, block: END_PORTAL_BLOCK.FRAME_FILLED }, ...(Option.isSome(portal) ? portal.value.materialization.map(({ at, block }) => ({ position: at, block })) : [])]
     yield* write('overworld', edits, [{ ownerId: GAMEPLAY_PLAYER_STORAGE_OWNER_ID, state: updated }])
+    yield* recordGoalFact(state, 'EyeInserted')
     return completed
   })
   const usePortal: HeadlessEndPort['usePortal'] = (target) => Effect.gen(function* () {

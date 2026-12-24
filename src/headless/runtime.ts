@@ -28,6 +28,7 @@ import { makeOwnerPlayer } from './owner-player.js'
 import { runtimeBlockStateWorld, runtimePhysics } from './world.js'
 import { makeHeadlessBedPort, type HeadlessBedPort } from './bed.js'
 import { makeHeadlessFurnacePort } from './furnace.js'
+import { recordGoalFact } from '../stages/goal-progress-stage.js'
 import { makeHeadlessPortalHandler, type HeadlessPortalArrivalFailure } from './portal.js'
 import { makeHeadlessEndPort, type HeadlessEndPort } from './end.js'
 
@@ -55,8 +56,8 @@ export const makeHeadlessRuntime = (world: InMemoryWorld<MobBehaviour>, seed: Ra
     world: WORLD, owners, chunkStores: stores,
   }))
   const player = makeOwnerPlayer(coordinator)
-  const furnace = makeHeadlessFurnacePort(coordinator, stores)
   const state = yield* makeGameplayFrameStateForOwner({ coordinator, vitalsOwnerId: GAMEPLAY_VITALS_OWNER_ID })
+  const furnace = makeHeadlessFurnacePort(coordinator, stores, (item) => recordGoalFact(state, `Smelted:${item}`))
   const portal = makeHeadlessPortalHandler({ state, stores, coordinator, player })
   const end = makeHeadlessEndPort({ state, stores, coordinator, player, worldSeed: options?.worldSeed })
   yield* Ref.set(state.rollSeed, seed)

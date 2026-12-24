@@ -179,6 +179,7 @@ import {
   type Vehicle,
   type OccupantId,
   type VehicleOperationError,
+  CropSnapshotSchema,
 } from '@nerima-games/mc-sim'
 import { Brand, Effect, Equal, Option, Ref, Result, Schema, SchemaParser, Semaphore } from 'effect'
 import { GameplayPickBlockTargetSchema } from '../domain/interactions/pick-block-item.js'
@@ -261,6 +262,7 @@ import {
 import {
   CHUNK_HEIGHT,
   ChunkStore,
+  type BlockReading,
   type ChunkStoreApi,
   type LightQueueUnderflowError,
 } from '@nerima-games/mc-worldgen'
@@ -342,7 +344,7 @@ import { hostileSpawnsAllowed, type DayNightInputFailure } from '../domain/day-n
 import { HOSTILE_SPAWN_SETTINGS, type HostileSpawnInputFailure } from '../domain/mob/hostile-spawn.js'
 import {
   entityManagerTag,
-  type EntityId,
+  EntityId,
   type EntityManager,
   type EntityManagerApi,
   type MobMovementFailure,
@@ -439,9 +441,10 @@ import {
   planFurnaceAdvance,
   type FurnaceAdvancePlan,
 } from '../domain/interactions/advance-furnace.js'
-import { plantCrop, type PlantOutcome } from '../domain/interactions/plant-crop.js'
+import { cropCellAbove, plantCrop, plantingVerdict, type PlantOutcome } from '../domain/interactions/plant-crop.js'
 import { tillSoil, type TillOutcome } from '../domain/interactions/till-soil.js'
 import {
+  isBlockStateUse,
   isSuccessfulBlockUse,
   resolveBlockUse,
   type BlockUseOutcome,
@@ -1324,6 +1327,7 @@ const gameplayEntityStageFaultKey = Brand.nominal<GameplayEntityStageFaultKey>()
 
 export type GameplayFrameState = {
   readonly goalProgress: Ref.Ref<import('../domain/goal-catalog.js').GoalProgress>
+  readonly goalFacts: Ref.Ref<ReadonlySet<import('./goal-progress-stage.js').GoalFact>>
   readonly enderDragonEncounter: EnderDragonEncounterStageApi
   readonly survivalHunger: SurvivalHungerRuntimeApi
   readonly operationFailures: Ref.Ref<ReadonlyArray<GameplayStageOperationFailure>>
@@ -1365,6 +1369,7 @@ export type GameplayFrameState = {
   readonly playerDamages: Ref.Ref<ReadonlyArray<PlayerDamageEvent>>
   readonly pendingShieldBlocking: Ref.Ref<ReadonlyArray<ShieldBlockingIntent>>
   readonly shieldBlocking: Ref.Ref<ShieldBlockingState | null>
+  readonly useRaisedShield: Ref.Ref<boolean>
   readonly damageImmunity: Ref.Ref<DamageImmunityState | null>
   readonly playerHeals: Ref.Ref<ReadonlyArray<PlayerHealingEvent>>
   readonly playerMovementSpeedMultiplier: Ref.Ref<number>
@@ -1372,6 +1377,7 @@ export type GameplayFrameState = {
   readonly fireLifecycle: Ref.Ref<FireLifecycleState>
   readonly hostileContactCooldowns: Ref.Ref<ReadonlyMap<EntityId, SimulationTick>>
   readonly animalCourtship: Ref.Ref<Readonly<{ tick: SimulationTick | null; pairs: ReadonlyArray<import('../domain/mob/animal-courtship.js').Courtship> }>>
+  readonly failedPathSearches: Ref.Ref<import('../domain/entities/mob-frame.js').FailedMobPathSearches>
   readonly meleeLastAttackTick: Ref.Ref<SimulationTick | null>
   readonly meleeTargetDamageStates: Ref.Ref<ReadonlyMap<EntityId, DamageImmunityState>>
   readonly mobDrops: Ref.Ref<ReadonlyArray<MobDropEvent>>
@@ -1392,6 +1398,8 @@ export type GameplayFrameState = {
   readonly weatherGameplayEvents: Ref.Ref<ReadonlyArray<WeatherGameplayEvent>>
   /** Simulation tick of the last hostile search. */
   readonly lastHostileSpawnTick: Ref.Ref<SimulationTick>
+  /** Simulation tick of the last fortress spawner round; undefined before the first. */
+  readonly lastSpawnerTick: Ref.Ref<SimulationTick | undefined>
   /** Simulation tick of the last passive respawn search. */
   readonly lastPassiveSpawnTick: Ref.Ref<number>
   /** Initial chunk-generation-style animal batch has not yet run. */
@@ -1522,6 +1530,8 @@ export type PlacementRequest = {
     facing: HorizontalBlockStateFacing
     hitFace: BlockFace
     hitY: StairHitHeight
+    /** Set when the player looks more than 45 degrees up or down. */
+    verticalLook?: 'up' | 'down'
   }>
 }
 
@@ -1689,16 +1699,16 @@ export type FarmingItemUseRequest =
       readonly heldItem: 'potato'
     }
   | {
+      readonly action: 'PlantCrop'
+      readonly requestId: ItemUseRequestId
+      readonly positionKey: BlockPositionKey
+      readonly heldItem: ItemType
+    }
+  | {
       readonly action: 'HarvestPotato'
       readonly requestId: ItemUseRequestId
       readonly positionKey: BlockPositionKey
       readonly roll: number
-    }
-  | {
-      readonly action: 'EatPotato'
-      readonly requestId: ItemUseRequestId
-      readonly heldItem: 'potato'
-      readonly vitals: FoodUseRequest['vitals']
     }
   | {
       readonly action: 'EatFood'
@@ -1706,6 +1716,7 @@ export type FarmingItemUseRequest =
       readonly heldItem: ItemType
       readonly vitals: FoodUseRequest['vitals']
       readonly effectRoll: number
+      readonly slot: Extract<StorageLocation, { readonly _tag: 'Inventory' }>
     }
 
 export type FurnaceItemUseRequest = {
@@ -1798,6 +1809,9 @@ export const CollectBrewingBottleRequestSchema: Schema.ConstraintDecoder<Collect
   bottleIndex: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 2 })),
 }))
 
+/** The stages' actor id for the single player. */
+export const PLAYER_BLAST_ENTITY_ID: EntityId = EntityId('mx-gameplay:player-avatar')
+
 /** Player storage index of the held stack; the host chooses the layout. */
 export type HeldInventorySlotIndex = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 27 | 28 | 29 | 30 | 31 | 32 | 33 | 34 | 35
 
@@ -1806,12 +1820,12 @@ export const HeldInventorySlotIndexSchema: Schema.Codec<HeldInventorySlotIndex, 
   ((value >= 0 && value < HOTBAR_SIZE) || (value >= HOTBAR_START && value < HOTBAR_START + HOTBAR_SIZE)))
 
 type HotbarInventoryContext = InteractionInventoryContext & Readonly<{
-  slotIndex: 27 | 28 | 29 | 30 | 31 | 32 | 33 | 34 | 35
+  slotIndex: HeldInventorySlotIndex
 }>
 
 const HotbarInventoryContextSchema: Schema.ConstraintDecoder<HotbarInventoryContext> = strictCodec(Schema.Struct({
   mode: Schema.Literals(['survival', 'creative']),
-  slotIndex: Schema.Literals([27, 28, 29, 30, 31, 32, 33, 34, 35]),
+  slotIndex: HeldInventorySlotIndexSchema,
 }))
 
 export { GameplayPickBlockTargetSchema }
@@ -1982,22 +1996,19 @@ export type FarmingItemUseResult =
       readonly outcome: PlantOutcome | GameplayStageItemUseWorldFailure | ItemUseWorldReadRefusal
     }
   | {
+      readonly action: 'PlantCrop'
+      readonly requestId: ItemUseRequestId
+      readonly heldItem: ItemType
+      readonly success: boolean
+      readonly consumedCount: 0 | 1
+      readonly outcome: PlantOutcome | GameplayStageItemUseWorldFailure | ItemUseWorldReadRefusal
+    }
+  | {
       readonly action: 'HarvestPotato'
       readonly requestId: ItemUseRequestId
       readonly positionKey: BlockPositionKey
       readonly success: boolean
       readonly outcome: CropDropOutcome | GameplayStageItemUseWorldFailure | ItemUseWorldReadRefusal
-    }
-  | {
-      readonly action: 'EatPotato'
-      readonly requestId: ItemUseRequestId
-      readonly heldItem: 'potato'
-      readonly success: boolean
-      readonly consumedCount: 0 | 1
-      readonly outcome:
-        | FoodUseOutcome
-        | InvalidFoodItemId
-        | { readonly _tag: 'missingItem' }
     }
   | {
       readonly action: 'EatFood'
@@ -2415,6 +2426,7 @@ export type GameplayUnsupportedAction =
   | 'ApplyBoneMeal'
   | 'TillSoil'
   | 'PlantPotato'
+  | 'PlantCrop'
   | 'HarvestPotato'
   | 'Brewing'
   | 'EnchantItem'
@@ -2548,6 +2560,8 @@ export type EntityWorldDataFaultSource =
   | 'EndermanTeleport'
   | 'EndermanGaze'
   | 'ProjectileLineOfSight'
+  | 'CreeperSight'
+  | 'BlastExposure'
   | 'ProjectileStep'
   | 'TntExplosion'
   | 'MobSpawnSearch'
@@ -2850,6 +2864,7 @@ const makeGameplayFrameStateWithOptions = (
   const playerDamages = yield* Ref.make<ReadonlyArray<PlayerDamageEvent>>([])
   const pendingShieldBlocking = yield* Ref.make<ReadonlyArray<ShieldBlockingIntent>>([])
   const shieldBlocking = yield* Ref.make<ShieldBlockingState | null>(null)
+  const useRaisedShield = yield* Ref.make(false)
   const damageImmunity = yield* Ref.make<DamageImmunityState | null>(null)
   const playerHeals = yield* Ref.make<ReadonlyArray<PlayerHealingEvent>>([])
   const playerMovementSpeedMultiplier = yield* Ref.make(1)
@@ -2858,6 +2873,7 @@ const makeGameplayFrameStateWithOptions = (
   fireTickAccumulators.set(fireLifecycle, fireTickAccumulator)
   const hostileContactCooldowns = yield* Ref.make<ReadonlyMap<EntityId, SimulationTick>>(new Map())
   const animalCourtship = yield* Ref.make<GameplayFrameState['animalCourtship'] extends Ref.Ref<infer A> ? A : never>({ tick: null, pairs: [] })
+  const failedPathSearches = yield* Ref.make<import('../domain/entities/mob-frame.js').FailedMobPathSearches>(new Map())
   const meleeLastAttackTick = yield* Ref.make<SimulationTick | null>(null)
   const meleeTargetDamageStates = yield* Ref.make<ReadonlyMap<EntityId, DamageImmunityState>>(new Map())
   const mobDrops = yield* Ref.make<ReadonlyArray<MobDropEvent>>([])
@@ -2890,6 +2906,7 @@ const makeGameplayFrameStateWithOptions = (
   const lastHostileSpawnTick = yield* Ref.make<SimulationTick>(
     Schema.decodeUnknownSync(SimulationTickSchema)(0),
   )
+  const lastSpawnerTick = yield* Ref.make<SimulationTick | undefined>(undefined)
   const lastPassiveSpawnTick = yield* Ref.make(0)
   const passiveInitialSpawnPending = yield* Ref.make(true)
   // A LITERAL, not a clock reading: two runs of one scenario must draw the same
@@ -2918,8 +2935,10 @@ const makeGameplayFrameStateWithOptions = (
   const portalDwell = yield* Ref.make<PortalDwell>(OUTSIDE_PORTAL)
 
   const goalProgress = yield* Ref.make<import('../domain/goal-catalog.js').GoalProgress>({})
+  const goalFacts = yield* Ref.make<ReadonlySet<import('./goal-progress-stage.js').GoalFact>>(new Set())
   const state: GameplayFrameState = {
     goalProgress,
+    goalFacts,
     enderDragonEncounter,
     survivalHunger,
     operationFailures,
@@ -2958,6 +2977,7 @@ const makeGameplayFrameStateWithOptions = (
     playerDamages,
     pendingShieldBlocking,
     shieldBlocking,
+    useRaisedShield,
     damageImmunity,
     playerHeals,
     playerMovementSpeedMultiplier,
@@ -2965,6 +2985,7 @@ const makeGameplayFrameStateWithOptions = (
     fireLifecycle,
     hostileContactCooldowns,
     animalCourtship,
+    failedPathSearches,
     meleeLastAttackTick,
     meleeTargetDamageStates,
     mobDrops,
@@ -2984,6 +3005,7 @@ const makeGameplayFrameStateWithOptions = (
     weatherGameplay,
     weatherGameplayEvents,
     lastHostileSpawnTick,
+    lastSpawnerTick,
     lastPassiveSpawnTick,
     passiveInitialSpawnPending,
     rollSeed,
@@ -3743,6 +3765,22 @@ export const requestPotatoPlanting = (
   return Ref.update(state.pendingItemUses, (pending) => [...pending, request])
 }
 
+/** Enqueue planting any crop seed into the soil cell. */
+export const requestCropPlanting = (
+  state: GameplayFrameState,
+  requestId: ItemUseRequestId,
+  position: BlockPosition,
+  heldItem: ItemType,
+): Effect.Effect<void> => {
+  const request: FarmingItemUseRequest = {
+    action: 'PlantCrop',
+    requestId,
+    positionKey: blockPositionKeyOf(toKernelPosition(position)),
+    heldItem,
+  }
+  return Ref.update(state.pendingItemUses, (pending) => [...pending, request])
+}
+
 /** Resolve host-owned crop maturity into drops that the host can add to inventory. */
 export const requestPotatoHarvest = (
   state: GameplayFrameState,
@@ -3762,12 +3800,13 @@ export const requestPotatoHarvest = (
   return Ref.update(state.pendingItemUses, (pending) => [...pending, request])
 }
 
-/** Resolve eating for any kernel item, drawing one deterministic status-effect roll. */
+/** Eat one item from the given inventory slot, drawing one deterministic status-effect roll. */
 export const requestFoodUse = (
   state: GameplayFrameState,
   requestId: ItemUseRequestId,
   heldItem: ItemType,
   vitals: FoodUseRequest['vitals'],
+  slot: Extract<StorageLocation, { readonly _tag: 'Inventory' }>,
 ): Effect.Effect<void> =>
   Effect.gen(function* () {
     const seed = yield* Ref.get(state.rollSeed)
@@ -3783,23 +3822,10 @@ export const requestFoodUse = (
       heldItem,
       vitals,
       effectRoll: sampled.effectRoll,
+      slot,
     }
     yield* Ref.update(state.pendingItemUses, (pending) => [...pending, request])
   })
-
-export const requestPotatoFoodUse = (
-  state: GameplayFrameState,
-  requestId: ItemUseRequestId,
-  vitals: FoodUseRequest['vitals'],
-): Effect.Effect<void> => {
-  const request: FarmingItemUseRequest = {
-    action: 'EatPotato',
-    requestId,
-    heldItem: 'potato',
-    vitals,
-  }
-  return Ref.update(state.pendingItemUses, (pending) => [...pending, request])
-}
 
 /** Plan bounded progress for a host-owned furnace snapshot. */
 export const requestFurnaceAdvance = (
@@ -5185,7 +5211,10 @@ const targetingForPlacement = (
   const facing: HorizontalBlockStateFacing = Math.abs(sinYaw) > Math.abs(cosYaw)
     ? sinYaw > 0 ? 'west' : 'east'
     : cosYaw > 0 ? 'north' : 'south'
-  return { facing, hitFace, hitY }
+  const verticalLook = direction.y > Math.SQRT1_2 ? 'up' as const
+    : direction.y < -Math.SQRT1_2 ? 'down' as const
+      : undefined
+  return { facing, hitFace, hitY, ...(verticalLook === undefined ? {} : { verticalLook }) }
 }
 
 /** Resolve the block under the crosshair and enqueue placement in its adjacent cell. */
@@ -5252,10 +5281,12 @@ export const requestTargetedBlockUse = (
         yield* requestBlockUse(state, requestId, targetPosition)
         break
       case 'ToggleDoor':
+      case 'CycleRepeaterDelay':
+      case 'ToggleComparatorMode':
         yield* requestBlockStateRule(state, pose.feetPosition.dimension, {
           requestId,
           position: targetPosition,
-          operation: { _tag: 'ToggleDoor' },
+          operation: { _tag: outcome._tag },
         })
         break
       case 'NotLever': {
@@ -5270,7 +5301,7 @@ export const requestTargetedBlockUse = (
       case 'ChunkNotLoaded':
       case 'OutOfWorld':
         break
-      // exhaustiveness arm over BlockUseOutcome, a closed six-tag union.
+      // exhaustiveness arm over BlockUseOutcome, a closed eight-tag union.
       /* v8 ignore start */
       default: {
         const exhaustive: never = outcome
@@ -5372,6 +5403,49 @@ export const requestTargetedPotatoPlanting = (
     if (Option.isSome(target)) {
       yield* requestPotatoPlanting(state, requestId, blockPosition(target.value.position.x, target.value.position.y, target.value.position.z))
     }
+    return target
+  })
+
+/**
+ * Resolve the block under the crosshair and enqueue planting the held seed on it.
+ *
+ * Returns none and enqueues nothing when the item cannot be planted there, so
+ * the host can give the same input to another use of the item, such as eating.
+ */
+export const requestTargetedCropPlanting = (
+  state: GameplayFrameState,
+  store: ChunkStoreApi,
+  context: GameplayTargetingSnapshotContext & Readonly<{ cropOwnerId: ReplicatedOwnerId }>,
+  requestId: ItemUseRequestId,
+  heldItem: ItemType,
+): Effect.Effect<
+  Option.Option<BlockTarget>,
+  WorldCommitCoordinatorError | Schema.SchemaError | CameraPoseError | RangeError | BlockTargetInputError
+> =>
+  Effect.gen(function* () {
+    const snapshots = yield* readGameplayTargetingSnapshots(context)
+    const pose = snapshots.player.state.pose
+    const target = yield* Effect.fromResult(
+      targetBlockFromPlayerPose(pose, DEFAULT_BLOCK_REACH, targetabilityFromStore(store)),
+    )
+    if (Option.isNone(target)) return target
+    const soil = blockPosition(target.value.position.x, target.value.position.y, target.value.position.z)
+    // A cell within reach of the player always has a representable neighbour above it.
+    const above = Result.getOrThrow(cropCellAbove(soil))
+    // Observed blocks carry branded ids and this build's fixed registry is already resolved.
+    const typeOf = (reading: BlockReading) =>
+      reading._tag === 'Block' ? Result.getOrThrow(blockTypeOfId(reading.block)) : undefined
+    const soilType = typeOf(yield* store.getBlock(soil))
+    const aboveType = typeOf(yield* store.getBlock(above))
+    if (soilType === undefined || aboveType === undefined) return Option.none()
+    if (plantingVerdict({ held: heldItem, soil }, soilType, aboveType)._tag !== 'planted') return Option.none()
+    // A crop destroyed without a harvest leaves its record, and the stage refuses that cell.
+    const crops = yield* context.coordinator.snapshot(context.cropOwnerId, CropSnapshotSchema)
+    const occupied = crops.state.crops.some((crop) =>
+      crop.dimension === pose.feetPosition.dimension &&
+      crop.position.x === above.x && crop.position.y === above.y && crop.position.z === above.z)
+    if (occupied) return Option.none()
+    yield* requestCropPlanting(state, requestId, soil, heldItem)
     return target
   })
 
@@ -5617,6 +5691,7 @@ export {
   fluidRuntimeStateFor,
   furnaceAdvanceChanged,
   hostileSpawnsAllowed,
+  isBlockStateUse,
   isSuccessfulBlockUse,
   knockbackDirection,
   meleeTarget,

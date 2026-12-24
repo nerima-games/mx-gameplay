@@ -1,7 +1,11 @@
 import {
   BlockAxis,
+  ChunkAxis,
+  CHUNK_SIZE_XZ,
   PositionAxis,
+  chunkCoord,
   position,
+  type ChunkCoord,
   type Position,
 } from '@nerima-games/mc-kernel'
 import { BlockLength, BlocksPerSecond, BlocksPerSecondSquared, COLLISION_SHAPE_AABBS, HalfHeight, stepBody } from '@nerima-games/mc-physics'
@@ -17,9 +21,10 @@ import {
   type MobPathCell,
   type MobPathProfile,
 } from '@nerima-games/mc-sim'
-import { Result, Schema } from 'effect'
+import { Equal, Result, Schema } from 'effect'
 import { entityMovementDimensionsOf } from './entity-dimensions.js'
-import type { ChunkWindow } from '../chunk-window.js'
+import { chunkWindowChunkLookup, type ChunkWindow } from '../chunk-window.js'
+import type { ReadonlyChunk } from '@nerima-games/mc-worldgen'
 import {
   entityWorldAirBlockDataAt,
   entityWorldCellAt,
@@ -41,6 +46,23 @@ export type MobMovementWorldAdapter = MobMovementWorldPort & Readonly<{
   readonly resetQueryFailure: () => void
   readonly bodyOverlapsUnloadedCell: (state: MobMovementState) => Result.Result<boolean, MobMovementWorldFailure>
 }>
+
+export type MobMovementReadFootprint = ReadonlyArray<Readonly<{ coord: ChunkCoord; chunk: ReadonlyChunk | undefined }>>
+
+export type MobMovementReadTracker = Readonly<{
+  /** Forget the cells read so far. */
+  restart: () => void
+  /** Every chunk column in the rectangle around the cells read since `restart`. */
+  footprint: () => MobMovementReadFootprint
+  /** Whether this adapter's window still holds exactly those chunk objects. */
+  unchanged: (footprint: MobMovementReadFootprint) => boolean
+}>
+
+const readTrackers = new WeakMap<MobMovementWorldAdapter, MobMovementReadTracker>()
+
+/** `undefined` for an adapter that cannot say which chunks its answers came from. */
+export const mobMovementReadTracker = (world: MobMovementWorldAdapter): MobMovementReadTracker | undefined =>
+  readTrackers.get(world)
 
 type MovementPhysicsBlock = ReturnType<MobMovementWorldPort['physics']['environment']['blockAt']>
 type LoadedMovementCell = Extract<MobMovementWorldCell, { _tag: 'Loaded' }>
@@ -185,6 +207,46 @@ export const stepVolumetricMobMovement = (
   return Result.succeed(next)
 }
 
+/**
+ * One tick of physics for a walker that has nowhere to step: it keeps its
+ * vertical speed and drops the horizontal one. Returns `state` itself at rest.
+ */
+export const stepMobWithoutPath = (
+  state: MobMovementState,
+  world: MobMovementWorldAdapter,
+): Result.Result<MobMovementState, Readonly<{ _tag: 'PathlessPhysicsFailure' }>> => {
+  const stepped = stepBody({ ...state.body, vx: BlocksPerSecond(0), vz: BlocksPerSecond(0) }, DeltaTimeSecs(0.05), {
+    ...world.physics,
+    halfWidth: BlockLength(state.profile.width / 2),
+    halfHeight: HalfHeight(state.profile.height / 2),
+    stepHeight: BlockLength(1),
+  })
+  if (Result.isFailure(stepped)) return Result.fail({ _tag: 'PathlessPhysicsFailure' })
+  const { body, isGrounded } = stepped.success
+  return Result.succeed(isGrounded === state.isGrounded && Equal.equals(body, state.body) ? state : { ...state, body, isGrounded })
+}
+
+/** Whether a walker of this size can end a path at `cell`, by mc-sim's rule. */
+export const mobCanStandAt = (
+  world: MobMovementWorldAdapter,
+  cell: MobPathCell,
+  { width, height }: Readonly<{ width: BlockLength; height: BlockLength }>,
+): boolean => {
+  const first = (axis: number) => Math.floor(axis + 0.5 - width / 2 + 1e-10)
+  const last = (axis: number) => Math.floor(axis + 0.5 + width / 2 - 1e-10)
+  const safe = (at: MobPathCell) => world.hazardAt(at) === null
+  for (let x = first(cell.x); x <= last(cell.x); x += 1) {
+    for (let z = first(cell.z); z <= last(cell.z); z += 1) {
+      const at = (y: number): MobPathCell => ({ x: BlockAxis(x), y: BlockAxis(y), z: BlockAxis(z) })
+      for (let y: number = cell.y; y < cell.y + Math.ceil(height); y += 1) {
+        if (!world.isPassable(at(y)) || !safe(at(y))) return false
+      }
+      if (!world.hasSupport(at(cell.y - 1)) || !safe(at(cell.y - 1))) return false
+    }
+  }
+  return true
+}
+
 export const movementStateForGoal = (
   state: MobMovementState,
   goal: Position,
@@ -251,7 +313,16 @@ export const mobMovementWorldFromChunkWindow = (
     firstFailure ??= failure
   }
   const cells = new Map<string, Result.Result<MobMovementWorldCell, MobMovementWorldFailure>>()
+  let readMinX = Infinity
+  let readMaxX = -Infinity
+  let readMinZ = Infinity
+  let readMaxZ = -Infinity
   const cellAt: MobMovementWorldAdapter['cellAt'] = (cell) => {
+    // Recorded before the cache lookup: a cell an earlier mob read is still a cell this one depends on.
+    readMinX = Math.min(readMinX, cell.x)
+    readMaxX = Math.max(readMaxX, cell.x)
+    readMinZ = Math.min(readMinZ, cell.z)
+    readMaxZ = Math.max(readMaxZ, cell.z)
     const key = `${Number(cell.x)},${Number(cell.y)},${Number(cell.z)}`
     const cached = cells.get(key)
     if (cached !== undefined) return cached
@@ -302,12 +373,13 @@ export const mobMovementWorldFromChunkWindow = (
     const { x, y, z } = state.body
     const halfWidth = state.profile.width / 2
     const halfHeight = state.profile.height / 2
+    // Near the safe-integer limit the half extents round away; the body still occupies its lower cell.
     const minX = Math.floor(x - halfWidth)
-    const maxX = Math.ceil(x + halfWidth) - 1
+    const maxX = Math.max(minX, Math.ceil(x + halfWidth) - 1)
     const minY = Math.floor(y - halfHeight)
-    const maxY = Math.ceil(y + halfHeight) - 1
+    const maxY = Math.max(minY, Math.ceil(y + halfHeight) - 1)
     const minZ = Math.floor(z - halfWidth)
-    const maxZ = Math.ceil(z + halfWidth) - 1
+    const maxZ = Math.max(minZ, Math.ceil(z + halfWidth) - 1)
     if (![minX, maxX, minY, maxY, minZ, maxZ].every(Number.isSafeInteger)) {
       return Result.fail({
         _tag: 'EntityWorldInvalidCell',
@@ -326,7 +398,7 @@ export const mobMovementWorldFromChunkWindow = (
     }
     return Result.succeed(false)
   }
-  return {
+  const adapter: MobMovementWorldAdapter = {
     isPassable: (cell) => {
       const worldCell = movementCellAt(cell)
       return worldCell === undefined ? false : mobMayEnterMovementCell(worldCell)
@@ -349,6 +421,29 @@ export const mobMovementWorldFromChunkWindow = (
       blockShapeAt,
     },
   }
+  const chunkAt = chunkWindowChunkLookup(window)
+  if (chunkAt !== undefined) {
+    readTrackers.set(adapter, {
+      restart: () => {
+        readMinX = Infinity
+        readMaxX = -Infinity
+        readMinZ = Infinity
+        readMaxZ = -Infinity
+      },
+      footprint: () => {
+        const columns: Array<MobMovementReadFootprint[number]> = []
+        for (let cx = Math.floor(readMinX / CHUNK_SIZE_XZ); cx <= Math.floor(readMaxX / CHUNK_SIZE_XZ); cx += 1) {
+          for (let cz = Math.floor(readMinZ / CHUNK_SIZE_XZ); cz <= Math.floor(readMaxZ / CHUNK_SIZE_XZ); cz += 1) {
+            const coord = chunkCoord(ChunkAxis(cx), ChunkAxis(cz))
+            columns.push({ coord, chunk: chunkAt(coord) })
+          }
+        }
+        return columns
+      },
+      unchanged: (footprint) => footprint.every(({ coord, chunk }) => chunkAt(coord) === chunk),
+    })
+  }
+  return adapter
 }
 
 export const mobMovementCell = (value: Position): MobPathCell | undefined => pathCellAt(value)

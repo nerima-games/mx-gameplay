@@ -32,6 +32,7 @@ import {
   gameplayStages,
   makeGameplayFrameStateForOwner,
   requestBoneMeal,
+  requestCropPlanting,
   requestPotatoHarvest,
   requestPotatoPlanting,
   requestSoilTill,
@@ -50,18 +51,23 @@ const crop = blockPosition(8, 65, 8)
 const DIRT = Option.getOrThrow(blockIdOf('dirt'))
 const FARMLAND = Option.getOrThrow(blockIdOf('farmland'))
 const POTATO_CROP = Option.getOrThrow(blockIdOf('potato_crop'))
+const SOUL_SAND = Option.getOrThrow(blockIdOf('soul_sand'))
+const WHEAT_CROP = Option.getOrThrow(blockIdOf('wheat_crop'))
+const NETHER_WART_CROP = Option.getOrThrow(blockIdOf('nether_wart_crop'))
 
 const itemStack = (item: Parameters<typeof makeItemStack>[0]) =>
   Result.getOrThrow(makeItemStack(item, StackCount(1)))
 
-const makeScenario = () =>
+const makeScenario = (soilId = DIRT) =>
   Effect.gen(function* () {
-    const store = yield* makeTransactionalChunkStoreDouble(world([[soil, DIRT]]), ['0,0'])
+    const store = yield* makeTransactionalChunkStoreDouble(world([[soil, soilId]]), ['0,0'])
     const roster = yield* makeEntityManagerDouble<MobBehaviour>()
     const slots = [...emptySlots()]
     slots[0] = itemStack('wooden_hoe')
     slots[1] = itemStack('potato')
     slots[2] = itemStack('bone_meal')
+    slots[3] = itemStack('wheat_seeds')
+    slots[4] = itemStack('nether_wart')
     const inventory = yield* makeInventoryDouble(slots)
     const player = yield* makePlayerServiceDouble()
     const time = yield* makeTimeService()
@@ -94,7 +100,7 @@ const makeScenario = () =>
   })
 
 describe('farming through registered gameplay stages', () => {
-  it.effect('tills and plants, reports unsupported bone meal state, then harvests timed growth through frames', () =>
+  it.effect('tills and plants, applies bone meal, then harvests timed growth through frames', () =>
     Effect.gen(function* () {
       const { store, state, commit, stages } = yield* makeScenario()
 
@@ -118,13 +124,13 @@ describe('farming through registered gameplay stages', () => {
         {
           action: 'ApplyBoneMeal',
           requestId: 'bone-meal-potato',
-          success: false,
-          consumedCount: 0,
-          outcome: { _tag: 'stateUnsupported', block: 'potato_crop', operation: 'readState' },
+          success: true,
+          consumedCount: 1,
+          outcome: { _tag: 'applied', at: crop },
         },
       ])
       const afterBoneMeal = yield* commit.coordinator.snapshot(GAMEPLAY_CROPS_OWNER_ID, CropSnapshotSchema)
-      expect(afterBoneMeal.state.crops[0]?.growthSecs).toBe(0)
+      expect(afterBoneMeal.state.crops[0]?.growthSecs).toBeGreaterThan(0)
 
       yield* runFrame(stages, DeltaTimeSecs(POTATO_MATURITY_SECS))
       const mature = yield* commit.coordinator.snapshot(GAMEPLAY_CROPS_OWNER_ID, CropSnapshotSchema)
@@ -149,12 +155,33 @@ describe('farming through registered gameplay stages', () => {
         GAMEPLAY_PLAYER_STORAGE_OWNER_ID,
         PlayerStorageSnapshotSchema,
       )
-      expect(storageOwner.state.inventory.slots[2]?.item).toBe('bone_meal')
+      expect(storageOwner.state.inventory.slots.some((slot) => slot?.item === 'bone_meal')).toBe(false)
       const harvestedPotatoes = storageOwner.state.inventory.slots.reduce(
         (count, slot) => count + (slot?.item === 'potato' ? slot.count : 0),
         0,
       )
       expect(harvestedPotatoes).toBe(4)
+    }),
+  )
+
+  it.effect.each([
+    { seed: 'wheat_seeds', soilId: FARMLAND, cropId: WHEAT_CROP, crop: 'wheat_crop' },
+    { seed: 'nether_wart', soilId: SOUL_SAND, cropId: NETHER_WART_CROP, crop: 'nether_wart_crop' },
+  ] as const)('plants $seed on its own soil and consumes one', ({ seed, soilId, cropId, crop: cropName }) =>
+    Effect.gen(function* () {
+      const { store, state, commit, stages } = yield* makeScenario(soilId)
+
+      yield* requestCropPlanting(state, 'plant-crop', soil, seed)
+      yield* runFrame(stages, DeltaTimeSecs(0))
+
+      expect(yield* store.blockAt(crop)).toBe(cropId)
+      expect(yield* drainItemUseResults(state)).toMatchObject([
+        { action: 'PlantCrop', requestId: 'plant-crop', heldItem: seed, success: true, consumedCount: 1 },
+      ])
+      const crops = yield* commit.coordinator.snapshot(GAMEPLAY_CROPS_OWNER_ID, CropSnapshotSchema)
+      expect(crops.state.crops).toMatchObject([{ crop: cropName, growthSecs: 0 }])
+      const storage = yield* commit.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)
+      expect(storage.state.inventory.slots.some((slot) => slot?.item === seed)).toBe(false)
     }),
   )
 })

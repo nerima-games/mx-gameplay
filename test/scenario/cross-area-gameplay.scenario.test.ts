@@ -531,7 +531,7 @@ describe('cross-area gameplay scenarios through gameplayStages', () => {
         healthPoints: vitals.healthPoints,
         hungerPoints: vitals.hungerPoints,
         maxHungerPoints: vitals.maxHungerPoints,
-      })
+      }, { _tag: 'Inventory', slotIndex: 0 })
       yield* runFrame(rig.stages, DeltaTimeSecs(0))
       const afterEating = yield* storageSnapshot(rig.commit)
       expect(countItem(afterEating.state.inventory.slots, 'cod')).toBe(0)

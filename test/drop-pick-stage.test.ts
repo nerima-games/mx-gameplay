@@ -336,6 +336,26 @@ describe('public pick-block requests', () => {
     }),
   )
 
+  it.effect('reads the hotbar at slots 0 to 8 when the held slot is there', () =>
+    Effect.gen(function* () {
+      const slots = [...emptySlots()]
+      slots[2] = stack('dirt', 4)
+      slots[20] = stack('stone', 9)
+      const slice = yield* makeSlice(slots)
+      const inventory = { mode: 'survival', slotIndex: 2 } satisfies InteractionInventoryContext
+      yield* requestPickBlock(slice.state, 'low', { block: 'stone' }, inventory)
+      yield* slice.run()
+      const after = (yield* slice.storage()).state.inventory.slots
+      expect(after[3]).toEqual(slots[20])
+      expect(after[2]).toEqual(slots[2])
+      expect(yield* drainItemUseResults(slice.state)).toMatchObject([{ outcome: 'Swapped', selectedSlot: 3 }])
+      yield* requestDropSelectedItem(slice.state, 'drop-low', 'stack', inventory)
+      yield* slice.run()
+      expect((yield* slice.storage()).state.inventory.slots[2]).toBeUndefined()
+      expect((yield* slice.drops()).state.items).toMatchObject([{ behaviour: { item: 'dirt', count: 4 } }])
+    }),
+  )
+
   it.effect('uses the existing redstone-wire to redstone-dust block item mapping', () =>
     Effect.gen(function* () {
       const slice = yield* makeSlice()
@@ -649,7 +669,7 @@ describe('public drop and pick schemas and request boundaries', () => {
   it.effect('rejects non-hotbar request context before queueing either request', () =>
     Effect.gen(function* () {
       const slice = yield* makeSlice()
-      for (const slotIndex of [-1, 0, 26, 36, 27.5]) {
+      for (const slotIndex of [-1, 9, 26, 36, 27.5]) {
         const inventory = { mode: 'survival', slotIndex } satisfies InteractionInventoryContext
         expect(Result.isFailure(yield* Effect.result(
           requestDropSelectedItem(slice.state, 'invalid-drop', 'one', inventory),

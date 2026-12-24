@@ -63,7 +63,7 @@ export const GOAL_CATALOG: ReadonlyArray<GoalDefinition> = [
     { id: GoalStageId('furnace'), textKey: GoalTextKey('goal.2.4'), alternatives: [[{ signal: 'furnace', kind: 'item', atLeast: GoalThreshold(1) }]] },
   ] },
   { id: GoalId('goal.3'), textKey: GoalTextKey('goal.3'), stages: [
-    { id: GoalStageId('animal'), textKey: GoalTextKey('goal.3.1'), alternatives: [[{ signal: 'animalSeen', kind: 'event', atLeast: GoalThreshold(1) }]] },
+    { id: GoalStageId('animal'), textKey: GoalTextKey('goal.3.1'), alternatives: [[{ signal: 'animalSeen', kind: 'event', atLeast: GoalThreshold(1) }]], assumption: GoalAssumption('Assumed: a cow, pig, chicken or sheep within 16 blocks counts as seen; docs/ux does not specify a criterion.') },
     { id: GoalStageId('raw-meat'), textKey: GoalTextKey('goal.3.2'), alternatives: [[{ signal: 'rawMeat', kind: 'item', atLeast: GoalThreshold(1) }]] },
     { id: GoalStageId('cook-meat'), textKey: GoalTextKey('goal.3.3'), alternatives: [[{ signal: 'meatCookedInFurnace', kind: 'event', atLeast: GoalThreshold(1) }]] },
     { id: GoalStageId('eat-meat'), textKey: GoalTextKey('goal.3.4'), alternatives: [[{ signal: 'cookedMeatEaten', kind: 'event', atLeast: GoalThreshold(1) }]], assumption: GoalAssumption('Assumed: the eaten food is cooked meat; docs/ux does not specify the food.') },
@@ -74,7 +74,7 @@ export const GOAL_CATALOG: ReadonlyArray<GoalDefinition> = [
       [{ signal: 'adjacentSolidWalls', kind: 'measure', atLeast: GoalThreshold(4) }, { signal: 'solidRoof', kind: 'measure', atLeast: GoalThreshold(1) }],
       [{ signal: 'bed', kind: 'item', atLeast: GoalThreshold(1) }],
     ], assumption: GoalAssumption('Assumed: four solid blocks adjacent to the player at feet height and one directly overhead constitute shelter; docs/ux specifies no dimensions.') },
-    { id: GoalStageId('morning'), textKey: GoalTextKey('goal.4.3'), alternatives: [[{ signal: 'morningAfterFirstNight', kind: 'event', atLeast: GoalThreshold(1) }]] },
+    { id: GoalStageId('morning'), textKey: GoalTextKey('goal.4.3'), alternatives: [[{ signal: 'morningAfterFirstNight', kind: 'event', atLeast: GoalThreshold(1) }]], assumption: GoalAssumption('Assumed: daytime after any night in this session is the morning after the first night.') },
   ] },
   { id: GoalId('goal.5'), textKey: GoalTextKey('goal.5'), stages: [
     { id: GoalStageId('iron-ore'), textKey: GoalTextKey('goal.5.1'), alternatives: [[{ signal: 'ironOre', kind: 'item', atLeast: GoalThreshold(1) }]] },

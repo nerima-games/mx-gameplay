@@ -106,7 +106,125 @@ jobs:
       - name: Audit dependencies
         run: nix develop --command pnpm audit
 
-  tests:
+  unit-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+          cache: "pnpm"
+
+      - name: Set up Nix
+        uses: ./.github/actions/nix-setup
+        with:
+          cachix-cache: ${{ vars.CACHIX_CACHE }}
+          cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
+
+      - name: Configure GitHub Packages authentication
+        run: pnpm config set --location=global //npm.pkg.github.com/:_authToken "$NODE_AUTH_TOKEN"
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install dependencies
+        id: install
+        run: nix develop --command pnpm install --frozen-lockfile
+
+      - name: Install Chromium for browser-backed scenarios
+        run: nix develop --command pnpm exec playwright install --with-deps chromium
+
+      - name: Tests
+        run: nix develop --command pnpm test --reporter=dot
+
+  # A shard sees only its own part of the suite, so its thresholds are zeroed
+  # here. The gate is the `coverage` job, which applies vitest.config.ts to the
+  # sum of all shards. night-branch-seed1 is one test that takes about nine
+  # minutes under coverage, so it has a job of its own.
+  coverage-shard:
+    name: coverage-shard (${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: 1
+            select: --shard=1/4 --exclude=test/autopilot/night-branch-seed1.test.ts
+          - shard: 2
+            select: --shard=2/4 --exclude=test/autopilot/night-branch-seed1.test.ts
+          - shard: 3
+            select: --shard=3/4 --exclude=test/autopilot/night-branch-seed1.test.ts
+          - shard: 4
+            select: --shard=4/4 --exclude=test/autopilot/night-branch-seed1.test.ts
+          - shard: night-branch-seed1
+            select: test/autopilot/night-branch-seed1.test.ts
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+          cache: "pnpm"
+
+      - name: Set up Nix
+        uses: ./.github/actions/nix-setup
+        with:
+          cachix-cache: ${{ vars.CACHIX_CACHE }}
+          cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
+
+      - name: Configure GitHub Packages authentication
+        run: pnpm config set --location=global //npm.pkg.github.com/:_authToken "$NODE_AUTH_TOKEN"
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install dependencies
+        id: install
+        run: nix develop --command pnpm install --frozen-lockfile
+
+      - name: Install Chromium for browser-backed scenarios
+        run: nix develop --command pnpm exec playwright install --with-deps chromium
+
+      - name: Coverage shard
+        run: >-
+          nix develop --command pnpm test:coverage
+          ${{ matrix.select }}
+          --reporter=default --reporter=blob
+          --coverage.reporter=text-summary
+          --coverage.thresholds.statements=0
+          --coverage.thresholds.branches=0
+          --coverage.thresholds.functions=0
+          --coverage.thresholds.lines=0
+
+      - name: Upload shard report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-blob-${{ matrix.shard }}
+          path: .vitest/blob/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+
+  coverage:
+    needs: coverage-shard
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs:
@@ -153,14 +271,21 @@ jobs:
           nix develop --command pnpm status:enchantments --out content-checks.json
           echo "checks=$(jq -c . content-checks.json)" >> "$GITHUB_OUTPUT"
 
-      - name: Install Chromium for browser-backed scenarios
-        run: nix develop --command pnpm exec playwright install --with-deps chromium
+      # A missing shard would leave the merge judging a partial suite.
+      - name: Require every shard to succeed
+        env:
+          SHARDS_RESULT: ${{ needs.coverage-shard.result }}
+        run: '[ "${SHARDS_RESULT}" = success ]'
 
-      - name: Tests
-        run: nix develop --command pnpm test --reporter=dot
+      - name: Download shard reports
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: coverage-blob-*
+          path: .vitest/blob
+          merge-multiple: true
 
       - name: Coverage
-        run: nix develop --command pnpm test:coverage --reporter=json --outputFile=vitest-report.json
+        run: nix develop --command pnpm test:coverage --merge-reports --reporter=json --outputFile=vitest-report.json
 
       - name: Count unit tests
         id: suite-count
@@ -173,6 +298,25 @@ jobs:
           name: coverage
           path: coverage/
           retention-days: 7
+
+  # Fails unless both suites succeeded: a skipped or cancelled one is not a pass.
+  tests:
+    needs: [unit-tests, coverage]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      content_checks: ${{ needs.coverage.outputs.content_checks }}
+      status_checks: ${{ needs.unit-tests.result == 'success' && needs.coverage.outputs.status_checks || '' }}
+
+    steps:
+      - name: Require both suites to succeed
+        env:
+          UNIT_TESTS_RESULT: ${{ needs.unit-tests.result }}
+          COVERAGE_RESULT: ${{ needs.coverage.result }}
+        run: |
+          echo "unit-tests=${UNIT_TESTS_RESULT} coverage=${COVERAGE_RESULT}"
+          [ "${UNIT_TESTS_RESULT}" = success ] && [ "${COVERAGE_RESULT}" = success ]
 
   package-boundary:
     runs-on: ubuntu-latest
@@ -236,7 +380,7 @@ jobs:
       # status site turns a row green from one passing result under that ID, so
       # a package-only pass would overstate it. mx-gameplay owns no row whose
       # E2E column in parity-ledger-plan.md of mc-compose is N/A. The only check
-      # is `content/enchantments`, from the tests job's Measure enchantment
+      # is `content/enchantments`, from the coverage job's Measure enchantment
       # count step; when that step did not run the list stays empty. The empty
       # array still publishes the run, so the expected (mx-gameplay, ci) source
       # is present; add a check here when a row qualifies.

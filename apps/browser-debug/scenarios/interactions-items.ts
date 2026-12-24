@@ -102,7 +102,7 @@ const itemUseScenario: ScenarioDefinition = {
             healthPoints: vitals.healthPoints,
             hungerPoints: vitals.hungerPoints,
             maxHungerPoints: vitals.maxHungerPoints,
-          }))
+          }, { _tag: 'Inventory', slotIndex: 0 }))
           runBrowserDebugEffect(stepFrame(site))
           const result = runBrowserDebugEffect(drainItemUseResults(site.state)).find((entry) =>
             'action' in entry && entry.action === 'EatFood' && entry.requestId === requestId,

@@ -30,6 +30,7 @@ export type { MapItemUseResult } from './stages/registration-core.js'
 export * from './domain/death-cause.js'
 export * from './domain/environmental-contact-damage.js'
 export * from './domain/enchantment.js'
+export * from './domain/void-damage.js'
 export * from './domain/fall-damage.js'
 export * from './domain/entities/mob-frame.js'
 export { mobMovementWorldFromChunkWindow } from './domain/entities/mob-movement-world.js'
@@ -88,6 +89,7 @@ export * from './domain/interactions/crop-drops.js'
 export * from './domain/interactions/interaction-intent.js'
 export * from './domain/interactions/plant-crop.js'
 export * from './domain/interactions/bone-meal.js'
+export { isAnimalFood } from './domain/mob/animal-interaction.js'
 // Only the state port a host implements, the request and result shapes it sends
 // or drains, and the brand schemas it needs to build those requests. The rule
 // functions stay internal to the module.

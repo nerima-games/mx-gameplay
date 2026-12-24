@@ -32,7 +32,7 @@ import {
   position,
   type DeltaTimeSecs,
 } from '@nerima-games/mc-kernel'
-import { LightQueueUnderflowError } from '@nerima-games/mc-worldgen'
+import { type ChunkBiomeType, LightQueueUnderflowError } from '@nerima-games/mc-worldgen'
 import {
   EntityId,
   EntityKind,
@@ -103,6 +103,7 @@ import {
   PRIMED_TNT_KIND,
   initialBehaviourOfKind,
   hostileMobSnapshot,
+  isHostileMobSnapshot,
   type MobBehaviour,
   type MobEntity,
   planMobBlastRoster,
@@ -334,6 +335,8 @@ const makeHarness = (options: Readonly<{
   readonly projectileService?: boolean
   readonly statusEffects?: boolean
   readonly shortChunkBuffer?: boolean
+  readonly structureMarkers?: ReadonlyArray<Readonly<Record<string, unknown>>>
+  readonly biome?: ChunkBiomeType
   readonly armSnapshotMismatchAfterProjectileSnapshot?: Readonly<{
     readonly snapshotNumber: number
     readonly ownerId: ReturnType<typeof makeReplicatedOwnerId>
@@ -361,13 +364,25 @@ const makeHarness = (options: Readonly<{
         ),
       }
     : store.api
-  const chunkObservedStoreApi = options.onChunkPeek === undefined
+  const markedStoreApi = options.structureMarkers === undefined
     ? chunkStoreApi
     : {
         ...chunkStoreApi,
+        peek: (coord: Parameters<typeof store.api.peek>[0]) => Effect.map(chunkStoreApi.peek(coord), (chunk) =>
+          chunk === undefined ? undefined : {
+            ...chunk,
+            naturalStructureMarkers: options.structureMarkers,
+            ...(options.biome === undefined ? {} : { biomes: Array.from({ length: 256 }, () => options.biome!) }),
+          },
+        ),
+      }
+  const chunkObservedStoreApi = options.onChunkPeek === undefined
+    ? markedStoreApi
+    : {
+        ...markedStoreApi,
         peek: (coord: Parameters<typeof store.api.peek>[0]) => {
           options.onChunkPeek?.({ cx: Number(coord.cx), cz: Number(coord.cz) })
-          return chunkStoreApi.peek(coord)
+          return markedStoreApi.peek(coord)
         },
       }
   const observedStoreApi = options.onLightRead === undefined
@@ -1856,6 +1871,85 @@ describe('entities stage owner-backed MobSimulation', () => {
     })
   })
 
+  it('runs the fortress spawner once per delay in the Nether', async () => {
+    const brick = Option.getOrThrow(blockIdOf('nether_brick'))
+    const floor = Array.from({ length: 9 }, (_, x) => [6, 7, 8, 9, 10].map((z) =>
+      [blockPosition(BlockAxis(x + 4), BlockAxis(63), BlockAxis(z)), brick] as const)).flat()
+    const harness = await Effect.runPromise(makeHarness({
+      entity: null,
+      dimension: Schema.decodeUnknownSync(DimensionIdSchema)('nether'),
+      playerPose: {
+        ...INITIAL_PLAYER_POSE,
+        feetPosition: position(PositionAxis(8), PositionAxis(64), PositionAxis(2)),
+      },
+      blocks: floor,
+      structureMarkers: [{ kind: 'spawner', entity: 'blaze', structureKind: 'nether-fortress', structureId: 'f', x: 8, y: 65, z: 8 }],
+    }))
+    const blazes = async () => (await Effect.runPromise(strictRoster(harness.coordinator)))
+      .state.entities.filter(({ kind }) => kind === EntityKind('blaze')).length
+
+    await Effect.runPromise(Ref.set(harness.state.tickCount, SimulationTick(1)))
+    await harness.run(0.05 as DeltaTimeSecs)
+    const first = await blazes()
+    await Effect.runPromise(Ref.set(harness.state.tickCount, SimulationTick(2)))
+    await harness.run(0.05 as DeltaTimeSecs)
+
+    expect(first).toBe(4)
+    expect(await blazes()).toBe(4)
+    expect(await Effect.runPromise(Ref.get(harness.state.lastSpawnerTick))).toBe(2)
+  })
+
+  it('gives the last population slot to the fortress candidate', async () => {
+    const brick = Option.getOrThrow(blockIdOf('nether_brick'))
+    // Floor all around the player, so that the ordinary ring search finds candidates too.
+    const chunks = [-4, -3, -2, -1, 0].flatMap((cx) => [-2, -1, 0, 1, 2].map((cz) => [cx, cz] as const))
+    const floor = chunks.flatMap(([cx, cz]) => Array.from({ length: 256 }, (_, cell) =>
+      [blockPosition(BlockAxis(cx * 16 + (cell % 16)), BlockAxis(63), BlockAxis(cz * 16 + Math.floor(cell / 16))), brick] as const))
+    const crowd = Array.from({ length: 8 }, (_, index): MobEntity => ({ ...zombieAt(-24 + index, 64), id: EntityId(`test:crowd-${index}`) }))
+    const harness = await Effect.runPromise(makeHarness({
+      entities: crowd,
+      dimension: Schema.decodeUnknownSync(DimensionIdSchema)('nether'),
+      playerPose: {
+        ...INITIAL_PLAYER_POSE,
+        feetPosition: position(PositionAxis(-24), PositionAxis(64), PositionAxis(8)),
+      },
+      blocks: floor,
+      loadedChunks: chunks.map(([cx, cz]) => `${cx},${cz}`),
+      biome: 'nether_wastes',
+      structureMarkers: [{ kind: 'spawner', entity: 'blaze', structureKind: 'nether-fortress', structureId: 'f', x: 8, y: 65, z: 8 }],
+    }))
+
+    await Effect.runPromise(Ref.set(harness.state.tickCount, SimulationTick(1000)))
+    await harness.run(0.05 as DeltaTimeSecs)
+
+    const added = (await Effect.runPromise(strictRoster(harness.coordinator)))
+      .state.entities.filter(({ id }) => !crowd.some((mob) => mob.id === id))
+    expect(added).toHaveLength(1)
+    expect(['blaze', 'wither_skeleton']).toContain(String(added[0]?.kind))
+  })
+
+  it('reports an unreadable block found by the fortress spawner', async () => {
+    const harness = await Effect.runPromise(makeHarness({
+      entity: null,
+      dimension: Schema.decodeUnknownSync(DimensionIdSchema)('nether'),
+      playerPose: {
+        ...INITIAL_PLAYER_POSE,
+        feetPosition: position(PositionAxis(8), PositionAxis(64), PositionAxis(2)),
+      },
+      structureMarkers: [{ kind: 'spawner', entity: 'blaze', structureKind: 'nether-fortress', structureId: 'f', x: 8, y: 65, z: 8 }],
+    }))
+
+    await Effect.runPromise(injectRawBlockId(
+      harness.context.store, blockPosition(BlockAxis(8), BlockAxis(63), BlockAxis(8)), BlockId(65_535),
+    ))
+    await Effect.runPromise(Ref.set(harness.state.tickCount, SimulationTick(1)))
+    await harness.run(0.05 as DeltaTimeSecs)
+
+    expect(await Effect.runPromise(drainGameplayEntityStageFaults(harness.state))).toContainEqual(expect.objectContaining({
+      _tag: 'EntityWorldDataFault', failure: expect.objectContaining({ blockId: 65_535, cell: { x: 8, y: 63, z: 8 } }),
+    }))
+  })
+
   it('routes shielded contact through the stage-held shield state', async () => {
     const playerPose = {
       ...INITIAL_PLAYER_POSE,
@@ -1896,6 +1990,32 @@ describe('entities stage owner-backed MobSimulation', () => {
     }])
     const contactCooldowns = await Effect.runPromise(Ref.get(harness.state.hostileContactCooldowns))
     expect(contactCooldowns.get(EntityId('test:zombie'))).toBe(SimulationTick(20))
+  })
+
+  it.each([
+    ['iron_axe', true],
+    ['iron_pickaxe', false],
+  ] as const)('disables the shield when the attacker holds %s: %s', async (heldItem, disabled) => {
+    const playerPose = {
+      ...INITIAL_PLAYER_POSE,
+      feetPosition: position(PositionAxis(0), PositionAxis(64), PositionAxis(0)),
+      yawRadians: -Math.PI / 2 as typeof INITIAL_PLAYER_POSE.yawRadians,
+    }
+    const harness = await Effect.runPromise(makeHarness({
+      entity: { ...zombieAt(1, 64), behaviour: hostileMobSnapshot(undefined, { heldItem }) },
+      playerPose,
+      synthesizeShieldStorageSnapshot: true,
+    }))
+    const actor = EntityId('mx-gameplay:player-avatar')
+    await Effect.runPromise(harness.state.survivalHunger.setDifficulty('easy'))
+    await Effect.runPromise(Ref.set(harness.state.hostileContactCooldowns, new Map([[EntityId('test:zombie'), SimulationTick(0)]])))
+    await Effect.runPromise(requestShieldBlocking(harness.state, { _tag: 'SetShieldBlocking', actor, blocking: true }))
+    await Effect.runPromise(Effect.forEach(Array.from({ length: 20 }, (_, index) => index + 1), (tick) => Effect.gen(function* () {
+      yield* Ref.set(harness.state.tickCount, SimulationTick(tick))
+      yield* Effect.promise(() => harness.run(0.05 as DeltaTimeSecs))
+    }), { concurrency: 1 }))
+    const cooldowns = await Effect.runPromise(Ref.get(shieldCooldownsFor(harness.state)))
+    expect(cooldowns.get(actor)).toBe(disabled ? SimulationTick(120) : undefined)
   })
 
   it('does not block hostile contact while a shield cooldown is active', async () => {
@@ -3162,13 +3282,17 @@ describe('entities stage owner-backed MobSimulation', () => {
     })
     await Promise.all(([[0, 15], [1.5, 3], [3, 0]] as const).map(async ([distance, damage]) => {
       const playerPose = { ...INITIAL_PLAYER_POSE, feetPosition: position(PositionAxis(8 + distance), PositionAxis(64), PositionAxis(8)) }
-      const harness = await Effect.runPromise(makeHarness({ entity: null, projectileService: true, playerPose, blocks: cells }))
+      // The falloff is read in open air: in the sand the player would be buried and shielded.
+      const harness = await Effect.runPromise(makeHarness({ entity: null, projectileService: true, playerPose }))
       await seedPendingMobProjectileImpact(harness.coordinator, { kind: GHAST_KIND, point: position(PositionAxis(8), PositionAxis(64), PositionAxis(8)) })
       await harness.run(makeDeltaTimeSecs(0.05))
       const vitals = await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_VITALS_OWNER_ID, ExperienceOrbVitalsOwnerSnapshotSchema))
       expect(vitals.state.vitals.healthPoints, `distance ${String(distance)}`).toBe(20 - damage)
-      expect(harness.lastRequest()?.blockWrite?.edits).toHaveLength(7)
     }))
+    const sand = await Effect.runPromise(makeHarness({ entity: null, projectileService: true, blocks: cells }))
+    await seedPendingMobProjectileImpact(sand.coordinator, { kind: GHAST_KIND, point: position(PositionAxis(8), PositionAxis(64), PositionAxis(8)) })
+    await sand.run(makeDeltaTimeSecs(0.05))
+    expect(sand.lastRequest()?.blockWrite?.edits).toHaveLength(7)
   })
 
   it('retains a saved ghast impact when the projectile owner is unavailable', async () => {
@@ -7330,4 +7454,155 @@ describe('entities stage arithmetic fault boundaries', () => {
     })
   })
 
+})
+
+describe('creeper line of sight and blast exposure', () => {
+  const GLASS = Option.getOrThrow(blockIdOf('glass'))
+  const at = (x: number, y: number, z: number) => position(PositionAxis(x), PositionAxis(y), PositionAxis(z))
+  const wall = (x: number, height: number) => Array.from({ length: height }, (_, dy) =>
+    [1, 2, 3].map((z) => [blockPosition(BlockAxis(x), BlockAxis(64 + dy), BlockAxis(z)), GLASS] as const),
+  ).flat()
+  const scene = async (
+    fuse: Readonly<{ _tag: 'Dormant' }> | Readonly<{ _tag: 'Lit'; burnedSecs: number }>,
+    blocks: ReadonlyArray<readonly [ReturnType<typeof blockPosition>, BlockId]>,
+    bystanders: ReadonlyArray<MobEntity> = [],
+    { creeperFeet = at(2.5, 64, 2.5), playerFeet = at(0.5, 64, 2.5) } = {},
+  ) => {
+    const harness = await Effect.runPromise(makeHarness({
+      entities: [{ ...creeperAt(0, 64), feetPosition: creeperFeet, behaviour: fuse }, ...bystanders],
+      playerPose: { ...INITIAL_PLAYER_POSE, feetPosition: playerFeet },
+      blocks,
+    }))
+    await harness.run(makeDeltaTimeSecs(0.02))
+    const roster = await Effect.runPromise(strictRoster(harness.coordinator))
+    const vitals = await Effect.runPromise(harness.coordinator.snapshot(
+      GAMEPLAY_VITALS_OWNER_ID, ExperienceOrbVitalsOwnerSnapshotSchema,
+    ))
+    return {
+      entity: (id: string) => roster.state.entities.find((entity) => entity.id === id),
+      playerHealth: vitals.state.vitals.healthPoints,
+      faults: await Effect.runPromise(drainGameplayEntityStageFaults(harness.state)),
+    }
+  }
+  const fuseOf = (entity: MobEntity | undefined) =>
+    isHostileMobSnapshot(entity?.behaviour) ? entity.behaviour.behaviour : entity?.behaviour
+  const zombie = { ...zombieAt(0, 64), feetPosition: at(4.5, 64, 2.5) }
+
+  it('lights a creeper that can see the player', async () => {
+    const open = await scene({ _tag: 'Dormant' }, [])
+    expect(fuseOf(open.entity('test:creeper'))).toStrictEqual({ _tag: 'Lit', burnedSecs: 0.05 })
+  })
+
+  it('keeps a creeper unlit and records the fault when its sight ray reads a corrupt chunk', async () => {
+    const harness = await Effect.runPromise(makeHarness({
+      entities: [{ ...creeperAt(0, 64), feetPosition: at(2.5, 64, 2.5), behaviour: { _tag: 'Dormant' } }],
+      playerPose: { ...INITIAL_PLAYER_POSE, feetPosition: at(0.5, 64, 2.5) },
+      shortChunkBuffer: true,
+    }))
+    await harness.run(makeDeltaTimeSecs(0.02))
+    const roster = await Effect.runPromise(strictRoster(harness.coordinator))
+    expect(fuseOf(roster.state.entities[0])).toStrictEqual({ _tag: 'Dormant' })
+    expect(await Effect.runPromise(drainGameplayEntityStageFaults(harness.state))).toContainEqual(
+      expect.objectContaining({
+        _tag: 'EntityWorldDataFault', source: 'CreeperSight',
+        failure: expect.objectContaining({ _tag: 'EntityWorldCorruptBuffer' }),
+      }),
+    )
+  })
+
+  it('does not light a creeper behind glass', async () => {
+    const behindGlass = await scene({ _tag: 'Dormant' }, wall(1, 2))
+    expect(fuseOf(behindGlass.entity('test:creeper'))).toStrictEqual({ _tag: 'Dormant' })
+  })
+
+  it('puts a lit fuse out when glass comes between the creeper and the player', async () => {
+    const behindGlass = await scene({ _tag: 'Lit', burnedSecs: 1.49 }, wall(1, 2))
+    expect(fuseOf(behindGlass.entity('test:creeper'))).toStrictEqual({ _tag: 'Dormant' })
+    expect(behindGlass.playerHealth).toBe(20)
+  })
+
+  it('does not light a creeper whose eye is in an unloaded cell', async () => {
+    const harness = await Effect.runPromise(makeHarness({
+      entities: [{ ...creeperAt(0, 64), feetPosition: at(16.5, 64, 2.5), behaviour: { _tag: 'Dormant' } }],
+      playerPose: { ...INITIAL_PLAYER_POSE, feetPosition: at(15.5, 64, 2.5) },
+    }))
+    await harness.run(makeDeltaTimeSecs(0.02))
+    const roster = await Effect.runPromise(strictRoster(harness.coordinator))
+    expect(fuseOf(roster.state.entities[0])).toStrictEqual({ _tag: 'Dormant' })
+  })
+
+  it('leaves one point of damage for a mob sampled only from unloaded cells', async () => {
+    const harness = await Effect.runPromise(makeHarness({
+      entities: [
+        { ...creeperAt(0, 64), feetPosition: at(14.5, 64, 2.5), behaviour: { _tag: 'Lit', burnedSecs: 1.49 } },
+        { ...zombie, feetPosition: at(16.5, 64, 2.5) },
+      ],
+      playerPose: { ...INITIAL_PLAYER_POSE, feetPosition: at(12.5, 64, 2.5) },
+    }))
+    await harness.run(makeDeltaTimeSecs(0.02))
+    const roster = await Effect.runPromise(strictRoster(harness.coordinator))
+    expect(roster.state.entities.find((entity) => entity.id === 'test:zombie')?.healthPoints).toBe(19)
+  })
+
+  it('leaves one point of damage for a mob completely behind glass', async () => {
+    const open = await scene({ _tag: 'Lit', burnedSecs: 1.49 }, [], [zombie])
+    const shielded = await scene({ _tag: 'Lit', burnedSecs: 1.49 }, wall(3, 3), [zombie])
+    expect(open.entity('test:zombie')).toBeUndefined()
+    expect(shielded.entity('test:zombie')?.healthPoints).toBe(19)
+  })
+
+  const SLAB = Option.getOrThrow(blockIdOf('stone_slab'))
+  const slabAt = (x: number, y: number, z: number) =>
+    [blockPosition(BlockAxis(x), BlockAxis(y), BlockAxis(z)), SLAB] as const
+
+  it('shields a mob standing on a slab floor from a blast below it', async () => {
+    const floor = [0, 1, 2, 3, 4, 5, 6].flatMap((x) => [0, 1, 2, 3, 4].map((z) => slabAt(x, 66, z)))
+    const above = { ...zombie, feetPosition: at(4.5, 66.5, 2.5) }
+    const shielded = await scene({ _tag: 'Lit', burnedSecs: 1.49 }, floor, [above])
+    expect(shielded.entity('test:zombie')?.healthPoints).toBe(19)
+  })
+
+  it('shields the part of a body inside a slab from a level blast', async () => {
+    const sunk = { creeperFeet: at(2.5, 64.25, 2.5), playerFeet: at(0.5, 64.25, 2.5) }
+    const open = await scene({ _tag: 'Lit', burnedSecs: 1.49 }, [], [], sunk)
+    const covered = await scene({ _tag: 'Lit', burnedSecs: 1.49 }, [slabAt(0, 64, 2)], [], sunk)
+    expect(covered.playerHealth).toBeGreaterThan(open.playerHealth)
+  })
+
+  it('does not let the slab underfoot shield the player from a blast above it', async () => {
+    const raised = { creeperFeet: at(2.5, 65.5, 2.5), playerFeet: at(0.5, 64.5, 2.5) }
+    const open = await scene({ _tag: 'Lit', burnedSecs: 1.49 }, [], [], raised)
+    const standing = await scene({ _tag: 'Lit', burnedSecs: 1.49 }, [slabAt(0, 64, 2)], [], raised)
+    expect(open.playerHealth).toBeLessThan(20)
+    expect(standing.playerHealth).toBe(open.playerHealth)
+  })
+
+  it('records the fault when a blast exposure ray reads a corrupt chunk', async () => {
+    const harness = await Effect.runPromise(makeHarness({
+      entity: null, projectileService: true, shortChunkBuffer: true,
+      playerPose: { ...INITIAL_PLAYER_POSE, feetPosition: at(9.5, 64, 8) },
+    }))
+    await seedPendingMobProjectileImpact(harness.coordinator, { kind: GHAST_KIND, point: at(8, 64, 8) })
+    await harness.run(makeDeltaTimeSecs(0.05))
+    expect(await Effect.runPromise(drainGameplayEntityStageFaults(harness.state))).toContainEqual(
+      expect.objectContaining({
+        _tag: 'EntityWorldDataFault', source: 'BlastExposure',
+        failure: expect.objectContaining({ _tag: 'EntityWorldCorruptBuffer' }),
+      }),
+    )
+  })
+
+  it('leaves a mob outside the radius unread and unharmed', async () => {
+    const distant = { ...zombieAt(0, 64), feetPosition: at(40.5, 64, 2.5) }
+    const blasted = await scene({ _tag: 'Lit', burnedSecs: 1.49 }, [], [distant])
+    expect(blasted.entity('test:zombie')?.healthPoints).toBe(20)
+    expect(blasted.faults).toStrictEqual([])
+  })
+
+  it('scales player damage by the part of the body the blast can reach', async () => {
+    const open = await scene({ _tag: 'Lit', burnedSecs: 1.49 }, [])
+    const covered = await scene({ _tag: 'Lit', burnedSecs: 1.49 }, wall(1, 1))
+    expect(covered.playerHealth).toBeGreaterThan(open.playerHealth)
+    expect(covered.playerHealth).toBeLessThan(20)
+  })
 })

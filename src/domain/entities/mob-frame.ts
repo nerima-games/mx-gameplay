@@ -207,7 +207,7 @@ import {
   type Durability,
 } from '@nerima-games/mc-sim'
 import { Brand, Effect, Equal, Result, Schema } from 'effect'
-import type { MobMovementWorldAdapter, MobMovementWorldFailure } from './mob-movement-world.js'
+import type { MobMovementReadFootprint, MobMovementWorldAdapter, MobMovementWorldFailure } from './mob-movement-world.js'
 import {
   BlockAxis,
   EntityIdSchema,
@@ -253,7 +253,7 @@ import type { BlockPosition } from '@nerima-games/mc-kernel'
 import { entityWorldBlockDataAt, type EntityWorldQueryFailure } from './entity-world-cell.js'
 import { drawRolls, nextRoll, type FrameRollFailure } from '../frame-rolls.js'
 import { carveExplosionCrater } from '../interactions/explosion-crater.js'
-import type { BlockPositionKey } from '@nerima-games/mc-kernel'
+import type { BlockPositionKey, ExplosionExposure } from '@nerima-games/mc-kernel'
 import { CREEPER_FUSE_SECS, DORMANT_FUSE, stepCreeperFuse, type CreeperFuse, type CreeperSenses } from '../mob/creeper-fuse.js'
 import {
   ENDERMAN_TELEPORT_ATTEMPTS,
@@ -306,15 +306,19 @@ import {
   repairMobMovementState,
   stepEcosystemMob,
   stepMobMeleeAttack,
+  wanderHeadings,
   type EcosystemAttack,
   type EcosystemMobState,
   type MobStateRepairFailure,
 } from '../mob/mob-ecosystem.js'
 import {
   initialMobMovementState,
+  mobCanStandAt,
   movementFeetPosition,
   mobMovementCell,
+  mobMovementReadTracker,
   movementStateForGoal,
+  stepMobWithoutPath,
   stepVolumetricMobMovement,
 } from './mob-movement-world.js'
 import {
@@ -412,6 +416,8 @@ export type HostileMobSnapshot = {
   readonly endermanAnger?: EndermanAnger
   readonly ecosystem?: EcosystemMobState
   readonly shulker?: ShulkerBehaviourState
+  /** The item in the mob's hand. An axe lets its melee attack disable the player's shield. */
+  readonly heldItem?: ItemType
   readonly ageTicks: number
   readonly persistent: boolean
   readonly named: boolean
@@ -515,6 +521,7 @@ export const hostileMobSnapshot = (
   ...(options.endermanAnger === undefined ? {} : { endermanAnger: options.endermanAnger }),
   ...(options.ecosystem === undefined ? {} : { ecosystem: options.ecosystem }),
   ...(options.shulker === undefined ? {} : { shulker: options.shulker }),
+  ...(options.heldItem === undefined ? {} : { heldItem: options.heldItem }),
   ageTicks: options.ageTicks ?? 0,
   persistent: options.persistent ?? false,
   named: options.named ?? false,
@@ -679,6 +686,7 @@ export const maxHealthOfKind = (kind: EntityKind): EntityHealthPoints => {
   if (kind === EntityKind('squid') || kind === EntityKind('bee') || kind === EntityKind('ghast')) return EntityHealthPoints(10)
   if (kind === EntityKind('drowned')) return EntityHealthPoints(20)
   if (kind === ZOMBIE_KIND) return EntityHealthPoints(ZOMBIE_MAX_HEALTH)
+  if (kind === EntityKind('wither_skeleton')) return EntityHealthPoints(20)
   if (kind === EntityKind('spider')) return EntityHealthPoints(16)
   if (kind === EntityKind('cow') || kind === EntityKind('pig')) return EntityHealthPoints(10)
   if (kind === EntityKind('sheep')) return EntityHealthPoints(8)
@@ -838,6 +846,7 @@ export const repairMobBehaviour = (kind: EntityKind, behaviour: unknown): MobBeh
           ...(behaviour.endermanAnger === undefined ? {} : { endermanAnger: behaviour.endermanAnger }),
           ...(behaviour.ecosystem === undefined ? {} : { ecosystem: behaviour.ecosystem }),
           ...(behaviour.shulker === undefined ? {} : { shulker: behaviour.shulker }),
+          ...(behaviour.heldItem === undefined ? {} : { heldItem: behaviour.heldItem }),
         })
   }
 
@@ -955,6 +964,7 @@ type HostileMobSnapshotEnvelope = Readonly<{
   endermanAnger?: unknown
   ecosystem?: unknown
   shulker?: unknown
+  heldItem?: unknown
   ageTicks: number
   persistent: boolean
   named: boolean
@@ -984,6 +994,7 @@ export const isHostileMobSnapshot = (value: unknown): value is HostileMobSnapsho
     if (Result.isFailure(ecosystem) || !Equal.equals(ecosystem.success, value.ecosystem)) return false
   }
   if (Object.hasOwn(value, 'shulker') && !isShulkerState(value.shulker)) return false
+  if (Object.hasOwn(value, 'heldItem') && !(typeof value.heldItem === 'string' && isItemType(value.heldItem))) return false
   return Result.isSuccess(repairMobMovementState(value.movement))
 }
 
@@ -1384,6 +1395,8 @@ export type MobFrameSenses = {
   readonly difficulty?: HostileDifficulty
   /** Stage-computed exposure facts; absence fails closed and preserves the burn timer. */
   readonly undeadDaylight?: ReadonlyMap<EntityId, Readonly<{ exposed: boolean; inWater: boolean }>>
+  /** Creepers with no clear sight of `target`; to their fuse it is as good as absent. */
+  readonly obscuredCreepers?: ReadonlySet<EntityId>
 }
 
 /**
@@ -1742,7 +1755,7 @@ const makeMobFrameSweep = (senses: MobFrameSenses, seed: number): MobFrameSweep 
         }
 
         if (entity.kind === CREEPER_KIND && isFuse(behaviour)) {
-          creeperScratch.distanceToTargetBlocks = distance
+          creeperScratch.distanceToTargetBlocks = senses.obscuredCreepers?.has(entity.id) === true ? undefined : distance
           const fuseStep = stepCreeperFuse(behaviour, creeperScratch, MOB_TICK_DELTA_SECS)
 
           if (fuseStep.explosion !== undefined) {
@@ -2027,6 +2040,41 @@ export const hasMobMovementCandidates = (
   return movementGoalDiffers(entity, movementGoalFor(entity, ecosystem, target)) || movementHasMomentum(previous)
 })
 
+/** mc-sim's default of 256 is too small for hostiles that spawn up to 40 blocks away on uneven ground. */
+const MOB_PATH_NODE_BUDGET = NonNegativeTickCount(1024)
+
+const WANDER_HEIGHT_OFFSETS = [0, 1, -1, 2, -2, 3, -3, 4, -4] as const
+
+/** `goal` moved to a height a walker can stand at, turning away from columns that have none. */
+const standingGoalFor = (
+  entity: MobEntity,
+  ecosystem: EcosystemMobState,
+  goal: Position,
+  world: MobMovementWorldAdapter,
+): Position => {
+  const { width, height } = entityMovementDimensionsOf(entity.kind)
+  const scale = ecosystem.animal !== undefined && ecosystem.animal.growthTicks > 0 ? 0.5 : 1
+  const size = { width: BlockLength(width * scale), height: BlockLength(height * scale) }
+  for (const heading of wanderHeadings(entity.kind, ecosystem, entity.feetPosition, goal)) {
+    const column = mobMovementCell(heading)
+    if (column === undefined) continue
+    for (const offset of WANDER_HEIGHT_OFFSETS) {
+      if (!mobCanStandAt(world, { ...column, y: BlockAxis(column.y + offset) }, size)) continue
+      return offset === 0 ? heading : kernelPosition(heading.x, PositionAxis(column.y + offset), heading.z)
+    }
+  }
+  return goal
+}
+
+/** A path search that failed, with everything its result depended on. */
+export type FailedMobPathSearch = Readonly<{
+  movement: MobMovementState
+  footprint: MobMovementReadFootprint
+  step: ReturnType<typeof stepMobMovementsForTick>
+}>
+
+export type FailedMobPathSearches = ReadonlyMap<EntityId, FailedMobPathSearch>
+
 export const planMobMovementRoster = (
   roster: MobRoster,
   target: Position | undefined,
@@ -2034,7 +2082,12 @@ export const planMobMovementRoster = (
   simulationTick: SimulationTickValue,
   dimension: Dimension,
   endermanGaze: MobFrameSenses['endermanGaze'],
-): Result.Result<Readonly<{ roster: MobRoster; faults: ReadonlyArray<MobMovementRosterFault> }>, never> => {
+  previousFailedSearches: FailedMobPathSearches = new Map(),
+): Result.Result<Readonly<{
+  roster: MobRoster
+  faults: ReadonlyArray<MobMovementRosterFault>
+  failedSearches: FailedMobPathSearches
+}>, never> => {
   const entries: Array<Readonly<{ entity: MobEntity; movement: MobMovementState; snapshot?: HostileMobSnapshot; ecosystem: EcosystemMobState }>> = []
   const faults: MobMovementRosterFault[] = []
   for (const entity of roster.entities) {
@@ -2059,8 +2112,16 @@ export const planMobMovementRoster = (
     const ecosystem = ecosystemResult.success
     if (ecosystem === undefined) continue
     const previous = snapshot?.movement ?? ecosystem.movement
-    const goal = movementGoalFor(entity, ecosystem, target)
-    if (!movementGoalDiffers(entity, goal) && !movementHasMomentum(previous)) continue
+    const wanted = movementGoalFor(entity, ecosystem, target)
+    if (!movementGoalDiffers(entity, wanted) && !movementHasMomentum(previous)) continue
+    world.resetQueryFailure()
+    // A world that throws here is left to mc-sim, which rejects it and names the failure.
+    const goal = Result.getOrElse(Result.try(() => standingGoalFor(entity, ecosystem, wanted, world)), () => wanted)
+    const goalFailure = world.queryFailure()
+    if (goalFailure !== undefined) {
+      faults.push({ _tag: 'MobMovementRosterFailure', reason: 'world-query-failed', entityId: entity.id, worldFailure: goalFailure })
+      continue
+    }
     let mode: 'ground' | 'swimmer' | undefined
     if (entity.kind === 'drowned') {
       const cell = mobMovementCell(entity.feetPosition)
@@ -2109,11 +2170,13 @@ export const planMobMovementRoster = (
     ...entries.slice(0, searchCursor),
   ]
   let searchesRemaining = Number(DEFAULT_MOB_MOVEMENT_SETTINGS.maxSearchesPerTick)
+  const failedSearches = new Map<EntityId, FailedMobPathSearch>()
+  for (const { id } of roster.entities) {
+    const failed = previousFailedSearches.get(id)
+    if (failed !== undefined) failedSearches.set(id, failed)
+  }
+  const tracker = mobMovementReadTracker(world)
   for (const entry of orderedEntries) {
-    if (searchesRemaining === 0) {
-      updated.set(entry.entity, { entry, movement: entry.movement, feet: entry.entity.feetPosition })
-      continue
-    }
     world.resetQueryFailure()
     if (entry.movement.profile.kind === 'swimmer' || entry.movement.profile.kind === 'flyer') {
       const moved = stepVolumetricMobMovement(entry.movement, world, entry.entity.kind === 'drowned')
@@ -2142,11 +2205,26 @@ export const planMobMovementRoster = (
         : { entry, movement: moved.success, feet: movementFeetPosition(moved.success) })
       continue
     }
-    const simResult = stepMobMovementsForTick({
+    // With the budget spent, a one-node search lets mc-sim tell which walkers need none; the others wait.
+    const spent = searchesRemaining === 0
+    const failed = spent ? undefined : failedSearches.get(entry.entity.id)
+    // The same movement over the same chunk objects fails the same way, so the search is not repeated.
+    // It still counts against this tick's budget, or mobs the budget used to stop would start moving.
+    const replayed = failed !== undefined && tracker !== undefined &&
+      Equal.equals(failed.movement, entry.movement) && tracker.unchanged(failed.footprint)
+      ? failed.step
+      : undefined
+    if (replayed === undefined && !spent) {
+      failedSearches.delete(entry.entity.id)
+      tracker?.restart()
+    }
+    const simResult = replayed ?? stepMobMovementsForTick({
       mobs: [entry.movement],
       world,
       searchCursor: NonNegativeTickCount(0),
-      settings: { maxSearchesPerTick: NonNegativeTickCount(searchesRemaining) },
+      settings: spent
+        ? { maxNodesPerSearch: NonNegativeTickCount(1), maxSearchesPerTick: NonNegativeTickCount(1) }
+        : { maxNodesPerSearch: MOB_PATH_NODE_BUDGET, maxSearchesPerTick: NonNegativeTickCount(searchesRemaining) },
     })
     if (simResult._tag === 'MobMovementRejected') {
       faults.push({
@@ -2155,6 +2233,10 @@ export const planMobMovementRoster = (
         entityId: entry.entity.id,
         failure: simResult.failure,
       })
+      continue
+    }
+    if (spent && Number(simResult.searchesPerformed) > 0) {
+      updated.set(entry.entity, { entry, movement: entry.movement, feet: entry.entity.feetPosition })
       continue
     }
     if (Number(simResult.searchesPerformed) > 0) searchesRemaining -= Number(simResult.searchesPerformed)
@@ -2169,6 +2251,7 @@ export const planMobMovementRoster = (
       continue
     }
     const outcome = simResult.outcomes[0]!
+    let next: MobMovementState
     if (outcome._tag === 'MobStepFailed') {
       const pathFailure = outcome.failure._tag === 'MobMovementPathFailure' &&
         (outcome.failure.failure._tag === 'NoPath' ||
@@ -2177,11 +2260,30 @@ export const planMobMovementRoster = (
         faults.push({ _tag: 'MobMovementRosterFailure', reason: 'step-failed', entityId: entry.entity.id, failure: outcome.failure })
         continue
       }
-      updated.set(entry.entity, { entry, movement: entry.movement, feet: entry.entity.feetPosition })
-      continue
+      if (replayed === undefined && tracker !== undefined) {
+        failedSearches.set(entry.entity.id, { movement: entry.movement, footprint: tracker.footprint(), step: simResult })
+      }
+      const fallen = stepMobWithoutPath(entry.movement, world)
+      if (Result.isFailure(fallen)) {
+        faults.push({ _tag: 'MobMovementRosterFailure', reason: 'step-failed', entityId: entry.entity.id,
+          failure: { _tag: 'MobMovementPhysicsFailure', index: NonNegativeTickCount(0), reason: 'step-body-failed' } })
+        continue
+      }
+      const fallFailure = world.queryFailure()
+      if (fallFailure !== undefined) {
+        faults.push({ _tag: 'MobMovementRosterFailure', reason: 'world-query-failed', entityId: entry.entity.id, worldFailure: fallFailure })
+        continue
+      }
+      if (fallen.success === entry.movement) {
+        updated.set(entry.entity, { entry, movement: entry.movement, feet: entry.entity.feetPosition })
+        continue
+      }
+      next = fallen.success
+    } else {
+      next = outcome.state
     }
-    const feet = movementFeetPosition(outcome.state)
-    const overlapsUnloaded = world.bodyOverlapsUnloadedCell(outcome.state)
+    const feet = movementFeetPosition(next)
+    const overlapsUnloaded = world.bodyOverlapsUnloadedCell(next)
     if (Result.isFailure(overlapsUnloaded)) {
       faults.push({
         _tag: 'MobMovementRosterFailure',
@@ -2195,7 +2297,7 @@ export const planMobMovementRoster = (
       updated.set(entry.entity, { entry, movement: entry.movement, feet: entry.entity.feetPosition })
       continue
     }
-    updated.set(entry.entity, { entry, movement: outcome.state, feet })
+    updated.set(entry.entity, { entry, movement: next, feet })
   }
 
   const entities = roster.entities.map((entity) => {
@@ -2214,7 +2316,7 @@ export const planMobMovementRoster = (
       behaviour,
     }
   })
-  return Result.succeed({ roster: retainMobMetadata({ ...roster, entities }, roster), faults })
+  return Result.succeed({ roster: retainMobMetadata({ ...roster, entities }, roster), faults, failedSearches })
 }
 
 /** Compatibility adapter for callers which still use the local EntityManager. */
@@ -2465,11 +2567,15 @@ const applyMobDamage = (
   })
 }
 
+/** The fraction, in `[0, 1]`, of a target that a blast can reach. See `../mob/blast-exposure`. */
+export type MobBlastExposure = (blast: Blast, target: Entity<MobBehaviour>) => ExplosionExposure
+
 /** Apply blast damage to a roster snapshot without writing through EntityManager. */
 export const planMobBlastRoster = (
   roster: MobRoster,
   blasts: ReadonlyArray<Blast>,
   deathTick: SimulationTickValue,
+  exposureOf?: MobBlastExposure,
 ): MobBlastRosterResolution => {
   if (blasts.length === 0) return { roster, casualties: NO_CASUALTIES, faults: [] }
 
@@ -2479,7 +2585,7 @@ export const planMobBlastRoster = (
       return IGNORED
     }
 
-    const result = damageFrom(blasts, entity)
+    const result = damageFrom(blasts, entity, exposureOf)
     if (Result.isFailure(result)) {
       faults.push({ _tag: 'MobRosterDamageFault', entityId: entity.id, failure: result.failure })
       return IGNORED
@@ -2883,22 +2989,26 @@ const bruise = (behaviour: MobBehaviour, kind: EntityKind): MobBehaviour =>
 const damageFrom = (
   blasts: ReadonlyArray<Blast>,
   entity: Entity<MobBehaviour>,
+  exposureOf?: MobBlastExposure,
 ): Result.Result<Vitals | undefined, DamageApplicationFailure | ExplosionInputFailure> => {
   let vitals: Vitals | undefined
 
   for (const blast of blasts) {
-    const damage = explosionDamageAt(blast.explosion, distanceBetween(entity.feetPosition, blast.at))
-    if (Result.isFailure(damage)) return Result.fail(damage.failure)
-    if (damage.success.amount <= 0) {
+    const distance = distanceBetween(entity.feetPosition, blast.at)
+    const reach = explosionDamageAt(blast.explosion, distance)
+    if (Result.isFailure(reach)) return Result.fail(reach.failure)
+    if (reach.success.amount <= 0) {
       continue
     }
+    // Asked only inside the radius: exposure reads the world, which is loaded no further than that.
+    const damage = exposureOf === undefined
+      ? reach
+      : explosionDamageAt(blast.explosion, distance, exposureOf(blast, entity))
 
     // The `Damage` carries its cause all the way in, and `applyMobDamage` records it
     // on the killing blow. See the module header on where it then goes.
-    const applied = applyMobDamage(
-      vitals ?? { healthPoints: entity.healthPoints, lastDeathCause: undefined },
-      damage.success,
-    )
+    const before = vitals ?? { healthPoints: entity.healthPoints, lastDeathCause: undefined }
+    const applied = Result.flatMap(damage, (hit) => applyMobDamage(before, hit))
     if (Result.isFailure(applied)) return Result.fail(applied.failure)
     vitals = applied.success
   }
@@ -3213,6 +3323,53 @@ export type MobSpawnRosterResolution = Readonly<{
   outcomes: ReadonlyArray<MobSpawnOutcome>
 }>
 
+const spawnOfKind = (roster: EntityRoster<MobBehaviour>, kind: EntityKind, feetPosition: Position) =>
+  spawnEntity(roster, {
+    kind,
+    feetPosition,
+    healthPoints: maxHealthOfKind(kind),
+    behaviour: initialBehaviourOfKind(kind),
+  })
+
+/** Spawn one mob unless the population it counts against is already full. */
+const spawnWithinCap = (
+  roster: EntityRoster<MobBehaviour>,
+  kind: EntityKind,
+  feetPosition: Position,
+  difficulty: HostileDifficulty,
+): Result.Result<Readonly<{ roster: EntityRoster<MobBehaviour>; outcome: MobSpawnOutcome }>, EntitySerialExhausted> => {
+  const passive = PASSIVE_MOB_KINDS.includes(kind)
+  const kinds = passive ? passiveCensusKinds(kind) : HOSTILE_KINDS
+  let population = 0
+  for (const counted of kinds) {
+    population += countOfKind(roster, counted)
+  }
+  const populationCap = passive ? MAX_PASSIVE_COUNT : HOSTILE_SPAWN_SETTINGS[difficulty].maxPopulation
+  if (population >= populationCap) return Result.succeed({ roster, outcome: { _tag: 'AtCapacity', population } })
+
+  const spawned = spawnOfKind(roster, kind, feetPosition)
+  if (Result.isFailure(spawned)) return Result.fail(spawned.failure)
+  return Result.succeed({ roster: spawned.success.roster, outcome: { _tag: 'Spawned', id: spawned.success.entity.id } })
+}
+
+/**
+ * Apply a spawner round. A spawner spawns beside the player, so neither the
+ * natural spawn rule's distance band nor the population cap applies.
+ */
+export const planSpawnerSpawnsOnRoster = (
+  initial: EntityRoster<MobBehaviour>,
+  kind: EntityKind,
+  positions: ReadonlyArray<Position>,
+): Result.Result<EntityRoster<MobBehaviour>, EntitySerialExhausted> => {
+  let roster = initial
+  for (const feetPosition of positions) {
+    const spawned = spawnOfKind(roster, kind, feetPosition)
+    if (Result.isFailure(spawned)) return Result.fail(spawned.failure)
+    roster = spawned.success.roster
+  }
+  return Result.succeed(roster)
+}
+
 /** Apply validated spawn attempts to a roster snapshot without a stateful service. */
 export const planSpawnAttemptsOnRoster = (
   initial: EntityRoster<MobBehaviour>,
@@ -3235,27 +3392,10 @@ export const planSpawnAttemptsOnRoster = (
       continue
     }
 
-    const passive = PASSIVE_MOB_KINDS.includes(attempt.kind)
-    const kinds = passive ? passiveCensusKinds(attempt.kind) : HOSTILE_KINDS
-    let population = 0
-    for (const kind of kinds) {
-      population += countOfKind(roster, kind)
-    }
-    const populationCap = passive ? MAX_PASSIVE_COUNT : HOSTILE_SPAWN_SETTINGS[difficulty].maxPopulation
-    if (population >= populationCap) {
-      outcomes.push({ _tag: 'AtCapacity', population })
-      continue
-    }
-
-    const spawned = spawnEntity(roster, {
-      kind: attempt.kind,
-      feetPosition: attempt.feetPosition,
-      healthPoints: maxHealthOfKind(attempt.kind),
-      behaviour: initialBehaviourOfKind(attempt.kind),
-    })
+    const spawned = spawnWithinCap(roster, attempt.kind, attempt.feetPosition, difficulty)
     if (Result.isFailure(spawned)) return Result.fail(spawned.failure)
     roster = spawned.success.roster
-    outcomes.push({ _tag: 'Spawned', id: spawned.success.entity.id })
+    outcomes.push(spawned.success.outcome)
   }
 
   return Result.succeed({ roster, outcomes })

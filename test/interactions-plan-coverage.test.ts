@@ -77,6 +77,8 @@ import {
   SPAWN_VITALS,
   HungerPoints,
   POTATO_MATURITY_SECS,
+  WHEAT_MATURITY_SECS,
+  advanceCropByBoneMeal,
   type Vitals,
 } from '@nerima-games/mc-sim'
 import { LightQueueUnderflowError, type ChunkStoreApi } from '@nerima-games/mc-worldgen'
@@ -3259,7 +3261,7 @@ describe('retrying item-use intents after owner revision conflicts', () => {
       healthPoints: vitals.healthPoints,
       hungerPoints: vitals.hungerPoints,
       maxHungerPoints: vitals.maxHungerPoints,
-    }))
+    }, { _tag: 'Inventory', slotIndex: 0 }))
 
     await harness.run()
 
@@ -3318,7 +3320,7 @@ describe('retrying item-use intents after owner revision conflicts', () => {
       GAMEPLAY_VITALS_OWNER_ID,
       ExperienceOrbVitalsOwnerSnapshotSchema,
     ))
-    await Effect.runPromise(requestFoodUse(missingId.state, 'food-status-owner-id-missing', 'pufferfish', requestVitals))
+    await Effect.runPromise(requestFoodUse(missingId.state, 'food-status-owner-id-missing', 'pufferfish', requestVitals, { _tag: 'Inventory', slotIndex: 0 }))
 
     await missingId.run()
 
@@ -3355,6 +3357,7 @@ describe('retrying item-use intents after owner revision conflicts', () => {
       'food-status-owner-snapshot-failed',
       'pufferfish',
       requestVitals,
+      { _tag: 'Inventory', slotIndex: 0 },
     ))
 
     await Effect.runPromise(failedSnapshotInteractions.run(DeltaTimeSecs(0)).pipe(
@@ -3399,6 +3402,7 @@ describe('retrying item-use intents after owner revision conflicts', () => {
       'food-status-revision-conflict',
       'pufferfish',
       requestVitals,
+      { _tag: 'Inventory', slotIndex: 0 },
     ))
 
     await Effect.runPromise(interactions.run(DeltaTimeSecs(0)).pipe(Effect.provide(FrameServicesLayer)))
@@ -3605,6 +3609,7 @@ describe('retrying item-use intents after owner revision conflicts', () => {
       'food-revision-conflict-retry',
       'cod',
       foodVitals,
+      { _tag: 'Inventory', slotIndex: 0 },
     ))
 
     await Effect.runPromise(interactions.run(DeltaTimeSecs(0)).pipe(Effect.provide(FrameServicesLayer)))
@@ -5936,21 +5941,14 @@ describe('schema-valid interaction edge paths', () => {
     await Effect.runPromise(requestPotatoHarvest(stale.state, 'harvest-crop-owner-missing', harvestPosition, 0.5))
     await stale.run()
 
-    expect(await Effect.runPromise(Ref.get(stale.state.operationFailures))).toHaveLength(2)
     expect(await Effect.runPromise(Ref.get(stale.state.operationFailures))).toMatchObject(
-      Array.from({ length: 2 }, () => ({
+      Array.from({ length: 3 }, () => ({
         _tag: 'Failed', operation: 'OwnerSnapshot', subject: 'ItemUse',
         error: { _tag: 'ReplicatedOwnerUnknown' },
       })),
     )
     expect(await Effect.runPromise(Ref.get(stale.state.unsupportedOperations))).toStrictEqual([])
-    expect(await Effect.runPromise(drainItemUseResults(stale.state))).toMatchObject([{
-      action: 'ApplyBoneMeal',
-      requestId: 'bone-meal-crop-owner-missing',
-      success: false,
-      consumedCount: 0,
-      outcome: { _tag: 'stateUnsupported', operation: 'readState' },
-    }])
+    expect(await Effect.runPromise(drainItemUseResults(stale.state))).toStrictEqual([])
 
     const mismatched = await Effect.runPromise(makeHarness({
       blocks: [[boneMealPosition, wheatBlock]],
@@ -5964,7 +5962,7 @@ describe('schema-valid interaction edge paths', () => {
       requestId: 'bone-meal-crop-not-tracked',
       success: false,
       consumedCount: 0,
-      outcome: { _tag: 'stateUnsupported', operation: 'readState' },
+      outcome: { _tag: 'cropOwnerMismatch', block: 'wheat_crop', registeredCrop: undefined },
     }])
     expect(await Effect.runPromise(Ref.get(mismatched.state.unsupportedOperations))).toStrictEqual([])
   })
@@ -6044,45 +6042,35 @@ describe('schema-valid interaction edge paths', () => {
     }])
   })
 
-  it('returns the typed unavailable state result when a chunk unloads after the bone meal snapshot', async () => {
-    const boneMealPosition = blockPosition(BlockAxis(8), BlockAxis(64), BlockAxis(1))
-    const wheatBlock = Option.getOrThrow(blockIdOf('wheat_crop'))
-    let targetReads = 0
+  it.each([
+    { name: 'advances a tracked crop and consumes one bone meal', growthSecs: 0, held: 'bone_meal', success: true, outcome: 'applied' },
+    { name: 'leaves a mature crop and its bone meal alone', growthSecs: WHEAT_MATURITY_SECS, held: 'bone_meal', success: false, outcome: 'mature' },
+    { name: 'does not grow a crop without bone meal in storage', growthSecs: 0, held: 'potato', success: false, outcome: 'applied' },
+  ] as const)('$name', async ({ growthSecs, held, success, outcome }) => {
+    const cell = blockPosition(BlockAxis(8), BlockAxis(64), BlockAxis(1))
+    const crop = { dimension: DIMENSION, position: cell, crop: 'wheat_crop' as const, growthSecs }
     const harness = await Effect.runPromise(makeHarness({
-      blocks: [[boneMealPosition, wheatBlock]],
-      playerStorage: playerStorageWithItem('bone_meal', 1),
-      crops: { crops: [{ dimension: 'overworld', position: boneMealPosition, crop: 'wheat_crop', growthSecs: 0 }] },
-      chunkStoreOverride: (store) => ({
-        ...store,
-        getBlock: (targetPosition) => {
-          if (blockPositionKeyOf(targetPosition) === blockPositionKeyOf(boneMealPosition) && targetReads++ === 1) {
-            return Effect.succeed({ _tag: 'ChunkNotLoaded' } as const)
-          }
-          return store.getBlock(targetPosition)
-        },
-      }),
+      blocks: [[cell, Option.getOrThrow(blockIdOf('wheat_crop'))]],
+      playerStorage: playerStorageWithItem(held, 1),
+      crops: { crops: [crop] },
     }))
-    await Effect.runPromise(requestBoneMeal(harness.state, 'bone-meal-unloaded-state', boneMealPosition))
+    await Effect.runPromise(requestBoneMeal(harness.state, 'grow', cell))
 
     await harness.run()
 
     expect(await Effect.runPromise(drainItemUseResults(harness.state))).toStrictEqual([{
-      action: 'ApplyBoneMeal',
-      requestId: 'bone-meal-unloaded-state',
-      heldItem: 'bone_meal',
-      success: false,
-      consumedCount: 0,
-      outcome: { _tag: 'stateUnavailable', at: boneMealPosition, reason: 'ChunkNotLoaded' },
+      action: 'ApplyBoneMeal', requestId: 'grow', heldItem: 'bone_meal', success,
+      consumedCount: success ? 1 : 0, outcome: { _tag: outcome, at: cell },
     }])
+    const crops = await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_CROPS_OWNER_ID, CropSnapshotSchema))
+    expect(crops.state.crops).toStrictEqual([success ? advanceCropByBoneMeal(crop) : crop])
     const storage = await Effect.runPromise(harness.coordinator.snapshot(
-      GAMEPLAY_PLAYER_STORAGE_OWNER_ID,
-      PlayerStorageSnapshotSchema,
+      GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema,
     ))
-    expect(storage.state.inventory.slots[0]?.item).toBe('bone_meal')
-    expect(harness.commitCalls()).toBe(0)
+    expect(storage.state.inventory.slots.filter(Boolean)).toHaveLength(success ? 0 : 1)
   })
 
-  it('detects crop-owner revision conflicts for planting and harvesting and refuses state-less bone meal', async () => {
+  it('detects crop-owner revision conflicts for bone meal, planting and harvesting', async () => {
     const wheatPosition = blockPosition(BlockAxis(5), BlockAxis(64), BlockAxis(1))
     const plantPosition = blockPosition(BlockAxis(6), BlockAxis(64), BlockAxis(1))
     const harvestPosition = blockPosition(BlockAxis(7), BlockAxis(64), BlockAxis(1))
@@ -6152,31 +6140,6 @@ describe('schema-valid interaction edge paths', () => {
       const queuedIntent = await Effect.runPromise(Ref.get(harness.state.pendingItemUses))
       const worldBlockBefore = await Effect.runPromise(harness.store.blockAt(scenario.worldPosition))
       await Effect.runPromise(interactions.run(DeltaTimeSecs(0)).pipe(Effect.provide(FrameServicesLayer)))
-
-      if (scenario.name === 'bone meal') {
-        expect(await Effect.runPromise(Ref.get(harness.state.operationFailures)), scenario.name).toStrictEqual([])
-        expect(await Effect.runPromise(drainItemUseResults(harness.state)), scenario.name).toMatchObject([{
-          action: scenario.action,
-          requestId: scenario.requestId,
-          success: false,
-          consumedCount: 0,
-          outcome: { _tag: 'stateUnsupported', operation: 'readState' },
-        }])
-        expect(await Effect.runPromise(Ref.get(harness.state.pendingItemUses)), scenario.name).toStrictEqual([])
-        expect((await Effect.runPromise(harness.coordinator.snapshot(
-          GAMEPLAY_PLAYER_STORAGE_OWNER_ID,
-          PlayerStorageSnapshotSchema,
-        ))).state, scenario.name).toStrictEqual(storageBefore.state)
-        expect((await Effect.runPromise(harness.coordinator.snapshot(
-          GAMEPLAY_CROPS_OWNER_ID,
-          CropSnapshotSchema,
-        ))).state, scenario.name).toStrictEqual(cropsBefore.state)
-        expect(await Effect.runPromise(harness.store.blockAt(scenario.worldPosition)), scenario.name).toBe(worldBlockBefore)
-        expect(await Effect.runPromise(Ref.get(harness.publishedEvents)), scenario.name).toStrictEqual([])
-        expect(harness.commitCalls(), scenario.name).toBe(0)
-        expect(await Effect.runPromise(harness.coordinator.revision), scenario.name).toBe(revisionBefore)
-        return
-      }
 
       expect(await Effect.runPromise(Ref.get(harness.state.operationFailures)), scenario.name).toMatchObject([{
         _tag: 'Failed', operation: 'OwnerSnapshot', subject: 'ItemUse',
@@ -6391,7 +6354,7 @@ describe('schema-valid interaction edge paths', () => {
       maxHungerPoints: SPAWN_VITALS.maxHungerPoints,
     }
     const storageMissing = await Effect.runPromise(makeHarness({ omitPlayerStorageRegistration: true }))
-    await Effect.runPromise(requestFoodUse(storageMissing.state, 'food-storage-owner-missing', 'rotten_flesh', requestVitals))
+    await Effect.runPromise(requestFoodUse(storageMissing.state, 'food-storage-owner-missing', 'rotten_flesh', requestVitals, { _tag: 'Inventory', slotIndex: 0 }))
     await storageMissing.run()
     expect(await Effect.runPromise(Ref.get(storageMissing.state.operationFailures))).toMatchObject([{
       _tag: 'Failed', operation: 'OwnerSnapshot', subject: 'ItemUse',
@@ -6402,7 +6365,7 @@ describe('schema-valid interaction edge paths', () => {
       playerStorage: playerStorageWithItem('rotten_flesh', 1),
       commitVitalsOwnerIdOverride: makeReplicatedOwnerId('coverage:food-vitals-missing'),
     }))
-    await Effect.runPromise(requestFoodUse(vitalsMissing.state, 'food-vitals-owner-missing', 'rotten_flesh', requestVitals))
+    await Effect.runPromise(requestFoodUse(vitalsMissing.state, 'food-vitals-owner-missing', 'rotten_flesh', requestVitals, { _tag: 'Inventory', slotIndex: 0 }))
     await vitalsMissing.run()
     expect(await Effect.runPromise(Ref.get(vitalsMissing.state.operationFailures))).toMatchObject([{
       _tag: 'Failed', operation: 'OwnerSnapshot', subject: 'Vitals',
@@ -6411,6 +6374,62 @@ describe('schema-valid interaction edge paths', () => {
     expect(await Effect.runPromise(drainItemUseResults(vitalsMissing.state))).toStrictEqual([])
     expect(storageMissing.commitCalls()).toBe(0)
     expect(vitalsMissing.commitCalls()).toBe(0)
+  })
+
+  it('does not eat when the returned container fits neither the inventory nor the dropped items', async () => {
+    const full = fullPlayerStorage()
+    const honey = Result.getOrThrow(makeItemStack('honey_bottle', StackCount(2)))
+    const playerStorage: PlayerStorage = {
+      ...full,
+      inventory: { ...full.inventory, slots: full.inventory.slots.map((slot, index) => index === 0 ? honey : slot) },
+    }
+    const requestVitals = {
+      healthPoints: SPAWN_VITALS.healthPoints,
+      hungerPoints: SPAWN_VITALS.hungerPoints,
+      maxHungerPoints: SPAWN_VITALS.maxHungerPoints,
+    }
+    const eat = async (options: Parameters<typeof makeHarness>[0], requestId: string) => {
+      const harness = await Effect.runPromise(makeHarness({ ...options, playerStorage }))
+      await Effect.runPromise(requestFoodUse(harness.state, requestId, 'honey_bottle', requestVitals, { _tag: 'Inventory', slotIndex: 0 }))
+      return harness
+    }
+
+    const ownerIdMissing = await eat({ omitDroppedItemsOwnerId: true }, 'food-drop-owner-id-missing')
+    await ownerIdMissing.run()
+    expect(await Effect.runPromise(Ref.get(ownerIdMissing.state.unsupportedOperations))).toMatchObject([
+      { _tag: 'Unsupported', action: 'EatFood' },
+    ])
+    expect(ownerIdMissing.commitCalls()).toBe(0)
+
+    const ownerMissing = await eat({ omitDroppedItemsRegistration: true }, 'food-drop-owner-missing')
+    await ownerMissing.run()
+    expect(await Effect.runPromise(Ref.get(ownerMissing.state.operationFailures))).toMatchObject([{
+      _tag: 'Failed', operation: 'OwnerSnapshot', subject: 'ItemUse',
+      error: { _tag: 'ReplicatedOwnerUnknown' },
+    }])
+    expect(ownerMissing.commitCalls()).toBe(0)
+
+    const changed = await eat({}, 'food-drop-revision-changed')
+    let mutated = false
+    const coordinator: WorldCommitCoordinatorApi = {
+      ...changed.coordinator,
+      snapshot: (ownerId, schema) => Effect.gen(function* () {
+        if (ownerId === GAMEPLAY_DROPPED_ITEMS_OWNER_ID && !mutated) {
+          mutated = true
+          const current = yield* changed.baseCoordinator.snapshot(GAMEPLAY_DROPPED_ITEMS_OWNER_ID, DroppedItemOwnerSnapshotSchema)
+          yield* changed.baseCoordinator.commit({
+            expectedRevision: current.revision,
+            expectedDimensions: [],
+            changes: [{ ownerId, state: current.state }],
+          }).pipe(Effect.orDie)
+        }
+        return yield* changed.baseCoordinator.snapshot(ownerId, schema)
+      }),
+    }
+    await Effect.runPromise(changed.interactionsWithCoordinator(coordinator).run(DeltaTimeSecs(0)).pipe(Effect.provide(FrameServicesLayer)))
+    expect(changed.commitCalls()).toBe(0)
+    expect((await Effect.runPromise(Ref.get(changed.state.pendingItemUses))).map(({ requestId }) => requestId))
+      .toStrictEqual(['food-drop-revision-changed'])
   })
 
   it('reports ignition storage failures, a missing ignition item, and an unloaded portal target', async () => {

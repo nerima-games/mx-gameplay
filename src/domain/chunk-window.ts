@@ -55,23 +55,18 @@
  * out-of-range index, so every case is guarded before that call.
  *
  * ---------------------------------------------------------------------------
- * A LIVE VIEW, AND WHY THAT IS SAFE HERE AND NOT IN GENERAL
+ * A READ-ONLY REFERENCE, NOT A COPY
  * ---------------------------------------------------------------------------
  *
- * `peek` resolves to mc-worldgen's LIVE chunk ("Look without loading. `undefined`
- * if not resident. Live view."), not to `snapshot`'s detached copy. The copy
- * would be sixteen chunks of 64KiB memcpy per right-click, to protect against a
- * writer that does not exist: within one frame there is exactly one writer of
- * the store in this repository (`./interactions/place-block`'s header records
- * the same fact for the same reason), and the window between opening this and
- * reading the last cell contains no `yield`.
+ * `peek` hands back the resident chunk, not `snapshot`'s detached copy, which
+ * would be sixteen chunks of 64KiB memcpy per right-click. mc-worldgen's store
+ * publishes a write by REPLACING the changed chunk, so a reference returned
+ * earlier never changes under its holder.
  *
- * A CALLER THAT WRITES THROUGH THE STORE MUST NOT KEEP READING. Once
- * `./interactions/ignite-portal` starts filling the interior, the buffers under
- * this window are the ones changing, and a `blockAt` call after the first write
- * would see a half-lit portal. That ordering is stated at that call site rather
- * than defended with a copy, because a copy would only make the stale answer
- * quieter.
+ * A CALLER THAT WRITES THROUGH THE STORE MUST THEREFORE OPEN A NEW WINDOW: the
+ * one it holds keeps answering from before the write. The same contract lets a
+ * consumer compare chunk objects to learn whether a column has been written,
+ * unloaded or reloaded between two windows.
  */
 import { Effect, Result } from 'effect'
 import {
@@ -116,6 +111,13 @@ export type ChunkWindow = {
 }
 
 const cellReaders = new WeakMap<ChunkWindow, (x: BlockAxis, y: BlockAxis, z: BlockAxis) => ChunkWindowCell>()
+
+const chunkLookups = new WeakMap<ChunkWindow, (coord: ChunkCoord) => ReadonlyChunk | undefined>()
+
+/** The chunk objects a window reads from; `undefined` for a window not opened here. */
+export const chunkWindowChunkLookup = (
+  window: ChunkWindow,
+): ((coord: ChunkCoord) => ReadonlyChunk | undefined) | undefined => chunkLookups.get(window)
 
 /** Read the cell state without collapsing it into the legacy sentinel. */
 export const readChunkWindowCell = (
@@ -253,5 +255,6 @@ export const openChunkWindow = (
     }
     const window: ChunkWindow = { blockAt, unreadableProbes: () => unreadable }
     cellReaders.set(window, cellAt)
+    chunkLookups.set(window, (coord) => chunks.get(chunkKey(coord)))
     return window
   })

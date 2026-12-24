@@ -59,6 +59,7 @@ import {
   type RecipeFailure,
   type Slot,
   type TimeServiceApi,
+  type RecipeTable,
 } from '@nerima-games/mc-sim'
 import {
   CHUNK_HEIGHT,
@@ -160,6 +161,12 @@ export type GeneratedWorldOptions = {
   readonly pitchRadians?: number
   readonly dimension?: Dimension
   readonly inventory?: ReadonlyArray<Slot>
+  /**
+   * The crafting table of the world's inventory. It replaces the vanilla table,
+   * so a host adding recipes passes vanilla's together with its own. Omitted,
+   * the inventory crafts the vanilla table.
+   */
+  readonly recipeTable?: RecipeTable
   readonly vitals?: PlayerVitals
 }
 
@@ -176,6 +183,7 @@ export type WorldInputFailure = Readonly<{
     | 'spawnPose'
     | 'dimension'
     | 'inventory'
+    | 'recipeTable'
     | 'vitals'
     | 'chunkSource'
     | 'yawRadians'
@@ -346,16 +354,17 @@ const makeWorldWithStore = <S>(
     readonly spawnPose?: PlayerPose | undefined
     readonly dimension?: Dimension | undefined
     readonly inventory?: ReadonlyArray<Slot> | undefined
+    readonly recipeTable?: RecipeTable | undefined
     readonly vitals?: PlayerVitals | undefined
   },
 ) => Effect.gen(function* () {
-    for (const field of ['spawnPose', 'dimension', 'inventory', 'vitals'] as const) {
+    for (const field of ['spawnPose', 'dimension', 'inventory', 'recipeTable', 'vitals'] as const) {
       if (Object.hasOwn(options, field) && options[field] === undefined) {
         return yield* Effect.fail(worldInputFailure(field, 'undefined'))
       }
     }
 
-    const inventory = yield* makeInMemoryInventory(options.inventory)
+    const inventory = yield* makeInMemoryInventory(options.inventory, options.recipeTable)
     const player = yield* makeInMemoryPlayer(options.spawnPose, options.dimension)
     const entities = yield* makeInMemoryEntityManager<S>()
     const time = yield* makeTimeService()
@@ -565,6 +574,7 @@ export const makeGeneratedWorld = <S>(
       spawnPose,
       ...(Object.hasOwn(options, 'dimension') ? { dimension: options.dimension } : {}),
       ...(Object.hasOwn(options, 'inventory') ? { inventory: options.inventory } : {}),
+      ...(Object.hasOwn(options, 'recipeTable') ? { recipeTable: options.recipeTable } : {}),
       ...(Object.hasOwn(options, 'vitals') ? { vitals: options.vitals } : {}),
     })
 

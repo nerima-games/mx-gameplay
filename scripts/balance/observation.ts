@@ -43,7 +43,7 @@ export const exploreForFirstLog = (runtime: HeadlessRuntime, store: ChunkStoreAp
   return { firstLog, operations }
 })
 
-export const observeNight = (runtime: HeadlessRuntime, maxTicks: number, shelter?: { store: ChunkStoreApi, position: { x: number, y: number, z: number } }, onDamage?: (count: number) => void): Effect.Effect<{ firstNight: Observation<number>, nightEnd: Observation<number>, nightDeath: Observation<boolean>, damageBeforeDusk: Trial['damageBeforeDusk'], died: boolean, operations: OperationRecord[] }, unknown> => Effect.gen(function* () {
+export const observeNight = (runtime: HeadlessRuntime, maxTicks: number, shelter?: { store: ChunkStoreApi, position: { x: number, y: number, z: number } }, onDamage?: (count: number) => void, runToDawn = false): Effect.Effect<{ firstNight: Observation<number>, nightEnd: Observation<number>, nightDeath: Observation<boolean>, damageBeforeDusk: Trial['damageBeforeDusk'], died: boolean, operations: OperationRecord[] }, unknown> => Effect.gen(function* () {
   let firstNight: Observation<number> = { status: 'unobserved', reason: 'night did not begin' }
   let nightEnd: Observation<number> = { status: 'unobserved', reason: 'night did not end' }
   const initial = yield* runtime.observe
@@ -64,6 +64,14 @@ export const observeNight = (runtime: HeadlessRuntime, maxTicks: number, shelter
 
     const current = yield* runtime.observe
     const night = isNight(current.time)
+    const nightBefore = previousNight
+    if (previousNight && !night) nightEnd = { status: 'observed', value: current.tick }
+    previousNight = night
+    // Past a death only the clock is followed, to the end of the night.
+    if (died) {
+      if (nightEnd.status === 'observed') break
+      continue
+    }
     const phase = Result.getOrThrow(dayPhase(timeOfDay(current.time)))
     const duskNow = phase === 'dusk' || phase === 'night'
     const damage = yield* Ref.get(runtime.state.playerDamages)
@@ -74,18 +82,15 @@ export const observeNight = (runtime: HeadlessRuntime, maxTicks: number, shelter
     duskSeen ||= duskNow
     const health = (yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints
     operations.push({ tick: current.tick, intent: 'wait', result: health <= 0 ? 'dead' : 'advanced', position: current.pose.feetPosition, health })
-    if (!previousNight && night && firstNight.status !== 'observed') firstNight = { status: 'observed', value: current.tick }
+    if (!nightBefore && night && firstNight.status !== 'observed') firstNight = { status: 'observed', value: current.tick }
     if (health <= 0) {
       died = true
       diedAtNight = night && firstNight.status === 'observed'
-      break
+      if (!runToDawn || nightEnd.status === 'observed') break
+      continue
     }
     if (shelter && !(yield* isShelterClosed(shelter.store, shelter.position.x, shelter.position.y, shelter.position.z))) break
-    if (previousNight && !night && firstNight.status === 'observed') {
-      nightEnd = { status: 'observed', value: current.tick }
-      break
-    }
-    previousNight = night
+    if (nightEnd.status === 'observed') break
   }
   const damageBeforeDusk = initialPhase === 'dusk' || initialPhase === 'night'
     ? { status: 'unobserved' as const, reason: 'observation started after dusk' }
@@ -94,7 +99,7 @@ export const observeNight = (runtime: HeadlessRuntime, maxTicks: number, shelter
       : { status: 'partial' as const, value: preDuskDamage, reason: 'observation ended before dusk' }
   const nightDeath: Observation<boolean> = diedAtNight
     ? { status: 'observed', value: true }
-    : nightEnd.status === 'observed'
+    : !died && firstNight.status === 'observed' && nightEnd.status === 'observed'
       ? { status: 'observed', value: false }
       : { status: 'unobserved', reason: died ? 'player died before night' : 'night observation incomplete' }
   return { firstNight, nightEnd, nightDeath, damageBeforeDusk, died, operations }
