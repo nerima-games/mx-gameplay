@@ -4,7 +4,7 @@
  * The executor only walks onto a floor it has seen and never next to lava, so a
  * step that turns out to have no floor fails there and another heading is tried.
  */
-import { BlockAxis, PositionAxis, blockPosition, blockTypeOfId, position } from '@nerima-games/mc-kernel'
+import { BlockAxis, PositionAxis, blockPosition, blockTypeOfId, position, type ItemType } from '@nerima-games/mc-kernel'
 import { Result } from 'effect'
 import type { AutopilotIntent } from './intent.js'
 import type { AutopilotObservation } from './observation.js'
@@ -31,7 +31,7 @@ const typeAt = (observation: AutopilotObservation, x: number, y: number, z: numb
 const isFluid = (type: string | undefined): boolean => type === 'water' || type === 'lava'
 
 /** Take the pickaxe in hand before cutting, so that the block drops and the cut is quick. */
-const cut = (observation: AutopilotObservation, selected: string | undefined, x: number, y: number, z: number): StairStep => {
+const cut = (observation: AutopilotObservation, selected: ItemType | undefined, x: number, y: number, z: number): StairStep => {
   const slots = observation.storage.inventory.slots
   const tool = PICKAXES.find((item) => slots.some((slot) => slot?.item === item))
   if (tool !== undefined && selected !== tool) return { _tag: 'Act', intent: { _tag: 'Select', location: { _tag: 'Inventory', slotIndex: slots.findIndex((slot) => slot?.item === tool) } } }
@@ -48,7 +48,7 @@ const walk = (x: number, y: number, z: number): StairStep => ({ _tag: 'Act', int
 const DESCENT_OVERSHOOT = 0.16
 
 /** Cut the next column from the head down and step into it, one level lower or higher. */
-export const stairStep = (observation: AutopilotObservation, direction: 'down' | 'up', heading: Heading, selected: string | undefined): StairStep => {
+export const stairStep = (observation: AutopilotObservation, direction: 'down' | 'up', heading: Heading, selected: ItemType | undefined): StairStep => {
   const feet = observation.pose.feetPosition
   const x = Math.floor(feet.x), y = Math.floor(feet.y), z = Math.floor(feet.z)
   const [dx, dz] = HEADINGS[heading]

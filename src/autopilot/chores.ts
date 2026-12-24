@@ -3,11 +3,12 @@
  * from danger. Each is a pure decision in the shape of `decideAutopilot`, so the
  * exploring layer can search and retry for it too.
  */
-import { BlockAxis, NonNegativeTickCount, PositionAxis, StackCount, blockPosition, blockTypeOfId, position, type ItemType } from '@nerima-games/mc-kernel'
+import { BlockAxis, NonNegativeTickCount, PositionAxis, SimulationTick, StackCount, blockPosition, blockTypeOfId, position, type ItemType } from '@nerima-games/mc-kernel'
 import { VANILLA_FUEL_RULES, VANILLA_SMELTING_RECIPES, craftGrid } from '@nerima-games/mc-sim'
-import { Array as Arr, Option, Result } from 'effect'
+import type { EntityKind } from '@nerima-games/mc-sim'
+import { Array as Arr, Brand, Option, Result } from 'effect'
 import { startAutopilot, type AutopilotDecision, type AutopilotMemory, type AutopilotObjective } from './decide.js'
-import type { AutopilotExploration } from './explore.js'
+import { ExplorationCount, ExplorationKey, type AutopilotExploration } from './explore.js'
 import type { AutopilotIntent, AutopilotOutcome } from './intent.js'
 import type { AutopilotObservation } from './observation.js'
 
@@ -30,12 +31,14 @@ const cookSecs = (input: string) => Number(Option.getOrThrow(Arr.findFirst(VANIL
 export type Chore = (memory: AutopilotMemory, observation: AutopilotObservation, lastOutcome: AutopilotOutcome | undefined) => AutopilotDecision
 
 const count = (observation: AutopilotObservation, item: ItemType): number => observation.storage.inventory.slots.reduce((sum, slot) => sum + (slot?.item === item ? slot.count : 0), 0)
-export const cookedMeat = (observation: AutopilotObservation): number => COOKED_MEATS.reduce((sum, item) => sum + count(observation, item), 0)
+export type MeatCount = number & Brand.Brand<'MeatCount'>
+export const MeatCount: Brand.Constructor<MeatCount> = Brand.nominal<MeatCount>()
+export const cookedMeat = (observation: AutopilotObservation): MeatCount => MeatCount(COOKED_MEATS.reduce((sum, item) => sum + count(observation, item), 0))
 
 /** A new objective searches afresh: regions gone through for something else may hold what it wants. */
 const nextExploration = (exploration: AutopilotExploration, sameObjective: boolean): AutopilotExploration => {
   const { last: _last, approach: _approach, stairs: _stairs, lowest: _lowest, batch: _batch, ...learnt } = exploration
-  return { ...learnt, ...(sameObjective && _stairs !== undefined ? { stairs: _stairs } : {}), visited: sameObjective ? learnt.visited : [], stalled: 0, progress: { mark: '', tick: 0 } }
+  return { ...learnt, ...(sameObjective && _stairs !== undefined ? { stairs: _stairs } : {}), visited: sameObjective ? learnt.visited : [], stalled: ExplorationCount(0), progress: { mark: ExplorationKey(''), tick: SimulationTick(0) } }
 }
 
 /** The memory the next element of a run starts from: what was learnt carries over, the phases of the last one do not. */
@@ -101,7 +104,7 @@ export const decideStockMeat: Chore = (memory, observation) => {
     // Too few animals gave too little: the loop above has already asked for more.
     if (raw === undefined) return gaveUp('NoVisibleAnimal')
     const load = count(observation, raw)
-    const next: AutopilotMemory = { ...memory, smeltPhase: 'fuel', ...(exploration === undefined ? {} : { exploration: { ...exploration, batch: load } }) }
+    const next: AutopilotMemory = { ...memory, smeltPhase: 'fuel', ...(exploration === undefined ? {} : { exploration: { ...exploration, batch: ExplorationCount(load) } }) }
     return continueWith(next, { _tag: 'Smelt', station, operation: { _tag: 'InsertInput', item: raw, count: StackCount(load) } })
   }
   // Without the size of the load, cook for the largest one a stock can need.
@@ -118,7 +121,7 @@ export const decideStockMeat: Chore = (memory, observation) => {
 }
 
 /** Walk directly away from the nearest of the threats given. */
-export const decideFlee = (threats: ReadonlyArray<string>): Chore => (memory, observation) => {
+export const decideFlee = (threats: ReadonlyArray<EntityKind>): Chore => (memory, observation) => {
   const feet = observation.pose.feetPosition
   const threat = observation.entities
     .filter((entity) => threats.includes(entity.kind))

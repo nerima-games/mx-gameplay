@@ -27,7 +27,7 @@ const quarry = (extra: ReadonlyArray<readonly [string, Parameters<typeof blockId
   const stores = { forDimension: () => world.chunkStore }
   const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
   const state = makeExecutorState()
-  let selected: string | undefined
+  let selected: 'stone_pickaxe' | undefined
   const observe = Effect.gen(function* () {
     const frame = yield* runtime.observe
     const storage = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)

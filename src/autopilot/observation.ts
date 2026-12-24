@@ -136,7 +136,7 @@ export const observeDistant = (input: DistantInput): Effect.Effect<NonNullable<A
       }
       if (block === 0) continue
       const passes = passedBySight(block)
-      const firstWater = !water && Result.getOrUndefined(blockTypeOfId(block)) === 'water'
+      const firstWater: boolean = !water && Result.getOrUndefined(blockTypeOfId(block)) === 'water'
       water ||= firstWater
       if (record && (!passes || firstWater)) blocks.set(key, { position: blockPosition(BlockAxis(bx), BlockAxis(by), BlockAxis(bz)), block })
       if (!passes) return false
