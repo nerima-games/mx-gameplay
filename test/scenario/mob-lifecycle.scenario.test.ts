@@ -754,6 +754,42 @@ describe('mob lifecycle gameplay scenarios', () => {
     }),
   )
 
+  it.effect('retires a mob arrow whose next tick leaves the projectile window', () =>
+    Effect.gen(function* () {
+      // A player at x=0.5 opens chunks -2..2, so x=47.5 is the last window chunk.
+      const rawId = 'mx-gameplay:mob:arrow:window-exit:0'
+      const savedArrow = flyingMobArrow(rawId, EntityId('scenario:window-exit-arrow'), position(47.5, 65.62, 0.5))
+      const projectileSnapshot = Schema.decodeUnknownSync(ProjectileServiceSnapshotSchema)({
+        projectiles: [{
+          ...savedArrow,
+          projectile: {
+            ...savedArrow.projectile,
+            velocity: { x: 60, y: 0, z: 0 },
+          },
+        }],
+      })
+      const harness = yield* makeHarness(
+        position(0.5, 64, 0.5),
+        floorWorld(0, 15),
+        ['0,0', '2,0', '3,0'],
+      )
+      yield* harness.time.setTimeOfDay(InterpolationFraction(0.9))
+      yield* harness.commit.coordinator.commit({
+        expectedRevision: yield* harness.commit.coordinator.revision,
+        expectedDimensions: [],
+        changes: [{ ownerId: PROJECTILE_REPLICATED_OWNER_ID, state: projectileSnapshot }],
+      })
+
+      yield* runFrame(harness.stages, DeltaTimeSecs(1 / 20))
+
+      const after = yield* harness.commit.coordinator.snapshot(
+        PROJECTILE_REPLICATED_OWNER_ID,
+        ProjectileServiceSnapshotSchema,
+      )
+      expect(after.state.projectiles).toStrictEqual([])
+    }),
+  )
+
   it.effect('stops SM3 movement after a zombie reaches its melee goal', () =>
     Effect.gen(function* () {
       // Vanilla oracle: Java Edition 26.3 zombies attack players at close range.

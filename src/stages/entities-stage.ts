@@ -516,6 +516,8 @@ type ProjectileWorldAdapter = Readonly<{
   readonly lineOfSight: (from: Position, to: Position, mode: 'voxel' | 'shape', distance: BlockLength) => Result.Result<boolean, ProjectileLineOfSightFailure>
   readonly resetUnloadedCells: () => void
   readonly unloadedEntryFraction: () => number | undefined
+  /** Fraction at which the last sweep leaves the requested chunks, as opposed to reaching one the store lacks. */
+  readonly windowExitFraction: () => number | undefined
 }>
 
 type ProjectileLineOfSightFailure = EntityWorldQueryFailure | Readonly<{
@@ -626,6 +628,8 @@ const projectileWorldFor = (
 
   let firstFailure: EntityWorldQueryFailure | undefined
   let firstUnloadedEntryFraction: number | undefined
+  let firstWindowExitFraction: number | undefined
+  const windowChunks = new Set(coords.map(({ cx, cz }) => `${Number(cx)},${Number(cz)}`))
   const rememberFailure = (failure: EntityWorldQueryFailure): void => {
     firstFailure ??= failure
   }
@@ -770,6 +774,10 @@ const projectileWorldFor = (
               if (entry !== undefined && (firstUnloadedEntryFraction === undefined || entry < firstUnloadedEntryFraction)) {
                 firstUnloadedEntryFraction = entry
               }
+              if (entry !== undefined && !windowChunks.has(`${Math.floor(x / CHUNK_SIZE_XZ)},${Math.floor(z / CHUNK_SIZE_XZ)}`) &&
+                (firstWindowExitFraction === undefined || entry < firstWindowExitFraction)) {
+                firstWindowExitFraction = entry
+              }
               continue
             }
             const surface = collisionSurfaceAtCell(cell)
@@ -796,8 +804,12 @@ const projectileWorldFor = (
     world,
     queryFailure: () => firstFailure,
     lineOfSight,
-    resetUnloadedCells: () => { firstUnloadedEntryFraction = undefined },
+    resetUnloadedCells: () => {
+      firstUnloadedEntryFraction = undefined
+      firstWindowExitFraction = undefined
+    },
     unloadedEntryFraction: () => firstUnloadedEntryFraction,
+    windowExitFraction: () => firstWindowExitFraction,
   }
 }
 
@@ -1106,7 +1118,11 @@ const launchAndStepMobProjectiles = (
     const hitElapsed = preview.hit === undefined
       ? PROJECTILE_FIXED_STEP_SECONDS
       : Number(preview.hit.flightTimeSeconds) - Number(record.projectile.ageSeconds)
-    if (unloadedEntry !== undefined && unloadedEntry * PROJECTILE_FIXED_STEP_SECONDS <= hitElapsed) continue
+    if (unloadedEntry !== undefined && unloadedEntry * PROJECTILE_FIXED_STEP_SECONDS <= hitElapsed) {
+      // A chunk the store has not loaded yet is worth waiting for; one outside the window may never be read.
+      if (projectileAdapter.windowExitFraction() === unloadedEntry) retiredIds.push(record.id)
+      continue
+    }
     if (guided && updatedGuidance !== undefined) {
       tracking[id] = updatedGuidance
       updatedProjectiles.set(id, guidedRecord)
