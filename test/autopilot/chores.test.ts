@@ -1,7 +1,7 @@
 import { describe, expect, it } from '@effect/vitest'
 import { blockIdOf, BlockIdSchema, InterpolationFraction, RandomSeed, StackCount } from '@nerima-games/mc-kernel'
-import { itemStack, PlayerStorageSnapshotSchema, timeOfDay } from '@nerima-games/mc-sim'
-import { Effect, Option, Result } from 'effect'
+import { itemStack, PlayerStorageSnapshotSchema, ReplicatedPlayerPoseSchema, timeOfDay } from '@nerima-games/mc-sim'
+import { Effect, Option, Result, Schema } from 'effect'
 import { runFullRun } from '../../apps/progression-bot/full-run.js'
 import { makeBotSession, runProgressionBot } from '../../apps/progression-bot/main.js'
 import { decideStockMeat, nextElementMemory } from '../../src/autopilot/chores.js'
@@ -57,7 +57,8 @@ describe('chores', () => {
     let calls = 0
     const furnace: HeadlessRuntime['furnace'] = { ...real.furnace, operate: (intent) => (calls += 1) === 2 ? Effect.succeed({ _tag: 'NoRoom' } as never) : real.furnace.operate(intent) }
     const runtime: HeadlessRuntime = Object.create(real, { furnace: { value: furnace, enumerable: true } })
-    const start = { pose: { feetPosition: position(8.5, 64, 8.5), yawRadians: 0, pitchRadians: 0 }, tick: (yield* real.observe).tick }
+    const pose = Schema.decodeUnknownSync(ReplicatedPlayerPoseSchema)({ feetPosition: { x: 8.5, y: 64, z: 8.5, dimension: 'overworld' }, yawRadians: 0, pitchRadians: 0 })
+    const start = { pose, tick: (yield* real.observe).tick }
     const memory = { ...startAutopilot(cookMeat, RandomSeed(1)), exploration: startExploration(start) }
     const result = yield* runProgressionBot(runtime, stores, cookMeat, RandomSeed(1), (seen) => seen.tick > 2000, { memory })
     expect(result).toMatchObject({ _tag: 'Finished' })

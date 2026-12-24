@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@effect/vitest'
-import { blockIdOf, BlockIdSchema, EntityId, NonNegativeTickCount, RandomSeed, SimulationTick } from '@nerima-games/mc-kernel'
-import { EntityKind, itemStack, PlayerStorageSnapshotSchema, SPAWN_VITALS } from '@nerima-games/mc-sim'
+import { blockIdOf, BlockIdSchema, EntityId, NonNegativeTickCount, RandomSeed, SimulationTick, StackCount, WorldPositionSchema } from '@nerima-games/mc-kernel'
+import { EntityKind, itemStack, PlayerStorageSnapshotSchema, ReplicatedPlayerPoseSchema, SPAWN_VITALS } from '@nerima-games/mc-sim'
 import { Effect, Option, Result, Schema } from 'effect'
 import { runProgressionBot } from '../../apps/progression-bot/main.js'
 import { startAutopilot, type AutopilotDecision, type AutopilotMemory } from '../../src/autopilot/decide.js'
@@ -12,17 +12,19 @@ import { makeInMemoryWorld } from '../../src/domain/in-memory-world.js'
 import { makeHeadlessRuntime, type HeadlessRuntime } from '../../src/headless/runtime.js'
 import { blockPosition, position } from '../support/coordinate-fixtures.js'
 
+const worldPosition = (x: number, y: number, z: number) => Schema.decodeUnknownSync(WorldPositionSchema)({ x, y, z, dimension: 'overworld' })
+const poseAt = (x: number, y: number, z: number) => Schema.decodeUnknownSync(ReplicatedPlayerPoseSchema)({ feetPosition: { x, y, z, dimension: 'overworld' }, yawRadians: 0, pitchRadians: 0 })
 const block = (name: Parameters<typeof blockIdOf>[0]) => Option.getOrThrow(blockIdOf(name))
 
-const inventory = (items: ReadonlyArray<readonly [string, number]>): AutopilotObservation['storage'] => Schema.decodeUnknownSync(PlayerStorageSnapshotSchema)({
-  inventory: { slots: Array.from({ length: 36 }, (_, index) => items[index] === undefined ? undefined : Result.getOrThrow(itemStack(items[index][0], items[index][1] as never))) },
+const inventory = (items: ReadonlyArray<readonly [Parameters<typeof itemStack>[0], number]>): AutopilotObservation['storage'] => Schema.decodeUnknownSync(PlayerStorageSnapshotSchema)({
+  inventory: { slots: Array.from({ length: 36 }, (_, index) => items[index] === undefined ? undefined : Result.getOrThrow(itemStack(items[index][0], StackCount(items[index][1])))) },
   inventoryDurability: Array.from({ length: 36 }, () => null),
   equipment: { slots: { head: null, chest: null, legs: null, feet: null, offhand: null }, durability: { head: null, chest: null, legs: null, feet: null, offhand: null } },
 })
 
-const observation = (changes: Partial<AutopilotObservation> = {}, items: ReadonlyArray<readonly [string, number]> = []): AutopilotObservation => ({
+const observation = (changes: Partial<AutopilotObservation> = {}, items: ReadonlyArray<readonly [Parameters<typeof itemStack>[0], number]> = []): AutopilotObservation => ({
   tick: SimulationTick(100),
-  pose: { feetPosition: position(8.5, 64, 8.5), yawRadians: 0, pitchRadians: 0 },
+  pose: poseAt(8.5, 64, 8.5),
   storage: inventory(items),
   vitals: SPAWN_VITALS,
   time: { ticks: 0, dayLengthTicks: 24000 } as AutopilotObservation['time'],
@@ -32,7 +34,7 @@ const observation = (changes: Partial<AutopilotObservation> = {}, items: Readonl
   ...changes,
 })
 
-const cow = (x: number, z: number) => ({ id: EntityId('cow-1'), kind: EntityKind('cow'), position: position(x, 64, z) })
+const cow = (x: number, z: number) => ({ id: EntityId('cow-1'), kind: EntityKind('cow'), position: worldPosition(x, 64, z) })
 
 const cookMeat = (changes: Partial<AutopilotMemory> = {}): AutopilotMemory => ({
   ...startAutopilot({ start: GoalStageId('cook-meat'), end: GoalStageId('cook-meat') }, RandomSeed(1)),
@@ -91,7 +93,7 @@ describe('exploring layer', () => {
   })
 
   it('goes on to another region once one has been reached', () => {
-    const here = (x: number, z: number, tick: number) => observation({ tick: SimulationTick(tick), pose: { feetPosition: position(x, 64, z), yawRadians: 0, pitchRadians: 0 }, blocks: [{ position: blockPosition(Math.floor(x), 64, Math.floor(z) + 1), block: block('furnace') }] })
+    const here = (x: number, z: number, tick: number) => observation({ tick: SimulationTick(tick), pose: poseAt(x, 64, z), blocks: [{ position: blockPosition(Math.floor(x), 64, Math.floor(z) + 1), block: block('furnace') }] })
     const first = continued(decideExploring(cookMeat(), here(8.5, 8.5, 100), undefined))
     if (first.intent._tag !== 'Walk') throw new Error('expected a walk')
     const target = first.intent.destination
@@ -120,7 +122,7 @@ describe('exploring layer', () => {
     for (let y = 60; y <= 72; y += 1) for (let z = 4; z <= 12; z += 1) blocks.set(`11,${y},${z}`, block('stone'))
     const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,0'] } })
     const seen = yield* observeDistant({
-      pose: { feetPosition: position(8.5, 64, 8.5), yawRadians: 0, pitchRadians: 0 },
+      pose: poseAt(8.5, 64, 8.5),
       entities: [{ ...cow(14.5, 8.5), id: EntityId('behind-the-wall') }, cow(8.5, 13.5)],
       getBlock: world.chunkStore.getBlock,
     })

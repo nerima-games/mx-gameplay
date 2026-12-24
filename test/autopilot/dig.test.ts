@@ -26,6 +26,8 @@ const quarry = (extra: ReadonlyArray<readonly [string, Parameters<typeof blockId
   })
   const stores = { forDimension: () => world.chunkStore }
   const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
+  // A player that has just spawned reports no ground under it until one tick has run.
+  yield* runtime.tick({ movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, sprint: false })
   const state = makeExecutorState()
   let selected: 'stone_pickaxe' | undefined
   const observe = Effect.gen(function* () {

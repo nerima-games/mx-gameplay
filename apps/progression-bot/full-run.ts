@@ -177,6 +177,8 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
         }
         break
       }
+      // A night met during an earlier element ends the hunt for wool as well.
+      if (element === stage('shelter-or-bed') && nights > 0) { skipped = true; break }
       const { result, interrupt } = yield* attempt(objective, element === 'stock-meat' ? decideStockMeat : undefined, true)
       if (interrupt === 'eat') {
         const eaten = yield* attempt(meal, decideEat, false)

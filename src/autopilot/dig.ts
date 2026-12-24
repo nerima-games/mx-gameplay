@@ -38,14 +38,7 @@ const cut = (observation: AutopilotObservation, selected: ItemType | undefined, 
   return { _tag: 'Act', intent: { _tag: 'Break', target: blockPosition(BlockAxis(x), BlockAxis(y), BlockAxis(z)) } }
 }
 
-const walk = (x: number, y: number, z: number): StairStep => ({ _tag: 'Act', intent: { _tag: 'Walk', destination: position(PositionAxis(x), PositionAxis(y), PositionAxis(z)) } })
-
-/**
- * A walk arrives within 0.35 of its destination on horizontal distance alone, while the body,
- * 0.3 to each side, still rests on the step above until its middle is 0.3 into the next column.
- * Aiming this far past the middle makes both true at once; aiming further clears the gap.
- */
-const DESCENT_OVERSHOOT = 0.16
+const walk = (x: number, y: number, z: number): StairStep => ({ _tag: 'Act', intent: { _tag: 'Walk', destination: position(PositionAxis(x + 0.5), PositionAxis(y), PositionAxis(z + 0.5)) } })
 
 /** Cut the next column from the head down and step into it, one level lower or higher. */
 export const stairStep = (observation: AutopilotObservation, direction: 'down' | 'up', heading: Heading, selected: ItemType | undefined): StairStep => {
@@ -53,23 +46,18 @@ export const stairStep = (observation: AutopilotObservation, direction: 'down' |
   const x = Math.floor(feet.x), y = Math.floor(feet.y), z = Math.floor(feet.z)
   const [dx, dz] = HEADINGS[heading]
   const nx = x + dx, nz = z + dz
-  // A walk can arrive while the body still hangs over the step above; land before cutting on.
-  const support = Math.floor(feet.y - 0.001)
-  if (typeAt(observation, x, support, z) === undefined) return walk(x + 0.5 + dx * DESCENT_OVERSHOOT, support, z + 0.5 + dz * DESCENT_OVERSHOOT)
   const clear: ReadonlyArray<readonly [number, number, number]> = direction === 'down'
     ? [[nx, y + 1, nz], [nx, y, nz], [nx, y - 1, nz]]
     : [[x, y + 2, z], [nx, y + 2, nz], [nx, y + 1, nz]]
   // Opening a cell beside a fluid would let it in.
   const wet = clear.some(([cx, cy, cz]) => [[0, 0, 0], [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, 0, 1], [0, 0, -1]].some(([ox, oy, oz]) => isFluid(typeAt(observation, cx + ox!, cy + oy!, cz + oz!))))
   if (wet) return { _tag: 'Refused' }
-  // Going up needs something to step onto.
-  if (direction === 'up' && typeAt(observation, nx, y, nz) === undefined) return { _tag: 'Refused' }
   for (const [cx, cy, cz] of clear) {
     const type = typeAt(observation, cx, cy, cz)
     if (type === 'bedrock') return { _tag: 'Refused' }
     if (type !== undefined) return cut(observation, selected, cx, cy, cz)
   }
-  return direction === 'down'
-    ? walk(nx + 0.5 + dx * DESCENT_OVERSHOOT, y - 1, nz + 0.5 + dz * DESCENT_OVERSHOOT)
-    : walk(nx + 0.5, y + 1, nz + 0.5)
+  // Going up needs something to step onto, which the wall above it hides until that is cut.
+  if (direction === 'up' && typeAt(observation, nx, y, nz) === undefined) return { _tag: 'Refused' }
+  return walk(nx, direction === 'down' ? y - 1 : y + 1, nz)
 }
