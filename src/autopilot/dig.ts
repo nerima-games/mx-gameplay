@@ -53,6 +53,9 @@ export const stairStep = (observation: AutopilotObservation, direction: 'down' |
   const x = Math.floor(feet.x), y = Math.floor(feet.y), z = Math.floor(feet.z)
   const [dx, dz] = HEADINGS[heading]
   const nx = x + dx, nz = z + dz
+  // A walk can arrive while the body still hangs over the step above; land before cutting on.
+  const support = Math.floor(feet.y - 0.001)
+  if (typeAt(observation, x, support, z) === undefined) return walk(x + 0.5 + dx * DESCENT_OVERSHOOT, support, z + 0.5 + dz * DESCENT_OVERSHOOT)
   const clear: ReadonlyArray<readonly [number, number, number]> = direction === 'down'
     ? [[nx, y + 1, nz], [nx, y, nz], [nx, y - 1, nz]]
     : [[x, y + 2, z], [nx, y + 2, nz], [nx, y + 1, nz]]

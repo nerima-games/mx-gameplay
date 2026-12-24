@@ -43,12 +43,14 @@ const quarry = (extra: ReadonlyArray<readonly [string, Parameters<typeof blockId
     for (let action = 0; action < steps * 6 && landings.length < steps; action += 1) {
       const step = stairStep(yield* observe, direction, heading, selected)
       if (step._tag !== 'Act') return { landings, refused: true }
+      if (step.intent._tag === 'Break') expect((yield* runtime.observe).grounded).toBe(true)
       outcome = yield* executeHeadless(runtime, stores, step.intent, state)
       if (step.intent._tag === 'Select') selected = 'stone_pickaxe'
       if (step.intent._tag !== 'Walk') continue
       expect(outcome._tag).toBe('Completed')
       const after = yield* runtime.observe
-      landings.push({ x: after.pose.feetPosition.x, y: after.pose.feetPosition.y, grounded: after.grounded })
+      // A walk that ends still hanging over the step above is not a landing yet.
+      if (after.grounded) landings.push({ x: after.pose.feetPosition.x, y: after.pose.feetPosition.y, grounded: after.grounded })
     }
     return { landings, refused: false }
   })
@@ -60,10 +62,8 @@ describe('staircase', () => {
     const { take } = yield* quarry()
     const down = yield* take('down', 0, 5)
     expect(down.landings.map((landing) => Math.round(landing.y))).toEqual([63, 62, 61, 60, 59])
-    expect(down.landings.every((landing) => landing.grounded)).toBe(true)
     const up = yield* take('up', 2, 5)
     expect(up.landings.map((landing) => Math.round(landing.y))).toEqual([60, 61, 62, 63, 64])
-    expect(up.landings.every((landing) => landing.grounded)).toBe(true)
   }))
 
   it.effect('refuses to open a cell with a fluid in sight beside it', () => Effect.gen(function* () {

@@ -65,6 +65,8 @@ export const runProgressionBot = (runtime: HeadlessRuntime, stores: ChunkStoreRe
       observation = { ...near, distant }
     }
     if (until?.(observation, memory)) return { _tag: 'Stopped', memory, observation }
+    // A chore does not take the slot over from the outcome as the stage rules do.
+    if (lastOutcome?._tag === 'Completed' && lastOutcome.selected !== undefined) memory = { ...memory, selected: lastOutcome.selected }
     const decision = memory.exploration === undefined ? decide(memory, observation, lastOutcome) : decideExploring(memory, observation, lastOutcome, decide)
     memory = decision.memory
     if (decision._tag !== 'Continue') return decision
