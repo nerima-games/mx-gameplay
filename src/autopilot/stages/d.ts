@@ -107,7 +107,9 @@ export const decideGroupD = (memory: AutopilotMemory, observation: AutopilotObse
     if (empty !== undefined) return count('eye_of_ender') === 0 ? prerequisite('ender-eyes') : (hold('eye_of_ender') ?? action({ _tag: 'UseBlock', target: empty.position }))
     if (frames.length === 0) return prerequisite('stronghold')
     const center = ringCenter(frames, observation.blocks, feet, memory.end)
-    const angle = Math.atan2(feet.z - (center.z + 0.5), feet.x - (center.x + 0.5)) + RING_WALK_STEP_RADIANS
+    const bearingFromCenter = Math.atan2(feet.z - (center.z + 0.5), feet.x - (center.x + 0.5))
+    // Stop on exact multiples of the step: the side points see the middle frames, and only the diagonals see past the frames into the portal.
+    const angle = (Math.round(bearingFromCenter / RING_WALK_STEP_RADIANS) + 1) * RING_WALK_STEP_RADIANS
     return walkTo(center.x + 0.5 + Math.cos(angle) * RING_WALK_RADIUS, feet.y, center.z + 0.5 + Math.sin(angle) * RING_WALK_RADIUS)
   }
   if (end === 'stronghold') {
