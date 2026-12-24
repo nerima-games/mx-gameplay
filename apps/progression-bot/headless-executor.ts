@@ -20,7 +20,7 @@ import { walkHeadless } from './walk.js'
 const MINING_TICK_LIMIT = 400
 const idle = { movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, sprint: false }
 
-type ExecutorState = { readonly selected: () => StorageLocation | undefined; readonly select: (location: StorageLocation) => void }
+export type ExecutorState = { readonly selected: () => StorageLocation | undefined; readonly select: (location: StorageLocation) => void }
 export const makeExecutorState = (): ExecutorState => {
   let selected: StorageLocation | undefined
   return { selected: () => selected, select: (location) => { selected = location } }

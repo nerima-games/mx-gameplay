@@ -1,0 +1,92 @@
+import { describe, expect, it } from '@effect/vitest'
+import { blockIdOf, BlockIdSchema, InterpolationFraction, RandomSeed, StackCount } from '@nerima-games/mc-kernel'
+import { itemStack, PlayerStorageSnapshotSchema, timeOfDay } from '@nerima-games/mc-sim'
+import { Effect, Option, Result } from 'effect'
+import { runFullRun } from '../../apps/progression-bot/full-run.js'
+import { makeBotSession, runProgressionBot } from '../../apps/progression-bot/main.js'
+import { decideStockMeat, nextElementMemory } from '../../src/autopilot/chores.js'
+import { startAutopilot } from '../../src/autopilot/decide.js'
+import { startExploration } from '../../src/autopilot/explore.js'
+import type { MobBehaviour } from '../../src/domain/entities/mob-frame.js'
+import { GoalStageId } from '../../src/domain/goal-catalog.js'
+import { makeInMemoryWorld } from '../../src/domain/in-memory-world.js'
+import { makeHeadlessRuntime, type HeadlessRuntime } from '../../src/headless/runtime.js'
+import { GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../../src/stages/gameplay-owner-registrations.js'
+import { position } from '../support/coordinate-fixtures.js'
+
+const block = (name: Parameters<typeof blockIdOf>[0]) => Option.getOrThrow(blockIdOf(name))
+const items = (stacks: ReadonlyArray<readonly [Parameters<typeof itemStack>[0], number]>) => stacks.map(([item, count]) => Result.getOrThrow(itemStack(item, StackCount(count))))
+
+const ground = (name: Parameters<typeof blockIdOf>[0]) => {
+  const blocks = new Map<string, typeof BlockIdSchema.Type>()
+  for (let x = 0; x < 16; x += 1) for (let z = 0; z < 16; z += 1) for (let y = 58; y <= 63; y += 1) blocks.set(`${x},${y},${z}`, block(name))
+  return blocks
+}
+
+const countOf = (runtime: HeadlessRuntime, item: string) => Effect.map(
+  runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema),
+  (storage) => storage.state.inventory.slots.reduce((sum, slot) => sum + (slot?.item === item ? slot.count : 0), 0),
+)
+
+const cookMeat = { start: GoalStageId('cook-meat'), end: GoalStageId('cook-meat') }
+
+describe('chores', () => {
+  it.effect('cooks one piece for the stage and then the rest of the stock in one load', () => Effect.gen(function* () {
+    const blocks = ground('stone')
+    blocks.set('9,64,8', block('furnace'))
+    const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,0'] }, inventory: items([['beef', 8], ['coal', 4]]), spawnPose: { feetPosition: position(8.5, 64, 8.5), yawRadians: 0, pitchRadians: 0 } })
+    const stores = { forDimension: () => world.chunkStore }
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
+    const session = makeBotSession()
+    const first = yield* runProgressionBot(runtime, stores, cookMeat, RandomSeed(1), undefined, { session })
+    expect(first).toMatchObject({ _tag: 'Finished' })
+    expect(yield* countOf(runtime, 'cooked_beef')).toBe(1)
+    const next = nextElementMemory(first.memory, cookMeat)
+    expect(next.smeltPhase).toBeUndefined()
+    const second = yield* runProgressionBot(runtime, stores, cookMeat, RandomSeed(1), undefined, { session, memory: next, decide: decideStockMeat })
+    expect(second).toMatchObject({ _tag: 'Finished' })
+    expect(yield* countOf(runtime, 'cooked_beef')).toBe(8)
+  }))
+
+  it.effect('still cooks the meat when one furnace action fails', () => Effect.gen(function* () {
+    const blocks = ground('stone')
+    blocks.set('9,64,8', block('furnace'))
+    const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,0'] }, inventory: items([['beef', 1], ['coal', 2]]), spawnPose: { feetPosition: position(8.5, 64, 8.5), yawRadians: 0, pitchRadians: 0 } })
+    const stores = { forDimension: () => world.chunkStore }
+    const real = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
+    let calls = 0
+    const furnace: HeadlessRuntime['furnace'] = { ...real.furnace, operate: (intent) => (calls += 1) === 2 ? Effect.succeed({ _tag: 'NoRoom' } as never) : real.furnace.operate(intent) }
+    const runtime: HeadlessRuntime = Object.create(real, { furnace: { value: furnace, enumerable: true } })
+    const start = { pose: { feetPosition: position(8.5, 64, 8.5), yawRadians: 0, pitchRadians: 0 }, tick: (yield* real.observe).tick }
+    const memory = { ...startAutopilot(cookMeat, RandomSeed(1)), exploration: startExploration(start) }
+    const result = yield* runProgressionBot(runtime, stores, cookMeat, RandomSeed(1), (seen) => seen.tick > 2000, { memory })
+    expect(result).toMatchObject({ _tag: 'Finished' })
+    expect(yield* countOf(runtime, 'cooked_beef')).toBe(1)
+    expect(calls).toBeGreaterThan(3)
+  }))
+
+  it.effect('passes the first night in a shelter on flat dirt with no sheep, and climbs out', () => Effect.gen(function* () {
+    const world = yield* makeInMemoryWorld<MobBehaviour>({
+      world: { blocks: ground('dirt'), loaded: ['0,0'] },
+      inventory: items([['stone_pickaxe', 1], ['stone_sword', 1], ['dirt', 16], ['cooked_beef', 1]]),
+      spawnPose: { feetPosition: position(8.5, 64, 8.5), yawRadians: 0, pitchRadians: 0 },
+    })
+    // Just inside the last minute before night.
+    yield* world.time.setTimeOfDay(InterpolationFraction(0.71))
+    const stores = { forDimension: () => world.chunkStore }
+    const real = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
+    // Most of the night is skipped; nothing happens in a closed shelter.
+    const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
+      yield* real.tick(input)
+      const fraction = timeOfDay(yield* world.time.snapshot)
+      if (fraction > 0.76) yield* world.time.setTimeOfDay(InterpolationFraction(0.24))
+    })
+    const runtime: HeadlessRuntime = Object.create(real, { tick: { value: tick, enumerable: true } })
+    const records: Array<Readonly<Record<string, unknown>>> = []
+    const result = yield* runFullRun(runtime, stores, RandomSeed(1), { through: 'first-night', note: (record) => { records.push(record) } })
+    expect(result, JSON.stringify(result)).toEqual({ _tag: 'Finished' })
+    expect(records.map((record) => record['type'])).toContain('shelter')
+    expect((yield* runtime.observe).pose.feetPosition.y).toBeGreaterThanOrEqual(64)
+    expect((yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints).toBe(20)
+  }))
+})

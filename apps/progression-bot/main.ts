@@ -3,19 +3,39 @@ import { PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, type WorldCom
 import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { Effect, Schema } from 'effect'
 import { decideAutopilot, startAutopilot, type AutopilotDecision, type AutopilotMemory, type AutopilotObjective } from '../../src/autopilot/decide.js'
+import { decideExploring } from '../../src/autopilot/explore.js'
 import type { AutopilotOutcome } from '../../src/autopilot/intent.js'
-import { observeForAutopilot, type AutopilotObservation } from '../../src/autopilot/observation.js'
+import { observeDistant, observeForAutopilot, type AutopilotObservation } from '../../src/autopilot/observation.js'
 import type { HeadlessRuntime } from '../../src/headless/runtime.js'
 import { GAMEPLAY_ENTITIES_OWNER_ID, GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID, GameplayEntityRosterSchema } from '../../src/stages/gameplay-owner-registrations.js'
-import { executeHeadless, makeExecutorState } from './headless-executor.js'
+import { executeHeadless, makeExecutorState, type ExecutorState } from './headless-executor.js'
 import { inventoryGoals } from '../../src/stages/goal-observation.js'
 
 const endStages: ReadonlyArray<string> = ['ender-eyes', 'throw-eye', 'stronghold', 'insert-eye', 'enter-end', 'defeat-dragon', 'return-portal']
 
-export const runProgressionBot = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, objective: AutopilotObjective, seed: RandomSeed, until?: (observation: AutopilotObservation) => boolean): Effect.Effect<Exclude<AutopilotDecision, { readonly _tag: 'Continue' }> | { readonly _tag: 'Stopped'; readonly memory: AutopilotMemory; readonly observation: AutopilotObservation }, WorldCommitCoordinatorError | Schema.SchemaError | Effect.Error<HeadlessRuntime["state"]["survivalHunger"]["snapshot"]>> => Effect.gen(function* () {
-  let memory = startAutopilot(objective, seed)
+/** Far sight is looked over again after moving this far, or after this long. */
+const DISTANT_MOVE = 8
+const DISTANT_TICKS = 200
+
+/** What a run made of several objectives carries from one call to the next. */
+export type BotSession = {
+  readonly executor: ExecutorState
+  distant?: Readonly<{ dimension: string; x: number; z: number; tick: number; blocks: NonNullable<AutopilotObservation['distant']>['blocks'] }>
+}
+export const makeBotSession = (): BotSession => ({ executor: makeExecutorState() })
+
+export type BotOptions = Readonly<{
+  /** Start from this memory instead of a fresh one; an `exploration` in it turns the exploring layer on. */
+  memory?: AutopilotMemory
+  decide?: typeof decideAutopilot
+  session?: BotSession
+}>
+
+export const runProgressionBot = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, objective: AutopilotObjective, seed: RandomSeed, until?: (observation: AutopilotObservation, memory: AutopilotMemory) => boolean, options: BotOptions = {}): Effect.Effect<Exclude<AutopilotDecision, { readonly _tag: 'Continue' }> | { readonly _tag: 'Stopped'; readonly memory: AutopilotMemory; readonly observation: AutopilotObservation }, WorldCommitCoordinatorError | Schema.SchemaError | Effect.Error<HeadlessRuntime["state"]["survivalHunger"]["snapshot"]>> => Effect.gen(function* () {
+  let memory = options.memory ?? startAutopilot(objective, seed)
   let lastOutcome: AutopilotOutcome | undefined
-  const executorState = makeExecutorState()
+  const session = options.session ?? makeBotSession()
+  const decide = options.decide ?? decideAutopilot
   for (;;) {
     const frame = yield* runtime.observe
     const player = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)
@@ -27,18 +47,27 @@ export const runProgressionBot = (runtime: HeadlessRuntime, stores: ChunkStoreRe
       ...end.eyes.map((eye) => ({ id: eye.id, kind: EntityKind('eye_of_ender'), at: eye.position, dimension: player.state.pose.feetPosition.dimension })),
       ...(end.dragon === undefined ? [] : [{ id: EntityId(end.dragon.id), kind: EntityKind('ender_dragon'), at: end.dragon.position, dimension: 'end' as const }]),
     ], (entity) => Effect.map(Schema.decodeUnknownEffect(WorldPositionSchema)({ ...entity.at, dimension: entity.dimension }), (position) => ({ id: entity.id, kind: entity.kind, position })))
-    const observation = yield* observeForAutopilot({
-      tick: frame.tick, pose: player.state.pose, storage: storage.state, vitals, time: frame.time,
-      entities: [
-        ...(yield* Effect.forEach(roster.state.entities, (entity) => Effect.map(Schema.decodeUnknownEffect(WorldPositionSchema)({ ...entity.feetPosition, dimension: entity.dimension }), (position) => ({ id: entity.id, kind: entity.kind, position })))),
-        ...endEntities,
-      ],
-      goals: inventoryGoals(storage.state), getBlock: stores.forDimension(player.state.pose.feetPosition.dimension).getBlock,
+    const entities = [
+      ...(yield* Effect.forEach(roster.state.entities, (entity) => Effect.map(Schema.decodeUnknownEffect(WorldPositionSchema)({ ...entity.feetPosition, dimension: entity.dimension }), (position) => ({ id: entity.id, kind: entity.kind, position })))),
+      ...endEntities,
+    ]
+    const getBlock = stores.forDimension(player.state.pose.feetPosition.dimension).getBlock
+    const near = yield* observeForAutopilot({
+      tick: frame.tick, pose: player.state.pose, storage: storage.state, vitals, time: frame.time, entities, goals: inventoryGoals(storage.state), getBlock,
     })
-    if (until?.(observation)) return { _tag: 'Stopped', memory, observation }
-    const decision = decideAutopilot(memory, observation, lastOutcome)
+    let observation: AutopilotObservation = near
+    if (memory.exploration !== undefined) {
+      const { x, z, dimension } = player.state.pose.feetPosition
+      const last = session.distant
+      const fresh = last !== undefined && last.dimension === dimension && Math.hypot(x - last.x, z - last.z) < DISTANT_MOVE && frame.tick - last.tick < DISTANT_TICKS
+      const distant = yield* observeDistant({ pose: player.state.pose, entities, getBlock, ...(fresh ? { blocks: last.blocks } : {}) })
+      if (!fresh) session.distant = { dimension, x, z, tick: frame.tick, blocks: distant.blocks }
+      observation = { ...near, distant }
+    }
+    if (until?.(observation, memory)) return { _tag: 'Stopped', memory, observation }
+    const decision = memory.exploration === undefined ? decide(memory, observation, lastOutcome) : decideExploring(memory, observation, lastOutcome, decide)
     memory = decision.memory
     if (decision._tag !== 'Continue') return decision
-    lastOutcome = yield* executeHeadless(runtime, stores, decision.intent, executorState)
+    lastOutcome = yield* executeHeadless(runtime, stores, decision.intent, session.executor)
   }
 })
