@@ -342,6 +342,7 @@ describe('exploring decisions', () => {
   it('makes room by cutting a wall or else stepping aside', () => {
     expect(act(lacking('NoPlacementSpace', see({ blocks: [cube(9, 64, 8, 'stone')] })))).toMatchObject({ _tag: 'Break' })
     expect(act(lacking('NoWalkableFloor', see()))).toMatchObject({ _tag: 'Walk' })
+    expect(act(lacking('NoWalkableFloor', see({ blocks: [cube(9, 64, 8, 'nether_portal')] })))).toMatchObject({ _tag: 'Walk' })
     const ledge = layered({ banned: { [ExplorationKey('room:8,8')]: SimulationTick(700) } })
     expect(act(lacking('NoPlacementSpace', see({}, [['cobblestone', 4]]), { ...ledge, selected: slot(0) }))).toMatchObject({ _tag: 'Place', target: { y: 63 } })
     expect(act(lacking('NoPlacementSpace', see(), ledge))).toBe('SearchExhausted')
@@ -647,6 +648,7 @@ describe('portal and hunt decisions', () => {
     for (const [x, y, z] of [[7, 64, 8], [11, 64, 8], [9, 63, 8], [9, 64, 6], [9, 64, 11], [9, 67, 8], [10, 68, 8], [10, 67, 7]] as const) expect(room(0, cube(x, y, z, 'stone'))).toBe('Refused')
     expect(room(1, cube(10, 64, 9, 'stone'))).toEqual([10, 64, 9])
     expect(room(3, cube(7, 64, 6, 'stone'))).toEqual([7, 64, 6])
+    expect(room(0, cube(9, 64, 8, 'obsidian'), cube(10, 64, 8, 'stone'))).toEqual([10, 64, 8])
     expect(room(0, cube(9, 64, 8, 'stone'), cube(9, 65, 8, 'water'))).toBe('Refused')
   })
 
@@ -704,14 +706,17 @@ describe('portal and hunt decisions', () => {
     expect(act(run([['cobblestone', 4]], { approach: laying.memory.exploration!.approach! }))).toMatchObject({ _tag: 'Select', location: slot(0) })
     const across = run([['cobblestone', 4]], { approach: { key, tried: { [key]: { best: ExplorationDistance(99), misses: ExplorationCount(0), escaped: true } } } })
     expect(across.memory.exploration?.last?.key).toBe(key)
+    expect(across.memory.exploration?.approach?.tried[key]?.escaped).toBeUndefined()
     const stranded = run([], lost)
     expect(act(stranded)).toEqual({ _tag: 'Wait', ticks: 1 })
     expect(stranded.memory.exploration?.banned[key]).toBeGreaterThan(9_999_999)
   })
 
   it('cuts its way up where there is only rock around', () => {
-    const run = (pose: AutopilotObservation['pose'], far: number, blocks: AutopilotObservation['blocks']) =>
-      lacking('NoVisibleGravel', see({ pose, blocks, distant: { blocks: [cube(8 + far, 66, 8, 'stone')], entities: [] } })).memory.exploration
+    const run = (pose: AutopilotObservation['pose'], far: number, blocks: AutopilotObservation['blocks'], changes: Partial<AutopilotExploration> = {}) =>
+      lacking('NoVisibleGravel', see({ pose, blocks, distant: { blocks: [cube(8 + far, 66, 8, 'stone')], entities: [] } }), layered(changes)).memory.exploration
+    const cutting = { last: { tick: SimulationTick(90), key: ExplorationKey('reach:7,8'), intent: { _tag: 'Wait' as const, ticks: NonNegativeTickCount(1) }, before: stage('cook-meat') } }
+    expect(run(below(8.5), 9, [cube(7, 64, 8, 'stone')], cutting)?.stairs).toBeUndefined()
     const step = (y: number) => [cube(7, y, 8, 'stone')]
     expect(run(below(8.5), 9, step(64))?.stairs).toMatchObject({ top: 72, escape: true })
     expect(run(poseAt(8.5, 33, 8.5), 9, step(33))?.stairs).toMatchObject({ top: 41, escape: true })
@@ -733,7 +738,13 @@ describe('portal and hunt decisions', () => {
     expect(act(run(8.5, [10, 60, 8]))).toMatchObject({ _tag: 'Walk', destination: { x: 7.5, y: 63 } })
     expect(act(run(5.5, [10, 60, 8]))).toMatchObject({ _tag: 'Walk', destination: { x: 6.5, y: 63 } })
     expect(act(run(8.5, [10, 60, 8], { stairs: { ...stairs, heading: 1, refused: ExplorationCount(1) } }))).toMatchObject({ _tag: 'Walk', destination: { x: 8.5, y: 63, z: 9.5 } })
-    expect(run(3.5, [10, 60, 8]).memory.exploration?.last?.key).toBe('block:10,60,8')
+    expect(run(0.5, [10, 60, 8]).memory.exploration?.last?.key).toBe('block:10,60,8')
+    // Going down slantwise, one axis after the other, it stays on the stairs.
+    expect(run(0.5, [5, 61, 13]).memory.exploration?.last?.key).toBe('block:5,61,13')
+    expect(act(run(0.5, [4, 61, 12]))).toMatchObject({ _tag: 'Walk', destination: { x: 1.5, y: 63, z: 8.5 } })
+    expect(run(0.5, [3, 64, 10]).memory.exploration?.last?.key).toMatch(/^reach:/)
+    // A gate in sight below is not simply walked to either.
+    expect(act(run(8.5, [10, 60, 8], {}, [cube(10, 62, 8, 'nether_portal')]))).toMatchObject({ _tag: 'Walk', destination: { x: 7.5, y: 63 } })
     expect(act(run(8.5, [10, 64, 8], {}, [cube(9, 64, 8, 'stone')]))).toMatchObject({ _tag: 'Break', target: { x: 9, y: 64, z: 8 } })
     expect(run(8.5, [10, 64, 8], { banned: { [ExplorationKey('reach:10,8')]: forever } }).memory.exploration?.last?.key).toBe('block:10,64,8')
   })

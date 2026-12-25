@@ -27,6 +27,8 @@ const PICKAXES = [
 ] as const
 /** What nothing is dug through: the bottom of the world, and the frame of a gate and what stands in it. */
 const UNCUT: ReadonlyArray<string | undefined> = ['bedrock', 'obsidian', 'nether_portal']
+/** Those of the blocks that may be dug away. */
+export const cuttable = (blocks: AutopilotObservation['blocks']): AutopilotObservation['blocks'] => blocks.filter(({ block }) => !UNCUT.includes(Result.getOrUndefined(blockTypeOfId(block))))
 /** What a gap is closed with. */
 const FILL: ReadonlyArray<ItemType> = ['deepslate', 'dirt', 'cobblestone']
 
@@ -145,7 +147,7 @@ export const roomStep = (observation: AutopilotObservation, heading: Heading, se
     return up < 3 ? across >= -1 && across <= 2 : up === 3 && ahead === 2 && (across === 0 || across === 1)
   }
   const away = ({ x, y, z }: BlockPosition) => Math.hypot(x + 0.5 - feet.x, y + 0.5 - feet.y - EYE_LEVEL_OFFSET, z + 0.5 - feet.z)
-  const next = observation.blocks.filter((block) => inRoom(block.position)).sort((a, b) => away(a.position) - away(b.position))[0]?.position
+  const next = cuttable(observation.blocks).filter((block) => inRoom(block.position)).sort((a, b) => away(a.position) - away(b.position))[0]?.position
   return next === undefined || isWet(observation, [[next.x, next.y, next.z]]) ? { _tag: 'Refused' } : cut(observation, selected, false, next.x, next.y, next.z)
 }
 
