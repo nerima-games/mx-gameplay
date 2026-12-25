@@ -1203,6 +1203,14 @@ describe('stronghold decisions', () => {
     expect(act(next(memory(barred), see({ pose })))).toBe('SearchExhausted')
   })
 
+  it('finishes the way in before it makes for the frames it sees through the wall', () => {
+    const stairs = { top: BlockAxis(26), heading: 3 as Heading, refused: ExplorationCount(0) }
+    const blocks = [cube(8, 6, 10, 'end_portal_frame_filled'), cube(8, 6, 14, 'cobblestone')]
+    const from = (z: number) => act(next(seeking(first, { stronghold: { ...known, dug: true }, stairs }), see({ pose: poseAt(8.5, 6, z), blocks })))
+    expect(from(15.5)).toMatchObject({ _tag: 'Break', target: { x: 8, y: 6, z: 14 } })
+    expect(from(12.5)).toMatchObject({ _tag: 'Walk', destination: { x: 8.5, y: 6, z: 8.5 } })
+  })
+
   it('sees to the frames from between them, and leaves the lava beside them alone', () => {
     const frame = cube(8, 6, 10, 'end_portal_frame_filled')
     const from = (y: number, stronghold: NonNullable<AutopilotExploration['stronghold']> = known) => act(next(seeking(first, { stronghold }), see({ pose: poseAt(8.5, y, 12.5), blocks: [frame] })))
