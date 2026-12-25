@@ -253,7 +253,8 @@ export const swimmingMobState = (state: MobMovementState, world: MobMovementWorl
   const feet = state.body.y - state.profile.height / 2
   const y = Math.floor(feet + 1e-9)
   if (!isWaterAt(world, x, y, z)) return state
-  const slowed = { ...state, movementSpeed: (state.movementSpeed ?? DEFAULT_MOB_MOVEMENT_SETTINGS.movementSpeed) * WATER_SPEED_FACTOR }
+  const speed = (state.movementSpeed ?? DEFAULT_MOB_MOVEMENT_SETTINGS.movementSpeed) * WATER_SPEED_FACTOR
+  const slowed = { ...state, movementSpeed: BlocksPerSecond(speed) }
   const submerged = isWaterAt(world, x, y + 1, z)
   if ((!submerged && !isWaterAt(world, x, y - 1, z)) || state.body.vy > SWIM_RISE_BLOCKS_PER_SECOND) return slowed
   const rise = submerged
