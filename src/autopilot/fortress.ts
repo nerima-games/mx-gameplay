@@ -119,9 +119,14 @@ export const enterFortress = (observation: AutopilotObservation, fortress: Fortr
   const { feetPosition: feet } = observation.pose
   const x = Math.floor(feet.x), y = Math.floor(feet.y), z = Math.floor(feet.z)
   const types = typesOf(observation)
+  const beneath = fortress.roof !== undefined && y < fortress.roof
+  const about = fortress.middle !== undefined && Math.abs(x - fortress.middle.x) <= HOLE && Math.abs(z - fortress.middle.z) <= HOLE
+  if (fortress.inside !== true && beneath && about && fortress.shut >= SHUT_CELLS) return { fortress: { ...fortress, inside: true }, step: wait }
   if (fortress.roof === undefined || (fortress.inside !== true && y < fortress.roof - 1)) {
-    const { roof: _roof, ...below } = fortress
-    const risen: Fortress = below.foot?.x === x && below.foot.z === z ? below : { ...below, foot: column(x, z), ground: BlockAxis(y) }
+    const { roof, ...below } = fortress
+    // Fallen from the roof into a corridor, the pillar outside is still the way down.
+    const climbing = below.foot?.x === x && below.foot.z === z || roof !== undefined && below.ground !== undefined && y > below.ground
+    const risen: Fortress = climbing ? below : { ...below, foot: column(x, z), ground: BlockAxis(y) }
     const heading = HEADINGS.findIndex(([dx, dz]) => isRoof(types, x + dx, y, z + dz))
     if (heading < 0) return { fortress: risen, step: rise(observation, selected, types, x, y, z) }
     const [dx, dz] = HEADINGS[heading]!
@@ -132,17 +137,13 @@ export const enterFortress = (observation: AutopilotObservation, fortress: Fortr
     return middle === undefined ? alongRoof(fortress, types, x, y, z) : enterFortress(observation, { ...fortress, middle }, selected)
   }
   const { middle } = fortress
-  if (fortress.inside === true) {
-    const near = Math.abs(x - middle.x) <= HOLE && Math.abs(z - middle.z) <= HOLE
-    return { fortress, step: near ? wait : walk(middle.x + 1, y, middle.z + 1) }
-  }
+  if (fortress.inside === true) return { fortress, step: about ? wait : walk(middle.x + 1, y, middle.z + 1) }
   if (fortress.shut < SHUT_CELLS) {
     const { stand, over } = shutting(middle, fortress.shut)
     if (x !== stand.x || z !== stand.z) return { fortress, step: walk(stand.x, y, stand.z) }
     if (types.get(cellKey(over.x, y - 1, over.z)) !== undefined) return { fortress, step: cut(observation, selected, false, over.x, y - 1, over.z) }
     return { fortress, step: fillStep(observation, selected, blockPosition(over.x, BlockAxis(y - SHUT_BELOW_ROOF), over.z)) }
   }
-  if (y < fortress.roof) return { fortress: { ...fortress, inside: true }, step: wait }
   const hole = column(middle.x + HOLE, middle.z)
   return { fortress, step: x === hole.x && z === hole.z ? cut(observation, selected, false, x, y - 1, z) : walk(hole.x, y, hole.z) }
 }
