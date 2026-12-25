@@ -475,6 +475,7 @@ import {
   type MeleeTargetInputFailure,
   type MeleeAttackResult as ResolvedMeleeAttackResult,
 } from '../domain/interactions/melee-attack.js'
+import { DEFAULT_BLOCK_REACH, type BlockReach } from '../domain/interactions/block-reach.js'
 import {
   enderPearlDisplacement,
   shouldSpawnEndermite,
@@ -3385,9 +3386,6 @@ const requeueBlockBreak = (
   )
 }
 
-/** Vanilla-style survival reach, measured from the player's eye position. */
-export const DEFAULT_BLOCK_REACH = 5
-
 /** Resolve the block under the crosshair and enqueue its break for the interaction stage. */
 /** WCC owners used for host-facing targeting, read from one shared world revision. */
 export type GameplayTargetingSnapshotContext = Readonly<{
@@ -5406,6 +5404,7 @@ export const requestTargetedCropPlanting = (
   context: GameplayTargetingSnapshotContext & Readonly<{ cropOwnerId: ReplicatedOwnerId }>,
   requestId: ItemUseRequestId,
   heldItem: ItemType,
+  maxDistance: BlockReach = DEFAULT_BLOCK_REACH,
 ): Effect.Effect<
   Option.Option<BlockTarget>,
   WorldCommitCoordinatorError | Schema.SchemaError | CameraPoseError | RangeError | BlockTargetInputError
@@ -5414,7 +5413,7 @@ export const requestTargetedCropPlanting = (
     const snapshots = yield* readGameplayTargetingSnapshots(context)
     const pose = snapshots.player.state.pose
     const target = yield* Effect.fromResult(
-      targetBlockFromPlayerPose(pose, DEFAULT_BLOCK_REACH, targetabilityFromStore(store)),
+      targetBlockFromPlayerPose(pose, maxDistance, targetabilityFromStore(store)),
     )
     if (Option.isNone(target)) return target
     const soil = blockPosition(target.value.position.x, target.value.position.y, target.value.position.z)

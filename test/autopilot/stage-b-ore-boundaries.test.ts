@@ -94,6 +94,11 @@ describe('group B ore stages at observation boundaries', () => {
     expect(decideGroupB(memory('obsidian', holdingOf(full, 'water_bucket')), observation(full, [obsidian], 500))).toMatchObject({ intent: { _tag: 'Select', location: { slotIndex: 1 } } })
     expect(decideGroupB(memory('obsidian', holdingOf(full, 'diamond_pickaxe')), observation(full, [obsidian], 500))).toMatchObject({ intent: { _tag: 'Break', target: obsidian.position } })
 
+    // Lava whose one open side is out of reach is left alone, and what has already formed is mined.
+    const behindReach = [block('lava', 2, 64, 8), block('stone', 2, 64, 7), block('stone', 1, 64, 8), block('stone', 3, 64, 8)]
+    expect(decideGroupB(memory('obsidian', holdingOf(full, 'water_bucket')), observation(full, behindReach, 500))).toMatchObject({ _tag: 'GaveUp', reason: 'NoVisibleFluid' })
+    expect(decideGroupB(memory('obsidian', holdingOf(full, 'diamond_pickaxe')), observation(full, [...behindReach, obsidian], 500))).toMatchObject({ intent: { _tag: 'Break', target: obsidian.position } })
+
     // Water in sight shortly after a pour is still draining; with no pour, or long after one, it is a dead end.
     expect(decideGroupB(memory('obsidian', { ...holdingOf(full, 'water_bucket'), pour }), observation(full, [water], 699))).toMatchObject({ intent: { _tag: 'Wait', ticks: 20 } })
     expect(decideGroupB(memory('obsidian', { ...holdingOf(full, 'water_bucket'), pour }), observation(full, [water], 700))).toMatchObject({ _tag: 'GaveUp', reason: 'NoVisibleFluid' })

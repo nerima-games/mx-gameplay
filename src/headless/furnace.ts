@@ -3,7 +3,7 @@ import { collectFurnaceOutput, emptyFurnaceState, matchSmeltingRecipe, PlayerSer
 import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { Effect, Result, Semaphore, type Schema } from 'effect'
 import type { AutopilotIntent } from '../autopilot/intent.js'
-import { withinBlockReach } from './reach.js'
+import { withinBlockReach } from '../domain/interactions/block-reach.js'
 import { appendDroppedItemSpawns, DroppedItemOwnerSnapshotSchema, droppedItemSpawnMetadataFromStack, type DroppedItemSpawnError } from '../domain/entities/dropped-item.js'
 import { planFurnaceAdvance } from '../domain/interactions/advance-furnace.js'
 import { GAMEPLAY_DROPPED_ITEMS_OWNER_ID, GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../stages/gameplay-owner-registrations.js'

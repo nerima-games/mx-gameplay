@@ -15,11 +15,11 @@ import {
   type BlockPosition,
 } from '@nerima-games/mc-kernel'
 import type { BlockReading, ChunkStoreApi } from '@nerima-games/mc-worldgen'
+import { DEFAULT_BLOCK_REACH } from '../domain/interactions/block-reach.js'
 import {
   rightClickRoute,
   type RightClickRoute,
 } from '../domain/interactions/right-click-target.js'
-import { DEFAULT_BLOCK_REACH } from './registration.js'
 
 const blockPositionAt = (x: number, y: number, z: number): BlockPosition =>
   blockPosition(BlockAxis(x + 0), BlockAxis(y + 0), BlockAxis(z + 0))
