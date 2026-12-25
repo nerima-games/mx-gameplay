@@ -5259,6 +5259,30 @@ describe('entities stage owner-backed MobSimulation', () => {
     expect(harness.tntCommits()).toBe(3)
   })
 
+  it('gives no player credit to TNT lit by a blast that no player triggered', async () => {
+    const harness = await Effect.runPromise(makeHarness({
+      entity: null,
+      blocks: [[blockPosition(BlockAxis(6), BlockAxis(64), BlockAxis(8)), Option.getOrThrow(blockIdOf('tnt'))]],
+      tnt: {
+        tnts: [{
+          id: EntityId('test:tnt-uncredited'),
+          dimension: INITIAL_DIMENSION,
+          center: { x: 4.5, y: 64.5, z: 8.5 },
+          state: { kind: 'primed', remainingFuseSecs: 0 },
+        }],
+      },
+    }))
+
+    await harness.run(makeDeltaTimeSecs(0.05))
+
+    const { tnt, sources } = await Effect.runPromise(Effect.all({
+      tnt: harness.coordinator.snapshot(TNT_REPLICATED_OWNER_ID, TntServiceSnapshotSchema),
+      sources: harness.coordinator.snapshot(GAMEPLAY_TNT_SOURCES_OWNER_ID, GameplayTntSourcesSnapshotSchema),
+    }))
+    expect(tnt.state.tnts.map(({ state }) => state.kind)).toStrictEqual(['detonated', 'primed'])
+    expect(sources.state.sources).toStrictEqual([])
+  })
+
   it('lights the TNT a creeper blast reaches in the same commit', async () => {
     const cell = blockPosition(BlockAxis(2), BlockAxis(64), BlockAxis(0))
     const { harness } = await makeMobBlastHarness([[cell, Option.getOrThrow(blockIdOf('tnt'))]])

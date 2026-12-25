@@ -92,6 +92,7 @@ import {
 } from '@nerima-games/mc-sim'
 import type { ExplosionBlock, ExplosionBlockPosition, ExplosionBlockReader } from '@nerima-games/mc-sim'
 import { craterCells } from '../domain/interactions/explosion-crater.js'
+import { TNT_BLOCK_ID } from '../domain/interactions/ignite-tnt.js'
 import {
   appendDroppedItemSpawns,
   appendPlayerDeathDropSpawns,
@@ -186,6 +187,7 @@ import { prepareArmorHit, type ArmorHitResolution } from '../domain/combat/armor
 import { disturb } from '../domain/falling-block.js'
 import { explosionRadius, TNT_EXPLOSION_POWER, type Explosion } from '../domain/mob/explosion.js'
 import { explosionExposure } from '../domain/mob/blast-exposure.js'
+import { primeCaughtTnt } from '../domain/mob/caught-tnt.js'
 import { CREEPER_IGNITION_RANGE_BLOCKS } from '../domain/mob/creeper-fuse.js'
 import { PRIMED_TNT_KIND } from '../domain/entities/mob-frame.js'
 import { SkyLightLevel, hostileSpawnSearchDue } from '../domain/mob/hostile-spawn.js'
@@ -1644,6 +1646,7 @@ const runTntSimulation = (
   }
   const entityOwnerId = commit.entitiesOwnerId
 
+  // A blast that catches TNT queues its own id again; each repeat has removed at least one TNT block.
   for (const id of primedIds) {
     const current = yield* commit.tntService.snapshot
     const record = current.state.tnts.find((candidate) => candidate.id === id)
@@ -1654,6 +1657,7 @@ const runTntSimulation = (
     let entityRoster: GameplayEntityRoster | undefined
     let playerState: PlayerServiceSnapshot | undefined
     let tntSourcesSnapshot: GameplayTntSourcesSnapshot | undefined
+    let tntCells: ReadonlyArray<BlockPosition> = []
     // The TNT service does not consult this reader until the fuse is due.
     let blocks: ExplosionBlockReader = EMPTY_EXPLOSION_BLOCKS.get.bind(EMPTY_EXPLOSION_BLOCKS)
     let explosionEntities: ReadonlyArray<{ readonly id: import('@nerima-games/mc-kernel').EntityId; readonly feetPosition: Position }> = []
@@ -1713,6 +1717,8 @@ const runTntSimulation = (
         continue
       }
       blocks = explosionBlocks.success
+      tntCells = observed.blocks.flatMap(({ position: cell, reading }) =>
+        reading._tag === 'Block' && reading.block === TNT_BLOCK_ID ? [cell] : [])
       const mobEntities = observed.state.entities
         .filter(({ dimension }) => dimension === record.dimension)
         .map(({ id: entityId, feetPosition }) => ({
@@ -1749,6 +1755,38 @@ const runTntSimulation = (
     const effects = outcome.explosion.entityEffects
     const sources = Option.getOrThrow(Option.fromNullishOr(tntSourcesSnapshot))
     const playerTriggeredTnt = sources.sources.some((source) => source.tntId === id)
+    const destroyed = new Set(outcome.explosion.destroyedBlocks.map(({ x, y, z }) => `${String(x)},${String(y)},${String(z)}`))
+    const caughtCells = tntCells.filter((cell) => destroyed.has(blockPositionKeyOf(cell)))
+    if (caughtCells.length > 0) {
+      const fuses = yield* Effect.fromResult(drawRolls(seed, caughtCells.length))
+      const caught = yield* Effect.fromResult(primeCaughtTnt(current.state.tnts, record.dimension, caughtCells, fuses))
+      yield* commit.coordinator.commit({
+        expectedRevision: outcome.expectedRevision,
+        expectedDimensions: [{ dimension: record.dimension, expectedRevision: outcome.expectedDimensionRevision }],
+        changes: [
+          { ownerId: commit.tntOwnerId, state: { tnts: [...current.state.tnts, ...caught] } },
+          ...(playerTriggeredTnt && commit.tntSourcesOwnerId !== undefined ? [{
+            ownerId: commit.tntSourcesOwnerId,
+            state: {
+              sources: [
+                ...sources.sources,
+                ...caught.map(({ id: tntId }) => ({ tntId, killCredit: 'player-triggered-tnt' as const })),
+              ],
+            },
+          }] : []),
+        ],
+        blockWrite: Schema.decodeUnknownSync(WorldWriteBatchSchema)({
+          world: commit.coordinator.worldId,
+          expectedWorldRevision: outcome.expectedRevision,
+          dimension: record.dimension,
+          expectedDimensionRevision: outcome.expectedDimensionRevision,
+          edits: caughtCells.map((cell) => ({ position: cell, block: AIR_BLOCK_ID })),
+        }),
+      })
+      yield* Ref.set(state.rollSeed, fuses.seed)
+      primedIds.push(id)
+      continue
+    }
     const mobHits = effects.flatMap((effect): ReadonlyArray<MobExplosionHit> => {
       if (!roster.entities.some(({ id: entityId, dimension }) =>
         entityId === effect.id && dimension === record.dimension)) return []
@@ -2770,6 +2808,7 @@ const runMobSimulation = (
 
   const blockEdits = new Map<string, { readonly position: ReturnType<typeof blockPosition>; readonly block: BlockId }>()
   const disturbedKeys: BlockPositionKey[] = []
+  const caughtTntCells: BlockPosition[] = []
   for (const blastEvent of activeBlastEvents) {
     // Only validated, in-dimension creepers reach this sweep; their cell and fixed blast power are valid.
     const power = Result.getOrThrow(BlockBlastResistance.result(blastEvent.explosion.power))
@@ -2801,6 +2840,7 @@ const runMobSimulation = (
       if (blockEdits.has(key)) continue
       blockEdits.set(key, { position: cell, block: AIR_BLOCK_ID })
       disturbedKeys.push(key)
+      if (reading.block === TNT_BLOCK_ID) caughtTntCells.push(cell)
     }
   }
   const grass = Option.getOrThrow(blockIdOf('grass_block'))
@@ -2921,6 +2961,13 @@ const runMobSimulation = (
       ownerId: Option.getOrThrow(Option.fromNullishOr(vitalsOwnerId)),
       state: vitalsCandidate,
     })
+  }
+  if (caughtTntCells.length > 0 && commit.tntOwnerId !== undefined) {
+    const { state: { tnts } } = yield* commit.coordinator.snapshot(commit.tntOwnerId, TntServiceSnapshotSchema)
+    const fuses = yield* Effect.fromResult(drawRolls(nextRollSeed, caughtTntCells.length))
+    const caught = yield* Effect.fromResult(primeCaughtTnt(tnts, dimension, caughtTntCells, fuses))
+    nextRollSeed = fuses.seed
+    changes.push({ ownerId: commit.tntOwnerId, state: { tnts: [...tnts, ...caught] } })
   }
   let blockWrite: WorldWriteBatch | undefined
   if (edits.length > 0) {
