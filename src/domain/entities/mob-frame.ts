@@ -3392,7 +3392,7 @@ const spawnOfKind = (roster: EntityRoster<MobBehaviour>, kind: EntityKind, feetP
 export type PassiveCensusArea = Readonly<{ centre: Position; dimension: Dimension }>
 
 /** Animals that never despawn would otherwise hold their slots from anywhere in the world. */
-const passiveCensusRoster = (roster: EntityRoster<MobBehaviour>, area: PassiveCensusArea): EntityRoster<MobBehaviour> => ({
+const passiveCensusRoster = (roster: MobRoster, area: PassiveCensusArea): MobRoster => ({
   ...roster,
   entities: roster.entities.filter((entity) =>
     (entity.dimension === undefined || entity.dimension === area.dimension) &&
