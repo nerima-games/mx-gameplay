@@ -67,19 +67,40 @@ export const reportRun = (
       write({ type: 'stage', stage, tick: at })
     }
   }
+  // Falls, drowning and the dragon deal damage without an event, and starving does so out of reach of this.
+  const dealt: Array<string> = []
+  const hunger = runtime.state.survivalHunger
+  const { damage } = hunger
+  Object.defineProperty(hunger, 'damage', { value: (input: Parameters<typeof damage>[0]) => { dealt.push(`direct:${input.cause}:${input.amount}`); return damage(input) } })
+  let recorded = (yield* Ref.get(runtime.state.playerDamages)).length
+  const rosterOf = Effect.map(runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema), (roster) => roster.state.entities)
   const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
     if ((yield* runtime.observe).tick >= maxTicks) return yield* Effect.die(new RunCut('TickLimit'))
     const healthBefore = (yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints
     const poseBefore = (yield* runtime.observe).pose.feetPosition
+    const rosterBefore = yield* rosterOf
+    dealt.length = 0
     yield* runtime.tick(input)
     const healthAfter = (yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints
-    if (healthAfter < healthBefore) {
+    const damages = yield* Ref.get(runtime.state.playerDamages)
+    const events = damages.slice(recorded)
+    recorded = damages.length
+    if (healthAfter < healthBefore || events.length > 0 || dealt.length > 0) {
       const { tick: hurtAt, grounded } = yield* runtime.observe
       const at = (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)).state.pose.feetPosition
       const block = yield* stores.forDimension(at.dimension).getBlock({ x: Math.floor(at.x), y: Math.floor(at.y), z: Math.floor(at.z) } as Parameters<ReturnType<typeof stores.forDimension>['getBlock']>[0])
-      const near = (yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)).state.entities
+      const roster = yield* rosterOf
+      const causes = [...dealt, ...events.map((event) => {
+        const mob = 'source' in event ? rosterBefore.find(({ id }) => id === event.source) ?? roster.find(({ id }) => id === event.source) : undefined
+        const from = mob?.feetPosition ?? ('at' in event ? event.at : undefined)
+        const where = from === undefined ? '' : `@(${from.x.toFixed(1)},${from.y.toFixed(1)},${from.z.toFixed(1)}) d${Math.hypot(from.x - at.x, from.y - at.y, from.z - at.z).toFixed(1)}`
+        return `${event._tag}:${'kind' in event ? event.kind : event.damage.cause}:${event.damage.amount}${where}`
+      })]
+      const { hungerPoints } = (yield* runtime.state.survivalHunger.snapshot).vitals
+      const by = causes.length > 0 ? causes.join(' + ') : hungerPoints === 0 ? 'starvation' : 'UNKNOWN'
+      const near = roster
         .map((entity) => ({ kind: entity.kind, away: Math.hypot(entity.feetPosition.x - at.x, entity.feetPosition.y - at.y, entity.feetPosition.z - at.z) })).filter(({ away }) => away < 16).sort((a, b) => a.away - b.away).slice(0, 4)
-      trace(`! ${hurtAt} hp${healthBefore}->${healthAfter} ${at.dimension[0]}(${at.x.toFixed(1)},${at.y.toFixed(2)},${at.z.toFixed(1)}) fromY=${poseBefore.y.toFixed(2)} grounded=${grounded} in=${JSON.stringify(block)} near=${near.map(({ kind, away }) => `${kind}@${away.toFixed(1)}`).join()}`)
+      trace(`! ${hurtAt} hp${healthBefore}->${healthAfter} ${at.dimension[0]}(${at.x.toFixed(1)},${at.y.toFixed(2)},${at.z.toFixed(1)}) fromY=${poseBefore.y.toFixed(2)} grounded=${grounded} in=${JSON.stringify(block)} near=${near.map(({ kind, away }) => `${kind}@${away.toFixed(1)}`).join()} by=${by}`)
     }
     report(yield* Ref.get(runtime.state.goalProgress), (yield* runtime.observe).tick)
     if ((yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints <= 0) return yield* Effect.die(new RunCut('Died'))
@@ -108,13 +129,16 @@ export const reportRun = (
   const storage = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)
   report(updateGoalProgress(GOAL_CATALOG, yield* Ref.get(runtime.state.goalProgress), inventoryGoals(storage.state)), frame.tick)
   write({
-    type: 'result', seed, ...(through === undefined ? { objective } : { through }), maxTicks, ...end,
+    type: 'result', ...(fixture() ? { fixture: true } : {}), seed, ...(through === undefined ? { objective } : { through }), maxTicks, ...end,
     tick: frame.tick,
     health: (yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints,
     position: frame.pose.feetPosition,
   })
   return end.outcome
 })
+
+/** Whether the run was given anything a playthrough does not start with. */
+export const fixture = (): boolean => ['KIT', 'FROM', 'SKIP', 'RULES_FROM'].some((name) => (process.env[name] ?? '') !== '')
 
 const runSeed = (options: RunSeedOptions, write: Write) => Effect.gen(function* () {
   const { seed } = options
@@ -139,5 +163,5 @@ if (import.meta.main) {
   const options = parseRunSeedArgs(process.argv.slice(2))
   const began = performance.now()
   void Effect.runPromise(runSeed(options, (record) => { process.stdout.write(`${JSON.stringify({ ...record, elapsedMs: Math.round(performance.now() - began) })}\n`) }))
-    .then((outcome) => { writeFileSync('trace.txt', traced().join('\n')); process.exitCode = outcome === 'Finished' ? 0 : 1 })
+    .then((outcome) => { writeFileSync(process.env['TRACE'] ?? 'trace.txt', traced().join('\n')); process.exitCode = outcome === 'Finished' ? 0 : 1 })
 }

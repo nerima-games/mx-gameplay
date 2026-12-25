@@ -10,27 +10,10 @@ permissions:
   packages: read
 
 jobs:
-  run-seed:
-    name: seed ${{ matrix.seed }} ${{ matrix.from }} through ${{ matrix.through }} salt ${{ matrix.salt }}
+  sections:
     needs: types
     runs-on: ubuntu-latest
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { seed: 206, through: flint-and-steel, from: '', kit: '', ticks: 140000, skip: '', salt: 0 }
-          - { seed: 212, through: flint-and-steel, from: '', kit: '', ticks: 140000, skip: '', salt: 0 }
-          - { seed: 206, through: diamond-pickaxe, from: 'diamond-pickaxe', kit: 'stone_pickaxe:1,stone_sword:1,crafting_table:1,oak_log:12,cobblestone:32,cooked_beef:8,torch:4,coal:4,iron_pickaxe:1,water_bucket:1', ticks: 60000, skip: '', salt: 0 }
-          - { seed: 206, through: flint-and-steel, from: 'obsidian', kit: 'stone_pickaxe:1,stone_sword:1,crafting_table:1,oak_log:12,cobblestone:32,cooked_beef:8,torch:4,coal:4,iron_pickaxe:1,water_bucket:1,diamond_pickaxe:1', ticks: 60000, skip: '', salt: 0 }
-          - { seed: 212, through: flint-and-steel, from: 'obsidian', kit: 'stone_pickaxe:1,stone_sword:1,crafting_table:1,oak_log:12,cobblestone:32,cooked_beef:8,torch:4,coal:4,iron_pickaxe:1,water_bucket:1,diamond_pickaxe:1', ticks: 60000, skip: '', salt: 0 }
-          - { seed: 206, through: ender-pearls, from: 'enter-nether', kit: 'obsidian:10,flint_and_steel:1,diamond_pickaxe:1,iron_pickaxe:1,stone_sword:1,stone_sword:1,stone_sword:1,cooked_beef:8,cobblestone:64,crafting_table:1,oak_log:12', ticks: 60000, skip: 'blaze-rods', salt: 1 }
-          - { seed: 206, through: ender-pearls, from: 'enter-nether', kit: 'obsidian:10,flint_and_steel:1,diamond_pickaxe:1,iron_pickaxe:1,stone_sword:1,stone_sword:1,stone_sword:1,cooked_beef:8,cobblestone:64,crafting_table:1,oak_log:12', ticks: 60000, skip: 'blaze-rods', salt: 2 }
-          - { seed: 206, through: ender-pearls, from: 'enter-nether', kit: 'obsidian:10,flint_and_steel:1,diamond_pickaxe:1,iron_pickaxe:1,stone_sword:1,stone_sword:1,stone_sword:1,cooked_beef:8,cobblestone:64,crafting_table:1,oak_log:12', ticks: 60000, skip: 'blaze-rods', salt: 3 }
-          - { seed: 206, through: ender-pearls, from: 'enter-nether', kit: 'obsidian:10,flint_and_steel:1,diamond_pickaxe:1,iron_pickaxe:1,stone_sword:1,stone_sword:1,stone_sword:1,cooked_beef:8,cobblestone:64,crafting_table:1,oak_log:12', ticks: 60000, skip: 'blaze-rods', salt: 4 }
-          - { seed: 206, through: ender-pearls, from: 'enter-nether', kit: 'obsidian:10,flint_and_steel:1,diamond_pickaxe:1,iron_pickaxe:1,stone_sword:1,stone_sword:1,stone_sword:1,cooked_beef:8,cobblestone:64,crafting_table:1,oak_log:12', ticks: 60000, skip: 'blaze-rods', salt: 5 }
-          - { seed: 206, through: enter-end, from: 'insert-eye', kit: 'eye_of_ender:14,diamond_pickaxe:1,iron_pickaxe:1,stone_pickaxe:1,stone_sword:1,iron_sword:1,cooked_beef:16,cobblestone:64,crafting_table:1,oak_log:12', ticks: 60000, skip: '', salt: 0 }
-
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -54,24 +37,14 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Run
-        env:
-          SEED: ${{ matrix.seed }}
-          THROUGH: ${{ matrix.through }}
-          TICKS: ${{ matrix.ticks }}
-          FROM: ${{ matrix.from }}
-          KIT: ${{ matrix.kit }}
-          SKIP: ${{ matrix.skip }}
-          SALT: ${{ matrix.salt }}
-        run: |
-          start=$(date +%s.%N)
-          pnpm exec tsx apps/progression-bot/entrypoints/run-seed.ts --seed "$SEED" --through "$THROUGH" --max-ticks "$TICKS" || true
-          echo "wall seconds: $(echo "$(date +%s.%N) - $start" | bc)"
+        run: node scripts/gr3-e-sections.mjs traces
 
-      - name: Upload trace
+      - name: Upload traces
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: trace-${{ matrix.seed }}-${{ matrix.from }}-${{ matrix.through }}-${{ matrix.salt }}
-          path: trace.txt
+          name: traces
+          path: traces
           retention-days: 3
 
   types:

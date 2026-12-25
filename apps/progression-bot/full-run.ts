@@ -18,6 +18,7 @@ import { HOSTILE_KINDS } from '../../src/domain/entities/mob-frame.js'
 import { OVERWORLD_ECOSYSTEM_HOSTILE_KINDS } from '../../src/domain/mob/mob-ecosystem.js'
 import { GoalStageId } from '../../src/domain/goal-catalog.js'
 import type { HeadlessRuntime } from '../../src/headless/runtime.js'
+import { inForce } from '../../src/probe.js'
 import { GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../../src/stages/gameplay-owner-registrations.js'
 import { countBlows } from './blows.js'
 import { makeBotSession, runProgressionBot, type BotSession } from './main.js'
@@ -277,7 +278,9 @@ export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi
         covers += 1
         const hidden = yield* attempt(meal, decideTakeCover(), false, false)
         if (hidden.result._tag === 'GaveUp') covered = (yield* runtime.observe).tick + COVER_REST_TICKS
-        memory = shunEndermen(resumeElement(leaveQuarry(interrupted), memory), interrupted, result.observation, (yield* runtime.observe).tick)
+        const { tick } = yield* runtime.observe
+        const back = resumeElement(leaveQuarry(interrupted), memory)
+        memory = inForce(tick) ? shunEndermen(back, interrupted, result.observation, tick) : back
       } else if (interrupt === 'eat') {
         const eaten = yield* attempt(meal, decideEat, false)
         if (eaten.result._tag === 'GaveUp') return { _tag: 'GaveUp', reason: eaten.result.reason, element }
