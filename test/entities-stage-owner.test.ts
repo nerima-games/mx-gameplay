@@ -1304,10 +1304,13 @@ describe('entities stage owner-backed MobSimulation', () => {
     ])
   })
 
-  it('uses the shared horizontal melee range for an angry enderman above the player', async () => {
+  it.each([
+    { height: 1, healthPoints: 13 },
+    { height: 2, healthPoints: 20 },
+  ])('uses the shared three-dimensional melee range for an angry enderman $height above the player', async ({ height, healthPoints }) => {
     const enderman: MobEntity = {
       id: EntityId('test:enderman-elevated-melee'), kind: EntityKind('enderman'),
-      feetPosition: position(PositionAxis(0), PositionAxis(66), PositionAxis(1)),
+      feetPosition: position(PositionAxis(0), PositionAxis(64 + height), PositionAxis(1)),
       healthPoints: EntityHealthPoints(40), behaviour: hostileMobSnapshot({ _tag: 'Steady' }, {
         endermanAnger: { target: EntityId('mx-gameplay:player-avatar'), stareTicks: 5, expiresAt: SimulationTick(400) },
       }),
@@ -1318,7 +1321,7 @@ describe('entities stage owner-backed MobSimulation', () => {
     }))
     await harness.run(makeDeltaTimeSecs(0.05))
     const vitals = await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_VITALS_OWNER_ID, ExperienceOrbVitalsOwnerSnapshotSchema))
-    expect(vitals.state.vitals.healthPoints).toBe(13)
+    expect(vitals.state.vitals.healthPoints).toBe(healthPoints)
   })
 
   it('clears enderman anger on player death and does not restore it when that player revives', async () => {
