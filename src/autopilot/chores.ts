@@ -431,7 +431,7 @@ export const decideFlee = (threats: ReadonlyArray<EntityKind>, until: Exploratio
     const threat = nearestThreat(sighted, threats, until)
     if (threat === undefined) return { _tag: 'Finished', memory }
     misses = from !== undefined && Math.hypot(feet.x - from.x, feet.z - from.z) < FLEE_HEADWAY ? misses + 1 : 0
-    if (misses >= FLEE_MISSES || walks >= FLEE_WALKS) return { _tag: 'GaveUp', memory, reason: 'SearchExhausted' }
+    if (misses >= FLEE_MISSES || (walks >= FLEE_WALKS && inForce(observation.tick))) return { _tag: 'GaveUp', memory, reason: 'SearchExhausted' }
     walks += 1
     from = feet
     const dx = feet.x - threat.position.x, dz = feet.z - threat.position.z
