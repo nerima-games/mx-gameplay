@@ -570,7 +570,7 @@ const enterStronghold = (context: Context, stronghold: NonNullable<AutopilotExpl
     const inward = headingOf(here, center)
     // One step nearer for each one down; what a detour has used up is made good by going the other way.
     const room = Math.max(Math.abs(here.x - center.x), Math.abs(here.z - center.z)) >= y - PORTAL_FLOOR_Y + PORTAL_CLEARANCE
-    return takeStairs(context, 'down', stairs.refused > 0 ? stairs : { ...stairs, heading: room ? inward : oppositeHeading(inward) })
+    return takeStairs(context, 'down', underWay(stairs) ? stairs : { ...stairs, heading: room ? inward : oppositeHeading(inward) })
   }
   let { banned } = exploration
   for (const side of [near, -near]) {

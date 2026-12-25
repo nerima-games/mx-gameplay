@@ -1137,6 +1137,7 @@ describe('stronghold decisions', () => {
     expect(down(29.5)).toMatchObject({ destination: { y: 19, z: 28.5 } })
     expect(down(24.5)).toMatchObject({ destination: { y: 19, z: 25.5 } })
     expect(down(29.5, { refused: ExplorationCount(1) })).toMatchObject({ destination: { x: 9.5, y: 19, z: 29.5 } })
+    expect(down(29.5, { heading: 1, ahead: ExplorationCount(1) })).toMatchObject({ destination: { x: 8.5, y: 19, z: 30.5 } })
   })
 
   it('goes level through the wall at the bottom, and gives up where that is barred', () => {
