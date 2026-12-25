@@ -2,7 +2,7 @@ import { describe, expect, it } from '@effect/vitest'
 import { blockIdOf, BlockAxis, EntityId, NonNegativeTickCount, RandomSeed, SimulationTick, StackCount, WorldPositionSchema } from '@nerima-games/mc-kernel'
 import { craftGrid, EntityKind, itemStack, PlayerStorageSnapshotSchema, ReplicatedPlayerPoseSchema, SPAWN_VITALS } from '@nerima-games/mc-sim'
 import { Effect, Option, Result, Schema } from 'effect'
-import { attackerInReach, cookedMeat, afloat, decideEat, decideFetchWater, decideFlee, decidePack, decideReturnTo, decideSparePickaxe, decideStockMeat, decideStrike, keepStairs, nextElementMemory, resumeElement, wantsSparePickaxe } from '../../src/autopilot/chores.js'
+import { afloat, attackerInReach, cookedMeat, decideEat, decideFetchWater, decideFlee, decidePack, decideRetreat, decideReturnTo, decideSparePickaxe, decideStockMeat, decideStrike, keepStairs, nextElementMemory, resumeElement, turnStairs, wantsSparePickaxe } from '../../src/autopilot/chores.js'
 import { startAutopilot, type AutopilotDecision, type AutopilotMemory } from '../../src/autopilot/decide.js'
 import { cellBefore, headingTowards, poolCellOf, stairStep, tunnelEnds, tunnelStep, type Heading } from '../../src/autopilot/dig.js'
 import { decideExploring, ExplorationCount, ExplorationKey, startExploration, type AutopilotExploration } from '../../src/autopilot/explore.js'
@@ -11,6 +11,7 @@ import { observeDistant, type AutopilotObservation } from '../../src/autopilot/o
 import type { MobBehaviour } from '../../src/domain/entities/mob-frame.js'
 import { GoalStageId } from '../../src/domain/goal-catalog.js'
 import { makeInMemoryWorld } from '../../src/domain/in-memory-world.js'
+import { interruptOf } from '../../apps/progression-bot/full-run.js'
 import { blockPosition } from '../support/coordinate-fixtures.js'
 
 type Item = Parameters<typeof itemStack>[0]
@@ -126,6 +127,27 @@ describe('chore decisions', () => {
     const missed = decideStrike(zombies)
     expect(act(missed(stage('logs'), see(beside), undefined))).toEqual({ _tag: 'Attack', target: 'near' })
     expect(missed(stage('logs'), see(beside), { _tag: 'Failed', reason: 'OutOfReach' })._tag).toBe('GaveUp')
+  })
+
+  it('goes back up the staircase when something out of sight strikes it, and on another way', () => {
+    const stairs = { top: BlockAxis(70), heading: 0 as const, refused: ExplorationCount(2) }
+    const memory = layered({ stairs })
+    const struck = see({ vitals: { ...SPAWN_VITALS, healthPoints: 17 as typeof SPAWN_VITALS.healthPoints } })
+    const calm = { flee: false, strike: false }
+    expect(interruptOf(struck, memory, calm, 20)).toBe('retreat')
+    expect(interruptOf(struck, memory, calm, 18)).toBeUndefined()
+    expect(interruptOf(struck, memory)).toBeUndefined()
+    expect(interruptOf(struck, layered(), calm, 20)).toBeUndefined()
+    expect(interruptOf({ ...struck, entities: [entity('zombie', 9.5, 8.5)] }, memory, calm, 20)).toBe('strike')
+    const retreat = decideRetreat(0)
+    const behind = see({ blocks: [cube(7, 64, 8, 'stone')] })
+    const taken = Array.from({ length: 13 }, () => act(retreat(memory, behind, undefined)))
+    expect(taken[0]).toMatchObject({ _tag: 'Walk', destination: { x: 7.5, y: 65, z: 8.5 } })
+    expect(taken.map((intent) => typeof intent === 'string' ? intent : intent._tag)).toEqual([...Array.from({ length: 12 }, () => 'Walk'), 'Finished'])
+    expect(decideRetreat(0)({ ...memory, selected: slot(0) }, see(), undefined)._tag).toBe('Finished')
+    expect(turnStairs(memory).exploration?.stairs).toEqual({ top: 70, heading: 1, refused: 0 })
+    expect(turnStairs(layered()).exploration?.stairs).toBeUndefined()
+    expect(turnStairs(stage('logs'))).toEqual(stage('logs'))
   })
 
   it('carries what was learnt into the next element and back from a detour', () => {

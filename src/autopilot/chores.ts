@@ -8,7 +8,7 @@ import { VANILLA_FUEL_RULES, VANILLA_SMELTING_RECIPES, craftGrid } from '@nerima
 import type { EntityKind } from '@nerima-games/mc-sim'
 import { Array as Arr, Brand, Option, Result } from 'effect'
 import { startAutopilot, type AutopilotDecision, type AutopilotMemory, type AutopilotObjective } from './decide.js'
-import { pickaxeUses } from './dig.js'
+import { HEADINGS, oppositeHeading, pickaxeUses, stairStep, type Heading } from './dig.js'
 import { ExplorationCount, ExplorationKey, type AutopilotExploration } from './explore.js'
 import type { AutopilotIntent, AutopilotOutcome } from './intent.js'
 import type { AutopilotObservation } from './observation.js'
@@ -32,6 +32,8 @@ const TICKS_PER_SECOND = 20
 const ARRIVED = 1
 /** Enough to swim back across a lake a day's search has led over. */
 const RETURN_WALKS = 16
+/** Actions spent on getting away up a staircase; one already cut takes a single action a step. */
+const RETREAT_ACTIONS = 12
 
 const planksGrid = Result.getOrThrow(craftGrid(1, 1, ['oak_log']))
 const tableGrid = Result.getOrThrow(craftGrid(2, 2, ['oak_planks', 'oak_planks', 'oak_planks', 'oak_planks']))
@@ -78,6 +80,13 @@ export const resumeElement = (interrupted: AutopilotMemory, detour: AutopilotMem
   if (held === undefined || detour.exploration === undefined) return { ...detour, objective: interrupted.objective }
   const { visited, stairs, lowest } = held
   return { ...detour, objective: interrupted.objective, exploration: { ...detour.exploration, visited, ...(stairs === undefined ? {} : { stairs }), ...(lowest === undefined ? {} : { lowest }) } }
+}
+
+/** Take the staircase on another way, away from where it had led. */
+export const turnStairs = (memory: AutopilotMemory): AutopilotMemory => {
+  const stairs = memory.exploration?.stairs
+  if (memory.exploration === undefined || stairs === undefined) return memory
+  return { ...memory, exploration: { ...memory.exploration, stairs: { ...stairs, heading: ((stairs.heading + 1) % HEADINGS.length) as Heading, refused: ExplorationCount(0) } } }
 }
 
 const continueWith = (memory: AutopilotMemory, intent: AutopilotIntent): AutopilotDecision => ({ _tag: 'Continue', memory, intent })
@@ -240,6 +249,18 @@ export const decideStrike = (attackers: ReadonlyArray<EntityKind>): Chore => {
     if (select !== undefined) return select
     struck = true
     return continueWith(memory, { _tag: 'Attack', target: attacker.id })
+  }
+}
+
+/** Go back up the staircase that leads down this way; ends after a set number of actions, or where it goes no further. */
+export const decideRetreat = (heading: Heading): Chore => {
+  let actions = 0
+  return (memory, observation) => {
+    const selected = memory.selected?._tag === 'Inventory' ? observation.storage.inventory.slots[memory.selected.slotIndex]?.item : undefined
+    const step = stairStep(observation, 'up', oppositeHeading(heading), selected)
+    if (step._tag === 'Refused' || actions >= RETREAT_ACTIONS) return { _tag: 'Finished', memory }
+    actions += 1
+    return continueWith(memory, step.intent)
   }
 }
 
