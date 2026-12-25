@@ -23,7 +23,7 @@ const NETHER_PITCH = -Math.PI / 3
 const LANDING_TICK_LIMIT = 200
 
 /** A creeper is kept further off than it can light its fuse from, however healthy the player. */
-export const CREEPER_DISTANCE = ExplorationDistance(8)
+export const CREEPER_DISTANCE: ExplorationDistance = ExplorationDistance(8)
 /** In this time a creeper and a walker come less than two blocks nearer each other. */
 const LOOKOUT_TICKS = 5
 
