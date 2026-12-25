@@ -223,13 +223,13 @@ describe('J-02 animals left in unloaded chunks', () => {
     fill(blocks, [0, 15], [63, 63], [-6, 18], 'stone')
     const chunks = [[0, -1], [0, 0], [0, 1]] as const
     const { chunkStore } = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: chunks.map(([cx, cz]) => `${cx},${cz}`) } })
-    const cows = Array.from({ length: 48 }, (_, index) => mobAt(`cow-${index}`, 'cow', 200.5 + index, 64, 1.5,
+    const cows = Array.from({ length: Number(process.env['DIAG_COWS'] ?? 48) }, (_, index) => mobAt(`cow-${index}`, 'cow', 200.5 + index, 64, 1.5,
       { ...initialEcosystemMobState(), movementGoal: position(200.5 + index, 64, 9.5) }))
     let roster = rosterWith(mobAt('zombie', 'zombie', 8.5, 64, -3.5), ...cows)
     let advanced = 0
     for (let tick = 1; tick <= 40; tick += 1) {
       // The goal moves every tick, as a walking player does, so the zombie needs a new path each time.
-      const movementGoal = position(8.5 + (tick % 2), 64, 15.5)
+      const movementGoal = process.env['DIAG_AXIS'] === 'z' ? position(8.5, 64, 15.5 + (tick % 2)) : position(8.5 + (tick % 2), 64, 15.5)
       const [zombie, ...rest] = roster.entities
       const behaviour = zombie!.behaviour
       const window = yield* openChunkWindow(chunkStore, chunks.map(([cx, cz]) => chunkCoord(cx, cz)))
@@ -241,6 +241,7 @@ describe('J-02 animals left in unloaded chunks', () => {
       if (planned.roster.entities[0]!.feetPosition.z > zombie!.feetPosition.z) advanced += 1
       roster = planned.roster
     }
+    console.log('DIAG', process.env['DIAG_AXIS'], process.env['DIAG_COWS'], 'advanced', advanced)
 
     expect(advanced).toBeGreaterThanOrEqual(36)
   }))

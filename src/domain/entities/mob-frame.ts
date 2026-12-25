@@ -2201,6 +2201,8 @@ const standsOnUnloadedCell = (world: MobMovementWorldAdapter, feetPosition: Posi
   return cell !== undefined && Result.getOrElse(Result.map(world.cellAt(cell), ({ _tag }) => _tag === 'Unloaded'), () => false)
 }
 
+const diag = { calls: 0, hostileSearched: 0, hostileDenied: 0, otherSearched: 0, hostileEntryTicks: 0 }
+
 export const planMobMovementRoster = (
   roster: MobRoster,
   target: Position | undefined,
@@ -2395,6 +2397,10 @@ export const planMobMovementRoster = (
       })
       continue
     }
+    if (HOSTILE_KINDS.includes(entry.entity.kind)) {
+      diag.hostileEntryTicks += 1
+      if (Number(simResult.searchesPerformed) > 0) { if (spent) diag.hostileDenied += 1; else diag.hostileSearched += 1 }
+    } else if (!spent) diag.otherSearched += Number(simResult.searchesPerformed)
     if (spent && Number(simResult.searchesPerformed) > 0) {
       updated.set(entry.entity, { entry, movement: entry.movement, feet: entry.entity.feetPosition })
       continue
@@ -2457,6 +2463,13 @@ export const planMobMovementRoster = (
     if (next === undefined) return dropped.get(entity) ?? entity
     return mobWithMovement(entity, next.entry.ecosystem, next.movement, next.feet)
   })
+  diag.calls += 1
+  if (process.env['DIAG_NIGHT'] !== undefined && diag.calls % 500 === 0) {
+    const hostiles = roster.entities.filter(({ kind }) => HOSTILE_KINDS.includes(kind))
+    console.log('NIGHT', JSON.stringify({ ...diag, tick: Number(simulationTick), roster: roster.entities.length,
+      persistent: roster.entities.filter(({ kind }) => PERSISTENT_MOB_KINDS.includes(kind)).length, entries: entries.length,
+      hostiles: hostiles.map((hostile) => `${hostile.kind}:${target === undefined ? '?' : distanceBetween(hostile.feetPosition, target).toFixed(0)}`) }))
+  }
   return Result.succeed({ roster: retainMobMetadata({ ...roster, entities }, roster), faults, failedSearches })
 }
 
