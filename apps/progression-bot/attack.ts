@@ -191,6 +191,11 @@ export const attackHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegis
     gone ||= waited.success === undefined
     hurt = yield* struck
   }
+  if (staring && !gone) {
+    const left = yield* Effect.result(runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema))
+    if (Result.isFailure(left)) return { _tag: 'Failed', reason: 'Unavailable', cause: left.failure }
+    gone = !left.success.state.entities.some((entity) => entity.id === intent.target)
+  }
   if (staring && gone && !hurt) {
     const collected = yield* Effect.result(goTo(runtime, stores, fell, struck))
     if (Result.isFailure(collected)) return { _tag: 'Failed', reason: 'Blocked', cause: collected.failure }

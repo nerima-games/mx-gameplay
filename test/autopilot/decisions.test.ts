@@ -68,11 +68,11 @@ describe('chore decisions', () => {
     expect(decideStockMeat(stage('cook-meat'), see({}, [['cooked_beef', 8]]), undefined)._tag).toBe('Finished')
   })
 
-  it('takes twice as much meat to the nether', () => {
+  it('takes three times as much meat to the nether', () => {
     const stock = (cooked: number) => act(decideStockNetherMeat(stage('cook-meat'), see({ entities: [entity('cow', 10, 8)] }, [['cooked_beef', cooked]]), undefined))
-    expect(stock(15)).toEqual({ _tag: 'Attack', target: 'cow' })
-    expect(stock(16)).toBe('Finished')
-    expect(act(decideStockNetherMeat({ ...stage('cook-meat'), smeltPhase: 'wait' }, see({ blocks: [cube(9, 64, 8, 'furnace')] }), undefined))).toEqual({ _tag: 'Wait', ticks: 3201 })
+    expect(stock(23)).toEqual({ _tag: 'Attack', target: 'cow' })
+    expect(stock(24)).toBe('Finished')
+    expect(act(decideStockNetherMeat({ ...stage('cook-meat'), smeltPhase: 'wait' }, see({ blocks: [cube(9, 64, 8, 'furnace')] }), undefined))).toEqual({ _tag: 'Wait', ticks: 4801 })
   })
 
   it('makes and places a furnace once the meat is in hand', () => {

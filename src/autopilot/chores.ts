@@ -21,7 +21,7 @@ const ANIMALS: ReadonlyArray<string> = ['cow', 'pig', 'chicken', 'sheep']
 /** Cooked meat to have in hand before going underground. */
 export const MEAT_STOCK = 8
 /** What a hunt in the nether uses up, where there is no more to be had. */
-const NETHER_MEAT_STOCK = 16
+const NETHER_MEAT_STOCK = 24
 /** Eating stops here; a fuller bar would waste the meat. */
 export const FED_HUNGER = 18
 const FLEE_DISTANCE = ExplorationDistance(8)

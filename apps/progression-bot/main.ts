@@ -43,6 +43,7 @@ export const runProgressionBot = (runtime: HeadlessRuntime, stores: ChunkStoreRe
   let lastOutcome: AutopilotOutcome | undefined
   const session = options.session ?? makeBotSession()
   const decide = options.decide ?? decideAutopilot
+  let rosterAt = 0
   for (;;) {
     const frame = yield* runtime.observe
     const player = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)
@@ -78,6 +79,14 @@ export const runProgressionBot = (runtime: HeadlessRuntime, stores: ChunkStoreRe
     memory = decision.memory
     const at = player.state.pose.feetPosition
     const head = `${frame.tick} ${objective.end} ${at.dimension[0]}(${at.x.toFixed(1)},${at.y.toFixed(1)},${at.z.toFixed(1)}) hp${vitals.healthPoints} f${vitals.hungerPoints}${(observation.distant?.entities ?? []).filter((entity) => !['cow', 'pig', 'chicken', 'sheep'].includes(entity.kind) && Math.hypot(entity.position.x - at.x, entity.position.z - at.z) < 16).map((entity) => ` ${entity.kind}@${Math.hypot(entity.position.x - at.x, entity.position.z - at.z).toFixed(0)}`).join('')}`
+    if (at.dimension === 'nether' && frame.tick >= rosterAt) {
+      rosterAt = frame.tick + 100
+      const seen = new Set((observation.distant?.entities ?? []).map(({ id }) => id))
+      trace(`roster ${frame.tick} at ${at.x.toFixed(0)},${at.y.toFixed(0)},${at.z.toFixed(0)}${entities.filter((entity) => entity.position.dimension === 'nether').map((entity) => {
+        const dx = entity.position.x - at.x, dz = entity.position.z - at.z
+        return ` ${entity.kind}#${entity.id}:${Math.hypot(dx, dz).toFixed(0)}/${(Math.atan2(dz, dx) * 180 / Math.PI).toFixed(0)}/${(entity.position.y - at.y).toFixed(0)}${seen.has(entity.id) ? '*' : ''}`
+      }).join('')}`)
+    }
     if (decision._tag !== 'Continue') {
       trace(`${head} ${decision._tag} ${JSON.stringify({ ...decision, memory: { ...decision.memory, exploration: { ...decision.memory.exploration, visited: decision.memory.exploration?.visited.length, last: undefined, banned: Object.keys(decision.memory.exploration?.banned ?? {}).length } } })} held=${storage.state.inventory.slots.flatMap((slot) => slot === undefined ? [] : [`${slot.item}=${slot.count}`]).join()}`)
       return decision

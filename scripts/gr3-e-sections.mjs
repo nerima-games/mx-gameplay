@@ -4,8 +4,8 @@ import { createWriteStream, mkdirSync } from 'node:fs'
 import { availableParallelism } from 'node:os'
 import { join } from 'node:path'
 
-const NETHER = 'obsidian:10,flint_and_steel:1,diamond_pickaxe:1,iron_pickaxe:1,stone_sword:1,stone_sword:1,stone_sword:1,cooked_beef:16,cobblestone:64,crafting_table:1,oak_log:12'
-const BEFORE = NETHER.replace('cooked_beef:16', 'cooked_beef:8')
+const NETHER = 'obsidian:10,flint_and_steel:1,diamond_pickaxe:1,iron_pickaxe:1,stone_sword:1,stone_sword:1,stone_sword:1,cooked_beef:24,cobblestone:64,crafting_table:1,oak_log:12'
+const BEFORE = NETHER.replace('cooked_beef:24', 'cooked_beef:8')
 const sections = [
   { seed: 206, from: '', through: 'flint-and-steel', ticks: 140000, salt: 0, skip: '', kit: '' },
   { seed: 212, from: '', through: 'flint-and-steel', ticks: 140000, salt: 0, skip: '', kit: '' },

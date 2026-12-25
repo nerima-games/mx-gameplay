@@ -52,7 +52,7 @@ const every = [
   ['e5-z', 'apps/progression-bot/full-run.ts', 'decideFlee(ENDERMEN, COMPANY_DISTANCE)', 'decideFlee(ENDERMEN)', [T('decisions')]],
   ['e5-za', 'apps/progression-bot/full-run.ts', 'const step = clear(...seen)', 'const step = further(...seen)', [T('decisions')]],
   ['e5-zb', 'apps/progression-bot/full-run.ts', 'enderman(met) ? shunEndermen', 'false ? shunEndermen', [T('decisions')]],
-  ['e5-zc', 'src/autopilot/chores.ts', 'NETHER_MEAT_STOCK = 16', 'NETHER_MEAT_STOCK = 8', [T('decisions')]],
+  ['e5-zc', 'src/autopilot/chores.ts', 'NETHER_MEAT_STOCK = 24', 'NETHER_MEAT_STOCK = 8', [T('decisions')]],
   ['e5-zd', 'src/autopilot/chores.ts', 'FLEE_WALKS = 40', 'FLEE_WALKS = 41', [T('decisions')]],
   ['e5-zf', 'src/autopilot/chores.ts', 'met ||= threat !== undefined', 'met = threat !== undefined', [T('decisions'), T('fight')]],
   ['e5-zg', 'src/autopilot/dig.ts', "'dirt', 'netherrack', 'cobblestone'", "'dirt', 'cobblestone'", [T('decisions')]],
@@ -76,6 +76,8 @@ const every = [
   ['e5-zv', 'apps/progression-bot/attack.ts', 'staring && gone ?', 'staring ?', [T('fight')]],
   ['e6c-a', 'src/autopilot/dig.ts', '[nx, y + 1, nz], [nx, y + 2, nz]]', '[nx, y + 2, nz], [nx, y + 1, nz]]', [T('dig')]],
   ['e6c-b', 'src/autopilot/explore.ts', "step._tag === 'Act' && !barred", "step._tag === 'Act'", [T('decisions')]],
+  ['e6d-a', 'apps/progression-bot/attack.ts', 'if (staring && !gone) {', 'if (false && !gone) {', [T('fight')]],
+  ['e6d-b', 'src/autopilot/chores.ts', 'NETHER_MEAT_STOCK = 24', 'NETHER_MEAT_STOCK = 23', [T('decisions')]],
 ]
 const mutants = every.filter((_, index) => index % shards === shard)
 console.log(`shard ${shard} of ${shards}: ${mutants.length} of ${every.length} mutants`)
