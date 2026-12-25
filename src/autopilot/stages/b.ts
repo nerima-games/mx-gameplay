@@ -27,7 +27,7 @@ const FLOW_SETTLE_TICKS = 20
 /** Flowing water drains, and the player settles back onto the floor, within about 10 ticks of the source being taken back. */
 const DRAIN_SETTLE_TICKS = 20
 /** Water still in sight this long after the last pour is not draining. */
-const DRAIN_LIMIT_TICKS = 600
+export const DRAIN_LIMIT_TICKS = 600
 const DIAMONDS_FOR_PICKAXE = 3
 const OBSIDIAN_GOAL = 10
 const NEIGHBOURS = [[1, 0], [-1, 0], [0, 1], [0, -1]] as const

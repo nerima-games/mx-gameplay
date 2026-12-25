@@ -532,6 +532,33 @@ describe('digging decisions', () => {
     expect(act(decideExploring({ ...layered({}, 'torch'), selected: slot(0) }, seen, undefined))).toMatchObject({ _tag: 'Break', target: { x: 9 } })
   })
 
+  it('goes past a line end that is barred, even from beside it', () => {
+    const search = { cells: [{ x: 0, z: 0 }], from: { x: 8, z: 8 }, next: ExplorationCount(0) }
+    const beside = see({ pose: poseAt(8.5, 8, 9.5), blocks: [cube(8, 7, 9, 'deepslate'), cube(9, 7, 9, 'deepslate')] }, pick)
+    const next = (banned: AutopilotExploration['banned']) => lacking('NoVisibleOre', beside, deep({ tunnel: search, banned })).memory.exploration?.tunnel?.next
+    expect(next({})).toBe(0)
+    expect(next({ [ExplorationKey('tunnel:9,9')]: SimulationTick(999) })).toBe(1)
+  })
+
+  it('looks for lava from the start, but takes an interrupted search up where it was', () => {
+    const tunnel = { cells: [{ x: 0, z: 0 }], from: { x: 8, z: 8 }, next: ExplorationCount(5) }
+    const digging = layered({ tunnel }, 'diamond-pickaxe')
+    expect(nextElementMemory(digging, digging.objective).exploration?.tunnel).toEqual(tunnel)
+    const other = nextElementMemory(digging, stage('obsidian').objective)
+    expect(other.exploration?.tunnel).toBeUndefined()
+    expect(resumeElement(digging, other).exploration?.tunnel).toEqual(tunnel)
+  })
+
+  it('sees to hunger and worn tools again once a pour has drained, and does not press for a tool that cannot be made', () => {
+    const poured = (tick: number): AutopilotMemory => ({ ...layered({ stairs: { top: BlockAxis(100), heading: 0, refused: ExplorationCount(0) } }, 'obsidian'), pour: { cell: blockPosition(9, 64, 8), tick: SimulationTick(tick) } })
+    const starving = see({ tick: SimulationTick(1000), vitals: hungry }, [['cooked_beef', 1]])
+    expect(interruptOf(starving, poured(401))).toBeUndefined()
+    expect(interruptOf(starving, poured(400))).toBe('eat')
+    const worn = see({ tick: SimulationTick(1000) }, [['cobblestone', 3], ['oak_log', 8]])
+    expect(interruptOf(worn, poured(400))).toBe('tool')
+    expect(interruptOf(worn, poured(400), { flee: false, strike: false, tool: true })).toBeUndefined()
+  })
+
   it('gives the tunnel up where every way on is barred', () => {
     const barred = Object.fromEntries(['9,8', '8,9', '7,8', '8,7'].map((column) => [`tunnel:${column}`, SimulationTick(999)]))
     expect(act(lacking('NoVisibleOre', see({ pose: down, blocks: floor }, pick), deep({ banned: barred })))).toBe('SearchExhausted')

@@ -12,6 +12,7 @@ import { startAutopilot, type AutopilotMemory, type AutopilotObjective } from '.
 import { HEADINGS, stairStep, type Heading } from '../../src/autopilot/dig.js'
 import { startExploration } from '../../src/autopilot/explore.js'
 import type { AutopilotObservation } from '../../src/autopilot/observation.js'
+import { DRAIN_LIMIT_TICKS } from '../../src/autopilot/stages/b.js'
 import { NIGHT_START_FRACTION } from '../../src/domain/day-night.js'
 import { HOSTILE_KINDS } from '../../src/domain/entities/mob-frame.js'
 import { OVERWORLD_ECOSYSTEM_HOSTILE_KINDS } from '../../src/domain/mob/mob-ecosystem.js'
@@ -48,6 +49,8 @@ const CREEPER_DISTANCE = 8
 const FLEE_REST_TICKS = 100
 /** A blow that could not land is not tried again for this long. */
 const STRIKE_REST_TICKS = 40
+/** A pickaxe that could not be made is not tried again for this long. */
+const TOOL_REST_TICKS = 100
 /** The undead under the open sky have burnt by this long after sunrise. */
 const SUNRISE_TICKS = 600
 /** Well below the level a staircase was begun on, the sky does not matter any more. */
@@ -61,7 +64,7 @@ const CLIMB_LIMIT = 200
 type Interrupt = 'eat' | 'flee' | 'strike' | 'retreat' | 'tool' | 'night'
 
 /** The interruptions that lately came to nothing and are left out for a while. */
-export type Resting = Readonly<{ flee: boolean; strike: boolean }>
+export type Resting = Readonly<{ flee: boolean; strike: boolean; tool?: boolean }>
 
 const inShaft = (observation: AutopilotObservation, memory: AutopilotMemory): boolean => {
   const top = memory.exploration?.stairs?.top
@@ -92,10 +95,10 @@ export const interruptOf = (observation: AutopilotObservation, memory: Autopilot
   if (!resting.flee && threatened(observation)) return 'flee'
   if (!resting.strike && attackerInReach(observation, ATTACKERS) !== undefined) return 'strike'
   if (inShaft(observation, memory) && observation.vitals.hungerPoints > 0 && healthBefore - observation.vitals.healthPoints >= BLOW_DAMAGE) return 'retreat'
-  if (memory.smeltPhase !== undefined || memory.pour !== undefined) return undefined
+  if (memory.smeltPhase !== undefined || (memory.pour !== undefined && observation.tick < memory.pour.tick + DRAIN_LIMIT_TICKS)) return undefined
   const hungry = observation.vitals.healthPoints <= EAT_HEALTH || observation.vitals.hungerPoints <= EAT_HUNGER
   if (hungry && observation.vitals.hungerPoints < FED_HUNGER && cookedMeat(observation) > 0) return 'eat'
-  if (inShaft(observation, memory) && wantsSparePickaxe(observation)) return 'tool'
+  if (resting.tool !== true && inShaft(observation, memory) && wantsSparePickaxe(observation)) return 'tool'
   return nightFalls(observation) && !underground(observation, memory) ? 'night' : undefined
 }
 
@@ -158,6 +161,7 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
   /** Run one stage or chore from a fresh memory until it ends or something interrupts it. */
   let rested = 0
   let struckOut = 0
+  let retooled = 0
   let health: number = start.vitals.healthPoints
   /** Where the player last stood on the ground, and whether they are swimming now. */
   let ashore: Readonly<{ x: number; z: number }> = start.pose.feetPosition
@@ -170,7 +174,7 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
       options.watch?.(observation)
       swimming = afloat(observation)
       if (!swimming) ashore = observation.pose.feetPosition
-      interrupt = interruptible ? interruptOf(observation, current, { flee: observation.tick < rested, strike: observation.tick < struckOut }, health) : undefined
+      interrupt = interruptible ? interruptOf(observation, current, { flee: observation.tick < rested, strike: observation.tick < struckOut, tool: observation.tick < retooled }, health) : undefined
       health = observation.vitals.healthPoints
       return interrupt !== undefined
     }, { memory: exploring ? next : plain, session, ...(chore === undefined ? {} : { decide: chore }) })
@@ -251,6 +255,7 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
         memory = turnStairs(resumeElement(interrupted, memory))
       } else if (interrupt === 'tool') {
         const made = yield* attempt(objective, decideSparePickaxe, false)
+        retooled = (yield* runtime.observe).tick + TOOL_REST_TICKS
         if (made.result._tag === 'GaveUp') return { _tag: 'GaveUp', reason: made.result.reason, element }
         memory = resumeElement(interrupted, memory)
       } else if (interrupt === 'night') {

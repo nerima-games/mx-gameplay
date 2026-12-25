@@ -273,8 +273,9 @@ const advance = (context: Context, way: 'tunnel' | 'reach', target: Column): Aut
   const { observation, before } = context
   const from = columnOf(observation)
   let banned = context.exploration.banned
+  const barred = (column: Column) => (banned[columnKey(way, column)] ?? 0) > observation.tick
   for (let tried = 0; tried < HEADINGS.length; tried += 1) {
-    const heading = headingTowards(from, target, (column) => (banned[columnKey(way, column)] ?? 0) > observation.tick)
+    const heading = barred(target) ? undefined : headingTowards(from, target, barred)
     if (heading === undefined) return undefined
     const step = tunnelStep(observation, heading, inHand(context))
     const key = columnKey(way, { x: from.x + HEADINGS[heading][0], z: from.z + HEADINGS[heading][1] })

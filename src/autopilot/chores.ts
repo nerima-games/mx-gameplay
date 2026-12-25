@@ -53,8 +53,8 @@ export const cookedMeat = (observation: AutopilotObservation): MeatCount => Meat
 
 /** A new objective searches afresh: regions gone through for something else may hold what it wants. */
 const nextExploration = (exploration: AutopilotExploration, sameObjective: boolean): AutopilotExploration => {
-  const { last: _last, approach: _approach, stairs: _stairs, lowest: _lowest, highest: _highest, batch: _batch, ...learnt } = exploration
-  return { ...learnt, ...(sameObjective && _stairs !== undefined ? { stairs: _stairs } : {}), visited: sameObjective ? learnt.visited : [], stalled: ExplorationCount(0), progress: { mark: ExplorationKey(''), tick: SimulationTick(0) } }
+  const { last: _last, approach: _approach, stairs, lowest: _lowest, highest: _highest, tunnel, batch: _batch, ...learnt } = exploration
+  return { ...learnt, ...(sameObjective && stairs !== undefined ? { stairs } : {}), ...(sameObjective && tunnel !== undefined ? { tunnel } : {}), visited: sameObjective ? learnt.visited : [], stalled: ExplorationCount(0), progress: { mark: ExplorationKey(''), tick: SimulationTick(0) } }
 }
 
 /** The memory the next element of a run starts from: what was learnt carries over, the phases of the last one do not. */
@@ -78,8 +78,8 @@ export const keepStairs = (from: AutopilotMemory, to: AutopilotMemory): Autopilo
 export const resumeElement = (interrupted: AutopilotMemory, detour: AutopilotMemory): AutopilotMemory => {
   const held = interrupted.exploration
   if (held === undefined || detour.exploration === undefined) return { ...detour, objective: interrupted.objective }
-  const { visited, stairs, lowest } = held
-  return { ...detour, objective: interrupted.objective, exploration: { ...detour.exploration, visited, ...(stairs === undefined ? {} : { stairs }), ...(lowest === undefined ? {} : { lowest }) } }
+  const { visited, stairs, lowest, tunnel } = held
+  return { ...detour, objective: interrupted.objective, exploration: { ...detour.exploration, visited, ...(stairs === undefined ? {} : { stairs }), ...(lowest === undefined ? {} : { lowest }), ...(tunnel === undefined ? {} : { tunnel }) } }
 }
 
 /** Take the staircase on another way, away from where it had led. */
