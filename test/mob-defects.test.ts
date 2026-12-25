@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@effect/vitest'
-import { AIR_BLOCK_ID, DeltaTimeSecs, EntityHealthPoints, EntitySerial, NonNegativeTickCount, RandomSeed, SimulationTick, blockIdOf, type BlockType } from '@nerima-games/mc-kernel'
+import { AIR_BLOCK_ID, DeltaTimeSecs, EntityHealthPoints, EntitySerial, NonNegativeTickCount, PositionAxis, RandomSeed, SimulationTick, blockIdOf, type BlockType } from '@nerima-games/mc-kernel'
 import { EntityId, EntityKind } from '@nerima-games/mc-sim'
 import { BlocksPerSecond } from '@nerima-games/mc-physics'
 import { Effect, Option, Result } from 'effect'
@@ -273,7 +273,7 @@ describe('a spider without a path', () => {
   it.effect('reports a body the physics step cannot take', () => Effect.gen(function* () {
     const world = yield* waterWorld(channel('stone', 1))
     const state = bodyAt('spider', 64, 2.5, 15.5)
-    const outside = { ...state, body: { ...state.body, x: Number.MAX_SAFE_INTEGER + 1 } }
+    const outside = { ...state, body: { ...state.body, x: PositionAxis(Number.MAX_SAFE_INTEGER + 1) } }
 
     expect(Result.isFailure(stepSpiderWithoutPath(outside, world))).toBe(true)
   }))
