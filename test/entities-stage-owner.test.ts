@@ -8025,9 +8025,10 @@ describe('mobs that read their surroundings', () => {
   })
 
   it.each([
-    { name: 'water', timeOfDay: 0.9, extra: [[blockPosition(BlockAxis(8), BlockAxis(64), BlockAxis(0)), Option.getOrThrow(blockIdOf('water'))] as const] },
-    { name: 'daylight', timeOfDay: 0.5, extra: [] },
-  ])('an idle enderman teleports out of $name', async ({ timeOfDay, extra }) => {
+    { name: 'water', timeOfDay: 0.9, ticks: 1, extra: [[blockPosition(BlockAxis(8), BlockAxis(64), BlockAxis(0)), Option.getOrThrow(blockIdOf('water'))] as const] },
+    // Daylight moves it on 4% of ticks, water on every one.
+    { name: 'daylight', timeOfDay: 0.5, ticks: 200, extra: [] },
+  ])('an idle enderman teleports out of $name', async ({ timeOfDay, ticks, extra }) => {
     const enderman: MobEntity = {
       id: EntityId('test:enderman'), kind: ENDERMAN_KIND, dimension: 'overworld',
       feetPosition: position(PositionAxis(8.5), PositionAxis(64), PositionAxis(0.5)),
@@ -8039,10 +8040,15 @@ describe('mobs that read their surroundings', () => {
       ...harness.context,
       store: { ...harness.context.store, getLight: () => Effect.succeed({ _tag: 'Light' as const, sky: 15, block: 0 }) },
     }
-    await Effect.runPromise(makeEntitiesStage(context).run(makeDeltaTimeSecs(0.05)).pipe(Effect.provide(FrameServicesLayer)))
-    const [moved] = (await Effect.runPromise(strictRoster(harness.coordinator))).state.entities
+    const stage = makeEntitiesStage(context)
+    let distance = 0
+    for (let tick = 0; tick < ticks && distance <= 4; tick += 1) {
+      await Effect.runPromise(stage.run(makeDeltaTimeSecs(0.05)).pipe(Effect.provide(FrameServicesLayer)))
+      const [moved] = (await Effect.runPromise(strictRoster(harness.coordinator))).state.entities
+      distance = Math.hypot(moved!.feetPosition.x - 8.5, moved!.feetPosition.z - 0.5)
+    }
 
-    expect(Math.hypot(moved!.feetPosition.x - 8.5, moved!.feetPosition.z - 0.5)).toBeGreaterThan(4)
+    expect(distance).toBeGreaterThan(4)
   })
 
   it('an enderman outside the block grid senses nothing and stays', async () => {

@@ -2615,12 +2615,10 @@ describe('mob lifecycle gameplay scenarios', () => {
         if (zombieKind === ZOMBIE_KIND) expect(stateAt(14.5, SKELETON_KIND)?.burningTicks).toBeGreaterThan(0)
         expect(stateAt(2.5)?.burningTicks).toBeLessThan(160)
         for (let tick = 0; tick < 19; tick += 1) yield* runFrame(harness.stages, DeltaTimeSecs(1 / 20))
-        const beforeNextBurn = (yield* mobEntities(harness.commit.coordinator)).find(({ kind, feetPosition }) =>
-          kind === zombieKind && Math.abs(feetPosition.x - 2.5) < 0.2)
+        const beforeNextBurn = (yield* mobEntities(harness.commit.coordinator)).find(({ id }) => id === entityAt(2.5)?.id)
         expect(beforeNextBurn?.healthPoints).toBe(19)
         yield* runFrame(harness.stages, DeltaTimeSecs(1 / 20))
-        const afterNextBurn = (yield* mobEntities(harness.commit.coordinator)).find(({ kind, feetPosition }) =>
-          kind === zombieKind && Math.abs(feetPosition.x - 2.5) < 0.2)
+        const afterNextBurn = (yield* mobEntities(harness.commit.coordinator)).find(({ id }) => id === entityAt(2.5)?.id)
         expect(afterNextBurn?.healthPoints).toBe(18)
       }),
     )
