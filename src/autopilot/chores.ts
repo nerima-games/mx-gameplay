@@ -18,12 +18,16 @@ const COOKED_MEATS = ['cooked_beef', 'cooked_porkchop', 'cooked_chicken', 'cooke
 const ANIMALS: ReadonlyArray<string> = ['cow', 'pig', 'chicken', 'sheep']
 /** Cooked meat to have in hand before going underground. */
 export const MEAT_STOCK = 8
+/** What a hunt in the nether uses up, where there is no more to be had. */
+const NETHER_MEAT_STOCK = 16
 /** Eating stops here; a fuller bar would waste the meat. */
 export const FED_HUNGER = 18
 const FLEE_DISTANCE = ExplorationDistance(8)
 /** Walks away that gain less than this are misses, and so many of them in a row mean the way is barred. */
 const FLEE_HEADWAY = 1
 const FLEE_MISSES = 3
+/** Between two that both follow, getting away from one leads to the other. */
+const FLEE_WALKS = 40
 /** An attacker this near can be struck from where the player stands. */
 const STRIKE_DISTANCE = ExplorationDistance(2.5)
 const SWORDS = ['diamond_sword', 'iron_sword', 'stone_sword', 'wooden_sword'] as const
@@ -244,12 +248,12 @@ export const decideEat: Chore = (memory, observation) => {
  * Hunt until the meat in hand makes up the stock, then cook it one kind at a
  * time, a whole stack in one go.
  */
-export const decideStockMeat: Chore = (memory, observation) => {
+const stockMeat = (stock: MeatCount): Chore => (memory, observation) => {
   const gaveUp = (reason: 'NoVisibleAnimal' | 'NoVisibleStone'): AutopilotDecision => ({ _tag: 'GaveUp', memory, reason })
-  if (memory.smeltPhase === undefined && cookedMeat(observation) >= MEAT_STOCK) return { _tag: 'Finished', memory }
+  if (memory.smeltPhase === undefined && cookedMeat(observation) >= stock) return { _tag: 'Finished', memory }
   const feet = observation.pose.feetPosition
   const held = RAW_MEATS.reduce((sum, item) => sum + count(observation, item), 0)
-  if (memory.smeltPhase === undefined && cookedMeat(observation) + held < MEAT_STOCK) {
+  if (memory.smeltPhase === undefined && cookedMeat(observation) + held < stock) {
     const animal = observation.entities
       .filter((entity) => ANIMALS.includes(entity.kind))
       .sort((a, b) => Math.hypot(a.position.x - feet.x, a.position.z - feet.z) - Math.hypot(b.position.x - feet.x, b.position.z - feet.z))[0]
@@ -276,7 +280,7 @@ export const decideStockMeat: Chore = (memory, observation) => {
     return continueWith(next, { _tag: 'Smelt', station, operation: { _tag: 'InsertInput', item: raw, count: StackCount(load) } })
   }
   // Without the size of the load, cook for the largest one a stock can need.
-  const secs = (batch ?? MEAT_STOCK) * cookSecs('beef')
+  const secs = (batch ?? stock) * cookSecs('beef')
   if (memory.smeltPhase === 'fuel') {
     const coal = Math.floor(secs / burnSecs('coal')) + 1, planks = Math.floor(secs / burnSecs('oak_planks')) + 1
     const fuel = count(observation, 'coal') >= coal ? { item: 'coal', count: coal } as const : count(observation, 'oak_planks') >= planks ? { item: 'oak_planks', count: planks } as const : undefined
@@ -287,6 +291,10 @@ export const decideStockMeat: Chore = (memory, observation) => {
   const { smeltPhase: _done, ...collected } = memory
   return continueWith(collected, { _tag: 'Smelt', station, operation: { _tag: 'CollectOutput' } })
 }
+
+export const decideStockMeat: Chore = stockMeat(MeatCount(MEAT_STOCK))
+
+export const decideStockNetherMeat: Chore = stockMeat(MeatCount(NETHER_MEAT_STOCK))
 
 /** Eat or wait until fed and healed; undefined once that is done or can get no further. */
 const mend = (memory: AutopilotMemory, observation: AutopilotObservation, ticks: NonNegativeTickCount): AutopilotDecision | undefined => {
@@ -416,12 +424,14 @@ export const decideRetreat = (heading: Heading): Chore => {
 export const decideFlee = (threats: ReadonlyArray<EntityKind>, until: ExplorationDistance = FLEE_DISTANCE): Chore => {
   let from: AutopilotObservation['pose']['feetPosition'] | undefined
   let misses = 0
+  let walks = 0
   return (memory, observation, _lastOutcome, sighted = observation) => {
     const feet = sighted.pose.feetPosition
     const threat = nearestThreat(sighted, threats, until)
     if (threat === undefined) return { _tag: 'Finished', memory }
     misses = from !== undefined && Math.hypot(feet.x - from.x, feet.z - from.z) < FLEE_HEADWAY ? misses + 1 : 0
-    if (misses >= FLEE_MISSES) return { _tag: 'GaveUp', memory, reason: 'SearchExhausted' }
+    if (misses >= FLEE_MISSES || walks >= FLEE_WALKS) return { _tag: 'GaveUp', memory, reason: 'SearchExhausted' }
+    walks += 1
     from = feet
     const dx = feet.x - threat.position.x, dz = feet.z - threat.position.z
     const length = Math.hypot(dx, dz) || 1
@@ -460,8 +470,8 @@ const clearWay = (observation: AutopilotObservation, threat: Entity): AutopilotI
 
 /**
  * Get away from the endermen and into a wall until they have calmed down. Where
- * there is no wall, keep walking away, and rest in the open once neither they
- * nor any other attacker is near.
+ * there is no wall, keep walking away. With none of them near, rest in the open
+ * out of the way of the other attackers.
  */
 export const decideTakeCover = (): Chore => {
   const holeUp = decideHoleUp(NonNegativeTickCount(ANGER_TICKS))
@@ -476,14 +486,16 @@ export const decideTakeCover = (): Chore => {
     const way = away?._tag !== 'Continue' || threat === undefined || barred ? undefined : clearWay(observation, threat)
     actions += 1
     if (way !== undefined && nearestThreat(sighted, ENDERMEN, COVER_LEAD) !== undefined) return continueWith(memory, way)
-    const hole = holeUp(memory, observation, inside ? lastOutcome : undefined)
-    inside ||= hole._tag === 'Continue'
-    if (inside) return hole
+    if (inside || threat !== undefined) {
+      const hole = holeUp(memory, observation, inside ? lastOutcome : undefined)
+      inside ||= hole._tag === 'Continue'
+      if (inside) return hole
+    }
     // Neither hidden nor well after all that: there may be time to eat or to strike back before it is tried again.
     if (away === undefined) return { _tag: 'GaveUp', memory, reason: 'SearchExhausted' }
     if (away._tag === 'Finished') {
       const evaded = evade(memory, observation, lastOutcome, sighted)
-      return evaded._tag === 'Finished' ? mend(memory, observation, NonNegativeTickCount(REST_TICKS)) ?? hole : evaded
+      return evaded._tag === 'Finished' ? mend(memory, observation, NonNegativeTickCount(REST_TICKS)) ?? { _tag: 'Finished', memory } : evaded
     }
     return way === undefined ? away : continueWith(memory, way)
   }

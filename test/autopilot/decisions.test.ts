@@ -2,7 +2,7 @@ import { describe, expect, it } from '@effect/vitest'
 import { blockIdOf, BlockAxis, EntityId, NonNegativeTickCount, RandomSeed, SimulationTick, StackCount, WorldPositionSchema } from '@nerima-games/mc-kernel'
 import { craftGrid, EntityKind, itemStack, PlayerStorageSnapshotSchema, ReplicatedPlayerPoseSchema, SPAWN_VITALS } from '@nerima-games/mc-sim'
 import { Effect, Option, Result, Schema } from 'effect'
-import { attackerInReach, cookedMeat, afloat, decideEat, decideFetchWater, decideFlee, decideEyes, decideHoleUp, decideLeaveNether, decideTakeCover, joinedBy, leaveQuarry, decidePack, decideReturnTo, decideSparePickaxe, decideSpareSwords, decideStockMeat, decideStrike, forgetStairs, keepStairs, nextElementMemory, resumeElement, resumePhases, decideRetreat, turnStairs, wantsSparePickaxe } from '../../src/autopilot/chores.js'
+import { attackerInReach, cookedMeat, afloat, decideEat, decideFetchWater, decideFlee, decideEyes, decideHoleUp, decideLeaveNether, decideTakeCover, joinedBy, leaveQuarry, decidePack, decideReturnTo, decideSparePickaxe, decideSpareSwords, decideStockMeat, decideStockNetherMeat, decideStrike, forgetStairs, keepStairs, nextElementMemory, resumeElement, resumePhases, decideRetreat, turnStairs, wantsSparePickaxe } from '../../src/autopilot/chores.js'
 import { startAutopilot, type AutopilotDecision, type AutopilotMemory } from '../../src/autopilot/decide.js'
 import { cellBefore, HEADINGS, headingTowards, poolCellOf, roomStep, stairStep, tunnelEnds, tunnelStep, type Column, type Heading } from '../../src/autopilot/dig.js'
 import { crossingOf, decideExploring, ExplorationCount, ExplorationDistance, ExplorationKey, shunEndermen, startExploration, type AutopilotExploration } from '../../src/autopilot/explore.js'
@@ -11,7 +11,7 @@ import { observeDistant, type AutopilotObservation } from '../../src/autopilot/o
 import type { MobBehaviour } from '../../src/domain/entities/mob-frame.js'
 import { GoalStageId } from '../../src/domain/goal-catalog.js'
 import { makeInMemoryWorld } from '../../src/domain/in-memory-world.js'
-import { interruptOf } from '../../apps/progression-bot/full-run.js'
+import { fleeFrom, interruptOf, resumeFromFlight } from '../../apps/progression-bot/full-run.js'
 import { blockPosition } from '../support/coordinate-fixtures.js'
 
 type Item = Parameters<typeof itemStack>[0]
@@ -66,6 +66,13 @@ describe('chore decisions', () => {
     expect(chase([['stone_sword', 1]], { ...stage('cook-meat'), selected: slot(0) })).toEqual({ _tag: 'Attack', target: 'cow' })
     expect(act(decideStockMeat(stage('cook-meat'), see(), undefined))).toBe('NoVisibleAnimal')
     expect(decideStockMeat(stage('cook-meat'), see({}, [['cooked_beef', 8]]), undefined)._tag).toBe('Finished')
+  })
+
+  it('takes twice as much meat to the nether', () => {
+    const stock = (cooked: number) => act(decideStockNetherMeat(stage('cook-meat'), see({ entities: [entity('cow', 10, 8)] }, [['cooked_beef', cooked]]), undefined))
+    expect(stock(15)).toEqual({ _tag: 'Attack', target: 'cow' })
+    expect(stock(16)).toBe('Finished')
+    expect(act(decideStockNetherMeat({ ...stage('cook-meat'), smeltPhase: 'wait' }, see({ blocks: [cube(9, 64, 8, 'furnace')] }), undefined))).toEqual({ _tag: 'Wait', ticks: 3201 })
   })
 
   it('makes and places a furnace once the meat is in hand', () => {
@@ -124,6 +131,29 @@ describe('chore decisions', () => {
     const chased = decideFlee(zombies)
     const steps = [8.5, 7, 5.5, 4, 2.5].map((x) => act(chased(stage('cook-meat'), see({ pose: poseAt(x, 64, 8.5), entities: [entity('zombie', x + 1, 8.5)] }), undefined)))
     expect(steps.every((intent) => typeof intent !== 'string' && intent._tag === 'Walk')).toBe(true)
+    const between = decideFlee(zombies)
+    const paces = Array.from({ length: 41 }, (_, step) => between(stage('cook-meat'), see({ pose: poseAt(step % 2 * 8, 64, 8.5), entities: [entity('zombie', step % 2 * 8 + 1, 8.5)] }), undefined)._tag)
+    expect(paces).toEqual([...Array.from({ length: 40 }, () => 'Continue'), 'GaveUp'])
+  })
+
+  it('leaves an enderman further behind than the others, and does not go back to it at once', () => {
+    const flight = (...entities: AutopilotObservation['entities']) => { const seen = see({ entities }); return act(fleeFrom(seen)(stage('cook-meat'), seen, undefined)) }
+    expect(flight(entity('enderman', 24.5, 8.5))).toMatchObject({ _tag: 'Walk', destination: { x: 0.5 } })
+    expect(flight(entity('zombie', 24.5, 8.5))).toBe('Finished')
+    expect(flight(entity('zombie', 9.5, 8.5), entity('enderman', 0.5, 8.5))).toMatchObject({ _tag: 'Walk', destination: { x: 0.5 } })
+    const chased = fleeFrom(see({ entities: [entity('enderman', 9.5, 8.5)] }))
+    const next = (...entities: AutopilotObservation['entities']) => act(chased(stage('cook-meat'), see({ entities }), undefined))
+    expect(next(entity('enderman', 18.5, 8.5), entity('zombie', 7.5, 8.5))).toMatchObject({ _tag: 'Walk', destination: { x: 16.5 } })
+    expect(next(entity('enderman', 18.5, 8.5), entity('zombie', -0.5, 8.5))).toMatchObject({ _tag: 'Walk', destination: { x: 0.5 } })
+    const region = ExplorationKey('region:overworld:0,1')
+    const quarry = { id: EntityId('enderman'), at: { x: 20, z: 8.5 } }
+    const interrupted = layered({ approach: { key: region, tried: {} }, quarry }, 'ender-pearls')
+    const resumed = (kind: string) => resumeFromFlight(interrupted, layered(), see({ entities: [entity(kind, 20, 8.5)] }), SimulationTick(300))
+    expect(resumed('enderman').objective).toEqual(interrupted.objective)
+    expect(resumed('enderman').exploration?.banned).toMatchObject({ [region]: 1500, 'entity:enderman': 1500 })
+    expect(resumed('enderman').exploration?.quarry).toBeUndefined()
+    expect(resumed('zombie').exploration?.banned).toEqual({})
+    expect(resumed('zombie').exploration?.quarry).toEqual(quarry)
   })
 
   it('takes a half-done load and pour up again after an interruption', () => {
@@ -1007,7 +1037,7 @@ describe('portal and hunt decisions', () => {
     expect(shunEndermen(stage('ender-pearls'), led, met, SimulationTick(300))).toEqual(stage('ender-pearls'))
   })
 
-  it('breaks a fight off once another joins, or once it is hurt, however well fed it is', () => {
+  it('breaks a fight off once another joins, or once it is hurt, whatever there is to eat', () => {
     const near = entity('enderman', 11, 8.5, 'near'), other = (x: number) => entity('enderman', x, 8.5, 'other')
     const memory = layered({ quarry: { id: EntityId('near'), at: { x: 11, z: 8.5 } } }, 'ender-pearls')
     const resting = { flee: false, strike: false }
@@ -1023,10 +1053,12 @@ describe('portal and hunt decisions', () => {
     expect(interruptOf(see({ time, entities: [near, other(20)] }), memory)).toBeUndefined()
     expect(joinedBy(stage('ender-pearls'), see({ entities: [near, other(20)] }))).toBeUndefined()
     expect(leaveQuarry(stage('ender-pearls'))).toEqual(stage('ender-pearls'))
-    const hurt = (hungerPoints: number, items: Stacks = [], pose = below(8.5)) => interruptOf(see({ time, pose, vitals: { ...SPAWN_VITALS, healthPoints: 12 as typeof SPAWN_VITALS.healthPoints, hungerPoints: hungerPoints as typeof SPAWN_VITALS.hungerPoints } }, items), layered())
+    const hurt = (hungerPoints: number, items: Stacks = [], pose = below(8.5), entities: AutopilotObservation['entities'] = []) => interruptOf(see({ time, pose, entities, vitals: { ...SPAWN_VITALS, healthPoints: 12 as typeof SPAWN_VITALS.healthPoints, hungerPoints: hungerPoints as typeof SPAWN_VITALS.hungerPoints } }, items), layered())
     expect(hurt(20)).toBe('cover')
     expect(hurt(17, [['cooked_beef', 1]])).toBe('cover')
     expect(hurt(17)).toBeUndefined()
+    expect(hurt(0, [], below(8.5), [other(24)])).toBe('cover')
+    expect(hurt(0, [], below(8.5), [other(25)])).toBeUndefined()
     expect(hurt(20, [], poseAt(8.5, 64, 8.5))).toBeUndefined()
   })
 
@@ -1059,6 +1091,8 @@ describe('portal and hunt decisions', () => {
     expect(alone(8, 10, [['cooked_beef', 1]])).toMatchObject({ _tag: 'Select' })
     expect(alone(8, 10)).toBe('Finished')
     expect(alone(18, 20)).toBe('Finished')
+    const wall = [cube(7, 64, 8, 'netherrack'), cube(7, 65, 8, 'netherrack')]
+    expect(act(decideTakeCover()(memory, see({ vitals: vitals(8, 20), blocks: wall }, [['cobblestone', 8]]), undefined))).toEqual({ _tag: 'Wait', ticks: 20 })
     const shot = (kind: string, x: number) => see({ vitals: vitals(8, 20), entities: [entity(kind, x, 8.5)] })
     for (const kind of ['blaze', 'wither_skeleton', 'ghast']) expect(act(decideTakeCover()(memory, shot(kind, 10.5), undefined))).toMatchObject({ _tag: 'Walk', destination: { x: 0.5 } })
     expect(act(decideTakeCover()(memory, shot('zombified_piglin', 10.5), undefined))).toEqual({ _tag: 'Wait', ticks: 20 })

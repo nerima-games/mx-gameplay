@@ -2,15 +2,15 @@
  * A whole run: a written list of goal stages and chores, taken one at a time,
  * with eating, fleeing and the night allowed to interrupt.
  */
-import { NonNegativeTickCount, type PositionAxis, type RandomSeed } from '@nerima-games/mc-kernel'
+import { NonNegativeTickCount, type PositionAxis, type RandomSeed, type SimulationTick } from '@nerima-games/mc-kernel'
 import { isNight, PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, timeOfDay } from '@nerima-games/mc-sim'
 import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { Effect } from 'effect'
 import { constructShelter } from '../../scripts/balance/shelter.js'
-import { afloat, attackerInReach, decideEat, decideFetchWater, decideFlee, decidePack, decideReturnTo, decideEyes, decideTakeCover, joinedBy, leaveQuarry, decideLeaveNether, decideSparePickaxe, decideSpareSwords, decideStockMeat, decideStrike, cookedMeat, FED_HUNGER, forgetStairs, keepStairs, nearestThreat, nextElementMemory, resumeElement, resumePhases, wantsSparePickaxe, decideRetreat, turnStairs, type Chore } from '../../src/autopilot/chores.js'
+import { afloat, attackerInReach, decideEat, decideFetchWater, decideFlee, decidePack, decideReturnTo, decideEyes, decideTakeCover, joinedBy, leaveQuarry, decideLeaveNether, decideSparePickaxe, decideSpareSwords, decideStockMeat, decideStockNetherMeat, decideStrike, cookedMeat, FED_HUNGER, forgetStairs, keepStairs, nearestThreat, nextElementMemory, resumeElement, resumePhases, wantsSparePickaxe, decideRetreat, turnStairs, type Chore } from '../../src/autopilot/chores.js'
 import { startAutopilot, type AutopilotMemory, type AutopilotObjective } from '../../src/autopilot/decide.js'
 import { HEADINGS, stairStep, type Heading } from '../../src/autopilot/dig.js'
-import { ExplorationDistance, shunEndermen, startExploration } from '../../src/autopilot/explore.js'
+import { COMPANY_DISTANCE, ExplorationDistance, shunEndermen, startExploration } from '../../src/autopilot/explore.js'
 import type { AutopilotObservation } from '../../src/autopilot/observation.js'
 import { DRAIN_LIMIT_TICKS } from '../../src/autopilot/stages/b.js'
 import { NIGHT_START_FRACTION } from '../../src/domain/day-night.js'
@@ -22,7 +22,7 @@ import { GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../.
 import { countBlows } from './blows.js'
 import { makeBotSession, runProgressionBot, type BotSession } from './main.js'
 
-export type RunElement = GoalStageId | 'first-night' | 'stock-meat' | 'pack' | 'fetch-water' | 'spare-swords' | 'eyes' | 'leave-nether'
+export type RunElement = GoalStageId | 'first-night' | 'stock-meat' | 'stock-nether-meat' | 'pack' | 'fetch-water' | 'spare-swords' | 'eyes' | 'leave-nether'
 
 const stage = (id: string): GoalStageId => GoalStageId(id)
 
@@ -30,14 +30,14 @@ export const RUN_ELEMENTS: ReadonlyArray<RunElement> = [
   stage('stone-pickaxe'), stage('stone-sword'), stage('cook-meat'), 'pack',
   stage('shelter-or-bed'), 'first-night', 'stock-meat', 'pack',
   stage('iron-pickaxe'), stage('bucket'), 'spare-swords', 'fetch-water', stage('diamond-pickaxe'), stage('obsidian'), stage('flint-and-steel'),
-  'stock-meat', stage('enter-nether'), stage('blaze-rods'), stage('ender-pearls'), 'eyes', 'leave-nether',
+  'stock-nether-meat', stage('enter-nether'), stage('blaze-rods'), stage('ender-pearls'), 'eyes', 'leave-nether',
   stage('insert-eye'), stage('enter-end'), stage('defeat-dragon'), stage('return-portal'),
 ]
 
 /** What is only worth doing until the first night: wool for a bed, and wood while trees are at hand. The wood is seen to again later. */
 const EVENING: ReadonlyArray<RunElement> = ['pack', stage('shelter-or-bed')]
 
-const CHORES: Readonly<Record<string, Chore>> = { 'stock-meat': decideStockMeat, pack: decidePack, 'fetch-water': decideFetchWater, 'spare-swords': decideSpareSwords, eyes: decideEyes, 'leave-nether': decideLeaveNether }
+const CHORES: Readonly<Record<string, Chore>> = { 'stock-meat': decideStockMeat, 'stock-nether-meat': decideStockNetherMeat, pack: decidePack, 'fetch-water': decideFetchWater, 'spare-swords': decideSpareSwords, eyes: decideEyes, 'leave-nether': decideLeaveNether }
 
 /** The shelter has to be closed before night, and building it takes a while. */
 const SHELTER_LEAD_TICKS = 1200
@@ -84,6 +84,7 @@ const underground = (observation: AutopilotObservation, memory: AutopilotMemory)
 }
 
 const CREEPERS = HOSTILE_KINDS.filter((kind) => kind === 'creeper')
+const ENDERMEN = HOSTILE_KINDS.filter((kind) => kind === 'enderman')
 
 /** Those a player with a sword gets the better of one at a time. */
 const ATTACKERS = [...HOSTILE_KINDS.filter((kind) => kind === 'zombie'), ...OVERWORLD_ECOSYSTEM_HOSTILE_KINDS]
@@ -92,15 +93,32 @@ const threatened = (observation: AutopilotObservation): boolean =>
   (observation.vitals.healthPoints <= FLEE_HEALTH && observation.entities.some((entity) => HOSTILE_KINDS.includes(entity.kind)))
   || nearestThreat(observation, CREEPERS, CREEPER_DISTANCE) !== undefined
 
+const enderman = (observation: AutopilotObservation): boolean => nearestThreat(observation, HOSTILE_KINDS, COMPANY_DISTANCE)?.kind === 'enderman'
+
+/** An enderman follows further than the others and has to be left further behind. */
+export const fleeFrom = (observation: AutopilotObservation): Chore => {
+  const clear = decideFlee(HOSTILE_KINDS)
+  if (!enderman(observation)) return clear
+  const further = decideFlee(ENDERMEN, COMPANY_DISTANCE)
+  return (...seen) => {
+    const step = clear(...seen)
+    return step._tag === 'Finished' ? further(...seen) : step
+  }
+}
+
+/** Go on after a flight: not the way the staircase had led, where what was fled from still waits, nor for a while back to an enderman. */
+export const resumeFromFlight = (interrupted: AutopilotMemory, detour: AutopilotMemory, met: AutopilotObservation, tick: SimulationTick): AutopilotMemory =>
+  enderman(met) ? shunEndermen(turnStairs(resumeElement(leaveQuarry(interrupted), detour)), interrupted, met, tick) : turnStairs(resumeElement(interrupted, detour))
+
 const nightFalls = (observation: AutopilotObservation): boolean => {
   if (observation.pose.feetPosition.dimension !== 'overworld') return false
   return isNight(observation.time) || timeOfDay(observation.time) >= NIGHT_START_FRACTION - SHELTER_LEAD_TICKS / observation.time.dayLengthTicks
 }
 
-/** In the nether, a fight that another joins is broken off, and wounds are seen to away from it however well fed the player is. */
+/** In the nether, a fight that another joins is broken off, and wounds are seen to: out of reach of an enderman whatever there is to eat, and with none near where they can heal. */
 const needsCover = (observation: AutopilotObservation, memory: AutopilotMemory): boolean =>
   observation.pose.feetPosition.dimension === 'nether'
-  && (joinedBy(memory, observation) !== undefined || (observation.vitals.healthPoints <= EAT_HEALTH && (observation.vitals.hungerPoints >= FED_HUNGER || cookedMeat(observation) > 0)))
+  && (joinedBy(memory, observation) !== undefined || (observation.vitals.healthPoints <= EAT_HEALTH && (nearestThreat(observation, ENDERMEN, COMPANY_DISTANCE) !== undefined || observation.vitals.hungerPoints >= FED_HUNGER || cookedMeat(observation) > 0)))
 
 /** What has to be seen to before the current element goes on. A half-done smelt or pour is only left to run away or strike back. */
 export const interruptOf = (observation: AutopilotObservation, memory: AutopilotMemory, resting: Resting = { flee: false, strike: false }, healthBefore: number = observation.vitals.healthPoints): Interrupt | undefined => {
@@ -233,7 +251,7 @@ export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi
   for (const [index, element] of RUN_ELEMENTS.entries()) {
     const optional = EVENING.includes(element) && index < RUN_ELEMENTS.indexOf('first-night')
     const objective: AutopilotObjective = element === 'first-night' ? { start: stage('morning'), end: stage('morning') }
-      : element === 'stock-meat' ? meal
+      : element === 'stock-meat' || element === 'stock-nether-meat' ? meal
       : element === 'pack' ? { start: stage('logs'), end: stage('logs') }
       : element === 'fetch-water' ? { start: stage('bucket'), end: stage('bucket') }
       : element === 'spare-swords' ? { start: stage('stone-sword'), end: stage('stone-sword') }
@@ -272,11 +290,10 @@ export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi
         const eaten = yield* attempt(meal, decideEat, false)
         if (eaten.result._tag === 'GaveUp') return { _tag: 'GaveUp', reason: eaten.result.reason, element }
         memory = resumeElement(interrupted, memory)
-      } else if (interrupt === 'flee') {
-        const fled = yield* attempt(meal, decideFlee(HOSTILE_KINDS), false)
+      } else if (interrupt === 'flee' && result._tag === 'Stopped') {
+        const fled = yield* attempt(meal, fleeFrom(result.observation), false)
         if (fled.result._tag === 'GaveUp') rested = (yield* runtime.observe).tick + FLEE_REST_TICKS
-        // What it fled from still waits where the staircase had led.
-        memory = turnStairs(resumeElement(interrupted, memory))
+        memory = resumeFromFlight(interrupted, memory, result.observation, (yield* runtime.observe).tick)
       } else if (interrupt === 'strike') {
         const struck = yield* attempt(objective, decideStrike(ATTACKERS), false, false)
         if (struck.result._tag === 'GaveUp') struckOut = (yield* runtime.observe).tick + STRIKE_REST_TICKS
