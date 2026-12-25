@@ -129,10 +129,42 @@ describe('fighting an enderman', () => {
       if (ticks === arrival) yield* Effect.orDie(provokeOther)
     })
     const timed: typeof runtime = Object.create(runtime, { tick: { value: tick, enumerable: true } })
-    expect(yield* attackHeadless(timed, stores, { _tag: 'Attack', target: target!.id }, undefined)).toEqual({ _tag: 'Completed' })
+    expect(yield* attackHeadless(timed, stores, { _tag: 'Attack', target: target!.id }, undefined)).toEqual({ _tag: 'Completed', killed: true })
     expect(struckAt).toBeGreaterThan(arrival)
     // One more tick picks up what lies near.
     expect(ticks - struckAt!).toBe(1)
+  }))
+
+  it.effect('keeps its eyes on one that jumps away and walks up to it again', () => Effect.gen(function* () {
+    const { runtime, stores } = yield* field([0.5, 64, 0.5], [{ x: 0.5, z: -1.9 }])
+    const [target] = (yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)).state.entities
+    const jump = Effect.gen(function* () {
+      const { revision, state } = yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)
+      const behaviour = hostileMobSnapshot(STEADY_ENDERMAN, { endermanAnger: { target: PLAYER_BLAST_ENTITY_ID, stareTicks: 5, expiresAt: SimulationTick(600) } })
+      const entities = state.entities.map((entity) => ({ ...entity, behaviour, feetPosition: position(0.5, 64, 14.5) }))
+      yield* runtime.coordinator.commit({ expectedRevision: revision, expectedDimensions: [], changes: [{ ownerId: GAMEPLAY_ENTITIES_OWNER_ID, state: { ...state, entities } }] })
+    })
+    let ticks = 0
+    const tick: typeof runtime.tick = (input) => Effect.gen(function* () {
+      yield* runtime.tick(input)
+      ticks += 1
+      if (ticks === 15) yield* Effect.orDie(jump)
+    })
+    const timed: typeof runtime = Object.create(runtime, { tick: { value: tick, enumerable: true } })
+    expect(yield* attackHeadless(timed, stores, { _tag: 'Attack', target: target!.id }, undefined)).toEqual({ _tag: 'Completed' })
+    const { feetPosition: feet } = (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)).state.pose
+    const [chased] = (yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)).state.entities
+    expect(Math.hypot(chased!.feetPosition.x - feet.x, chased!.feetPosition.z - feet.z)).toBeLessThan(3)
+    expect(chased!.feetPosition.z).toBeGreaterThan(5)
+    expect(yield* healthOf(runtime)).toBe(20)
+  }))
+
+  it.effect('does not take a blow that an enderman lives through for its end', () => Effect.gen(function* () {
+    const { runtime, stores } = yield* field([0.5, 64, 0.5], [{ x: 0.5, z: -1.9 }])
+    const [target] = (yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)).state.entities
+    expect(yield* attackHeadless(runtime, stores, { _tag: 'Attack', target: target!.id }, undefined)).toEqual({ _tag: 'Completed' })
+    const [struck] = (yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)).state.entities
+    expect(struck!.healthPoints).toBeLessThan(40)
   }))
 
   it.effect('walks through the nether with its eyes down, so that one far ahead stays where it is', () => Effect.gen(function* () {

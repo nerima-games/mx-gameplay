@@ -22,6 +22,7 @@ export type SmeltOperation =
   | { readonly _tag: 'CollectOutput' }
 
 export type AutopilotOutcome =
-  | { readonly _tag: 'Completed'; readonly selected?: StorageLocation }
+  /** `killed` is set by a blow that was the end of an enderman; other mobs are not watched for it. */
+  | { readonly _tag: 'Completed'; readonly selected?: StorageLocation; readonly killed?: true }
   | { readonly _tag: 'Failed'; readonly reason: 'Unavailable' | 'OutOfReach' | 'Blocked' | 'MissingItems' | 'NoRecipe' | 'NoFuel' | 'NoRoom'; readonly cause?: unknown }
   | { readonly _tag: 'TimedOut' }
