@@ -112,6 +112,8 @@ describe('public API surface', () => {
         'drainFluidUpdates',
         'DEFAULT_MELEE_DAMAGE',
         'DEFAULT_MELEE_REACH',
+        'DEFAULT_BLOCK_REACH',
+        'CREATIVE_BLOCK_REACH',
         'meleeDamageForItem',
         'requestMobSpawn',
         'requestMeleeAttack',

@@ -45,6 +45,7 @@ import {
 import { Brand, Effect, Layer, Option, Ref, Result, Schema, Stream } from 'effect'
 import { ChunkStore } from '@nerima-games/mc-worldgen'
 import {
+  GAMEPLAY_DROPPED_ITEMS_OWNER_ID,
   GAMEPLAY_ENTITIES_OWNER_ID,
   GAMEPLAY_FISHING_OWNER_ID,
   GAMEPLAY_PLAYER_STORAGE_OWNER_ID,
@@ -73,6 +74,7 @@ import {
   GAMEPLAY_STAGE_IDS,
   entityManagerTag,
 } from '../src/stages/registration-core.js'
+import { DroppedItemOwnerSnapshotSchema } from '../src/domain/entities/dropped-item.js'
 import type { MobBehaviour } from '../src/domain/entities/mob-frame.js'
 import { makeGameplayStagesWithState } from '../src/stages/gameplay-stage-composition.js'
 import { SPIDER_KIND } from '../src/domain/mob/mob-ecosystem.js'
@@ -270,6 +272,12 @@ const underwaterHandMiningFraction = (aquaAffinity: boolean) =>
       return yield* getMiningProgressFraction(state)
     }).pipe(Effect.provide(Layer.orDie(productionMiningWorld(transactionalStore.layer, aquaAffinity))))
   })
+
+const droppedStacks = (coordinator: WorldCommitCoordinatorApi) =>
+  Effect.map(
+    coordinator.snapshot(GAMEPLAY_DROPPED_ITEMS_OWNER_ID, DroppedItemOwnerSnapshotSchema),
+    ({ state }) => state.items.map(({ behaviour }) => [behaviour.item, behaviour.count]),
+  )
 
 describe('production interactions-stage coverage', () => {
   it.effect('routes arthropod damage, Unbreaking preservation, and Fire Aspect through a melee request', () =>
@@ -481,15 +489,7 @@ describe('production interactions-stage coverage', () => {
         expect(yield* store.getBlock(position)).toStrictEqual({ _tag: 'Block', block: AIR_BLOCK_ID })
         expect(yield* getMiningView(state, null)).toBeNull()
 
-        const after = yield* coordinator.snapshot(
-          GAMEPLAY_PLAYER_STORAGE_OWNER_ID,
-          PlayerStorageSnapshotSchema,
-        )
-        expect(after.state.inventory.slots[0]?.item).toBe('dirt')
-        expect(after.state.inventory.slots.reduce(
-          (count, slot) => count + (slot?.item === 'dirt' ? slot.count : 0),
-          0,
-        )).toBe(1)
+        expect(yield* droppedStacks(coordinator)).toStrictEqual([['dirt', 1]])
         expect(yield* Ref.get(state.operationFailures)).toStrictEqual([])
 
         yield* requestBlockMining(state, { position, dimension, toolLocation: emptySlot })
@@ -526,14 +526,7 @@ describe('production interactions-stage coverage', () => {
         }
 
         expect(yield* store.getBlock(position)).toStrictEqual({ _tag: 'Block', block: AIR_BLOCK_ID })
-        const storage = yield* coordinator.snapshot(
-          GAMEPLAY_PLAYER_STORAGE_OWNER_ID,
-          PlayerStorageSnapshotSchema,
-        )
-        expect(storage.state.inventory.slots.reduce(
-          (count, slot) => count + (slot?.item === 'dirt' ? slot.count : 0),
-          0,
-        )).toBe(1)
+        expect(yield* droppedStacks(coordinator)).toStrictEqual([['dirt', 1]])
         expect(yield* Ref.get(state.operationFailures)).toStrictEqual([])
       }).pipe(Effect.provide(Layer.orDie(productionWorldWithStore(transactionalStore.layer))))
     }),
@@ -762,10 +755,7 @@ describe('production interactions-stage coverage', () => {
         )
         expect(after.state.inventory.slots[0]?.item).toBe('diamond_pickaxe')
         expect(after.state.inventoryDurability[0]?.current).toBe(1_560)
-        expect(after.state.inventory.slots.reduce(
-          (count, slot) => count + (slot?.item === 'stone' ? slot.count : 0),
-          0,
-        )).toBe(1)
+        expect(yield* droppedStacks(coordinator)).toStrictEqual([['stone', 1]])
         expect(yield* Ref.get(state.operationFailures)).toStrictEqual([])
       }).pipe(Effect.provide(Layer.orDie(productionWorldWithStore(transactionalStore.layer))))
     }),

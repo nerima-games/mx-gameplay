@@ -1,10 +1,12 @@
 import { Brand, Effect, Option, Result, Schema } from 'effect'
 import {
+  BlockAxis,
   BlockStateAgeSchema,
   BlockPositionSchema,
   BlockStateStageSchema,
   adjacentBlockPosition,
   blockIdOf,
+  blockPosition,
   blockTypeOfId,
   capabilityOfBlockId,
   defaultBlockState,
@@ -22,8 +24,9 @@ import {
   type BlockType,
 } from '@nerima-games/mc-kernel'
 import type { ChunkStoreApi } from '@nerima-games/mc-worldgen'
-import { END_PORTAL_BLOCK, END_PORTAL_FRAME_OFFSETS } from '@nerima-games/mc-worldgen'
+import { END_PORTAL_BLOCK, END_PORTAL_FRAME_OFFSETS, TREE_CROWN_RADIUS } from '@nerima-games/mc-worldgen'
 import type { ReplicatedOwnerCandidate } from '@nerima-games/mc-sim'
+import { drawRolls } from '../frame-rolls.js'
 
 export type BlockStateCell = Readonly<{
   block: BlockId
@@ -33,8 +36,12 @@ export type BlockStateCell = Readonly<{
 export type BlockStateEdit = Readonly<{
   position: BlockPosition
   block: BlockId
-  state: BlockStateValues
+  /** Absent for a block that has no state: the world refuses even an empty one there. */
+  state?: BlockStateValues
 }>
+
+export const blockStateEdit = (position: BlockPosition, { block, state }: BlockStateCell): BlockStateEdit =>
+  Object.keys(state).length === 0 ? { position, block } : { position, block, state }
 
 export type BlockStateRead =
   | Readonly<{ _tag: 'Found'; cell: BlockStateCell }>
@@ -161,6 +168,7 @@ export type BlockStateRuleRequest = Readonly<{
         facing: HorizontalBlockStateFacing
         hinge: BlockStateHinge
       }>
+    | Readonly<{ _tag: 'PlaceBed'; facing: HorizontalBlockStateFacing }>
     | Readonly<{
         _tag: 'PlaceStairs'
         block: 'oak_stairs' | 'purpur_stairs'
@@ -211,6 +219,7 @@ export const isRedstoneComponentType = (type: BlockType): type is RedstoneCompon
 
 type PlaceRedstoneComponentOperation = Extract<BlockStateRuleRequest['operation'], { _tag: 'PlaceRedstoneComponent' }>
 type PlaceDoorOperation = Extract<BlockStateRuleRequest['operation'], { _tag: 'PlaceDoor' }>
+type PlaceBedOperation = Extract<BlockStateRuleRequest['operation'], { _tag: 'PlaceBed' }>
 type PlaceStairsOperation = Extract<BlockStateRuleRequest['operation'], { _tag: 'PlaceStairs' }>
 type BoneMealOperation = Extract<BlockStateRuleRequest['operation'], { _tag: 'BoneMeal' }>
 
@@ -272,6 +281,11 @@ const CROP_MAX_AGE: Readonly<Record<'wheat_crop' | 'potato_crop', BlockStateAge>
 }
 const NETHER_WART_MAX_AGE = Schema.decodeUnknownSync(BlockStateAgeSchema)(3)
 const NETHER_WART_RANDOM_TICK_CHANCE = 10 / 100
+const SAPLING_GROWTH_CHANCE = 1 / 7
+const SAPLING_BONE_MEAL_CHANCE = 0.45
+const OAK_MIN_TRUNK_HEIGHT = 4
+const OAK_MAX_TRUNK_HEIGHT = 6
+const VEGETATION_RADIUS = 3
 const SAPLING_STAGE_ONE = Schema.decodeUnknownSync(BlockStateStageSchema)(1)
 
 // Callers advance only an age below a BlockStateAge maximum, so the result never
@@ -617,7 +631,7 @@ export const saplingStageAfterGrowthAttempt = (
 ): SaplingStageTransition => {
   if (treeSpace._tag === 'OutOfWorld') return { _tag: 'NoChange', reason: 'outOfWorld' }
   if (treeSpace._tag === 'ChunkNotLoaded') return { _tag: 'NoChange', reason: 'chunkNotLoaded' }
-  if (roll >= 1 / 7) return { _tag: 'NoChange', reason: 'growthMiss' }
+  if (roll >= SAPLING_GROWTH_CHANCE) return { _tag: 'NoChange', reason: 'growthMiss' }
   if (stage === 0) return { _tag: 'Advanced', stage: SAPLING_STAGE_ONE }
   if (treeSpace._tag === 'Available') return { _tag: 'TreeRequired' }
   return { _tag: 'NoChange', reason: 'blocked' }
@@ -628,22 +642,103 @@ export const saplingStageAfterBoneMeal = (
   roll: BlockStateRandomRoll,
   treeSpaceAvailable: boolean,
 ): SaplingStageTransition => {
-  if (roll >= 0.45) return { _tag: 'NoChange', reason: 'growthMiss' }
+  if (roll >= SAPLING_BONE_MEAL_CHANCE) return { _tag: 'NoChange', reason: 'growthMiss' }
   if (stage === 0) return { _tag: 'Advanced', stage: SAPLING_STAGE_ONE }
   return treeSpaceAvailable ? { _tag: 'TreeRequired' } : { _tag: 'NoChange', reason: 'blocked' }
 }
+
+const defaultCell = (type: BlockType): BlockStateCell => {
+  const block = Option.getOrThrow(blockIdOf(type))
+  return { block, state: Result.getOrThrow(defaultBlockState(block)) }
+}
+
+const growthFailure = (failure: BlockStateRuleFailure): BlockStateRuleOutcome =>
+  failure._tag === 'Unavailable'
+    ? { _tag: 'NoChange', reason: failure.reason === 'OutOfWorld' ? 'outOfWorld' : 'chunkNotLoaded' }
+    : failure
+
+/** Turn the sapling into an oak. `heightShare` in [0, 1] picks the trunk height. */
+const growOak = (
+  port: BlockStateWorldPort,
+  sapling: BlockPosition,
+  heightShare: number,
+): Effect.Effect<BlockStateRuleOutcome> => Effect.gen(function* () {
+  const log = defaultCell('oak_log')
+  const leaves = defaultCell('oak_leaves')
+  const heights = OAK_MAX_TRUNK_HEIGHT - OAK_MIN_TRUNK_HEIGHT + 1
+  const height = Math.min(OAK_MAX_TRUNK_HEIGHT, OAK_MIN_TRUNK_HEIGHT + Math.floor(heightShare * heights))
+  const edits: Array<BlockStateEdit> = [{ position: sapling, ...log }]
+  for (let rise = 1; rise < height; rise += 1) {
+    const position = blockPosition(sapling.x, BlockAxis(sapling.y + rise), sapling.z)
+    const access = readAccess(position, yield* port.read(position))
+    if (access._tag === 'Failed') return growthFailure(access.failure)
+    if (access.type !== 'air' && access.type !== 'oak_leaves') return { _tag: 'NoChange', reason: 'blocked' }
+    edits.push({ position, ...log })
+  }
+  for (let dx = -TREE_CROWN_RADIUS; dx <= TREE_CROWN_RADIUS; dx += 1) {
+    for (let dz = -TREE_CROWN_RADIUS; dz <= TREE_CROWN_RADIUS; dz += 1) {
+      const fromTrunk = Math.abs(dx) + Math.abs(dz)
+      if (fromTrunk === 0 || fromTrunk === 2 * TREE_CROWN_RADIUS) continue
+      const position = blockPosition(
+        BlockAxis(sapling.x + dx),
+        BlockAxis(sapling.y + height - 1),
+        BlockAxis(sapling.z + dz),
+      )
+      const access = readAccess(position, yield* port.read(position))
+      if (access._tag === 'Failed') return growthFailure(access.failure)
+      if (access.type === 'air') edits.push({ position, ...leaves })
+    }
+  }
+  return yield* writeEdits(port, edits, sapling)
+})
+
+const vegetationFor = (roll: number): BlockType | undefined => {
+  if (roll < 0.25) return 'tall_grass'
+  if (roll < 0.28) return 'dandelion'
+  return roll < 0.31 ? 'poppy' : undefined
+}
+
+/** Bring up plants on the grass around `centre`, and always one on `centre` itself when there is room. */
+const growVegetation = (
+  port: BlockStateWorldPort,
+  centre: BlockPosition,
+  roll: BlockStateRandomRoll,
+): Effect.Effect<BlockStateRuleOutcome> => Effect.gen(function* () {
+  const width = 2 * VEGETATION_RADIUS + 1
+  const { rolls } = Result.getOrThrow(drawRolls(Math.floor(roll * 2 ** 31), width * width))
+  const edits: Array<BlockStateEdit> = []
+  for (const [index, plantRoll] of rolls.entries()) {
+    const dx = index % width - VEGETATION_RADIUS
+    const dz = Math.floor(index / width) - VEGETATION_RADIUS
+    const plant = dx === 0 && dz === 0 ? 'tall_grass' : vegetationFor(plantRoll)
+    if (plant === undefined) continue
+    for (const dy of [0, 1, -1]) {
+      const ground = blockPosition(BlockAxis(centre.x + dx), BlockAxis(centre.y + dy), BlockAxis(centre.z + dz))
+      const position = blockPosition(ground.x, BlockAxis(ground.y + 1), ground.z)
+      const soil = readAccess(ground, yield* port.read(ground))
+      const room = readAccess(position, yield* port.read(position))
+      if (soil._tag === 'Found' && soil.type === 'grass_block' && room._tag === 'Found' && room.type === 'air') {
+        edits.push(blockStateEdit(position, defaultCell(plant)))
+        break
+      }
+    }
+  }
+  if (edits.length === 0) return { _tag: 'NoChange', reason: 'blocked' }
+  return yield* writeEdits(port, edits, centre)
+})
 
 const outcomeForSapling = (
   port: BlockStateWorldPort,
   position: BlockPosition,
   cell: BlockStateCell,
   transition: SaplingStageTransition,
+  heightShare: number,
 ): Effect.Effect<BlockStateRuleOutcome> => {
   if (transition._tag === 'Advanced') {
     return writeEdits(port, [{ position, block: cell.block, state: { ...cell.state, stage: transition.stage } }], position)
   }
   if (transition._tag === 'TreeRequired') {
-    return Effect.succeed({ _tag: 'Unsupported', operation: 'treePlacement', position })
+    return growOak(port, position, heightShare)
   }
   return Effect.succeed({ _tag: 'NoChange', reason: transition.reason })
 }
@@ -725,6 +820,28 @@ const placeDoor = (
         state: doorPlacementState(operation.facing, operation.hinge, 'upper'),
       },
     ], position)
+  })
+
+/** The foot goes in the requested cell and the head in the cell beyond it. */
+const placeBed = (
+  port: BlockStateWorldPort,
+  foot: BlockPosition,
+  { facing }: PlaceBedOperation,
+): Effect.Effect<BlockStateRuleOutcome> =>
+  Effect.gen(function* () {
+    const footAccess = readAccess(foot, yield* port.read(foot))
+    if (footAccess._tag === 'Failed') return footAccess.failure
+    const head = Result.getOrThrow(adjacentBlockPosition(foot, facing))
+    const headAccess = readAccess(head, yield* port.read(head))
+    if (headAccess._tag === 'Failed') return headAccess.failure
+    for (const { cell } of [footAccess, headAccess]) {
+      if (!Result.getOrThrow(capabilityOfBlockId(cell.block, 'replaceable'))) return { _tag: 'InvalidState', position: foot }
+    }
+    const block = Option.getOrThrow(blockIdOf('bed'))
+    return yield* writeEdits(port, [
+      { position: foot, block, state: { facing, occupied: false, part: 'foot' } },
+      { position: head, block, state: { facing, occupied: false, part: 'head' } },
+    ], foot)
   })
 
 const placeStairs = (
@@ -875,6 +992,7 @@ const applyBoneMeal = (
         position,
         cell,
         saplingStageAfterBoneMeal(stage, saplingRoll, treeSpaceAvailable),
+        saplingRoll / SAPLING_BONE_MEAL_CHANCE,
       )
     }
 
@@ -895,7 +1013,7 @@ const applyBoneMeal = (
     }
 
     if (block === 'grass_block') {
-      return { _tag: 'Unsupported', operation: 'vegetationSpread', position }
+      return yield* growVegetation(port, position, saplingRoll)
     }
     return { _tag: 'NotApplicable', block }
   })
@@ -907,6 +1025,7 @@ export const applyBlockStateRule = (
   const { operation } = request
   if (operation._tag === 'ToggleDoor') return toggleDoor(port, request.position)
   if (operation._tag === 'PlaceDoor') return placeDoor(port, request.position, operation)
+  if (operation._tag === 'PlaceBed') return placeBed(port, request.position, operation)
   if (operation._tag === 'PlaceStairs') return placeStairs(port, request.position, operation)
   if (operation._tag === 'RefreshStairShapes') return refreshStairShapes(port, request.position)
   if (operation._tag === 'PlaceRedstoneComponent') return placeRedstoneComponent(port, request.position, operation)
@@ -931,6 +1050,7 @@ export const applyBlockStateRule = (
         request.position,
         cell,
         saplingStageAfterGrowthAttempt(stage, roll, treeSpace),
+        roll / SAPLING_GROWTH_CHANCE,
       )
     })
   }

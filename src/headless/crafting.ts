@@ -3,7 +3,7 @@ import { craftFromGrid, PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema
 import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { Effect, Result } from 'effect'
 import type { AutopilotIntent } from '../autopilot/intent.js'
-import { withinBlockReach } from './reach.js'
+import { withinBlockReach } from '../domain/interactions/block-reach.js'
 import { GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../stages/gameplay-owner-registrations.js'
 import type { HeadlessRuntime } from './runtime.js'
 
