@@ -69,6 +69,11 @@ const every = [
   ['e5-ze', 'apps/progression-bot/full-run.ts', "  'stock-nether-meat', stage('enter-nether')", "  'stock-meat', stage('enter-nether')", [T('chores')]],
   ["e5-v", "src/autopilot/explore.ts", "SHUN_TICKS = 1200", "SHUN_TICKS = 600", [T('decisions')]],
   ["e6-h", "src/autopilot/stages/d.ts", "x: entity.position.x - origin.x, z: entity.position.z - origin.z", "x: entity.position.x - feet.x, z: entity.position.z - feet.z", [T('end')]],
+  ['e5-zr', 'src/autopilot/explore.ts', 'KILL_LIMIT = 40', 'KILL_LIMIT = 41', [T('decisions')]],
+  ['e5-zs', 'src/autopilot/explore.ts', 'reduce((sum, came) => sum + came, kills)', 'reduce((sum, came) => sum + came, 0)', [T('decisions')]],
+  ['e5-zt', 'src/autopilot/explore.ts', 'kills: killsAfter(exploration.progress, outcome)', 'kills: killsAfter(exploration.progress, undefined)', [T('decisions')]],
+  ['e5-zu', 'apps/progression-bot/attack.ts', 'CHASE_TICKS = 300', 'CHASE_TICKS = 0', [T('fight')]],
+  ['e5-zv', 'apps/progression-bot/attack.ts', 'staring && gone ?', 'staring ?', [T('fight')]],
 ]
 const mutants = every.filter((_, index) => index % shards === shard)
 console.log(`shard ${shard} of ${shards}: ${mutants.length} of ${every.length} mutants`)

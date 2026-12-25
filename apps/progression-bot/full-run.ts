@@ -10,7 +10,7 @@ import { constructShelter } from '../../scripts/balance/shelter.js'
 import { afloat, attackerInReach, decideEat, decideFetchWater, decideFlee, decidePack, decideReturnTo, decideEyes, decideTakeCover, joinedBy, leaveQuarry, decideLeaveNether, decideSparePickaxe, decideSpareSwords, decideStockMeat, decideStockNetherMeat, decideStrike, cookedMeat, FED_HUNGER, forgetStairs, keepStairs, nearestThreat, nextElementMemory, resumeElement, resumePhases, wantsSparePickaxe, decideRetreat, turnStairs, type Chore } from '../../src/autopilot/chores.js'
 import { startAutopilot, type AutopilotMemory, type AutopilotObjective } from '../../src/autopilot/decide.js'
 import { HEADINGS, stairStep, type Heading } from '../../src/autopilot/dig.js'
-import { COMPANY_DISTANCE, ExplorationDistance, shunEndermen, startExploration } from '../../src/autopilot/explore.js'
+import { COMPANY_DISTANCE, countKill, ExplorationDistance, shunEndermen, startExploration } from '../../src/autopilot/explore.js'
 import type { AutopilotObservation } from '../../src/autopilot/observation.js'
 import { DRAIN_LIMIT_TICKS } from '../../src/autopilot/stages/b.js'
 import { NIGHT_START_FRACTION } from '../../src/domain/day-night.js'
@@ -281,7 +281,7 @@ export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi
       }
       if (optional && nights > 0) { skipped = true; break }
       const { result, interrupt } = yield* attempt(objective, CHORES[element], true, true, resumed)
-      const interrupted = memory
+      const interrupted = result._tag === 'Stopped' ? countKill(memory, result.lastOutcome) : memory
       if (result._tag !== 'Finished' && covers + blows() - endured >= SETBACK_LIMIT) return { _tag: 'GaveUp', reason: 'driven back over and over', element }
       if (result._tag === 'Stopped') {
         const { tick } = result.observation
