@@ -9,7 +9,7 @@ import { DEFAULT_BLOCK_REACH, withinBlockReach } from '../domain/interactions/bl
 import { DEFAULT_MELEE_REACH } from '../domain/interactions/melee-attack.js'
 import { betterWeapon } from './stages/a.js'
 import { decideAutopilot, type AutopilotDecision, type AutopilotMemory } from './decide.js'
-import { cuttable, DIG_FLOOR_Y, HEADINGS, cellBefore, fillStep, headingTowards, oppositeHeading, poolCellOf, roomStep, stairStep, tunnelEnds, tunnelStep, type Column, type Heading } from './dig.js'
+import { cuttable, DIG_FLOOR_Y, HEADINGS, cellBefore, fillStep, gatherStep, headingTowards, oppositeHeading, poolCellOf, roomStep, stairStep, tunnelEnds, tunnelStep, type Column, type Heading } from './dig.js'
 import type { AutopilotIntent, AutopilotOutcome } from './intent.js'
 import type { AutopilotObservation } from './observation.js'
 
@@ -134,6 +134,8 @@ export const startExploration = (observation: Pick<AutopilotObservation, 'pose' 
 const typeOf = (block: Block): string => String(Result.getOrThrow(blockTypeOfId(block.block)))
 const cellKey = ({ x, y, z }: Readonly<{ x: number; y: number; z: number }>): string => `${x},${y},${z}`
 const blockKey = (cell: Readonly<{ x: number; y: number; z: number }>): ExplorationKey => ExplorationKey(`block:${cellKey(cell)}`)
+/** Cutting a wall for something to lay floors with is part of the way across. */
+const wallKey = (cell: BlockPosition): ExplorationKey => ExplorationKey(`reach:wall:${cellKey(cell)}`)
 const entityKey = (id: string): ExplorationKey => ExplorationKey(`entity:${id}`)
 const regionKey = (dimension: string, rx: number, rz: number): ExplorationKey => ExplorationKey(`region:${dimension}:${rx},${rz}`)
 
@@ -317,6 +319,8 @@ const approach = (context: Context, key: ExplorationKey, point: Point): Autopilo
     const crossing = previous?.escaped === true && distance > previous.best - CROSSING
     if (crossing || hopeless) {
       const begun: AutopilotExploration = { ...exploration, approach: { key, tried: { ...tried, [key]: { best: crossing ? previous.best : next.best, misses: ExplorationCount(0), escaped: true } } } }
+      const gathering = gatherStep(observation, inHand(context), (cell) => (exploration.banned[wallKey(cell)] ?? 0) <= observation.tick)
+      if (gathering._tag === 'Act') return act({ ...context, exploration: begun }, before, gathering.intent, gathering.intent._tag === 'Break' ? wallKey(gathering.intent.target) : ExplorationKey('reach:wall'))
       return advance({ ...context, exploration: begun }, 'reach', { x: BlockAxis(Math.floor(point.x)), z: BlockAxis(Math.floor(point.z)) })
         ?? act({ ...context, exploration: { ...begun, banned: { ...exploration.banned, [key]: FOREVER } } }, before, { _tag: 'Wait', ticks: NonNegativeTickCount(1) })
     }

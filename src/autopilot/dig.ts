@@ -8,6 +8,7 @@
 import { BlockAxis, PositionAxis, blockPosition, blockTypeOfId, position, resolvedBlockOfId, type BlockPosition, type ItemType } from '@nerima-games/mc-kernel'
 import { Result } from 'effect'
 import { EYE_LEVEL_OFFSET } from '../domain/in-memory-player.js'
+import { withinBlockReach } from '../domain/interactions/block-reach.js'
 import type { AutopilotIntent } from './intent.js'
 import type { AutopilotObservation } from './observation.js'
 
@@ -29,8 +30,10 @@ const PICKAXES = [
 const UNCUT: ReadonlyArray<string | undefined> = ['bedrock', 'obsidian', 'nether_portal']
 /** Those of the blocks that may be dug away. */
 export const cuttable = (blocks: AutopilotObservation['blocks']): AutopilotObservation['blocks'] => blocks.filter(({ block }) => !UNCUT.includes(Result.getOrUndefined(blockTypeOfId(block))))
-/** What a gap is closed with. */
-export const FILL: ReadonlyArray<ItemType> = ['deepslate', 'dirt', 'cobblestone']
+/** What a gap is closed with. Tools are made of the last. */
+export const FILL: ReadonlyArray<ItemType> = ['deepslate', 'dirt', 'netherrack', 'cobblestone']
+/** A floor laid across the lava takes about one block a step. */
+const FILL_STOCK = 64
 
 /** A column of blocks, or a square of columns counted off the same way. */
 export type Column = Readonly<{ x: BlockAxis; z: BlockAxis }>
@@ -91,6 +94,23 @@ export const fillStep = (observation: AutopilotObservation, selected: ItemType |
   const item = FILL.find((candidate) => slots.some((slot) => slot?.item === candidate))
   if (item === undefined) return { _tag: 'Refused' }
   return selected === item ? { _tag: 'Act', intent: { _tag: 'Place', target } } : select(slots.findIndex((slot) => slot?.item === item))
+}
+
+/**
+ * Cut the nearest netherrack out of the walls in reach, to lay floors with.
+ * Refused with enough at hand, without a pickaxe, which it would not drop for,
+ * and where there is none left that is allowed and clear of any fluid.
+ */
+export const gatherStep = (observation: AutopilotObservation, selected: ItemType | undefined, allowed: (cell: BlockPosition) => boolean): StairStep => {
+  const held = observation.storage.inventory.slots.reduce((sum, slot) => sum + (slot !== undefined && FILL.includes(slot.item) ? slot.count : 0), 0)
+  if (held >= FILL_STOCK || usablePickaxes(observation).length === 0) return { _tag: 'Refused' }
+  const feet = observation.pose.feetPosition
+  const y = Math.floor(feet.y)
+  const away = ({ position: at }: AutopilotObservation['blocks'][number]) => Math.hypot(at.x + 0.5 - feet.x, at.y + 0.5 - feet.y - EYE_LEVEL_OFFSET, at.z + 0.5 - feet.z)
+  const wall = observation.blocks
+    .filter(({ block, position: at }) => Result.getOrUndefined(blockTypeOfId(block)) === 'netherrack' && (at.y === y || at.y === y + 1) && withinBlockReach(feet, at) && allowed(at) && !isWet(observation, [[at.x, at.y, at.z]]))
+    .sort((a, b) => away(a) - away(b))[0]?.position
+  return wall === undefined ? { _tag: 'Refused' } : cut(observation, selected, true, wall.x, wall.y, wall.z)
 }
 
 /** From further back in its cell than this, the player's own floor hides the one two levels down beside it. */
