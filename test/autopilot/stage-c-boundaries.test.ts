@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@effect/vitest'
-import { BlockAxis, RandomSeed, StackCount, WorldPositionSchema, blockIdOf, blockPosition, type ItemType } from '@nerima-games/mc-kernel'
-import { itemStack, storageFromInventory, PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema } from '@nerima-games/mc-sim'
+import { BlockAxis, EntityId, RandomSeed, StackCount, WorldPositionSchema, blockIdOf, blockPosition, type ItemType } from '@nerima-games/mc-kernel'
+import { EntityKind, itemStack, storageFromInventory, PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema } from '@nerima-games/mc-sim'
 import { Effect, Option, Result, Schema } from 'effect'
 import { inventoryGoals } from '../../src/stages/goal-observation.js'
 import { decideAutopilot, startAutopilot } from '../../src/autopilot/decide.js'
@@ -56,6 +56,41 @@ describe('Nether decision boundaries', () => {
       expect(decideAutopilot(memory(end), nether, undefined)).toMatchObject({ _tag: 'GaveUp', reason: 'NoVisibleMob' })
     }
     expect(decideAutopilot(memory('nether-fortress'), { ...base, blocks: [block('nether_brick', 2, 64, 4), block('nether_portal', 2, 64, 5)] }, undefined)).toMatchObject({ _tag: 'Continue' })
+  }))
+})
+
+describe('fighting in a crowd', () => {
+  const crowd = (mobs: ReadonlyArray<readonly [id: string, kind: string, x: number, z: number, y?: number]>) => Effect.map(setup, (base) => ({
+    ...base, storage: stock([]), blocks: [],
+    entities: mobs.map(([id, kind, x, z, y = 64]) => ({ id: EntityId(id), kind: EntityKind(kind), position: Schema.decodeUnknownSync(WorldPositionSchema)({ x, y, z, dimension: 'overworld' }) })),
+  }))
+  const pearls = memory('ender-pearls')
+
+  it.effect('goes once around an enderman that another one covers, then strikes', () => Effect.gen(function* () {
+    const covered = yield* crowd([['aimed', 'enderman', 1.75, 5.75], ['cover', 'enderman', 2.27, 5.35]])
+    const around = decideAutopilot(pearls, covered, undefined)
+    expect(around).toMatchObject({ _tag: 'Continue', intent: { _tag: 'Walk', destination: { y: 64 } } })
+    if (around._tag !== 'Continue' || around.intent._tag !== 'Walk') return
+    const { x, z } = around.intent.destination
+    expect(x).toBeCloseTo(1.75 - 0.52 / Math.hypot(0.52, 0.4) * 0.75)
+    expect(z).toBeCloseTo(5.75 + 0.4 / Math.hypot(0.52, 0.4) * 0.75)
+    const arrived = { ...covered, pose: { ...covered.pose, feetPosition: { ...covered.pose.feetPosition, x, z } } }
+    const struck = decideAutopilot(around.memory, arrived, { _tag: 'Completed' })
+    expect(struck).toMatchObject({ _tag: 'Continue', intent: { _tag: 'Attack', target: 'aimed' } })
+    expect(struck.memory).toEqual(pearls)
+    expect(decideAutopilot(around.memory, covered, { _tag: 'Completed' })).toMatchObject({ _tag: 'Continue', intent: { _tag: 'Attack', target: 'aimed' } })
+  }))
+  it.effect('goes around rather than strike the blaze that covers an enderman', () => Effect.gen(function* () {
+    const covered = yield* crowd([['cover', 'blaze', 2.5, 5.9], ['aimed', 'enderman', 2.5, 5.5]])
+    expect(decideAutopilot(pearls, covered, undefined)).toMatchObject({ _tag: 'Continue', intent: { _tag: 'Walk', destination: { x: 2.5, y: 64, z: 4.75 } } })
+  }))
+  it.effect('strikes an enderman in the clear before going around a covered one', () => Effect.gen(function* () {
+    const mixed = yield* crowd([['aimed', 'enderman', 1.75, 5.75], ['cover', 'enderman', 2.27, 5.35], ['clear', 'enderman', 3.6, 6.5]])
+    expect(decideAutopilot(pearls, mixed, undefined)).toMatchObject({ _tag: 'Continue', intent: { _tag: 'Attack', target: 'clear' } })
+  }))
+  it.effect('has nothing to go around when the mob is above its reach', () => Effect.gen(function* () {
+    const above = yield* crowd([['high', 'enderman', 2.5, 5.5, 69]])
+    expect(decideAutopilot(pearls, above, undefined)).toMatchObject({ _tag: 'Continue', intent: { _tag: 'Attack', target: 'high' } })
   }))
 })
 

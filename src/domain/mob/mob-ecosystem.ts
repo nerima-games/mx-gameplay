@@ -337,10 +337,9 @@ export type EcosystemMobStep = {
 }
 
 const distanceXZ = (a: Position, b: Position): number => Math.hypot(a.x - b.x, a.z - b.z)
+const distanceXYZ = (a: Position, b: Position): number => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)
 const distanceForMob = (kind: EntityKind, a: Position, b: Position): number =>
-  kind === DROWNED_KIND || kind === BEE_KIND || kind === GHAST_KIND
-    ? Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)
-    : distanceXZ(a, b)
+  kind === DROWNED_KIND || kind === BEE_KIND || kind === GHAST_KIND ? distanceXYZ(a, b) : distanceXZ(a, b)
 
 const positionAt = (self: Position, x: number, z: number): Position => {
   return position(PositionAxis(x), self.y, PositionAxis(z))
@@ -397,7 +396,7 @@ export const movementGoalForEcosystemMob = (
         : wanderGoal(kind, self, phase, policy.wanderRadius)
     case 'Approach':
       return target !== undefined && distance <= policy.followRange &&
-        (distance > policy.attackDistance || (kind === SPIDER_KIND && target.y > self.y))
+        (distanceXYZ(self, target) > policy.attackDistance || (kind === SPIDER_KIND && target.y > self.y))
         ? target
         : self
     case 'RangedSpacing':
@@ -406,7 +405,8 @@ export const movementGoalForEcosystemMob = (
       return distance > policy.maxDistance ? target : self
     case 'ProvokedApproach':
       if (kind === BEE_KIND && !state.provoked) return wanderGoal(kind, self, phase, 4)
-      return state.provoked && target !== undefined && distance <= policy.followRange && distance > policy.attackDistance
+      return state.provoked && target !== undefined && distance <= policy.followRange &&
+        distanceXYZ(self, target) > policy.attackDistance
         ? target
         : self
     /* v8 ignore start */
@@ -433,7 +433,7 @@ export const isWithinMobMeleeRange = (kind: EntityKind, self: Position, target: 
   const policy = movementPolicyFor(kind)
   return MOB_MELEE_DAMAGE.has(kind) && policy !== undefined &&
     (policy._tag === 'Approach' || policy._tag === 'ProvokedApproach') &&
-    distanceForMob(kind, self, target) <= policy.attackDistance
+    distanceXYZ(self, target) <= policy.attackDistance
 }
 
 export const stepMobMeleeAttack = (
