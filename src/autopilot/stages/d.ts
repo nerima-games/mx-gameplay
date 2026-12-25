@@ -125,18 +125,20 @@ export const decideGroupD = (memory: AutopilotMemory, observation: AutopilotObse
   }
   if (end === 'throw-eye') {
     if (memory.end?.bearing !== undefined) return finished()
+    // The eye flies from where it was thrown, and is still so near that sliding on since would turn its bearing.
+    const origin = memory.end?.origin ?? { x: feet.x, z: feet.z }
     const eye = observation.entities
       .filter((entity) => entity.kind === 'eye_of_ender')
-      .map((entity) => ({ x: entity.position.x - feet.x, z: entity.position.z - feet.z }))
+      .map((entity) => ({ x: entity.position.x - origin.x, z: entity.position.z - origin.z }))
       .filter(({ x, z }) => Math.hypot(x, z) > 0)
       .sort((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z))[0]
     if (eye !== undefined) {
       const length = Math.hypot(eye.x, eye.z)
-      const updated: AutopilotMemory = { ...memory, end: { ...memory.end, bearing: { x: PositionAxis(eye.x / length), z: PositionAxis(eye.z / length) }, origin: { x: feet.x, z: feet.z } } }
+      const updated: AutopilotMemory = { ...memory, end: { ...memory.end, bearing: { x: PositionAxis(eye.x / length), z: PositionAxis(eye.z / length) }, origin } }
       return { _tag: 'Continue', memory: updated, intent: { _tag: 'Wait', ticks: NonNegativeTickCount(1) } }
     }
     if (count('eye_of_ender') < ENDER_EYE_GOAL) return prerequisite('ender-eyes')
-    return hold('eye_of_ender') ?? action({ _tag: 'UseItem' })
+    return hold('eye_of_ender') ?? { _tag: 'Continue', memory: { ...memory, end: { ...memory.end, origin: { x: feet.x, z: feet.z } } }, intent: { _tag: 'UseItem' } }
   }
   if (end === 'ender-eyes') {
     if (feet.dimension === 'nether') {
