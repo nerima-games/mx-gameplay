@@ -246,8 +246,8 @@ const standoff = (feet: Point, target: Point, distance: number): Point => {
   return { x: target.x - (target.x - feet.x) / length * distance, z: target.z - (target.z - feet.z) / length * distance }
 }
 
-/** Whether a staircase is being turned, or on a stretch along the level: its heading is then its own. */
-const underWay = ({ refused, ahead = ExplorationCount(0) }: NonNullable<AutopilotExploration['stairs']>): boolean => refused > 0 || ahead > 0
+/** Whether a staircase is being turned, or has gone along the level to get further down: its heading is then its own. */
+const underWay = ({ refused, shifts = ExplorationCount(0) }: NonNullable<AutopilotExploration['stairs']>): boolean => refused > 0 || shifts > 0
 
 /** Cut or take one step of a staircase, turning when this heading will not do. */
 const takeStairs = (context: Context, direction: 'down' | 'up', { ahead = ExplorationCount(0), ...stairs }: NonNullable<AutopilotExploration['stairs']>, keep = false): AutopilotDecision => {
@@ -600,7 +600,7 @@ const reachable = (context: Context, seen: AutopilotObservation, memory: Inner, 
   const feet = context.observation.pose.feetPosition
   if (intent._tag === 'Walk' && context.before.objective.end === 'ender-pearls') {
     // Walking up to an enderman means looking away from its eyes, so the attack does the last of the way itself.
-    const enderman = seen.entities.filter((entity) => entity.kind === 'enderman').sort((a, b) => horizontal(feet, a.position) - horizontal(feet, b.position))[0]
+    const enderman = seen.entities.find((entity) => entity.kind === 'enderman')
     if (enderman !== undefined) return reachable(context, seen, memory, { _tag: 'Attack', target: enderman.id })
   }
   if (intent._tag === 'Attack') {
@@ -706,7 +706,13 @@ export const decideExploring = (memory: AutopilotMemory, observation: AutopilotO
   }
   if (aboveGateLevel(context)) return dig(context, ORE_CELLS)
   const seen = apart(observation, seenBy(observation, updated))
-  const decision = inner({ ...current, exploration: updated }, seen, undefined, observation)
+  const remembered: AutopilotMemory = { ...current, exploration: updated }
+  let decision = inner(remembered, seen, undefined, observation)
+  if (decision._tag === 'Continue' && decision.intent._tag === 'Select' && last?.intent._tag === 'Select' && last.tick === observation.tick) {
+    // The search took something else in hand for its next step; going back and forth would take no time, and so never end.
+    const satisfied = inner({ ...remembered, selected: decision.intent.location }, seen, undefined, observation)
+    if (satisfied._tag === 'GaveUp') decision = { ...satisfied, memory: remembered }
+  }
   const { exploration: chosen = updated, ...next } = decision.memory
   const after: Context = { ...context, exploration: chosen }
   if (decision._tag === 'Finished') return { _tag: 'Finished', memory: { ...next, exploration: chosen } }
