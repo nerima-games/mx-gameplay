@@ -31,7 +31,7 @@ const every = [
   ['e4-j', 'src/autopilot/observation.ts', 'level - y < GROUND_EPSILON', 'level === y', [T('bot')]],
   ['e5-j', 'src/autopilot/explore.ts', "\n  return takeStairs(context, 'down', underWay(stairs) ?", "\n  return takeStairs(context, 'down', stairs.refused > 0 ?", [T('decisions')]],
   ['e6b-a', 'apps/progression-bot/full-run.ts', 'decideFlee(CREEPERS, SHAKEN_OFF_DISTANCE)', 'decideFlee(CREEPERS)', [T('decisions')]],
-  ['e6b-b', 'apps/progression-bot/walk.ts', 'company?.includes(id) !== true', 'false', [T('fight')]],
+  ['e6b-b', 'apps/progression-bot/walk.ts', '!met.includes(id)', 'false', [T('fight')]],
   ['e6-f', 'src/autopilot/explore.ts', "\n    return takeStairs(context, 'down', underWay(stairs) ?", "\n    return takeStairs(context, 'down', stairs.refused > 0 ?", [T('decisions')]],
   ['e5-k', 'src/autopilot/chores.ts', "return evaded._tag === 'Finished' ?", 'return true ?', [T('decisions')]],
   ['e5-l', 'src/autopilot/explore.ts', 'const deepest = stairs === undefined ? level :', 'const deepest = false ? level :', [T('decisions')]],
