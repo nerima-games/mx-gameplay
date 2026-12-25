@@ -28,6 +28,8 @@ const PROGRESS_LIMIT_TICKS = 6000
 const INTERRUPTION_TICKS = 200
 /** Below, coming to a region is headway this many times: what is hunted moves, but going to and fro must end. */
 const ARRIVAL_LIMIT = 2
+/** So many endermen killed in one hunt are headway, whether or not they dropped anything; the search still has to end. */
+const KILL_LIMIT = 40
 /** Decisions in a row that advance no tick; a tick limit alone never stops those. */
 const STALL_LIMIT = 20
 /** Attacking from this close leaves the drop within pickup range. */
@@ -110,8 +112,8 @@ export type AutopilotExploration = Readonly<{
   /** The target being walked to, and how near each one walked to has been, to tell whether that gets anywhere. */
   approach?: Readonly<{ key: ExplorationKey; tried: Readonly<Record<ExplorationKey, Readonly<{ best: ExplorationDistance; misses: ExplorationCount; escaped?: true }>>> }>
   stalled: ExplorationCount
-  /** When something was last newly gathered, visited or dug, and the most held of each item: handling the same blocks again is no headway. After an interruption, also when the last decision before it was made. In the nether, also how often each region has been come to, and the one the player is in. */
-  progress: Readonly<{ mark: ExplorationKey; tick: SimulationTick; most?: Readonly<Record<ExplorationKey, ExplorationCount>>; left?: SimulationTick; arrivals?: Readonly<Record<ExplorationKey, ExplorationCount>>; region?: ExplorationKey }>
+  /** When something was last newly gathered, visited or dug, and the most held of each item: handling the same blocks again is no headway. After an interruption, also when the last decision before it was made. In the nether, also how often each region has been come to, the one the player is in and how many endermen were killed. */
+  progress: Readonly<{ mark: ExplorationKey; tick: SimulationTick; most?: Readonly<Record<ExplorationKey, ExplorationCount>>; left?: SimulationTick; arrivals?: Readonly<Record<ExplorationKey, ExplorationCount>>; region?: ExplorationKey; kills?: ExplorationCount }>
   /** The staircase in use: the level it was begun on, the way it goes down and the steps left along the level. One cut to escape a hollow only goes up to its top. */
   stairs?: Readonly<{ top: BlockAxis; heading: Heading; refused: ExplorationCount; shifts?: ExplorationCount; ahead?: ExplorationCount; escape?: true }>
   lowest?: BlockAxis
@@ -136,6 +138,15 @@ export const startExploration = (observation: Pick<AutopilotObservation, 'pose' 
   stalled: ExplorationCount(0),
   progress: { mark: ExplorationKey(''), tick: observation.tick },
 })
+
+const killsAfter = ({ kills }: AutopilotExploration['progress'], outcome: AutopilotOutcome | undefined): ExplorationCount =>
+  ExplorationCount(Math.min((kills ?? 0) + (outcome?._tag === 'Completed' && outcome.killed === true ? 1 : 0), KILL_LIMIT))
+
+/** Count the kill of a last action that was interrupted before the next decision could. */
+export const countKill = (memory: AutopilotMemory, outcome: AutopilotOutcome | undefined): AutopilotMemory => {
+  const { exploration } = memory
+  return exploration === undefined ? memory : { ...memory, exploration: { ...exploration, progress: { ...exploration.progress, kills: killsAfter(exploration.progress, outcome) } } }
+}
 
 /** Go on counting how long there has been no headway where an interruption left off. */
 export const resumeProgress = (interrupted: AutopilotExploration, restarted: AutopilotExploration): AutopilotExploration => {
@@ -729,10 +740,11 @@ export const decideExploring = (memory: AutopilotMemory, observation: AutopilotO
   const times = counted.arrivals?.[here] ?? 0
   const arrivals: Readonly<Record<ExplorationKey, ExplorationCount>> = nether && here !== counted.region ? { ...counted.arrivals, [here]: ExplorationCount(Math.min(times + 1, ARRIVAL_LIMIT)) } : counted.arrivals ?? {}
   // Below, the regions are gone through again and again, and the list of them starts anew each time.
-  const ground = nether ? Object.values(arrivals).reduce((sum, came) => sum + came, 0) : visited.length
+  const kills = killsAfter(counted, lastOutcome)
+  const ground = nether ? Object.values(arrivals).reduce((sum, came) => sum + came, kills) : visited.length
   const mark = ExplorationKey(`${gathered}|${ground}|${depth}`)
   const away = left === undefined ? 0 : Math.max(0, observation.tick - left - INTERRUPTION_TICKS)
-  const progress = { ...(mark === counted.mark ? { ...counted, tick: SimulationTick(counted.tick + away) } : { mark, tick: observation.tick, most }), ...(nether ? { arrivals, region: here } : {}) }
+  const progress = { ...(mark === counted.mark ? { ...counted, tick: SimulationTick(counted.tick + away) } : { mark, tick: observation.tick, most }), ...(nether ? { arrivals, region: here, kills } : {}) }
   const stalled = ExplorationCount(last !== undefined && last.tick === observation.tick ? exploration.stalled + 1 : 0)
   const { stairs: _previous, ...rest } = exploration
   const updated: AutopilotExploration = { ...rest, failures, banned, visited, lowest, highest, progress, stalled, places: remember(exploration, observation), ...(stairs === undefined ? {} : { stairs }) }
