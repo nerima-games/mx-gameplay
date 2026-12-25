@@ -1655,16 +1655,11 @@ describe('stage behaviour', () => {
       // The outbox is separate from `consumedItems` because the two name
       // different `InventoryService` verbs — see the header.
       //
-      // `pendingBowShots` / `bowKnockbacks` AND `pendingPearlThrows` /
-      // `enderPearlOutcomes` are the fourth and fifth inbox/outbox pairs, and
-      // they pass the same test: a save file records where a mob is and how much
-      // health it has left — both mc-sim's — never that a bow was loosed, and
-      // never which way a hit shoved something. THE TWO OUTBOXES ARE HERE FOR A
-      // DIFFERENT REASON FROM THE OTHER THREE, though, and it is worth the
-      // distinction: `consumedItems` and `usedItems` wait on an inventory verb
-      // this repository could call wrongly, while these two wait on a noun that
-      // does not exist anywhere — a velocity field on the roster, and a player.
-      // See their types in `stages/registration.ts`.
+      // `pendingBowShots` and `pendingPearlThrows` / `enderPearlOutcomes` pass
+      // the same test: a save file records where a mob is and how much health it
+      // has left — both mc-sim's — never that a bow was loosed. `enderPearlOutcomes`
+      // waits on a player this repository does not hold. `pendingMobKnockbacks`
+      // holds the hits of this frame until `gameplay:entities` moves the mobs.
       //
       // `portalDwell` IS THE SEVENTEENTH AND IT IS NOT AN INBOX OR AN OUTBOX,
       // which makes it the one most worth arguing. It holds how long the player
@@ -1691,7 +1686,6 @@ describe('stage behaviour', () => {
         'animalCourtship',
         'blockStateRuleResults',
         'blockUseResults',
-        'bowKnockbacks',
         'bowShotResults',
         'consumedItems',
         'damageImmunity',
@@ -1718,7 +1712,6 @@ describe('stage behaviour', () => {
         'lastPassiveSpawnTick',
         'lastSpawnerTick',
         'meleeAttackResults',
-        'meleeKnockbacks',
         'meleeLastAttackTick',
         'meleeTargetDamageStates',
         'miningProgress',
@@ -1736,6 +1729,7 @@ describe('stage behaviour', () => {
         'pendingExperienceOrbAbsorptions',
         'pendingItemUses',
         'pendingMeleeAttacks',
+        'pendingMobKnockbacks',
         'pendingPearlThrows',
         'pendingPlacements',
         'pendingShieldBlocking',
@@ -2213,7 +2207,7 @@ describe('stage behaviour', () => {
       ])
       const entityOwner = yield* commit.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)
       expect(entityOwner.state.entities[0]?.healthPoints).toBe(20)
-      expect(yield* Ref.get(state.bowKnockbacks)).toStrictEqual([])
+      expect(yield* Ref.get(state.pendingMobKnockbacks)).toStrictEqual([])
     }),
   )
 
@@ -2305,7 +2299,7 @@ describe('stage behaviour', () => {
       ])
       const entityOwner = yield* commit.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)
       expect(entityOwner.state.entities[0]?.healthPoints).toBe(20)
-      expect(yield* Ref.get(state.bowKnockbacks)).toStrictEqual([])
+      expect(yield* Ref.get(state.pendingMobKnockbacks)).toStrictEqual([])
     }),
   )
 

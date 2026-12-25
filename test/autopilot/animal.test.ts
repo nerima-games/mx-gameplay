@@ -10,6 +10,10 @@ import { makeInMemoryWorld } from '../../src/domain/in-memory-world.js'
 import { makeHeadlessRuntime } from '../../src/headless/runtime.js'
 import { GAMEPLAY_ENTITIES_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID, GameplayEntityRosterSchema } from '../../src/stages/gameplay-owner-registrations.js'
 import { position } from '../support/coordinate-fixtures.js'
+import { expectToMoveOnlyAfterPrey, recordDecisions } from '../support/recorded-decisions.js'
+
+/** A floor long enough for an animal to be knocked along it by every bare-handed blow it takes. */
+const runway = (stone: BlockId): ReadonlyArray<readonly [string, BlockId]> => Array.from({ length: 7 }, (_, index) => [`2,63,${4 - index}`, stone])
 
 /** Leave a free cell beside the player: the cow fills the only other cells in reach. */
 const openAlcove = (blocks: Map<string, BlockId>, stone: BlockId) => {
@@ -23,14 +27,14 @@ const openAlcove = (blocks: Map<string, BlockId>, stone: BlockId) => {
 describe('animal actions', () => {
   it.effect('obtains meat from an animal in the initial world', () => Effect.gen(function* () {
     const stone = Option.getOrThrow(blockIdOf('stone'))
-    const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks: new Map([['2,63,4', stone], ['2,63,3', stone]]), loaded: ['0,0'] }, spawnPose: { feetPosition: position(2.5, 64, 4.5), yawRadians: 0, pitchRadians: 0 } })
+    const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks: new Map(runway(stone)), loaded: ['0,0', '0,-1'] }, spawnPose: { feetPosition: position(2.5, 64, 4.5), yawRadians: 0, pitchRadians: 0 } })
     const cow = yield* world.entities.spawn({ kind: EntityKind('cow'), feetPosition: position(2.5, 64, 3.3), healthPoints: EntityHealthPoints(10), behaviour: hostileMobSnapshot(undefined) })
     const stores = { forDimension: () => world.chunkStore }
     const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), stores)
-    const start = (yield* runtime.observe).pose.feetPosition
-    const result = yield* runProgressionBot(runtime, stores, { start: GoalStageId('raw-meat'), end: GoalStageId('raw-meat') }, RandomSeed(42))
+    const { steps, decide } = recordDecisions()
+    const result = yield* runProgressionBot(runtime, stores, { start: GoalStageId('raw-meat'), end: GoalStageId('raw-meat') }, RandomSeed(42), undefined, { decide })
     expect(result, JSON.stringify(result)).toMatchObject({ _tag: 'Finished' })
-    expect((yield* runtime.observe).pose.feetPosition).toEqual(start)
+    expectToMoveOnlyAfterPrey(steps)
     const roster = yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)
     expect(roster.state.entities.some((entity) => entity.id === cow.id)).toBe(false)
     const storage = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)
@@ -39,7 +43,7 @@ describe('animal actions', () => {
   it.effect('cooks meat obtained from an animal using the furnace', () => Effect.gen(function* () {
     const stone = Option.getOrThrow(blockIdOf('stone'))
     const furnace = Option.getOrThrow(blockIdOf('furnace'))
-    const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks: new Map([['2,63,4', stone], ['2,63,3', stone], ['3,64,3', furnace]]), loaded: ['0,0'] }, spawnPose: { feetPosition: position(2.5, 64, 4.5), yawRadians: 0, pitchRadians: 0 } })
+    const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks: new Map([...runway(stone), ['3,64,3', furnace]]), loaded: ['0,0', '0,-1'] }, spawnPose: { feetPosition: position(2.5, 64, 4.5), yawRadians: 0, pitchRadians: 0 } })
     yield* world.inventory.add('coal', 1)
     yield* world.entities.spawn({ kind: EntityKind('cow'), feetPosition: position(2.5, 64, 3.3), healthPoints: EntityHealthPoints(10), behaviour: hostileMobSnapshot(undefined) })
     const stores = { forDimension: () => world.chunkStore }
@@ -61,10 +65,10 @@ describe('animal actions', () => {
     const cow = yield* world.entities.spawn({ kind: EntityKind('cow'), feetPosition: position(2.5, 64, 3.3), healthPoints: EntityHealthPoints(10), behaviour: hostileMobSnapshot(undefined) })
     const stores = { forDimension: () => world.chunkStore }
     const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), stores)
-    const start = (yield* runtime.observe).pose.feetPosition
-    const result = yield* runProgressionBot(runtime, stores, { start: GoalStageId('logs'), end: GoalStageId('cook-meat') }, RandomSeed(42))
+    const { steps, decide } = recordDecisions()
+    const result = yield* runProgressionBot(runtime, stores, { start: GoalStageId('logs'), end: GoalStageId('cook-meat') }, RandomSeed(42), undefined, { decide })
     expect(result, JSON.stringify(result)).toMatchObject({ _tag: 'Finished' })
-    expect((yield* runtime.observe).pose.feetPosition).toEqual(start)
+    expectToMoveOnlyAfterPrey(steps)
     const roster = yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)
     expect(roster.state.entities.some((entity) => entity.id === cow.id)).toBe(false)
     const storage = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)

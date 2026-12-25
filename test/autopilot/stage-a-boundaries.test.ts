@@ -3,6 +3,7 @@ import { BlockAxis, EntityId, RandomSeed, StackCount, WorldPositionSchema, block
 import { EntityKind, PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, itemStack, storageFromInventory } from '@nerima-games/mc-sim'
 import { Effect, Option, Result, Schema } from 'effect'
 import { startAutopilot } from '../../src/autopilot/decide.js'
+import { startExploration } from '../../src/autopilot/explore.js'
 import { observeForAutopilot, type AutopilotObservation } from '../../src/autopilot/observation.js'
 import { decideGroupA } from '../../src/autopilot/stages/a.js'
 import type { MobBehaviour } from '../../src/domain/entities/mob-frame.js'
@@ -44,6 +45,11 @@ describe('group A decisions at observation boundaries', () => {
     expect(decideGroupA({ ...memory('raw-meat'), selected: { _tag: 'Inventory', slotIndex: 1 } }, weapons)).toMatchObject({ _tag: 'Continue', intent: { _tag: 'Attack', target: animal.id } })
     expect(decideGroupA(memory('cook-meat'), { ...weapons, blocks: [furnace] })).toMatchObject({ _tag: 'Continue', intent: { _tag: 'Select', location: { _tag: 'Inventory', slotIndex: 1 } } })
     expect(decideGroupA(memory('animal'), { ...observation([]), entities: [animal] })).toMatchObject({ _tag: 'Finished' })
+    const strayed = { ...observation([], [furnace]), entities: [{ ...animal, position: Schema.decodeUnknownSync(WorldPositionSchema)({ x: 2.5, y: 64, z: 2.5, dimension: 'overworld' }) }] }
+    for (const end of ['raw-meat', 'cook-meat']) {
+      expect(decideGroupA(memory(end), strayed)).toMatchObject({ _tag: 'Continue', intent: { _tag: 'Walk', destination: { x: 2.5, y: 64, z: 3.25 } } })
+      expect(decideGroupA({ ...memory(end), exploration: startExploration(strayed) }, strayed)).toMatchObject({ _tag: 'Continue', intent: { _tag: 'Attack', target: animal.id } })
+    }
     expect(decideGroupA(memory('raw-meat'), observation(['beef']))).toMatchObject({ _tag: 'Finished' })
     expect(decideGroupA(memory('stone-pickaxe'), observation(['wooden_pickaxe', 'oak_log'], [table]))).toMatchObject({ _tag: 'Continue', intent: { _tag: 'Craft' } })
     expect(decideGroupA({ ...memory('cobblestone'), selected }, observation(['wooden_pickaxe']))).toMatchObject({ _tag: 'GaveUp', reason: 'NoVisibleStone' })
