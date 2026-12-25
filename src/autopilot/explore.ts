@@ -41,6 +41,8 @@ const STATION_RISE = 12
 const STATION_RANGE = 16
 /** Where nothing further off than this is in sight, there is no open sky. */
 const ENCLOSED_RANGE = 16
+/** Further down a staircase than this, a wide view is only a cave. */
+const SHAFT_DEPTH = 10
 /** Lava seen this close is walled off before it runs any nearer. */
 const SEAL_RANGE = 4
 /** Remembered lava that is still out of sight from here is gone. */
@@ -82,6 +84,8 @@ export type AutopilotExploration = Readonly<{
   /** The staircase in use: the level it was begun on and the way it goes down. */
   stairs?: Readonly<{ top: BlockAxis; heading: Heading; refused: ExplorationCount; shifts?: ExplorationCount }>
   lowest?: BlockAxis
+  /** The highest level since the lowest one was reached, so that climbing out counts as getting somewhere. */
+  highest?: BlockAxis
   /** The level search at the bottom: the squares gone through, the last being the one under way, and the line end made for. */
   tunnel?: Readonly<{ cells: ReadonlyArray<Column>; from: Column; next: ExplorationCount }>
   /** How many items the furnace was given in one go. */
@@ -321,21 +325,23 @@ const seal = (context: Context): AutopilotDecision | undefined => {
   return act({ ...context, exploration: { ...exploration, banned, stairs: turned } }, before, step.intent, key)
 }
 
-/** Whether everything in sight is close by, as it is under the ground. */
-const enclosed = (observation: AutopilotObservation): boolean => {
+/** Whether the way to anything on the surface starts with a climb: at the bottom of a staircase, or inside a hill. */
+const sunken = (observation: AutopilotObservation, stairs: NonNullable<AutopilotExploration['stairs']>): boolean => {
+  const feet = observation.pose.feetPosition
+  const y = Math.floor(feet.y)
+  if (y < stairs.top - SHAFT_DEPTH) return true
   const blocks = observation.distant?.blocks ?? []
-  return blocks.length > 0 && blocks.every((block) => horizontal(observation.pose.feetPosition, block.position) <= ENCLOSED_RANGE)
+  return blocks.length === 0 ? y < stairs.top : blocks.every((block) => horizontal(feet, block.position) <= ENCLOSED_RANGE)
 }
 
 /** Walk to the nearest thing wanted that is seen far off, or else to the nearest region not yet visited. */
 const searchSurface = (from: Context, seen: AutopilotObservation, wanted: Readonly<{ blocks?: ReadonlyArray<string>; kinds?: ReadonlyArray<string> }>): AutopilotDecision => {
   const { observation } = from
   const feet = observation.pose.feetPosition
-  const { stairs, lowest: _lowest, ...above } = from.exploration
-  if (stairs !== undefined) {
-    // Nothing on the surface can be reached from the bottom of a staircase, nor from inside a hill.
+  const { stairs, lowest: _lowest, highest: _highest, ...above } = from.exploration
+  if (stairs !== undefined && sunken(observation, stairs)) {
     const climb = takeStairs(from, 'up', stairs)
-    if (below(observation, from.exploration) || (climb._tag === 'Continue' && enclosed(observation))) return climb
+    if (below(observation, from.exploration) || climb._tag === 'Continue') return climb
   }
   const context: Context = { ...from, exploration: above }
   const { exploration } = context
@@ -421,7 +427,7 @@ const reachable = (context: Context, seen: AutopilotObservation, memory: Inner, 
   const station = intent._tag === 'Craft' || intent._tag === 'Smelt' ? intent.station : intent._tag === 'UseBlock' ? intent.target : undefined
   if (station !== undefined && !withinReach(context.observation, station)) {
     const stairs = context.exploration.stairs
-    if (stairs !== undefined && below(context.observation, context.exploration) && Math.floor(feet.y) < station.y) return takeStairs(context, 'up', stairs)
+    if (stairs !== undefined && Math.floor(feet.y) < station.y && sunken(context.observation, stairs)) return takeStairs(context, 'up', stairs)
     return approach(context, blockKey(station), standoff(feet, { x: station.x + 0.5, z: station.z + 0.5 }, BLOCK_STANDOFF))
   }
   return act(context, memory, intent)
@@ -442,7 +448,9 @@ export const decideExploring = (memory: AutopilotMemory, observation: AutopilotO
   let { failures, banned } = exploration
   // A walk that runs out of ticks is simply continued; whether it gets anywhere is judged by `approach`.
   const digging = ['stairs:', 'tunnel:', 'reach:'].some((prefix) => last?.key?.startsWith(prefix) === true)
-  const failed = lastOutcome !== undefined && lastOutcome._tag !== 'Completed' && !(lastOutcome._tag === 'TimedOut' && last?.intent._tag === 'Walk' && !digging)
+  // A step counts as taken only on the level it leads to; the walk itself judges by the column alone.
+  const short = last?.key?.startsWith('stairs:') === true && last.intent._tag === 'Walk' && Math.abs(Math.floor(last.intent.destination.y) - Math.floor(observation.pose.feetPosition.y)) === 1
+  const failed = short || lastOutcome !== undefined && lastOutcome._tag !== 'Completed' && !(lastOutcome._tag === 'TimedOut' && last?.intent._tag === 'Walk' && !digging)
   let stairs = exploration.stairs
   if (failed && last !== undefined) {
     // The inner rules advance their phases without waiting for the result.
@@ -459,15 +467,19 @@ export const decideExploring = (memory: AutopilotMemory, observation: AutopilotO
   const feet = observation.pose.feetPosition
   const here = regionKey(feet.dimension, Math.floor(feet.x / REGION_SIZE), Math.floor(feet.z / REGION_SIZE))
   const visited = exploration.visited.includes(here) ? exploration.visited : [...exploration.visited, here]
-  const lowest = BlockAxis(Math.min(exploration.lowest ?? Math.floor(feet.y), Math.floor(feet.y)))
+  const level = Math.floor(feet.y)
+  const lowest = BlockAxis(Math.min(exploration.lowest ?? level, level))
+  const highest = BlockAxis(level === lowest ? level : Math.max(exploration.highest ?? level, level))
   // A step down that was taken clears the headings refused before it.
   if (stairs !== undefined && lowest < (exploration.lowest ?? lowest)) stairs = { ...stairs, refused: ExplorationCount(0) }
   const gathered = observation.storage.inventory.slots.flatMap((slot) => slot === undefined ? [] : [`${slot.item}=${slot.count}`]).join()
-  const mark = ExplorationKey(`${gathered}|${visited.length}|${lowest}`)
+  // On the surface the level changes with every hop.
+  const depth = stairs === undefined ? '' : `${lowest},${highest}`
+  const mark = ExplorationKey(`${gathered}|${visited.length}|${depth}`)
   const progress = mark === exploration.progress.mark ? exploration.progress : { mark, tick: observation.tick }
   const stalled = ExplorationCount(last !== undefined && last.tick === observation.tick ? exploration.stalled + 1 : 0)
   const { stairs: _previous, ...rest } = exploration
-  const updated: AutopilotExploration = { ...rest, failures, banned, visited, lowest, progress, stalled, places: remember(exploration, observation), ...(stairs === undefined ? {} : { stairs }) }
+  const updated: AutopilotExploration = { ...rest, failures, banned, visited, lowest, highest, progress, stalled, places: remember(exploration, observation), ...(stairs === undefined ? {} : { stairs }) }
   const context: Context = { observation, exploration: updated, before: current }
   if (stalled >= STALL_LIMIT || observation.tick - progress.tick >= PROGRESS_LIMIT_TICKS) return exhausted(context)
   const sealing = seal(context)

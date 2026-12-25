@@ -2,7 +2,7 @@ import { describe, expect, it } from '@effect/vitest'
 import { blockIdOf, BlockAxis, EntityId, NonNegativeTickCount, RandomSeed, SimulationTick, StackCount, WorldPositionSchema } from '@nerima-games/mc-kernel'
 import { craftGrid, EntityKind, itemStack, PlayerStorageSnapshotSchema, ReplicatedPlayerPoseSchema, SPAWN_VITALS } from '@nerima-games/mc-sim'
 import { Effect, Option, Result, Schema } from 'effect'
-import { cookedMeat, decideEat, decideFetchWater, decideFlee, decidePack, decideSparePickaxe, decideStockMeat, keepStairs, nextElementMemory, resumeElement, wantsSparePickaxe } from '../../src/autopilot/chores.js'
+import { cookedMeat, afloat, decideEat, decideFetchWater, decideFlee, decidePack, decideReturnTo, decideSparePickaxe, decideStockMeat, keepStairs, nextElementMemory, resumeElement, wantsSparePickaxe } from '../../src/autopilot/chores.js'
 import { startAutopilot, type AutopilotDecision, type AutopilotMemory } from '../../src/autopilot/decide.js'
 import { cellBefore, headingTowards, poolCellOf, stairStep, tunnelEnds, tunnelStep, type Heading } from '../../src/autopilot/dig.js'
 import { decideExploring, ExplorationCount, ExplorationKey, startExploration, type AutopilotExploration } from '../../src/autopilot/explore.js'
@@ -92,6 +92,15 @@ describe('chore decisions', () => {
     expect(act(run([], { ...stage('cook-meat'), smeltPhase: 'wait' }))).toMatchObject({ _tag: 'Wait' })
     expect(act(run([], { ...layered({ batch: ExplorationCount(1) }), smeltPhase: 'wait' }))).toMatchObject({ _tag: 'Wait' })
     expect(act(run([], { ...stage('cook-meat'), smeltPhase: 'collect' }))).toMatchObject({ operation: { _tag: 'CollectOutput' } })
+  })
+
+  it('swims back to where it last stood, and stops trying in the end', () => {
+    expect(afloat(see({ pose: poseAt(8.5, 63.9, 8.5), blocks: [cube(8, 63, 8, 'water')] }))).toBe(true)
+    expect(afloat(see({ pose: poseAt(8.5, 63.9, 8.5), blocks: [cube(8, 63, 8, 'stone'), cube(9, 63, 8, 'water')] }))).toBe(false)
+    const back = decideReturnTo({ x: 28.5, z: 8.5 })
+    expect(act(back(stage('morning'), see(), undefined))).toMatchObject({ _tag: 'Walk', destination: { x: 28.5, z: 8.5 } })
+    expect(back(stage('morning'), see({ pose: poseAt(28, 64, 8.5) }), undefined)._tag).toBe('Finished')
+    expect(Array.from({ length: 16 }, () => back(stage('morning'), see(), undefined)._tag)).toEqual([...Array.from({ length: 15 }, () => 'Continue'), 'Finished'])
   })
 
   it('walks away from the nearest threat', () => {
@@ -374,7 +383,7 @@ describe('digging decisions', () => {
       [layered(), lava, pick],
       [deep({}, 'obsidian'), lava, pick],
       [deep(), [cube(13, 8, 8, 'lava')], pick],
-      [deep(), [cube(9, 8, 8, 'lava')], pick],
+      [deep(), [cube(8, 10, 8, 'lava')], pick],
       [deep(), [...lava, cube(10, 8, 8, 'lava'), cube(9, 8, 8, 'glass')], pick],
       [deep({ banned: { [ExplorationKey('seal:10,8,8')]: SimulationTick(999) } }), lava, pick],
       [deep(), lava, [['stone_pickaxe', 1]] as Stacks],
@@ -406,6 +415,31 @@ describe('digging decisions', () => {
     const stairs = { top: BlockAxis(70), heading: 2 as Heading, refused: ExplorationCount(2) }
     const taken = decideExploring(deep({ last, stairs, lowest: BlockAxis(8) }), see(), { _tag: 'Completed' }, (memory) => ({ _tag: 'Finished', memory }))
     expect(taken.memory.exploration?.stairs).toEqual({ top: 70, heading: 2, refused: 0 })
+  })
+
+  it('takes a step that ends on the old level for a failed one', () => {
+    const stairs = { top: BlockAxis(70), heading: 2 as Heading, refused: ExplorationCount(1) }
+    const walk = (y: number) => ({ tick: SimulationTick(99), before: deep(), intent: { _tag: 'Walk' as const, destination: at(9.5, y, 8.5) }, key: ExplorationKey('stairs:x') })
+    const after = (y: number) => decideExploring(deep({ last: walk(y), stairs, lowest: BlockAxis(8) }), see(), { _tag: 'Completed' }, (memory) => ({ _tag: 'Finished', memory })).memory.exploration?.stairs
+    expect(after(65)).toMatchObject({ heading: 3, refused: 2 })
+    expect(after(64)).toMatchObject({ heading: 2, refused: 0 })
+  })
+
+  it('counts climbing out as progress, but not hopping about on the surface', () => {
+    const at64 = (exploration: AutopilotExploration) => decideExploring({ ...deep(), exploration }, see({ tick: SimulationTick(9000) }), undefined, (memory) => ({ _tag: 'Finished', memory }))
+    const from = (changes: Partial<AutopilotExploration>, stairs = true) => {
+      const { stairs: held, ...plain } = deep({ lowest: BlockAxis(50), visited: [ExplorationKey('region:overworld:0,0')], ...changes }).exploration!
+      const kept: AutopilotExploration = stairs ? { ...plain, stairs: held! } : plain
+      const marked = at64({ ...kept, progress: { mark: ExplorationKey(stairs ? '|1|50,63' : '|1|'), tick: SimulationTick(200) } })
+      return marked._tag
+    }
+    expect(from({ highest: BlockAxis(63) })).toBe('Finished')
+    expect(from({ highest: BlockAxis(63) }, false)).toBe('GaveUp')
+  })
+
+  it('does not take a plant for a floor', () => {
+    expect(tunnelStep(see({ pose: down, blocks: [cube(9, 7, 8, 'dandelion')] }, pick), 0, 'cobblestone')).toMatchObject({ intent: { _tag: 'Place', target: { x: 9, y: 7, z: 8 } } })
+    expect(stairStep(see({ blocks: [cube(9, 64, 8, 'dandelion')] }), 'up', 0, undefined)).toEqual({ _tag: 'Refused' })
   })
 
   it('climbs until it is out of the ground, then forgets the staircase', () => {

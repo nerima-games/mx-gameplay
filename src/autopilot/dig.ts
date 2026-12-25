@@ -5,7 +5,7 @@
  * The executor only walks onto a floor it has seen and never next to lava, so a
  * step that turns out to have no floor fails there and another heading is tried.
  */
-import { BlockAxis, PositionAxis, blockPosition, blockTypeOfId, position, type BlockPosition, type ItemType } from '@nerima-games/mc-kernel'
+import { BlockAxis, PositionAxis, blockPosition, blockTypeOfId, position, resolvedBlockOfId, type BlockPosition, type ItemType } from '@nerima-games/mc-kernel'
 import { Result } from 'effect'
 import { EYE_LEVEL_OFFSET } from '../domain/in-memory-player.js'
 import type { AutopilotIntent } from './intent.js'
@@ -26,7 +26,7 @@ const PICKAXES = [
   { item: 'wooden_pickaxe', reserve: 0 },
 ] as const
 /** What a gap is closed with. */
-const FILL: ReadonlyArray<ItemType> = ['cobbled_deepslate', 'dirt', 'cobblestone']
+const FILL: ReadonlyArray<ItemType> = ['deepslate', 'dirt', 'cobblestone']
 
 export type Column = Readonly<{ x: number; z: number }>
 
@@ -35,9 +35,18 @@ export type StairStep =
   /** The step cannot be taken this way; try another heading. */
   | Readonly<{ _tag: 'Refused' }>
 
+const blockAt = (observation: AutopilotObservation, x: number, y: number, z: number) =>
+  observation.blocks.find((found) => found.position.x === x && found.position.y === y && found.position.z === z)?.block
+
 const typeAt = (observation: AutopilotObservation, x: number, y: number, z: number): string | undefined => {
-  const block = observation.blocks.find((found) => found.position.x === x && found.position.y === y && found.position.z === z)
-  return block === undefined ? undefined : Result.getOrUndefined(blockTypeOfId(block.block))
+  const block = blockAt(observation, x, y, z)
+  return block === undefined ? undefined : Result.getOrUndefined(blockTypeOfId(block))
+}
+
+/** Plants and the like are in sight but hold nobody up. */
+const holdsUp = (observation: AutopilotObservation, x: number, y: number, z: number): boolean => {
+  const block = blockAt(observation, x, y, z)
+  return block !== undefined && Result.getOrThrow(resolvedBlockOfId(block)).properties.collisionShape !== 'none'
 }
 
 const isFluid = (type: string | undefined): boolean => type === 'water' || type === 'lava'
@@ -93,7 +102,7 @@ export const stairStep = (observation: AutopilotObservation, direction: 'down' |
   }
   if (direction === 'down' && isFluid(typeAt(observation, nx, y - 2, nz))) return { _tag: 'Refused' }
   // Going up needs something to step onto, which the wall above it hides until that is cut.
-  if (direction === 'up' && typeAt(observation, nx, y, nz) === undefined) return { _tag: 'Refused' }
+  if (direction === 'up' && !holdsUp(observation, nx, y, nz)) return { _tag: 'Refused' }
   return walk(nx, direction === 'down' ? y - 1 : y + 1, nz)
 }
 
@@ -110,7 +119,7 @@ export const tunnelStep = (observation: AutopilotObservation, heading: Heading, 
   const blocked = clear.find(([cx, cy, cz]) => typeAt(observation, cx, cy, cz) !== undefined)
   if (blocked !== undefined) return cut(observation, selected, false, ...blocked)
   const floor = blockPosition(BlockAxis(nx), BlockAxis(y - 1), BlockAxis(nz))
-  return under === undefined ? fillStep(observation, selected, floor) : walk(nx, y, nz)
+  return !holdsUp(observation, nx, y - 1, nz) ? fillStep(observation, selected, floor) : walk(nx, y, nz)
 }
 
 /** How far past the two ends a way round is looked for. */

@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@effect/vitest'
 import { BlockAxis, blockIdOf, BlockIdSchema, InterpolationFraction, RandomSeed, StackCount } from '@nerima-games/mc-kernel'
-import { itemStack, PlayerStorageSnapshotSchema, ReplicatedPlayerPoseSchema, timeOfDay } from '@nerima-games/mc-sim'
+import { damageAt, itemStack, PlayerStorageSnapshotSchema, ReplicatedPlayerPoseSchema, timeOfDay } from '@nerima-games/mc-sim'
 import { Effect, Option, Result, Schema } from 'effect'
 import { interruptOf, RUN_ELEMENTS, runFullRun } from '../../apps/progression-bot/full-run.js'
 import { makeBotSession, runProgressionBot } from '../../apps/progression-bot/main.js'
@@ -139,6 +139,9 @@ describe('chores', () => {
     })
     const stores = { forDimension: () => world.chunkStore }
     const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
+    const held = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)
+    const worn = damageAt(held.state, { _tag: 'Inventory', slotIndex: held.state.inventory.slots.findIndex((slot) => slot?.item === 'stone_pickaxe') }, 116).storage
+    yield* runtime.coordinator.commit({ expectedRevision: held.revision, expectedDimensions: [], changes: [{ ownerId: GAMEPLAY_PLAYER_STORAGE_OWNER_ID, state: worn }] })
     const iron = { start: GoalStageId('iron-pickaxe'), end: GoalStageId('iron-pickaxe') }
     const frame = yield* runtime.observe
     const pose = Schema.decodeUnknownSync(ReplicatedPlayerPoseSchema)({ feetPosition: { x: 8.5, y: 24, z: 8.5, dimension: 'overworld' }, yawRadians: 0, pitchRadians: 0 })
