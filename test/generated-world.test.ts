@@ -8,6 +8,7 @@ import {
   NoiseSeed,
   SEA_LEVEL,
   blockIndex,
+  readBlock,
   surfaceHeightAt,
   type ChunkSource,
 } from '@nerima-games/mc-worldgen'
@@ -96,6 +97,23 @@ describe('generated world composition', () => {
         min: [0, Number(surfaceY), 0],
         max: [1, Number(surfaceY) + 1, 1],
       }])
+    }),
+  )
+
+  it.effect('generates gravel in the stone far below the surface', () =>
+    Effect.gen(function* () {
+      const world = yield* makeGeneratedWorld<MobBehaviour>({ seed: 206 })
+      const coord = chunkCoord(0, 0)
+      yield* world.chunkStore.load(coord)
+      const chunk = (yield* world.chunkStore.snapshot(coord))!
+      let gravel = 0
+      for (let x = 0; x < CHUNK_SIZE_XZ; x += 1) {
+        for (let z = 0; z < CHUNK_SIZE_XZ; z += 1) {
+          const deep = surfaceHeightAt(NoiseSeed(206), BlockAxis(x), BlockAxis(z)) - 16
+          for (let y = 1; y < deep; y += 1) if (readBlock(chunk.blocks, blockIndex(x, y, z)) === BLOCK.GRAVEL) gravel += 1
+        }
+      }
+      expect(gravel).toBeGreaterThan(0)
     }),
   )
 

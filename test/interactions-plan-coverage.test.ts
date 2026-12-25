@@ -89,7 +89,6 @@ import {
   drainBlockUseResults,
   drainBlockStateRuleResults,
   drainBowShotResults,
-  drainMeleeKnockbacks,
   drainMeleeAttackResults,
   drainVillagerTradeResults,
   gameplayStages,
@@ -1786,7 +1785,7 @@ describe('interaction input and world boundaries', () => {
     const after = await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema))
     expect(after.state).toStrictEqual(before.state)
     expect(after.revision).toBe(before.revision + 1)
-    expect(await Effect.runPromise(Ref.get(harness.state.bowKnockbacks))).toStrictEqual([])
+    expect(await Effect.runPromise(Ref.get(harness.state.pendingMobKnockbacks))).toStrictEqual([])
     expect(harness.commitCalls()).toBe(0)
   })
 
@@ -4233,7 +4232,7 @@ describe('registered combat and teleport requests in the interactions stage', ()
     }])
   })
 
-  it('drains knockback produced by a registered melee hit with an enchanted sword exactly once', async () => {
+  it('queues one push for a melee hit with an enchanted sword', async () => {
     const target = combatTarget('coverage-melee-knockback-target')
     const harness = await Effect.runPromise(makeHarness({
       entities: { entities: [target], nextSerial: EntitySerial(1) },
@@ -4256,19 +4255,18 @@ describe('registered combat and teleport requests in the interactions stage', ()
       success: true,
       target: { id: target.id, distance: 2 },
     }])
-    expect(await Effect.runPromise(drainMeleeKnockbacks(harness.state))).toStrictEqual([{
+    expect(await Effect.runPromise(Ref.get(harness.state.pendingMobKnockbacks))).toStrictEqual([{
       id: target.id,
       direction: { _tag: 'Away', x: 0, z: 1 },
-      strength: 8.4,
+      distance: 1.225,
     }])
-    expect(await Effect.runPromise(drainMeleeKnockbacks(harness.state))).toStrictEqual([])
     expect(harness.commitCalls()).toBe(1)
   })
 
   it.each([
-    ['a standing hit', false, 2.4],
-    ['a sprinting hit', true, 5.4],
-  ] as const)('shoves the target of %s with a bare hand', async (_name, sprinting, strength) => {
+    ['a standing hit', false, 0.35],
+    ['a sprinting hit', true, 0.7875],
+  ] as const)('shoves the target of %s with a bare hand', async (_name, sprinting, distance) => {
     const target = combatTarget('coverage-bare-hand-knockback-target')
     const harness = await Effect.runPromise(makeHarness({
       entities: { entities: [target], nextSerial: EntitySerial(1) },
@@ -4291,10 +4289,10 @@ describe('registered combat and teleport requests in the interactions stage', ()
 
     await harness.run()
 
-    expect(await Effect.runPromise(drainMeleeKnockbacks(harness.state))).toStrictEqual([{
+    expect(await Effect.runPromise(Ref.get(harness.state.pendingMobKnockbacks))).toStrictEqual([{
       id: target.id,
       direction: { _tag: 'Away', x: 0, z: 1 },
-      strength,
+      distance: expect.closeTo(distance, 10),
     }])
   })
 
@@ -4857,7 +4855,7 @@ describe('registered combat and teleport requests in the interactions stage', ()
       outcome: 'Fired',
     }])
     expect(harness.commitCalls()).toBe(0)
-    expect(await Effect.runPromise(Ref.get(harness.state.bowKnockbacks))).toStrictEqual([])
+    expect(await Effect.runPromise(Ref.get(harness.state.pendingMobKnockbacks))).toStrictEqual([])
     expect(await Effect.runPromise(Ref.get(harness.publishedEvents))).toStrictEqual([])
   })
 
@@ -4894,7 +4892,7 @@ describe('registered combat and teleport requests in the interactions stage', ()
     ])
     expect(harness.commitCalls()).toBe(0)
     expect(await Effect.runPromise(Ref.get(harness.state.pendingBowShots))).toStrictEqual([])
-    expect(await Effect.runPromise(Ref.get(harness.state.bowKnockbacks))).toStrictEqual([])
+    expect(await Effect.runPromise(Ref.get(harness.state.pendingMobKnockbacks))).toStrictEqual([])
   })
 
   it('returns InventoryUnavailable when a charged survival bow has no registered arrow', async () => {

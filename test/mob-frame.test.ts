@@ -74,6 +74,7 @@ import {
   type MobSpawnAttempt,
   xpRewardOfKind,
 } from '../src/domain/entities/mob-frame'
+import { initialMobMovementState } from '../src/domain/entities/mob-movement-world'
 import { rollCasualtyExperience as rollCasualtyExperienceResult } from '../src/stages/registration-core'
 import {
   BLAZE_XP_REWARD,
@@ -2224,6 +2225,25 @@ describe('planEndermanTeleportRoster', () => {
       expect(planned.roster.entities[0]?.healthPoints).toBe(teleporting.healthPoints)
       expect(planned.roster.entities[0]?.behaviour).toBe(teleporting.behaviour)
       expect(planned.roster.entities[1]).toBe(bystander)
+    }),
+  )
+
+  it.effect('forgets the movement of an enderman that lands somewhere else', () =>
+    Effect.gen(function* () {
+      const current = atPosition(0, 64, 0)
+      const destination = atPosition(116, 64, 100)
+      const store = yield* makeChunkStoreDouble(
+        world([[blockPosition(destination.x, destination.y - 1, destination.z), STONE]]), ['7,6'],
+      )
+      const movement = initialMobMovementState(EntityId('e:0'), ENDERMAN_KIND, current, current)!
+      const enderman = mobEntity('e:0', ENDERMAN_KIND, ENDERMAN_MAX_HEALTH, hostileMobSnapshot(STEADY_ENDERMAN, { movement }), current)
+
+      const planned = yield* planEndermanTeleportRoster(mobRoster([enderman], 1), store.api, [{
+        _tag: 'EndermanTeleport', entityId: enderman.id, current, anchor: atPosition(100, 70, 100), rolls: [0.75, 0.5],
+      }])
+
+      expect(planned.roster.entities[0]?.feetPosition).toEqual(destination)
+      expect(planned.roster.entities[0]?.behaviour).toStrictEqual(hostileMobSnapshot(STEADY_ENDERMAN))
     }),
   )
 

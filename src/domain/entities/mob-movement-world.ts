@@ -25,6 +25,7 @@ import { Equal, Result, Schema } from 'effect'
 import { entityMovementDimensionsOf } from './entity-dimensions.js'
 import { chunkWindowChunkLookup, type ChunkWindow } from '../chunk-window.js'
 import type { ReadonlyChunk } from '@nerima-games/mc-worldgen'
+import type { KnockbackDirection } from '../interactions/knockback.js'
 import {
   entityWorldAirBlockDataAt,
   entityWorldCellAt,
@@ -168,6 +169,15 @@ export const initialMobMovementState = (
   })
 }
 
+const feetOutOfWater = (
+  state: MobMovementState,
+  world: MobMovementWorldAdapter,
+): Result.Result<boolean, MobMovementWorldFailure> => {
+  const feet = movementFeetPosition(state)
+  const cell = { x: BlockAxis(Math.floor(feet.x)), y: BlockAxis(Math.floor(feet.y)), z: BlockAxis(Math.floor(feet.z)) }
+  return Result.map(world.cellAt(cell), (sample) => sample._tag !== 'Loaded' || sample.properties.fluid !== 'water')
+}
+
 export const stepVolumetricMobMovement = (
   state: MobMovementState,
   world: MobMovementWorldAdapter,
@@ -198,11 +208,9 @@ export const stepVolumetricMobMovement = (
   if (Result.isFailure(stepped)) return Result.fail({ _tag: 'VolumetricPhysicsFailure' })
   const next = { ...state, body: stepped.success.body, isGrounded: stepped.success.isGrounded, stuckTicks: NonNegativeTickCount(0) }
   if (state.profile.kind === 'swimmer' && !amphibious) {
-    const feet = movementFeetPosition(next)
-    const cell = { x: BlockAxis(Math.floor(feet.x)), y: BlockAxis(Math.floor(feet.y)), z: BlockAxis(Math.floor(feet.z)) }
-    const sample = world.cellAt(cell)
-    if (Result.isFailure(sample)) return Result.fail(sample.failure)
-    if (sample.success._tag !== 'Loaded' || sample.success.properties.fluid !== 'water') return Result.succeed(state)
+    const dry = feetOutOfWater(next, world)
+    if (Result.isFailure(dry)) return Result.fail(dry.failure)
+    if (dry.success) return Result.succeed(state)
   }
   return Result.succeed(next)
 }
@@ -224,6 +232,49 @@ export const stepMobWithoutPath = (
   if (Result.isFailure(stepped)) return Result.fail({ _tag: 'PathlessPhysicsFailure' })
   const { body, isGrounded } = stepped.success
   return Result.succeed(isGrounded === state.isGrounded && Equal.equals(body, state.body) ? state : { ...state, body, isGrounded })
+}
+
+/**
+ * The body moved `distance` along `direction`, stopping at the first solid block.
+ * `undefined` when the way cannot be read, or when it leads a swimmer that cannot
+ * walk out of the water.
+ */
+export const pushMobMovement = (
+  state: MobMovementState,
+  direction: KnockbackDirection,
+  distance: BlockLength,
+  world: MobMovementWorldAdapter,
+  amphibious = false,
+): MobMovementState | undefined => {
+  const { width, height } = state.profile
+  // mc-physics misses a block that one step carries the body past, so no step is longer than half the body.
+  const steps = Math.max(1, Math.ceil(distance / (Math.min(width, height) / 2)))
+  const speed = distance / steps / 0.05
+  const velocity = direction._tag === 'Away'
+    ? { vx: BlocksPerSecond(direction.x * speed), vy: BlocksPerSecond(0), vz: BlocksPerSecond(direction.z * speed) }
+    : { vx: BlocksPerSecond(0), vy: BlocksPerSecond(speed), vz: BlocksPerSecond(0) }
+  let { x, y, z } = state.body
+  for (let step = 0; step < steps; step += 1) {
+    const stepped = stepBody({ ...state.body, x, y, z, ...velocity }, DeltaTimeSecs(0.05), {
+      ...world.physics,
+      halfWidth: BlockLength(width / 2),
+      halfHeight: HalfHeight(height / 2),
+    }, { gravityY: BlocksPerSecondSquared(0) })
+    if (Result.isFailure(stepped)) return undefined
+    ;({ x, y, z } = stepped.success.body)
+  }
+  // Not grounded, so that a mob pushed off an edge falls even when it wants to stay where it is.
+  const pushed: MobMovementState = {
+    ...state,
+    body: { ...state.body, x, y, z },
+    path: [],
+    pathIndex: NonNegativeTickCount(0),
+    stuckTicks: NonNegativeTickCount(0),
+    isGrounded: false,
+  }
+  const stranded = Result.flatMap(world.bodyOverlapsUnloadedCell(pushed), (unloaded) =>
+    !unloaded && state.profile.kind === 'swimmer' && !amphibious ? feetOutOfWater(pushed, world) : Result.succeed(unloaded))
+  return Result.isSuccess(stranded) && !stranded.success && world.queryFailure() === undefined ? pushed : undefined
 }
 
 /** Whether a walker of this size can end a path at `cell`, by mc-sim's rule. */

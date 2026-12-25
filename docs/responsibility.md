@@ -438,22 +438,21 @@ mx-gameplay の supporting declarations に載る。
 | 記号 | 引数 → 戻り値 | 速度の大きさが答えに届くか | 行き先 |
 | --- | --- | :-: | --- |
 | **向き**（水平の単位ベクトル、および真上に飛ぶ退化ケース） | `(dx, dz)` → `KnockbackDirection` | **取らない**。唯一の呼び出し元が渡すのは**位置の差**（`interaction-bow-handler.ts:122-125`）で、その大きさは `Math.hypot` と除算で 1 行目に捨てられる | **mx-gameplay**。`domain/interactions/knockback.ts`（**実装済み**） |
-| `KNOCKBACK_HORIZONTAL_SPEED = 5` / `KNOCKBACK_VERTICAL_SPEED = 4.2` | 定数（blocks/秒） | 速度そのもの | **mx-gameplay**。ただし**運ばない**（下記） |
-| Punch の倍率 | `(level)` → 倍率 | **届く**。`1 + punchBonus / 5` の `5` は `KNOCKBACK_HORIZONTAL_SPEED` の裸のリテラルで、**無次元に見えるだけ**である | **mx-gameplay**。ただし速度と一緒に来る |
+| `KNOCKBACK_HORIZONTAL_SPEED = 5` / `KNOCKBACK_VERTICAL_SPEED = 4.2` | 定数（blocks/秒） | 速度そのもの | **mx-gameplay**。ただし**運ばない**。距離で持つ（下記） |
+| Punch の倍率 | `(level)` → 倍率 | **届く**。`1 + punchBonus / 5` の `5` は `KNOCKBACK_HORIZONTAL_SPEED` の裸のリテラルで、**無次元に見えるだけ**である | **mx-gameplay**。距離に足す（`interactions-stage.ts` の `knockbackDistance`） |
 
 **向きの行は `isAscendingAhead` の行と同型である** —— 速度の形をした引数、
 1 行目で捨てられる大きさ、正の定数倍に対する不変性。
 そして `test/bow.test.ts` の
 `SCALE-INVARIANT under positive factors` が `test/rail.test.ts` と同じやり方でそれを固定する。
 
-**衝撃そのものを書かない理由は 2 つで、`projectMinecartVelocity`（§5-3）の 2 つである。**
+**モブを動かすのは `gameplay:entities` である。** 一撃は向きと距離を `requestMobKnockback` で積み、
+`planMobKnockbackRoster`（`domain/entities/mob-frame.ts`）が次の移動の直前に、
+モブが持つ移動状態の body と `feetPosition` を一緒に動かす。固体のブロックがあれば手前で止まる。
+ホストが自分で当たりを決めた一撃（飛び道具など）も同じ関数で積む。
 
-- **置き場が無い。** mc-sim の `EntityState` は `feetPosition` / `healthPoints` / `behaviour` の
-  3 欄で、速度の欄が無い —— §5-5 の 1 行目がカートについて言っているのと同じ観測である。
-  参照実装には `entityManager.applyKnockback` があり、こちらのミラーには無い。
-  代わりに `feetPosition` を書き換えるのは**別の規則**である（それはテレポートで、継続時間が無い）。
-- **2 つの速度は転記であって測定ではない。** `combat.config.ts:57-58` に導出は無く、
-  `RAIL_CLIMB_SPEED` と違って**検算すべき主張すら書かれていない**（§5-4）。
+- **`feetPosition` だけを書き換えても残らない。** 次の移動は保存した body から始まるので、元の位置に戻る。
+- **速度ではなく距離で持つ。** mc-sim の歩行は水平の速度を毎 tick 決め直すので、足した速度は次の移動で消える。
 
 **ノックバックを mc-physics に移さない。** 根拠は §5-2 の 3 つがそのまま当たる ——
 向こうのスコープ表が戦闘のルールを手放していること、§3 の直接参照は衝突形状データに限ること、

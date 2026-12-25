@@ -216,7 +216,7 @@ const replay = (seed: number, frames = REPLAY_FRAMES, reorder = false) =>
       bowShotResults: Ref.get(state.bowShotResults),
       meleeAttackResults: Ref.get(state.meleeAttackResults),
       handledBowShotRequestIds: Ref.get(state.handledBowShotRequestIds),
-      bowKnockbacks: Ref.get(state.bowKnockbacks),
+      pendingMobKnockbacks: Ref.get(state.pendingMobKnockbacks),
       enderPearlOutcomes: Ref.get(state.enderPearlOutcomes),
       playerDamages: Ref.get(state.playerDamages),
       playerHeals: Ref.get(state.playerHeals),
