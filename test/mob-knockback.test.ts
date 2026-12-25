@@ -157,15 +157,15 @@ describe('planMobKnockbackRoster', () => {
     const port = yield* portOver([[block(8, 63, 6), STONE]])
     const roster = planMobKnockbackRoster(rosterOf(mobOf('villager', at(8.5, 64, 6.9), undefined)), [push(0.7)], port)
     const failure = { _tag: 'EntityWorldCorruptBuffer' as const, cell: block(8, 64, 7), index: BlockStateIndex(1), length: BlockStateLength(0) }
-    const plan = (world: Port) => Result.getOrThrow(
-      planMobMovementRoster(roster, undefined, world, SimulationTick(1), 'overworld', NO_GAZE),
+    const plan = (view: Port) => Result.getOrThrow(
+      planMobMovementRoster(roster, undefined, view, SimulationTick(1), 'overworld', NO_GAZE),
     )
 
-    for (const world of [
+    for (const view of [
       { ...port, queryFailure: () => failure },
       { ...port, bodyOverlapsUnloadedCell: () => Result.fail(failure) },
     ]) {
-      const planned = plan(world)
+      const planned = plan(view)
       expect(planned.faults).toMatchObject([{ reason: 'world-query-failed', entityId: EntityId('mob'), worldFailure: failure }])
       expect(planned.roster.entities[0]).toBe(roster.entities[0])
     }
@@ -176,7 +176,7 @@ describe('planMobKnockbackRoster', () => {
 
   it.effect('does not drop a flyer or a swimmer without a behaviour', () => Effect.gen(function* () {
     const port = yield* portOver([[block(8, 64, 6), blockId('water')], [block(8, 64, 7), blockId('water')]])
-    for (const kind of ['bat', 'squid']) {
+    for (const kind of ['bat', 'squid', 'parrot', 'cod']) {
       const roster = planMobKnockbackRoster(rosterOf(mobOf(kind, at(8.5, 64, 6.5), undefined)), [push(0.35)], port)
 
       expect(feetOf(roster).z).toBeCloseTo(6.85)

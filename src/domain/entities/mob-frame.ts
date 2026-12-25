@@ -2014,10 +2014,16 @@ const movementHasMomentum = (movement: MobMovementState | undefined): boolean =>
     movement.body.vz !== 0
   )
 
+/** Flying and swimming kinds that have no behaviour here, so their movement profile says they walk. */
+const FLOATING_KINDS_WITHOUT_BEHAVIOUR: ReadonlySet<string> = new Set([
+  'allay', 'ender_dragon', 'parrot', 'phantom', 'vex', 'wither',
+  'axolotl', 'cod', 'dolphin', 'elder_guardian', 'glow_squid', 'guardian', 'pufferfish', 'salmon', 'tadpole', 'tropical_fish',
+])
+
 /** The interrupted fall of a mob that has no goal to walk to. */
-const unfinishedFallOf = (snapshot: HostileMobSnapshot | undefined): MobMovementState | undefined => {
+const unfinishedFallOf = (kind: EntityKind, snapshot: HostileMobSnapshot | undefined): MobMovementState | undefined => {
   const movement = snapshot?.movement
-  if (movement === undefined || !movementHasMomentum(movement)) return undefined
+  if (movement === undefined || !movementHasMomentum(movement) || FLOATING_KINDS_WITHOUT_BEHAVIOUR.has(kind)) return undefined
   return movement.profile.kind === 'swimmer' || movement.profile.kind === 'flyer' ? undefined : movement
 }
 
@@ -2045,7 +2051,7 @@ export const hasMobMovementCandidates = (
   if (Result.isFailure(ecosystemResult)) return false
   const ecosystem = ecosystemResult.success
   const snapshot = isHostileMobSnapshot(entity.behaviour) ? entity.behaviour : undefined
-  if (ecosystem === undefined) return unfinishedFallOf(snapshot) !== undefined
+  if (ecosystem === undefined) return unfinishedFallOf(entity.kind, snapshot) !== undefined
   const previous = snapshot?.movement ?? ecosystem.movement
   return movementGoalDiffers(entity, movementGoalFor(entity, ecosystem, target)) || movementHasMomentum(previous)
 })
@@ -2211,7 +2217,7 @@ export const planMobMovementRoster = (
     }
     const ecosystem = ecosystemResult.success
     if (ecosystem === undefined) {
-      const movement = unfinishedFallOf(snapshot)
+      const movement = unfinishedFallOf(entity.kind, snapshot)
       if (snapshot !== undefined && movement !== undefined) falls.push({ entity, snapshot, movement })
       continue
     }
