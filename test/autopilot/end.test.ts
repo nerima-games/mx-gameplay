@@ -1,12 +1,13 @@
 import { describe, expect, it } from '@effect/vitest'
 import { BlockAxis, EntityHealthPoints, EntityId, EntityKind, PositionAxis, RandomSeed, StackCount, WorldPositionSchema, blockIdOf, blockPosition, type BlockId, type ItemType } from '@nerima-games/mc-kernel'
 import { itemStack, PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, storageFromInventory } from '@nerima-games/mc-sim'
-import { END_PORTAL_BLOCK, END_PORTAL_FRAME_OFFSETS, NoiseSeed, endPortalCenterForStronghold, nearestStrongholdSite } from '@nerima-games/mc-worldgen'
+import { END_PORTAL_BLOCK, END_PORTAL_FRAME_OFFSETS, NoiseSeed, STRONGHOLD_REGION_SIZE, endPortalCenterForStronghold, nearestStrongholdSite, planStrongholdForRegion } from '@nerima-games/mc-worldgen'
 import { Effect, Option, Result, Schema } from 'effect'
 import { inventoryGoals } from '../../src/stages/goal-observation.js'
 import { executeHeadless } from '../../apps/progression-bot/headless-executor.js'
 import { runProgressionBot } from '../../apps/progression-bot/main.js'
 import { decideAutopilot, startAutopilot, type AutopilotMemory } from '../../src/autopilot/decide.js'
+import { startExploration } from '../../src/autopilot/explore.js'
 import { observeForAutopilot, type AutopilotObservation } from '../../src/autopilot/observation.js'
 import { STRONGHOLD_SEARCH_LIMIT, decideGroupD } from '../../src/autopilot/stages/d.js'
 import { END_ARRIVAL_ORIGIN } from '../../src/domain/end-portal-travel.js'
@@ -110,6 +111,37 @@ describe('End progression', () => {
     expect(inventoryGoals(storage.state).enderEyes).toBe(0)
     const frames = yield* Effect.forEach(END_PORTAL_FRAME_OFFSETS, (offset) => world.chunkStore.getBlock(blockPosition(BlockAxis(center.x + offset.dx), BlockAxis(center.y), BlockAxis(center.z + offset.dz))))
     expect(frames.every((reading) => reading._tag === 'Block' && reading.block === END_PORTAL_BLOCK.FRAME_FILLED)).toBe(true)
+  }))
+
+  it.effect('finds a buried stronghold by two throws and digs down to it past its lava', () => Effect.gen(function* () {
+    const site = Option.getOrThrow(nearestStrongholdSite(NoiseSeed(SEED), BlockAxis(0), BlockAxis(0)))
+    const stone = Option.getOrThrow(blockIdOf('stone'))
+    const surface = 18
+    const blocks = new Map<string, BlockId>()
+    const low = { x: site.x - 20, z: site.z - 40 }, high = { x: site.x + 100, z: site.z + 70 }
+    for (let x = low.x; x <= high.x; x += 1) for (let z = low.z; z <= high.z; z += 1) {
+      blocks.set(`${x},${surface},${z}`, stone)
+      if (Math.abs(x - site.x) <= 10 && Math.abs(z - site.z) <= 30) for (let y = 3; y < surface; y += 1) blocks.set(`${x},${y},${z}`, stone)
+    }
+    const plan = Option.getOrThrow(Result.getOrThrow(planStrongholdForRegion(NoiseSeed(SEED), Math.floor(site.x / STRONGHOLD_REGION_SIZE), Math.floor(site.z / STRONGHOLD_REGION_SIZE))))
+    for (const placed of plan.blocks) if (Math.abs(placed.x - site.x) <= 6) blocks.set(`${placed.x},${placed.y},${placed.z}`, placed.block)
+    const loaded: string[] = []
+    for (let cx = Math.floor(low.x / 16); cx <= Math.floor(high.x / 16); cx += 1) for (let cz = Math.floor(low.z / 16); cz <= Math.floor(high.z / 16); cz += 1) loaded.push(`${cx},${cz}`)
+    const slots = [...emptySlots()]
+    slots[0] = Result.getOrThrow(itemStack('eye_of_ender', StackCount(14)))
+    slots[1] = Result.getOrThrow(itemStack('iron_pickaxe', StackCount(1)))
+    const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded }, inventory: slots, spawnPose: { feetPosition: position(site.x + 0.5, surface + 1, site.z + 60.5), yawRadians: 0, pitchRadians: 0 } })
+    const end = yield* makeInMemoryWorld<MobBehaviour>({ dimension: 'end' })
+    const stores = { forDimension: (dimension: string) => dimension === 'end' ? end.chunkStore : world.chunkStore }
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), stores, { worldSeed: NoiseSeed(SEED) })
+    const objective = { start: GoalStageId('enter-end'), end: GoalStageId('enter-end') }
+    const { pose } = (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)).state
+    const explored: AutopilotMemory = { ...startAutopilot(objective, RandomSeed(1)), exploration: startExploration({ pose, tick: (yield* runtime.observe).tick }) }
+    const result = yield* runProgressionBot(runtime, stores, objective, RandomSeed(1), (observation) => observation.tick >= 6000, { memory: explored })
+    expect(result, JSON.stringify(result.memory)).toMatchObject({ _tag: 'Finished', memory: { exploration: { stronghold: { center: { x: site.x, z: site.z } } } } })
+    const player = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)
+    expect(player.state.pose.feetPosition.dimension).toBe('end')
+    expect((yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints).toBe(20)
   }))
 
   it.effect('crafts all 13 eyes from pearls and powder before throwing and enters the End', () => Effect.gen(function* () {
