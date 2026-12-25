@@ -186,6 +186,31 @@ describe('chore decisions', () => {
     expect(resumePhases(layered(), restarted, false)).toEqual(restarted)
   })
 
+  it('goes on counting after an interruption how long there has been no headway', () => {
+    const search = (memory: AutopilotMemory, tick: number, changes: Partial<AutopilotObservation> = {}, items: Stacks = []) => intending({ _tag: 'Wait', ticks: NonNegativeTickCount(1) }, see({ tick: SimulationTick(tick), ...changes }, items), memory)
+    const interrupt = (memory: AutopilotMemory) => {
+      const resumed = resumeElement(memory, nextElementMemory(memory, stage('shelter-or-bed').objective))
+      return resumePhases(memory, keepStairs(resumed, nextElementMemory(resumed, memory.objective)), false)
+    }
+    const begun = search(search(layered(), 100).memory, 3000).memory
+    // A meal takes a few ticks, and may itself be interrupted.
+    const fed = search(interrupt(interrupt(begun)), 3050).memory
+    expect(act(search(fed, 6099))).toMatchObject({ _tag: 'Wait' })
+    expect(act(search(fed, 6100))).toBe('SearchExhausted')
+    // Hardly any of a night counts.
+    const rested = search(interrupt(begun), 16_000).memory
+    expect(act(search(rested, 18_899))).toMatchObject({ _tag: 'Wait' })
+    expect(act(search(rested, 18_900))).toBe('SearchExhausted')
+    // Something new does away with the count.
+    expect(act(search(search(interrupt(begun), 3050, {}, [['oak_log', 1]]).memory, 9049))).toMatchObject({ _tag: 'Wait' })
+    // Neither does a climb count again for having been broken off.
+    const dug = layered({ stairs: { top: BlockAxis(70), heading: 0, refused: ExplorationCount(0) } })
+    const climbed = search(search(dug, 100).memory, 200, { pose: poseAt(8.5, 66, 8.5) }).memory
+    const lower = { pose: poseAt(8.5, 65, 8.5) }
+    expect(act(search(search(interrupt(climbed), 250, lower).memory, 6199, lower))).toMatchObject({ _tag: 'Wait' })
+    expect(act(search(search(interrupt(climbed), 250, lower).memory, 6200, lower))).toBe('SearchExhausted')
+  })
+
   it('strikes the attacker beside it once, with the best sword it has', () => {
     const zombies = [EntityKind('zombie')]
     const beside = { entities: [entity('zombie', 10.5, 8.5, 'near')] }

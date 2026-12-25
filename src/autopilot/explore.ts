@@ -24,6 +24,8 @@ const BAN_TICKS = 600
 const SHUN_TICKS = 1200
 /** Nothing gathered, visited or dug for this long ends the search. */
 const PROGRESS_LIMIT_TICKS = 6000
+/** An interruption counts towards that for no longer than this: a night is not spent searching. */
+const INTERRUPTION_TICKS = 200
 /** Decisions in a row that advance no tick; a tick limit alone never stops those. */
 const STALL_LIMIT = 20
 /** Attacking from this close leaves the drop within pickup range. */
@@ -104,8 +106,8 @@ export type AutopilotExploration = Readonly<{
   /** The target being walked to, and how near each one walked to has been, to tell whether that gets anywhere. */
   approach?: Readonly<{ key: ExplorationKey; tried: Readonly<Record<ExplorationKey, Readonly<{ best: ExplorationDistance; misses: ExplorationCount; escaped?: true }>>> }>
   stalled: ExplorationCount
-  /** When something was last newly gathered, visited or dug, and the most held of each item: handling the same blocks again is no headway. */
-  progress: Readonly<{ mark: ExplorationKey; tick: SimulationTick; most?: Readonly<Record<ExplorationKey, ExplorationCount>> }>
+  /** When something was last newly gathered, visited or dug, and the most held of each item: handling the same blocks again is no headway. After an interruption, also when the last decision before it was made. */
+  progress: Readonly<{ mark: ExplorationKey; tick: SimulationTick; most?: Readonly<Record<ExplorationKey, ExplorationCount>>; left?: SimulationTick }>
   /** The staircase in use: the level it was begun on, the way it goes down and the steps left along the level. One cut to escape a hollow only goes up to its top. */
   stairs?: Readonly<{ top: BlockAxis; heading: Heading; refused: ExplorationCount; shifts?: ExplorationCount; ahead?: ExplorationCount; escape?: true }>
   lowest?: BlockAxis
@@ -130,6 +132,14 @@ export const startExploration = (observation: Pick<AutopilotObservation, 'pose' 
   stalled: ExplorationCount(0),
   progress: { mark: ExplorationKey(''), tick: observation.tick },
 })
+
+/** Go on counting how long there has been no headway where an interruption left off. */
+export const resumeProgress = (interrupted: AutopilotExploration, restarted: AutopilotExploration): AutopilotExploration => {
+  const { progress, last, highest } = interrupted
+  const left = last?.tick ?? progress.left
+  if (left === undefined) return restarted
+  return { ...restarted, progress: { ...progress, left }, ...(highest === undefined ? {} : { highest }) }
+}
 
 const typeOf = (block: Block): string => String(Result.getOrThrow(blockTypeOfId(block.block)))
 const cellKey = ({ x, y, z }: Readonly<{ x: number; y: number; z: number }>): string => `${x},${y},${z}`
@@ -713,7 +723,9 @@ export const decideExploring = (memory: AutopilotMemory, observation: AutopilotO
   // Below, the same regions are gone through again and again, so only what is gathered counts.
   const ground = feet.dimension === 'nether' ? 0 : visited.length
   const mark = ExplorationKey(`${gathered}|${ground}|${depth}`)
-  const progress = mark === exploration.progress.mark ? exploration.progress : { mark, tick: observation.tick, most }
+  const { left, ...counted } = exploration.progress
+  const away = left === undefined ? 0 : Math.max(0, observation.tick - left - INTERRUPTION_TICKS)
+  const progress = mark === counted.mark ? { ...counted, tick: SimulationTick(counted.tick + away) } : { mark, tick: observation.tick, most }
   const stalled = ExplorationCount(last !== undefined && last.tick === observation.tick ? exploration.stalled + 1 : 0)
   const { stairs: _previous, ...rest } = exploration
   const updated: AutopilotExploration = { ...rest, failures, banned, visited, lowest, highest, progress, stalled, places: remember(exploration, observation), ...(stairs === undefined ? {} : { stairs }) }
