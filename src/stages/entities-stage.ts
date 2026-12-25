@@ -316,10 +316,15 @@ const mobHasStoredMovement = (entity: MobRoster['entities'][number]): boolean =>
   return behaviour?._tag === 'EcosystemMob' && behaviour.movement !== undefined
 }
 
+const burnsByDay = (kind: import('@nerima-games/mc-sim').EntityKind): boolean =>
+  kind === 'zombie' || kind === 'skeleton' || kind === 'zombie_villager' || kind === 'drowned'
+
+/** The mobs whose rules read their own water, sky light and block light. */
+const sensesSurroundings = (kind: import('@nerima-games/mc-sim').EntityKind): boolean =>
+  burnsByDay(kind) || kind === 'spider' || kind === 'enderman'
+
 const hasUndeadDaylightCandidates = (roster: GameplayEntityRoster, dimension: string): boolean =>
-  roster.entities.some((entity) =>
-    entity.dimension === dimension && (entity.kind === 'zombie' || entity.kind === 'skeleton' || entity.kind === 'zombie_villager' || entity.kind === 'drowned'),
-  )
+  roster.entities.some((entity) => entity.dimension === dimension && sensesSurroundings(entity.kind))
 
 const undeadDaylightChunkCoords = (
   roster: GameplayEntityRoster,
@@ -327,7 +332,7 @@ const undeadDaylightChunkCoords = (
 ): ReadonlyArray<ReturnType<typeof chunkCoordsAround>[number]> => {
   const coords = new Map<string, ReturnType<typeof chunkCoordsAround>[number]>()
   for (const entity of roster.entities) {
-    if (entity.dimension !== dimension || (entity.kind !== 'zombie' && entity.kind !== 'skeleton' && entity.kind !== 'zombie_villager' && entity.kind !== 'drowned')) continue
+    if (entity.dimension !== dimension || !sensesSurroundings(entity.kind)) continue
     for (const coord of chunkCoordsAround(entity.feetPosition, 0)) {
       coords.set(`${Number(coord.cx)},${Number(coord.cz)}`, coord)
     }
@@ -349,20 +354,21 @@ const undeadDaylightFacts = (
   daytime: boolean,
   dimension: string,
 ): Effect.Effect<Readonly<{
-  facts: ReadonlyMap<import('@nerima-games/mc-sim').EntityId, Readonly<{ exposed: boolean; inWater: boolean }>>
+  facts: ReadonlyMap<import('@nerima-games/mc-sim').EntityId, Readonly<{ exposed: boolean; inWater: boolean; bright?: boolean }>>
   faults: ReadonlyArray<UndeadDaylightFault>
 }>> =>
   Effect.gen(function* () {
-    const facts = new Map<import('@nerima-games/mc-sim').EntityId, Readonly<{ exposed: boolean; inWater: boolean }>>()
+    const facts = new Map<import('@nerima-games/mc-sim').EntityId, Readonly<{ exposed: boolean; inWater: boolean; bright?: boolean }>>()
     const faults: Array<UndeadDaylightFault> = []
     for (const entity of roster.entities) {
-      if ((entity.kind !== 'zombie' && entity.kind !== 'skeleton' && entity.kind !== 'zombie_villager' && entity.kind !== 'drowned') || entity.dimension !== dimension) continue
+      if (!sensesSurroundings(entity.kind) || entity.dimension !== dimension) continue
       const feetX = BlockAxis.result(Math.floor(entity.feetPosition.x))
       const feetY = BlockAxis.result(Math.floor(entity.feetPosition.y))
       const feetZ = BlockAxis.result(Math.floor(entity.feetPosition.z))
       const headY = BlockAxis.result(Math.floor(entity.feetPosition.y + PLAYER_DIMENSIONS.eyeHeight))
       if (Result.isFailure(feetX) || Result.isFailure(feetY) || Result.isFailure(feetZ) || Result.isFailure(headY)) {
-        facts.set(entity.id, { exposed: false, inWater: true })
+        // Claiming water stops a burn; for any other mob an unreadable cell says nothing.
+        if (burnsByDay(entity.kind)) facts.set(entity.id, { exposed: false, inWater: true })
         continue
       }
       const cellPosition = { x: feetX.success, y: feetY.success, z: feetZ.success }
@@ -378,7 +384,7 @@ const undeadDaylightFacts = (
           break
         }
         case 'Unloaded':
-          inWater = true
+          inWater = burnsByDay(entity.kind)
           break
         case 'AboveWorld':
           inWater = false
@@ -408,6 +414,7 @@ const undeadDaylightFacts = (
       facts.set(entity.id, {
         exposed: burnsInDaylight({ daytime, skyLight, inWater, hasHeadProtection }),
         inWater,
+        bright: (light._tag === 'Light' && light.block >= 12) || (daytime && Number(skyLight) >= 12),
       })
     }
     return { facts, faults }
@@ -2119,7 +2126,7 @@ const runMobSimulation = (
   const hasUndeadForDaylight = hasUndeadDaylightCandidates(tickRoster, dimension)
   let movementWindow: import('../domain/chunk-window.js').ChunkWindow | undefined = undefined
   let movementWorld: ReturnType<typeof mobMovementWorldFromChunkWindow> | undefined = undefined
-  let daylightFacts: ReadonlyMap<import('@nerima-games/mc-sim').EntityId, Readonly<{ exposed: boolean; inWater: boolean }>> = new Map()
+  let daylightFacts: ReadonlyMap<import('@nerima-games/mc-sim').EntityId, Readonly<{ exposed: boolean; inWater: boolean; bright?: boolean }>> = new Map()
   if (hasMovableMob || hasUndeadForDaylight) {
     const coords = hasMovableMob
       ? movementCoords

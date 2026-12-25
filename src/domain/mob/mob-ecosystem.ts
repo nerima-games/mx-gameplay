@@ -100,6 +100,8 @@ export const PASSIVE_MOB_KINDS: readonly [EntityKind, EntityKind, EntityKind, En
   BAT_KIND,
   BEE_KIND,
 ]
+/** The animals Java never removes for being far from the player. Bats and squid are not among them. */
+export const PERSISTENT_MOB_KINDS: ReadonlyArray<EntityKind> = [COW_KIND, PIG_KIND, SHEEP_KIND, CHICKEN_KIND, BEE_KIND]
 export const OVERWORLD_ECOSYSTEM_HOSTILE_KINDS: readonly [EntityKind, EntityKind, EntityKind, EntityKind, EntityKind] = [SKELETON_KIND, SPIDER_KIND, WITCH_KIND, ZOMBIE_VILLAGER_KIND, DROWNED_KIND]
 export const NETHER_ECOSYSTEM_HOSTILE_KINDS: readonly [EntityKind, EntityKind, EntityKind, EntityKind] = [
   ZOMBIFIED_PIGLIN_KIND,

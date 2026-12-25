@@ -105,6 +105,7 @@ import {
   PRIMED_TNT_KIND,
   initialBehaviourOfKind,
   hostileMobSnapshot,
+  STEADY_ENDERMAN,
   isHostileMobSnapshot,
   type MobBehaviour,
   type MobEntity,
@@ -116,7 +117,7 @@ import {
 import { FRESH_PRIMED_TNT } from '../src/domain/mob/primed-tnt.js'
 import { BLAZE_KIND, GHAST_KIND, initialEcosystemMobState, SHULKER_KIND, SKELETON_KIND, SPIDER_KIND, WITCH_KIND } from '../src/domain/mob/mob-ecosystem.js'
 import { ZOMBIE_KIND } from '../src/domain/mob/hostile-combat.js'
-import { COW_KIND } from '../src/domain/mob/mob-ecosystem.js'
+import { COW_KIND, ENDERMAN_KIND } from '../src/domain/mob/mob-ecosystem.js'
 import {
   GAMEPLAY_ENTITIES_OWNER_ID,
   GAMEPLAY_PLAYER_OWNER_ID,
@@ -7916,5 +7917,54 @@ describe('playerInvulnerable', () => {
       .pipe(Effect.provide(FrameServicesLayer)))
 
     expectDamagedUnless(playerInvulnerable, before, await playerState(harness))
+  })
+})
+
+describe('mobs that read their surroundings', () => {
+  const floor = () => Array.from({ length: 96 * 96 }, (_, index) =>
+    [blockPosition(BlockAxis(index % 96 - 48), BlockAxis(63), BlockAxis(Math.floor(index / 96) - 48)), STONE] as const)
+  const chunks = Array.from({ length: 36 }, (_, index) => `${index % 6 - 3},${Math.floor(index / 6) - 3}`)
+
+  const spiderHits = async (timeOfDay: number, sky: number) => {
+    const spider: MobEntity = {
+      id: EntityId('test:spider'), kind: SPIDER_KIND, dimension: 'overworld',
+      feetPosition: position(PositionAxis(1), PositionAxis(64), PositionAxis(0)),
+      healthPoints: EntityHealthPoints(16), behaviour: hostileMobSnapshot(initialEcosystemMobState()),
+    }
+    const harness = await Effect.runPromise(makeHarness({ entity: spider, blocks: floor(), loadedChunks: chunks }))
+    await Effect.runPromise(harness.time.setTimeOfDay(InterpolationFraction(timeOfDay)))
+    const context: GameplayStageContext = {
+      ...harness.context,
+      store: { ...harness.context.store, getLight: () => Effect.succeed({ _tag: 'Light' as const, sky, block: 0 }) },
+    }
+    await Effect.runPromise(makeEntitiesStage(context).run(makeDeltaTimeSecs(0.05)).pipe(Effect.provide(FrameServicesLayer)))
+    return (await Effect.runPromise(Ref.get(harness.state.playerDamages))).length
+  }
+
+  it('a spider leaves the player alone in daylight and attacks in the dark', async () => {
+    expect(await spiderHits(0.5, 15)).toBe(0)
+    expect(await spiderHits(0.9, 15)).toBe(1)
+    expect(await spiderHits(0.5, 0)).toBe(1)
+  })
+
+  it.each([
+    { name: 'water', timeOfDay: 0.9, extra: [[blockPosition(BlockAxis(8), BlockAxis(64), BlockAxis(0)), Option.getOrThrow(blockIdOf('water'))] as const] },
+    { name: 'daylight', timeOfDay: 0.5, extra: [] },
+  ])('an idle enderman teleports out of $name', async ({ timeOfDay, extra }) => {
+    const enderman: MobEntity = {
+      id: EntityId('test:enderman'), kind: ENDERMAN_KIND, dimension: 'overworld',
+      feetPosition: position(PositionAxis(8.5), PositionAxis(64), PositionAxis(0.5)),
+      healthPoints: EntityHealthPoints(40), behaviour: STEADY_ENDERMAN,
+    }
+    const harness = await Effect.runPromise(makeHarness({ entity: enderman, blocks: [...floor(), ...extra], loadedChunks: chunks }))
+    await Effect.runPromise(harness.time.setTimeOfDay(InterpolationFraction(timeOfDay)))
+    const context: GameplayStageContext = {
+      ...harness.context,
+      store: { ...harness.context.store, getLight: () => Effect.succeed({ _tag: 'Light' as const, sky: 15, block: 0 }) },
+    }
+    await Effect.runPromise(makeEntitiesStage(context).run(makeDeltaTimeSecs(0.05)).pipe(Effect.provide(FrameServicesLayer)))
+    const [moved] = (await Effect.runPromise(strictRoster(harness.coordinator))).state.entities
+
+    expect(Math.hypot(moved!.feetPosition.x - 8.5, moved!.feetPosition.z - 0.5)).toBeGreaterThan(4)
   })
 })
