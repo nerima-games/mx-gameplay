@@ -1,11 +1,14 @@
-import { BlockAxis, NonNegativeTickCount, PositionAxis, StackCount, blockPosition, blockTypeOfId, position } from '@nerima-games/mc-kernel'
+import { BlockAxis, NonNegativeTickCount, PositionAxis, StackCount, blockPosition, blockTypeOfId, position, type Position } from '@nerima-games/mc-kernel'
 import { craftGrid, type StorageLocation } from '@nerima-games/mc-sim'
 import { Result } from 'effect'
 import type { AutopilotDecision, AutopilotMemory } from '../decide.js'
 import { freeFloor } from '../free-floor.js'
 import type { AutopilotObservation } from '../observation.js'
+import { DROPPED_ITEM_PICKUP_RADIUS } from '../../domain/entities/dropped-item.js'
 import { GoalStageId } from '../../domain/goal-catalog.js'
 import { meleeDamageForItem } from '../../domain/interactions/melee-attack.js'
+
+const APPROACH_STANDOFF = 0.75
 
 const planksGrid = Result.getOrThrow(craftGrid(1, 1, ['oak_log']))
 const tableGrid = Result.getOrThrow(craftGrid(2, 2, ['oak_planks', 'oak_planks', 'oak_planks', 'oak_planks']))
@@ -28,13 +31,28 @@ export const betterWeapon = (memory: AutopilotMemory, observation: AutopilotObse
   return best
 }
 
+type Seen = AutopilotObservation['entities'][number]
+
+/** Where to stand to strike a mob, on the side of it that faces `side` and at that height. */
+export const standBeside = (mob: Seen, side: Position): Position => {
+  const dx = side.x - mob.position.x, dz = side.z - mob.position.z
+  const kept = APPROACH_STANDOFF / Math.max(Math.hypot(dx, dz), Number.EPSILON)
+  return position(PositionAxis(mob.position.x + dx * kept), side.y, PositionAxis(mob.position.z + dz * kept))
+}
+
+/** Strike an animal with the best weapon held, following it once blows have knocked it too far off to pick up what it drops. The exploring layer walks up to animals itself. */
+export const hunt = (memory: AutopilotMemory, observation: AutopilotObservation, animal: Seen): AutopilotDecision => {
+  const feet = observation.pose.feetPosition
+  if (memory.exploration === undefined && Math.hypot(animal.position.x - feet.x, animal.position.z - feet.z) > DROPPED_ITEM_PICKUP_RADIUS) {
+    return { _tag: 'Continue', memory, intent: { _tag: 'Walk', destination: standBeside(animal, feet) } }
+  }
+  const weapon = betterWeapon(memory, observation)
+  return { _tag: 'Continue', memory, intent: weapon === undefined ? { _tag: 'Attack', target: animal.id } : { _tag: 'Select', location: weapon } }
+}
+
 export const decideGroupA = (memory: AutopilotMemory, observation: AutopilotObservation): AutopilotDecision => {
   const count = (item: string) => observation.storage.inventory.slots.reduce((sum, slot) => sum + (slot?.item === item ? slot.count : 0), 0)
   const feet = observation.pose.feetPosition
-  const attack = (target: AutopilotObservation['entities'][number]['id']): AutopilotDecision => {
-    const best = betterWeapon(memory, observation)
-    return best !== undefined ? { _tag: 'Continue', memory, intent: { _tag: 'Select', location: best } } : { _tag: 'Continue', memory, intent: { _tag: 'Attack', target } }
-  }
   if (memory.objective.end === 'eat-meat') {
     if (memory.eating !== undefined) return count(memory.eating.item) < memory.eating.count ? { _tag: 'Finished', memory } : { _tag: 'GaveUp', memory, reason: 'UnsupportedObjective' }
     const cooked = (['cooked_beef', 'cooked_porkchop', 'cooked_chicken', 'cooked_mutton'] as const).find((item) => count(item) > 0)
@@ -82,7 +100,7 @@ export const decideGroupA = (memory: AutopilotMemory, observation: AutopilotObse
     const raw = (['beef', 'porkchop', 'chicken', 'mutton'] as const).find((item) => count(item) > 0)
     if (raw === undefined) {
       const animal = observation.entities.find((entity) => ['cow', 'pig', 'chicken', 'sheep'].includes(entity.kind))
-      return animal === undefined ? { _tag: 'GaveUp', memory, reason: 'NoVisibleAnimal' } : attack(animal.id)
+      return animal === undefined ? { _tag: 'GaveUp', memory, reason: 'NoVisibleAnimal' } : hunt(memory, observation, animal)
     }
     return { _tag: 'Continue', memory: { ...memory, smeltPhase: 'fuel' }, intent: { _tag: 'Smelt', station: furnace.position, operation: { _tag: 'InsertInput', item: raw, count: StackCount(1) } } }
   }
@@ -91,7 +109,7 @@ export const decideGroupA = (memory: AutopilotMemory, observation: AutopilotObse
     const animal = observation.entities.find((entity) => ['cow', 'pig', 'chicken', 'sheep'].includes(entity.kind))
     if (animal === undefined) return { _tag: 'GaveUp', memory, reason: 'NoVisibleAnimal' }
     if (memory.objective.end === 'animal') return { _tag: 'Finished', memory }
-    return attack(animal.id)
+    return hunt(memory, observation, animal)
   }
   const wantsStone = ['cobblestone', 'stone-pickaxe', 'stone-sword', 'furnace'].includes(memory.objective.end)
   const wantsPickaxe = memory.objective.end === 'wooden-pickaxe' || wantsStone

@@ -1,11 +1,15 @@
 import { BlockAxis, NonNegativeTickCount, PositionAxis, blockPosition, blockTypeOfId, position, type BlockPosition } from '@nerima-games/mc-kernel'
 import { craftGrid } from '@nerima-games/mc-sim'
 import { Result } from 'effect'
+import { entityDimensionsOf } from '../../domain/entities/entity-dimensions.js'
 import { GoalStageId } from '../../domain/goal-catalog.js'
+import { EYE_LEVEL_OFFSET } from '../../domain/in-memory-player.js'
+import { shotTargetWithCandidate } from '../../domain/interactions/bow-shot.js'
+import { DEFAULT_MELEE_REACH } from '../../domain/interactions/melee-attack.js'
 import type { AutopilotDecision, AutopilotMemory } from '../decide.js'
 import { freeFloor } from '../free-floor.js'
 import type { AutopilotObservation } from '../observation.js'
-import { betterWeapon } from './a.js'
+import { betterWeapon, standBeside } from './a.js'
 import { decideGroupB } from './b.js'
 
 const flintAndSteel = Result.getOrThrow(craftGrid(2, 2, ['iron_ingot', undefined, undefined, 'flint']))
@@ -13,7 +17,7 @@ const blazePowder = Result.getOrThrow(craftGrid(1, 1, ['blaze_rod']))
 const BLAZE_ROD_GOAL = 7
 const ENDER_PEARL_GOAL = 13
 const ATTACK_PICKUP_DISTANCE = 1.15
-const APPROACH_STANDOFF = 0.75
+type Mob = AutopilotObservation['entities'][number]
 type Cell = readonly [number, number, number]
 type Frame = Readonly<{ cells: ReadonlyArray<Cell>; stand: Cell; inside: Cell; ignite: Cell; obsidian: number; distance: number }>
 const key = ([x, y, z]: Cell) => `${x},${y},${z}`
@@ -66,14 +70,26 @@ export const decideGroupC = (memory: AutopilotMemory, observation: AutopilotObse
   const type = (block: AutopilotObservation['blocks'][number]) => Result.getOrUndefined(blockTypeOfId(block.block))
   const nearest = (name: string) => observation.blocks.filter((b) => type(b) === name).sort((a, b) => Math.hypot(a.position.x + 0.5 - feet.x, a.position.y + 0.5 - feet.y, a.position.z + 0.5 - feet.z) - Math.hypot(b.position.x + 0.5 - feet.x, b.position.y + 0.5 - feet.y, b.position.z + 0.5 - feet.z))[0]
   const walk = ([x, y, z]: Cell) => action({ _tag: 'Walk', destination: position(PositionAxis(x + 0.5), PositionAxis(y), PositionAxis(z + 0.5)) })
+  const distanceTo = (mob: Mob) => Math.hypot(mob.position.x - feet.x, mob.position.z - feet.z)
+  /** The mob a blow aimed at this one lands on: a nearer one in the line of the blow takes it. */
+  const struckBy = (mob: Mob) => shotTargetWithCandidate(
+    observation.entities.map(({ id, position: feetPosition }) => ({ id, feetPosition })),
+    position(feet.x, PositionAxis(feet.y + EYE_LEVEL_OFFSET), feet.z),
+    { x: mob.position.x - feet.x, y: mob.position.y + entityDimensionsOf(mob.kind).height / 2 - feet.y - EYE_LEVEL_OFFSET, z: mob.position.z - feet.z },
+    DEFAULT_MELEE_REACH,
+  )?.candidate
   const fightNearest = (kind: 'blaze' | 'enderman'): AutopilotDecision => {
-    const mob = observation.entities.filter((entity) => entity.kind === kind).sort((a, b) => Math.hypot(a.position.x - feet.x, a.position.z - feet.z) - Math.hypot(b.position.x - feet.x, b.position.z - feet.z))[0]
-    if (mob === undefined) return { _tag: 'GaveUp', memory, reason: 'NoVisibleMob' }
-    const dx = mob.position.x - feet.x, dz = mob.position.z - feet.z
-    const distance = Math.hypot(dx, dz)
-    if (distance > ATTACK_PICKUP_DISTANCE) return action({ _tag: 'Walk', destination: position(PositionAxis(mob.position.x - dx / distance * APPROACH_STANDOFF), PositionAxis(feet.y), PositionAxis(mob.position.z - dz / distance * APPROACH_STANDOFF)) })
+    const mobs = observation.entities.filter((entity) => entity.kind === kind).sort((a, b) => distanceTo(a) - distanceTo(b))
+    const closest = mobs[0]
+    if (closest === undefined) return { _tag: 'GaveUp', memory, reason: 'NoVisibleMob' }
+    if (distanceTo(closest) > ATTACK_PICKUP_DISTANCE) return action({ _tag: 'Walk', destination: standBeside(closest, feet) })
+    const { circled, ...settled } = memory
+    const mob = mobs.find((entity) => distanceTo(entity) <= ATTACK_PICKUP_DISTANCE && struckBy(entity)?.id === entity.id) ?? closest
+    const cover = struckBy(mob)
+    // One walk around for each blow, so that a crowd too tight to open up cannot keep the player circling.
+    if (cover !== undefined && cover.id !== mob.id && circled !== true) return { _tag: 'Continue', memory: { ...memory, circled: true }, intent: { _tag: 'Walk', destination: standBeside(mob, position(PositionAxis(2 * mob.position.x - cover.feetPosition.x), feet.y, PositionAxis(2 * mob.position.z - cover.feetPosition.z))) } }
     const weapon = betterWeapon(memory, observation)
-    return weapon === undefined ? action({ _tag: 'Attack', target: mob.id }) : action({ _tag: 'Select', location: weapon })
+    return weapon === undefined ? { _tag: 'Continue', memory: settled, intent: { _tag: 'Attack', target: mob.id } } : action({ _tag: 'Select', location: weapon })
   }
   if (memory.objective.end === 'nether-fortress') {
     if (feet.dimension !== 'nether') return prerequisite('enter-nether')
