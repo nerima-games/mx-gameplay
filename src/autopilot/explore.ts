@@ -536,7 +536,7 @@ const enterGate = (context: Context, gate: BlockPosition): AutopilotDecision => 
   const { observation, before } = context
   const { x, y, z } = observation.pose.feetPosition
   const portal = observation.blocks.filter(({ block }) => block === GATE)
-  if (portal.some(({ position: at }) => at.x === Math.floor(x) && at.y === Math.floor(y) && at.z === Math.floor(z))) return act(context, before, { _tag: 'Wait', ticks: NonNegativeTickCount(GATE_WAIT_TICKS) })
+  if (portal.some(({ position: at }) => at.x === Math.floor(x) && at.z === Math.floor(z) && (at.y === Math.floor(y) || at.y === Math.floor(y) + 1))) return act(context, before, { _tag: 'Wait', ticks: NonNegativeTickCount(GATE_WAIT_TICKS) })
   if (Math.floor(y) > gate.y || portal.length === 0) return toGate(context, gate)
   return act(context, before, { _tag: 'Walk', destination: position(PositionAxis(gate.x + 0.5), PositionAxis(gate.y), PositionAxis(gate.z + 0.5)) })
 }

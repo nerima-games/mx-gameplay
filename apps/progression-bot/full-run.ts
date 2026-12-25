@@ -52,7 +52,7 @@ const STRIKE_REST_TICKS = 40
 /** A pickaxe that could not be made is not tried again for this long. */
 const TOOL_REST_TICKS = 100
 /** Cover that was looked for is not looked for again for this long. */
-const COVER_REST_TICKS = 100
+const COVER_REST_TICKS = 20
 /** The undead under the open sky have burnt by this long after sunrise. */
 const SUNRISE_TICKS = 600
 /** Well below the level a staircase was begun on, the sky does not matter any more. */
@@ -257,8 +257,8 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
         resumed = { memory: interrupted, failed: result.lastOutcome !== undefined && result.lastOutcome._tag !== 'Completed' }
       }
       if (interrupt === 'cover') {
-        yield* attempt(meal, decideTakeCover(), false, false)
-        covered = (yield* runtime.observe).tick + COVER_REST_TICKS
+        const hidden = yield* attempt(meal, decideTakeCover(), false, false)
+        if (hidden.result._tag === 'GaveUp') covered = (yield* runtime.observe).tick + COVER_REST_TICKS
         memory = resumeElement(leaveQuarry(interrupted), memory)
       } else if (interrupt === 'eat') {
         const eaten = yield* attempt(meal, decideEat, false)

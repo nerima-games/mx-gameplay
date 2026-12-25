@@ -30,7 +30,7 @@ const UNCUT: ReadonlyArray<string | undefined> = ['bedrock', 'obsidian', 'nether
 /** Those of the blocks that may be dug away. */
 export const cuttable = (blocks: AutopilotObservation['blocks']): AutopilotObservation['blocks'] => blocks.filter(({ block }) => !UNCUT.includes(Result.getOrUndefined(blockTypeOfId(block))))
 /** What a gap is closed with. */
-const FILL: ReadonlyArray<ItemType> = ['deepslate', 'dirt', 'cobblestone']
+export const FILL: ReadonlyArray<ItemType> = ['deepslate', 'dirt', 'cobblestone']
 
 /** A column of blocks, or a square of columns counted off the same way. */
 export type Column = Readonly<{ x: BlockAxis; z: BlockAxis }>
