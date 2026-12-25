@@ -6,7 +6,7 @@
 import { BlockAxis, NonNegativeTickCount, PositionAxis, SimulationTick, blockIdOf, blockPosition, blockTypeOfId, position, type BlockPosition, type EntityId } from '@nerima-games/mc-kernel'
 import { STRONGHOLD_FLOOR_Y } from '@nerima-games/mc-worldgen'
 import { Brand, Option, Result } from 'effect'
-import { DEFAULT_BLOCK_REACH, withinBlockReach } from '../domain/interactions/block-reach.js'
+import { withinBlockReach } from '../domain/interactions/block-reach.js'
 import { DEFAULT_MELEE_REACH } from '../domain/interactions/melee-attack.js'
 import { betterWeapon } from './stages/a.js'
 import { ENDER_EYE_GOAL } from './stages/d.js'
@@ -65,6 +65,8 @@ const FOREVER = SimulationTick(Number.MAX_SAFE_INTEGER)
 
 /** A gate comes out at the level it was built at, and the ground below lies around this one, just above the lava. Higher up there is nothing to step out onto. */
 const GATE_LEVEL = 33
+/** A gate no more steps off than this, besides one for each block it lies below, is dug to. */
+const GATE_STEPS = 5
 /** One wait inside a gate for it to carry the player over. */
 const GATE_WAIT_TICKS = 20
 /** Underground beneath this level, where the view is closed in as well. */
@@ -431,7 +433,7 @@ const descend = (context: Context, target: Column, level: number): AutopilotDeci
 const toGate = (context: Context, gate: BlockPosition): AutopilotDecision => {
   const feet = context.observation.pose.feetPosition
   const drop = Math.floor(feet.y) - gate.y
-  const near = stepsApart(columnOf(context.observation), gate) <= drop + DEFAULT_BLOCK_REACH
+  const near = stepsApart(columnOf(context.observation), gate) <= drop + GATE_STEPS
   if (drop > 0 && near) return descend(context, gate, gate.y)
   const step = drop === 0 && near ? advance(context, 'reach', gate) : undefined
   return step ?? approach(context, blockKey(gate), { x: gate.x + 0.5, z: gate.z + 0.5 })
