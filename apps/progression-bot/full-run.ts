@@ -7,13 +7,15 @@ import { isNight, PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, time
 import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { Effect } from 'effect'
 import { constructShelter } from '../../scripts/balance/shelter.js'
-import { afloat, decideEat, decideFetchWater, decideFlee, decidePack, decideReturnTo, decideSparePickaxe, decideStockMeat, cookedMeat, FED_HUNGER, keepStairs, nearestThreat, nextElementMemory, resumeElement, wantsSparePickaxe, type Chore } from '../../src/autopilot/chores.js'
+import { afloat, attackerInReach, cookedMeat, decideEat, decideFetchWater, decideFlee, decidePack, decideRetreat, decideReturnTo, decideSparePickaxe, decideStockMeat, decideStrike, FED_HUNGER, keepStairs, nearestThreat, nextElementMemory, resumeElement, turnStairs, type Chore, wantsSparePickaxe } from '../../src/autopilot/chores.js'
 import { startAutopilot, type AutopilotMemory, type AutopilotObjective } from '../../src/autopilot/decide.js'
 import { HEADINGS, stairStep, type Heading } from '../../src/autopilot/dig.js'
 import { startExploration } from '../../src/autopilot/explore.js'
 import type { AutopilotObservation } from '../../src/autopilot/observation.js'
+import { DRAIN_LIMIT_TICKS } from '../../src/autopilot/stages/b.js'
 import { NIGHT_START_FRACTION } from '../../src/domain/day-night.js'
 import { HOSTILE_KINDS } from '../../src/domain/entities/mob-frame.js'
+import { OVERWORLD_ECOSYSTEM_HOSTILE_KINDS } from '../../src/domain/mob/mob-ecosystem.js'
 import { GoalStageId } from '../../src/domain/goal-catalog.js'
 import type { HeadlessRuntime } from '../../src/headless/runtime.js'
 import { GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../../src/stages/gameplay-owner-registrations.js'
@@ -25,11 +27,14 @@ const stage = (id: string): GoalStageId => GoalStageId(id)
 
 export const RUN_ELEMENTS: ReadonlyArray<RunElement> = [
   stage('stone-pickaxe'), stage('stone-sword'), stage('cook-meat'), 'pack',
-  stage('shelter-or-bed'), 'first-night', 'stock-meat',
+  stage('shelter-or-bed'), 'first-night', 'stock-meat', 'pack',
   stage('iron-pickaxe'), stage('bucket'), 'fetch-water', stage('diamond-pickaxe'), stage('obsidian'), stage('flint-and-steel'),
   'stock-meat', stage('enter-nether'), stage('blaze-rods'), stage('ender-pearls'),
   stage('insert-eye'), stage('enter-end'), stage('defeat-dragon'), stage('return-portal'),
 ]
+
+/** What is only worth doing until the first night: wool for a bed, and wood while trees are at hand. The wood is seen to again later. */
+const EVENING: ReadonlyArray<RunElement> = ['pack', stage('shelter-or-bed')]
 
 const CHORES: Readonly<Record<string, Chore>> = { 'stock-meat': decideStockMeat, pack: decidePack, 'fetch-water': decideFetchWater }
 
@@ -42,13 +47,24 @@ const FLEE_HEALTH = 8
 const CREEPER_DISTANCE = 8
 /** A flight that got nowhere is not tried again for this long. */
 const FLEE_REST_TICKS = 100
+/** A blow that could not land is not tried again for this long. */
+const STRIKE_REST_TICKS = 40
+/** A pickaxe that could not be made is not tried again for this long. */
+const TOOL_REST_TICKS = 100
+/** The undead under the open sky have burnt by this long after sunrise. */
+const SUNRISE_TICKS = 600
 /** Well below the level a staircase was begun on, the sky does not matter any more. */
 const UNDERGROUND_DEPTH = 10
 const WAIT_TICKS = 200
+/** Losing this much between two decisions, while fed, is a blow. */
+const BLOW_DAMAGE = 2
 /** Far more steps than any shaft or staircase dug near the surface needs. */
 const CLIMB_LIMIT = 200
 
-type Interrupt = 'eat' | 'flee' | 'tool' | 'night'
+type Interrupt = 'eat' | 'flee' | 'strike' | 'retreat' | 'tool' | 'night'
+
+/** The interruptions that lately came to nothing and are left out for a while. */
+export type Resting = Readonly<{ flee: boolean; strike: boolean; tool?: boolean }>
 
 const inShaft = (observation: AutopilotObservation, memory: AutopilotMemory): boolean => {
   const top = memory.exploration?.stairs?.top
@@ -62,6 +78,9 @@ const underground = (observation: AutopilotObservation, memory: AutopilotMemory)
 
 const CREEPERS = HOSTILE_KINDS.filter((kind) => kind === 'creeper')
 
+/** Those a player with a sword gets the better of one at a time. */
+const ATTACKERS = [...HOSTILE_KINDS.filter((kind) => kind === 'zombie'), ...OVERWORLD_ECOSYSTEM_HOSTILE_KINDS]
+
 const threatened = (observation: AutopilotObservation): boolean =>
   (observation.vitals.healthPoints <= FLEE_HEALTH && observation.entities.some((entity) => HOSTILE_KINDS.includes(entity.kind)))
   || nearestThreat(observation, CREEPERS, CREEPER_DISTANCE) !== undefined
@@ -71,13 +90,15 @@ const nightFalls = (observation: AutopilotObservation): boolean => {
   return isNight(observation.time) || timeOfDay(observation.time) >= NIGHT_START_FRACTION - SHELTER_LEAD_TICKS / observation.time.dayLengthTicks
 }
 
-/** What has to be seen to before the current element goes on. A half-done smelt or pour is only left to run away. */
-export const interruptOf = (observation: AutopilotObservation, memory: AutopilotMemory): Interrupt | undefined => {
-  if (threatened(observation)) return 'flee'
-  if (memory.smeltPhase !== undefined || memory.pour !== undefined) return undefined
+/** What has to be seen to before the current element goes on. A half-done smelt or pour is only left to run away or strike back. */
+export const interruptOf = (observation: AutopilotObservation, memory: AutopilotMemory, resting: Resting = { flee: false, strike: false }, healthBefore: number = observation.vitals.healthPoints): Interrupt | undefined => {
+  if (!resting.flee && threatened(observation)) return 'flee'
+  if (!resting.strike && attackerInReach(observation, ATTACKERS) !== undefined) return 'strike'
+  if (inShaft(observation, memory) && observation.vitals.hungerPoints > 0 && healthBefore - observation.vitals.healthPoints >= BLOW_DAMAGE) return 'retreat'
+  if (memory.smeltPhase !== undefined || (memory.pour !== undefined && observation.tick < memory.pour.tick + DRAIN_LIMIT_TICKS)) return undefined
   const hungry = observation.vitals.healthPoints <= EAT_HEALTH || observation.vitals.hungerPoints <= EAT_HUNGER
   if (hungry && observation.vitals.hungerPoints < FED_HUNGER && cookedMeat(observation) > 0) return 'eat'
-  if (inShaft(observation, memory) && wantsSparePickaxe(observation)) return 'tool'
+  if (resting.tool !== true && inShaft(observation, memory) && wantsSparePickaxe(observation)) return 'tool'
   return nightFalls(observation) && !underground(observation, memory) ? 'night' : undefined
 }
 
@@ -97,13 +118,15 @@ type RunError = Effect.Error<ReturnType<typeof runProgressionBot>> | unknown
 
 const poseOf = (runtime: HeadlessRuntime) => Effect.map(runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema), (player) => player.state.pose)
 
-/** Wait in place until a night has come and gone. */
+/** Wait in place until a night has come and gone and the sun has cleared the ground outside. */
 const waitForMorning = (): Chore => {
   let seen = false
+  let sunrise: number | undefined
   return (memory, observation) => {
     const night = isNight(observation.time)
     seen ||= night
-    return seen && !night
+    if (seen && !night) sunrise ??= observation.tick
+    return sunrise !== undefined && observation.tick - sunrise >= SUNRISE_TICKS
       ? { _tag: 'Finished', memory }
       : { _tag: 'Continue', memory, intent: { _tag: 'Wait', ticks: NonNegativeTickCount(WAIT_TICKS) } }
   }
@@ -137,6 +160,9 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
 
   /** Run one stage or chore from a fresh memory until it ends or something interrupts it. */
   let rested = 0
+  let struckOut = 0
+  let retooled = 0
+  let health: number = (yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints
   /** Where the player last stood on the ground, and whether they are swimming now. */
   let ashore: Readonly<{ x: number; z: number }> = start.pose.feetPosition
   let swimming = false
@@ -148,8 +174,8 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
       options.watch?.(observation)
       swimming = afloat(observation)
       if (!swimming) ashore = observation.pose.feetPosition
-      interrupt = interruptible ? interruptOf(observation, current) : undefined
-      if (interrupt === 'flee' && observation.tick < rested) interrupt = undefined
+      interrupt = interruptible ? interruptOf(observation, current, { flee: observation.tick < rested, strike: observation.tick < struckOut, tool: observation.tick < retooled }, health) : undefined
+      health = observation.vitals.healthPoints
       return interrupt !== undefined
     }, { memory: exploring ? next : plain, session, ...(chore === undefined ? {} : { decide: chore }) })
     // Without the layer, what was learnt before is kept as it was.
@@ -192,7 +218,10 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
   })
 
   let nights = 0
-  for (const element of RUN_ELEMENTS.slice(Math.max(0, RUN_ELEMENTS.findIndex((candidate) => candidate === process.env['FROM'])))) {
+  const from = RUN_ELEMENTS.findIndex((candidate) => candidate === process.env['FROM'])
+  for (const [index, element] of RUN_ELEMENTS.entries()) {
+    if (index < from || (process.env['SKIP'] ?? '').split(',').includes(element)) continue
+    const optional = EVENING.includes(element) && index < RUN_ELEMENTS.indexOf('first-night')
     const objective: AutopilotObjective = element === 'first-night' ? { start: stage('morning'), end: stage('morning') }
       : element === 'stock-meat' ? meal
       : element === 'pack' ? { start: stage('logs'), end: stage('logs') }
@@ -208,8 +237,7 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
         }
         break
       }
-      // A night met during an earlier element ends the hunt for wool as well.
-      if (element === stage('shelter-or-bed') && nights > 0) { skipped = true; break }
+      if (optional && nights > 0) { skipped = true; break }
       const { result, interrupt } = yield* attempt(objective, CHORES[element], true)
       const interrupted = memory
       if (interrupt === 'eat') {
@@ -220,8 +248,16 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
         const fled = yield* attempt(meal, decideFlee(HOSTILE_KINDS), false)
         if (fled.result._tag === 'GaveUp') rested = (yield* runtime.observe).tick + FLEE_REST_TICKS
         memory = resumeElement(interrupted, memory)
+      } else if (interrupt === 'strike') {
+        const struck = yield* attempt(objective, decideStrike(ATTACKERS), false, false)
+        if (struck.result._tag === 'GaveUp') struckOut = (yield* runtime.observe).tick + STRIKE_REST_TICKS
+        memory = resumeElement(interrupted, memory)
+      } else if (interrupt === 'retreat') {
+        yield* attempt(objective, decideRetreat(interrupted.exploration!.stairs!.heading), false, false)
+        memory = turnStairs(resumeElement(interrupted, memory))
       } else if (interrupt === 'tool') {
         const made = yield* attempt(objective, decideSparePickaxe, false)
+        retooled = (yield* runtime.observe).tick + TOOL_REST_TICKS
         if (made.result._tag === 'GaveUp') return { _tag: 'GaveUp', reason: made.result.reason, element }
         memory = resumeElement(interrupted, memory)
       } else if (interrupt === 'night') {
@@ -229,10 +265,8 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
         if (failure !== undefined) return { _tag: 'GaveUp', reason: failure, element }
         nights += 1
         memory = resumeElement(interrupted, memory)
-        // The first night puts an end to the hunt for wool.
-        if (element === stage('shelter-or-bed')) { skipped = true; break }
       } else if (result._tag === 'GaveUp') {
-        if (element === stage('shelter-or-bed') && result.reason === 'SearchExhausted') { skipped = true; break }
+        if (optional && result.reason === 'SearchExhausted') { skipped = true; break }
         return { _tag: 'GaveUp', reason: result.reason, element, ...(result.reason === 'ActionFailed' ? { outcome: result.outcome } : {}) }
       } else if (result._tag === 'Finished') break
     }

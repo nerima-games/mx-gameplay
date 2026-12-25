@@ -78,14 +78,14 @@ export const reportRun = (
   const limited: HeadlessRuntime = Object.create(runtime, { tick: { value: tick, enumerable: true }, bed: { value: bed, enumerable: true } })
   // Crafting advances no tick, so an item can be made and used up between two of them.
   const watch = (observation: AutopilotObservation): void => { report(updateGoalProgress(GOAL_CATALOG, {}, observation.goals), observation.tick) }
-  const single = runProgressionBot(limited, stores, { start: GoalStageId('logs'), end: objective }, RandomSeed(seed), (observation) => {
+  const single = runProgressionBot(limited, stores, { start: GoalStageId('logs'), end: objective }, RandomSeed(seed + Number(process.env['SALT'] ?? 0) * 1000), (observation) => {
     watch(observation)
     return false
   }).pipe(Effect.flatMap((result) => result._tag === 'Stopped' ? Effect.die(new Error('the seed runner never asks the bot to stop')) : Effect.succeed({
     outcome: result._tag,
     ...(result._tag === 'GaveUp' ? { reason: result.reason, ...(result.reason === 'ActionFailed' ? { failure: result.outcome } : {}) } : {}),
   })))
-  const full = (last: RunElement) => runFullRun(limited, stores, RandomSeed(seed), { through: last, note: write, watch }).pipe(Effect.map((result) => ({
+  const full = (last: RunElement) => runFullRun(limited, stores, RandomSeed(seed + Number(process.env['SALT'] ?? 0) * 1000), { through: last, note: write, watch }).pipe(Effect.map((result) => ({
     outcome: result._tag,
     ...(result._tag === 'GaveUp' ? { reason: result.reason, element: result.element, ...(result.outcome === undefined ? {} : { failure: result.outcome }) } : {}),
   })))
@@ -117,7 +117,7 @@ const runSeed = (options: RunSeedOptions, write: Write) => Effect.gen(function* 
   const stores: ChunkStoreRegistryApi = { forDimension: (dimension) => worlds[dimension].chunkStore }
   yield* loadTerrainAround(overworld.chunkStore, (yield* overworld.player.pose).feetPosition, RADIUS)
   const runtime = withTerrainStreaming(
-    yield* makeHeadlessRuntime(overworld, RandomSeed(seed), stores, { worldSeed: noiseSeed }),
+    yield* makeHeadlessRuntime(overworld, RandomSeed(seed + Number(process.env['SALT'] ?? 0) * 1000), stores, { worldSeed: noiseSeed }),
     stores,
     { radius: RADIUS },
   )

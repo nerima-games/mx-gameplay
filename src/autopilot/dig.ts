@@ -46,7 +46,7 @@ const typeAt = (observation: AutopilotObservation, x: number, y: number, z: numb
 /** Plants and the like are in sight but hold nobody up. */
 const holdsUp = (observation: AutopilotObservation, x: number, y: number, z: number): boolean => {
   const block = blockAt(observation, x, y, z)
-  return block !== undefined && Result.getOrThrow(resolvedBlockOfId(block)).properties.collisionShape !== 'none'
+  return block !== undefined && Result.getOrThrow(resolvedBlockOfId(block))?.properties.collisionShape !== 'none'
 }
 
 const isFluid = (type: string | undefined): boolean => type === 'water' || type === 'lava'
@@ -100,7 +100,8 @@ export const stairStep = (observation: AutopilotObservation, direction: 'down' |
     if (type === 'bedrock') return { _tag: 'Refused' }
     if (type !== undefined) return cut(observation, selected, keep, cx, cy, cz)
   }
-  if (direction === 'down' && isFluid(typeAt(observation, nx, y - 2, nz))) return { _tag: 'Refused' }
+  // With the ground underfoot in sight, a floor that is not is missing: the step would lead into a cave.
+  if (direction === 'down' && (isFluid(typeAt(observation, nx, y - 2, nz)) || (holdsUp(observation, x, y - 1, z) && !holdsUp(observation, nx, y - 2, nz)))) return { _tag: 'Refused' }
   // Going up needs something to step onto, which the wall above it hides until that is cut.
   if (direction === 'up' && !holdsUp(observation, nx, y, nz)) return { _tag: 'Refused' }
   return walk(nx, direction === 'down' ? y - 1 : y + 1, nz)

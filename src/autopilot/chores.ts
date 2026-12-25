@@ -8,7 +8,7 @@ import { VANILLA_FUEL_RULES, VANILLA_SMELTING_RECIPES, craftGrid } from '@nerima
 import type { EntityKind } from '@nerima-games/mc-sim'
 import { Array as Arr, Brand, Option, Result } from 'effect'
 import { startAutopilot, type AutopilotDecision, type AutopilotMemory, type AutopilotObjective } from './decide.js'
-import { pickaxeUses } from './dig.js'
+import { HEADINGS, oppositeHeading, pickaxeUses, stairStep, type Heading } from './dig.js'
 import { ExplorationCount, ExplorationKey, type AutopilotExploration } from './explore.js'
 import type { AutopilotIntent, AutopilotOutcome } from './intent.js'
 import type { AutopilotObservation } from './observation.js'
@@ -21,6 +21,9 @@ export const MEAT_STOCK = 8
 /** Eating stops here; a fuller bar would waste the meat. */
 export const FED_HUNGER = 18
 const FLEE_DISTANCE = 8
+/** An attacker this near can be struck from where the player stands. */
+const STRIKE_DISTANCE = 2.5
+const SWORDS = ['diamond_sword', 'iron_sword', 'stone_sword', 'wooden_sword'] as const
 /** Wood for the fuel, sticks and tables of the tools made underground. */
 const LOG_STOCK = 12
 /** With this few blocks left to cut, a new pickaxe is made while the old one still can. */
@@ -29,6 +32,8 @@ const TICKS_PER_SECOND = 20
 const ARRIVED = 1
 /** Enough to swim back across a lake a day's search has led over. */
 const RETURN_WALKS = 16
+/** Actions spent on getting away up a staircase; one already cut takes a single action a step. */
+const RETREAT_ACTIONS = 12
 
 const planksGrid = Result.getOrThrow(craftGrid(1, 1, ['oak_log']))
 const tableGrid = Result.getOrThrow(craftGrid(2, 2, ['oak_planks', 'oak_planks', 'oak_planks', 'oak_planks']))
@@ -48,8 +53,8 @@ export const cookedMeat = (observation: AutopilotObservation): MeatCount => Meat
 
 /** A new objective searches afresh: regions gone through for something else may hold what it wants. */
 const nextExploration = (exploration: AutopilotExploration, sameObjective: boolean): AutopilotExploration => {
-  const { last: _last, approach: _approach, stairs: _stairs, lowest: _lowest, highest: _highest, batch: _batch, ...learnt } = exploration
-  return { ...learnt, ...(sameObjective && _stairs !== undefined ? { stairs: _stairs } : {}), visited: sameObjective ? learnt.visited : [], stalled: ExplorationCount(0), progress: { mark: ExplorationKey(''), tick: SimulationTick(0) } }
+  const { last: _last, approach: _approach, stairs, lowest: _lowest, highest: _highest, tunnel, batch: _batch, ...learnt } = exploration
+  return { ...learnt, ...(sameObjective && stairs !== undefined ? { stairs } : {}), ...(sameObjective && tunnel !== undefined ? { tunnel } : {}), visited: sameObjective ? learnt.visited : [], stalled: ExplorationCount(0), progress: { mark: ExplorationKey(''), tick: SimulationTick(0) } }
 }
 
 /** The memory the next element of a run starts from: what was learnt carries over, the phases of the last one do not. */
@@ -73,8 +78,15 @@ export const keepStairs = (from: AutopilotMemory, to: AutopilotMemory): Autopilo
 export const resumeElement = (interrupted: AutopilotMemory, detour: AutopilotMemory): AutopilotMemory => {
   const held = interrupted.exploration
   if (held === undefined || detour.exploration === undefined) return { ...detour, objective: interrupted.objective }
-  const { visited, stairs, lowest } = held
-  return { ...detour, objective: interrupted.objective, exploration: { ...detour.exploration, visited, ...(stairs === undefined ? {} : { stairs }), ...(lowest === undefined ? {} : { lowest }) } }
+  const { visited, stairs, lowest, tunnel } = held
+  return { ...detour, objective: interrupted.objective, exploration: { ...detour.exploration, visited, ...(stairs === undefined ? {} : { stairs }), ...(lowest === undefined ? {} : { lowest }), ...(tunnel === undefined ? {} : { tunnel }) } }
+}
+
+/** Take the staircase on another way, away from where it had led. */
+export const turnStairs = (memory: AutopilotMemory): AutopilotMemory => {
+  const stairs = memory.exploration?.stairs
+  if (memory.exploration === undefined || stairs === undefined) return memory
+  return { ...memory, exploration: { ...memory.exploration, stairs: { ...stairs, heading: ((stairs.heading + 1) % HEADINGS.length) as Heading, refused: ExplorationCount(0) } } }
 }
 
 const continueWith = (memory: AutopilotMemory, intent: AutopilotIntent): AutopilotDecision => ({ _tag: 'Continue', memory, intent })
@@ -124,7 +136,7 @@ export const decideFetchWater: Chore = (memory, observation) => {
 export const wantsSparePickaxe = (observation: AutopilotObservation): boolean => {
   if (pickaxeUses(observation) > WORN_USES || count(observation, 'cobblestone') < 3) return false
   const wood = count(observation, 'oak_planks') + count(observation, 'oak_log') * 4
-  return wood >= (count(observation, 'stick') < 2 ? 2 : 0) + (count(observation, 'crafting_table') === 0 ? 4 : 0)
+  return wood >= (count(observation, 'stick') < 2 ? 2 : 0) + (count(observation, 'crafting_table') === 0 && nearestSeen(observation, 'crafting_table') === undefined ? 4 : 0)
 }
 
 /** Make another stone pickaxe on the spot. */
@@ -219,8 +231,41 @@ export const nearestThreat = (observation: AutopilotObservation, threats: Readon
     .sort((a, b) => away(a) - away(b))[0]
 }
 
+/** The nearest of the kinds given that stands within a blow of the player, on about the same level. */
+export const attackerInReach = (observation: AutopilotObservation, attackers: ReadonlyArray<EntityKind>): AutopilotObservation['entities'][number] | undefined => {
+  const level = observation.entities.filter((entity) => Math.abs(entity.position.y - observation.pose.feetPosition.y) <= STRIKE_DISTANCE)
+  return nearestThreat({ ...observation, entities: level, distant: { blocks: [], entities: [] } }, attackers, STRIKE_DISTANCE)
+}
+
+/** Strike the nearest attacker once, with the best sword in hand; whether to strike again is for the run to say. */
+export const decideStrike = (attackers: ReadonlyArray<EntityKind>): Chore => {
+  let struck = false
+  return (memory, observation, lastOutcome) => {
+    if (struck) return lastOutcome?._tag === 'Completed' ? { _tag: 'Finished', memory } : { _tag: 'GaveUp', memory, reason: 'SearchExhausted' }
+    const attacker = attackerInReach(observation, attackers)
+    if (attacker === undefined) return { _tag: 'Finished', memory }
+    const sword = SWORDS.find((item) => count(observation, item) > 0)
+    const select = sword === undefined ? undefined : holding(memory, observation, sword)
+    if (select !== undefined) return select
+    struck = true
+    return continueWith(memory, { _tag: 'Attack', target: attacker.id })
+  }
+}
+
+/** Go back up the staircase that leads down this way; ends after a set number of actions, or where it goes no further. */
+export const decideRetreat = (heading: Heading): Chore => {
+  let actions = 0
+  return (memory, observation) => {
+    const selected = memory.selected?._tag === 'Inventory' ? observation.storage.inventory.slots[memory.selected.slotIndex]?.item : undefined
+    const step = stairStep(observation, 'up', oppositeHeading(heading), selected)
+    if (step._tag === 'Refused' || actions >= RETREAT_ACTIONS) return { _tag: 'Finished', memory }
+    actions += 1
+    return continueWith(memory, step.intent)
+  }
+}
+
 /** Walk directly away from the nearest of the threats given until it is far enough off. */
-export const decideFlee = (threats: ReadonlyArray<EntityKind>, within = FLEE_DISTANCE): Chore => (memory, observation) => {
+export const decideFlee = (threats: ReadonlyArray<EntityKind>, within: number = FLEE_DISTANCE): Chore => (memory, observation) => {
   const feet = observation.pose.feetPosition
   const threat = nearestThreat(observation, threats, within)
   if (threat === undefined) return { _tag: 'Finished', memory }
