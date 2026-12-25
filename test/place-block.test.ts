@@ -1173,6 +1173,7 @@ const stagedSlice = (
   stocked = true,
   initialPlayerPose?: PlayerPose,
   mobs: ReadonlyArray<MobRoster['entities'][number]> = [],
+  rosterRegistered = true,
 ) =>
   Effect.gen(function* () {
     const store = yield* makeTransactionalChunkStoreDouble(
@@ -1196,6 +1197,7 @@ const stagedSlice = (
       dimension: yield* player.api.dimension,
       entities: { entities: mobs, nextSerial: EntitySerial(0) },
     })
+    const { entitiesOwnerId: _entitiesOwnerId, ...withoutRoster } = commit
     return {
       store,
       state,
@@ -1211,7 +1213,7 @@ const stagedSlice = (
         time,
         undefined,
         {},
-        commit,
+        rosterRegistered ? commit : withoutRoster,
       ),
     }
   })
@@ -1260,9 +1262,13 @@ describe('placement into a mob', () => {
     behaviour: initialBehaviourOfKind(EntityKind(kind)),
     dimension,
   })
-  const placeInto = (mobs: ReadonlyArray<MobRoster['entities'][number]>, heldItem: 'sand' | 'torch' = 'sand') =>
+  const placeInto = (
+    mobs: ReadonlyArray<MobRoster['entities'][number]>,
+    heldItem: 'sand' | 'torch' = 'sand',
+    rosterRegistered = true,
+  ) =>
     Effect.gen(function* () {
-      const { store, state, commit, stages } = yield* stagedSlice([[below, STONE]], true, undefined, mobs)
+      const { store, state, commit, stages } = yield* stagedSlice([[below, STONE]], true, undefined, mobs, rosterRegistered)
       yield* requestBlockPlacementCommand(state, { requestId: 'mob', positionKey: blockPositionKeyOf(target), heldItem })
       yield* runFrame(stages)
       const [result] = yield* drainBlockPlacementResults(state)
@@ -1291,6 +1297,12 @@ describe('placement into a mob', () => {
   ] as const)('places beside %s', ([, mobs]) =>
     Effect.gen(function* () {
       expect(yield* placeInto(mobs)).toMatchObject({ result: { success: true }, block: SAND, left: 0 })
+    }),
+  )
+
+  it.effect('places when no entity roster owner is registered', () =>
+    Effect.gen(function* () {
+      expect(yield* placeInto([mob('cow')], 'sand', false)).toMatchObject({ result: { success: true }, block: SAND, left: 0 })
     }),
   )
 

@@ -4,6 +4,7 @@ import { Array as Arr, Option, Result } from 'effect'
 import { betterWeapon, decideGroupA } from './a.js'
 import { cellBefore } from '../dig.js'
 import type { AutopilotDecision, AutopilotMemory } from '../decide.js'
+import { freeFloor } from '../free-floor.js'
 import type { AutopilotObservation } from '../observation.js'
 import { NIGHT_START_FRACTION, DAWN_FRACTION, isNight } from '../../domain/day-night.js'
 import { GoalStageId } from '../../domain/goal-catalog.js'
@@ -73,7 +74,7 @@ export const decideGroupB = (memory: AutopilotMemory, observation: AutopilotObse
   const placement = (item: string): AutopilotDecision => {
     const selecting = holding(item)
     if (selecting !== undefined) return selecting
-    const support = observation.blocks.filter((block) => block.position.y === Math.floor(feet.y) - 1 && (block.position.x !== Math.floor(feet.x) || block.position.z !== Math.floor(feet.z)) && !observation.blocks.some((other) => other.position.x === block.position.x && other.position.y === block.position.y + 1 && other.position.z === block.position.z)).sort((a, b) => distanceTo(a) - distanceTo(b))[0]
+    const support = [...freeFloor(observation)].sort((a, b) => distanceTo(a) - distanceTo(b))[0]
     if (support === undefined) return { _tag: 'GaveUp', memory, reason: 'NoPlacementSpace' }
     return continueWith({ _tag: 'Place', target: blockPosition(support.position.x, BlockAxis(support.position.y + 1), support.position.z) })
   }

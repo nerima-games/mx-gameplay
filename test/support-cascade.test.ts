@@ -402,14 +402,14 @@ describe("the two halves of a door or bed", () => {
     target: ReturnType<typeof positionAt>,
   ) => {
     const fixture = await makeFixture()
-    for (const [position, { block, state }] of cells) {
-      expect((await Effect.runPromise(fixture.store.setBlock(position, block, state)))._tag).toBe("Written")
-    }
+    const written = await Effect.runPromise(Effect.forEach(cells, ([position, { block, state }]) =>
+      fixture.store.setBlock(position, block, state)))
+    expect(written.map(({ _tag }) => _tag)).toEqual(cells.map(() => "Written"))
     const result = await Effect.runPromise(breakBlock(fixture.store, target, {
       ...fixture.context,
       readBlockState: (position) => Effect.map(Effect.orDie(fixture.store.getBlockWithState(position)), (reading) =>
         reading._tag === "Block"
-          ? { _tag: "Found", cell: { block: reading.block, state: reading.state } }
+          ? { _tag: "Found", cell: { block: reading.block, state: reading.state ?? {} } }
           : { _tag: "Unavailable", reason: reading._tag }),
     }))
     const left = await readBlocks(fixture.store, cells.map(([position]) => position))

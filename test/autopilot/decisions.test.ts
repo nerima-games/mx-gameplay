@@ -81,6 +81,14 @@ describe('chore decisions', () => {
     expect(run([cube(8, 63, 8, 'stone')], [['furnace', 1]])).toBe('NoPlacementSpace')
   })
 
+  it('places a furnace clear of mobs, whatever lies on the ground', () => {
+    const blocks = [cube(8, 63, 8, 'stone'), cube(9, 63, 8, 'stone'), cube(8, 63, 10, 'stone')]
+    const run = (...entities: AutopilotObservation['entities']) => act(decideStockMeat({ ...stage('cook-meat'), selected: slot(1) }, see({ blocks, entities }, [['beef', 8], ['furnace', 1]]), undefined))
+    expect(run(entity('cow', 9.9, 8.5))).toMatchObject({ _tag: 'Place', target: { x: 8, y: 64, z: 10 } })
+    expect(run(entity('cow', 9.9, 8.5), entity('zombie', 8.5, 9.8))).toBe('NoPlacementSpace')
+    expect(run(entity('dropped_item', 9.5, 8.5), entity('primed_tnt', 9.5, 8.5))).toMatchObject({ _tag: 'Place', target: { x: 9, y: 64, z: 8 } })
+  })
+
   it('loads, fuels, waits for and empties the furnace', () => {
     const blocks = [cube(12, 64, 8, 'furnace'), cube(9, 64, 8, 'furnace')]
     const run = (items: Stacks, memory: AutopilotMemory) => decideStockMeat(memory, see({ blocks }, items), undefined)

@@ -1,5 +1,6 @@
 import { Brand } from 'effect'
 import { EYE_LEVEL_OFFSET, forwardVector, HOTBAR_SIZE, HOTBAR_START, itemStack as makeHotbarStack } from '@nerima-games/mc-sim'
+import { BlockLength } from '@nerima-games/mc-physics'
 import { entityMovementDimensionsOf } from '../domain/entities/entity-dimensions.js'
 import { itemStackEqualsIgnoringCount } from '@nerima-games/mc-kernel'
 import { itemForPickedBlock } from '../domain/interactions/pick-block-item.js'
@@ -292,6 +293,8 @@ import {
   initialBehaviourOfKind,
   planMobDamageRoster,
   rollCasualtyDrops,
+  DROPPED_ITEM_KIND,
+  PRIMED_TNT_KIND,
   type MobKillCredit,
 } from '../domain/entities/mob-frame.js'
 import type { Damage } from '../domain/death-cause.js'
@@ -2669,6 +2672,13 @@ const processBrewingItemUse = (
     )
   })
 
+const entityBodyOf = ({ kind, behaviour }: Schema.Schema.Type<typeof GameplayEntityRosterSchema>['entities'][number]) => {
+  const snapshot = isHostileMobSnapshot(behaviour) ? behaviour.behaviour : behaviour
+  const scale = snapshot?._tag === 'EcosystemMob' && (snapshot.animal?.growthTicks ?? 0) > 0 ? 0.5 : 1
+  const { width, height } = entityMovementDimensionsOf(kind)
+  return { halfWidth: width * scale / 2, height: height * scale }
+}
+
 const processPlacement = (
   state: GameplayStageContext['state'],
   context: GameplayStageContext['commit'],
@@ -2731,20 +2741,27 @@ const processPlacement = (
           }
         }
         const dimension = playerState.pose.feetPosition.dimension
-        const observed = yield* Effect.result(context.coordinator.observe(
-          context.playerStorageOwnerId,
-          PlayerStorageSnapshotSchema,
-          [{ dimension, position }],
-        ))
-        if (Result.isFailure(observed)) {
+        const reads = yield* Effect.result(Effect.all({
+          observed: context.coordinator.observe(
+            context.playerStorageOwnerId,
+            PlayerStorageSnapshotSchema,
+            [{ dimension, position }],
+          ),
+          roster: context.entitiesOwnerId === undefined
+            ? Effect.succeed(undefined)
+            : context.coordinator.snapshot(context.entitiesOwnerId, GameplayEntityRosterSchema),
+        }))
+        if (Result.isFailure(reads)) {
           yield* recordGameplayStageFailure(state, {
-            _tag: 'Failed', operation: 'OwnerSnapshot', subject: 'ItemUse', error: observed.failure,
+            _tag: 'Failed', operation: 'OwnerSnapshot', subject: 'ItemUse', error: reads.failure,
           })
           return {
             requestId: responseRequestId, success: false, consumed: false, replayed: false,
-            outcome: { _tag: 'CommitFailed', error: observed.failure },
+            outcome: { _tag: 'CommitFailed', error: reads.failure },
           }
         }
+        const { observed, roster } = reads.success
+        const entities = roster === undefined ? [] : roster.state.entities
 
         const hitFace = request.targeting?.hitFace
         const placeRequest = yield* resolveWallPlacement(store, {
@@ -2752,13 +2769,25 @@ const processPlacement = (
           heldItem: request.heldItem,
           ...(hitFace === undefined || hitFace === 'up' || hitFace === 'down' ? {} : { wallFacing: hitFace }),
         })
+        const blockType = placedBlockType(placeRequest)
+        const otherHalfDirection = blockType === 'door' ? 'up' : blockType === 'bed' ? request.targeting?.facing : undefined
         const plannedResult = yield* Effect.result(planPlaceBlock(store, {
           ...placeRequest,
+          alsoFills: Option.toArray(Option.flatMap(
+            Option.fromNullishOr(otherHalfDirection),
+            (direction) => Result.getSuccess(adjacentBlockPosition(position, direction)),
+          )),
           playerFeet: kernelPosition(
             PositionAxis(playerState.pose.feetPosition.x),
             PositionAxis(playerState.pose.feetPosition.y),
             PositionAxis(playerState.pose.feetPosition.z),
           ),
+          bodies: entities
+            .filter((entity) => entity.dimension === dimension && entity.kind !== DROPPED_ITEM_KIND && entity.kind !== PRIMED_TNT_KIND)
+            .map((entity) => {
+              const { halfWidth, height } = entityBodyOf(entity)
+              return { feetPosition: entity.feetPosition, halfWidth: BlockLength(halfWidth), halfHeight: BlockLength(height / 2) }
+            }),
         }))
         if (Result.isFailure(plannedResult)) {
           const reason = plannedResult.failure
@@ -2796,7 +2825,7 @@ const processPlacement = (
           : command.mode as 'survival' | 'creative'
         let storageCandidate: ReplicatedOwnerCandidate | undefined
         if (mode === 'survival') {
-          const slotIndex = observed.success.state.inventory.slots.findIndex(
+          const slotIndex = observed.state.inventory.slots.findIndex(
             (slot) => slot?.item === request.heldItem,
           )
           if (slotIndex < 0) {
@@ -2808,14 +2837,11 @@ const processPlacement = (
               outcome: { _tag: 'InventoryUnavailable' },
             }
           }
-          const removed = Result.getOrThrow(removeItemAt(observed.success.state.inventory, slotIndex, request.heldItem, 1))
-          const updated = Result.getOrThrow(withInventory(observed.success.state, removed.inventory))
+          const removed = Result.getOrThrow(removeItemAt(observed.state.inventory, slotIndex, request.heldItem, 1))
+          const updated = Result.getOrThrow(withInventory(observed.state, removed.inventory))
           storageCandidate = { ownerId: context.playerStorageOwnerId, state: updated }
         }
 
-        // planned.outcome.block is the placed block, so take its type from the
-        // request rather than decoding the id back through the registry.
-        const blockType = placedBlockType(placeRequest)
         const targeting = request.targeting
         const requiresStateRule = requiresPlacementState(blockType)
         if (requiresStateRule && request.targeting === undefined) {
@@ -2843,6 +2869,8 @@ const processPlacement = (
                 facing: targeting.facing,
                 hinge: 'left',
               }
+            : blockType === 'bed' && targeting !== undefined
+              ? { _tag: 'PlaceBed', facing: targeting.facing }
             : (blockType === 'oak_stairs' || blockType === 'purpur_stairs') && targeting !== undefined
               ? {
                   _tag: 'PlaceStairs',
@@ -2872,7 +2900,7 @@ const processPlacement = (
               operation: ruleOperation,
             },
             storageCandidate === undefined ? undefined : [storageCandidate],
-            observed.success.revision,
+            observed.revision,
           )
           if (ruleOutcome._tag !== 'Applied') {
             return {
@@ -2886,7 +2914,7 @@ const processPlacement = (
           committedEdits = ruleOutcome.edits
           placementOutcome = {
             ...planned.outcome,
-            alsoPlaced: ruleOperation._tag === 'PlaceDoor'
+            alsoPlaced: ruleOperation._tag === 'PlaceDoor' || ruleOperation._tag === 'PlaceBed'
               ? ruleOutcome.edits.filter((edit) =>
                   edit.position.x !== position.x ||
                   edit.position.y !== position.y ||
@@ -2898,8 +2926,8 @@ const processPlacement = (
           const expectedDimensionRevision = yield* context.coordinator.dimensionRevision(dimension)
           const facingState = targeting === undefined ? undefined : playerFacingState(blockType, targeting.facing)
           const blockWrite: WorldWriteBatch = {
-            world: observed.success.world,
-            expectedWorldRevision: observed.success.revision,
+            world: observed.world,
+            expectedWorldRevision: observed.revision,
             dimension,
             expectedDimensionRevision,
             edits: facingState === undefined
@@ -2907,7 +2935,7 @@ const processPlacement = (
               : planned.edits.map((edit) => ({ ...edit, state: facingState })),
           }
           const committed = yield* Effect.result(context.coordinator.commit({
-            expectedRevision: observed.success.revision,
+            expectedRevision: observed.revision,
             expectedDimensions: [{ dimension, expectedRevision: expectedDimensionRevision }],
             changes: storageCandidate === undefined ? [] : [storageCandidate],
             blockWrite,
@@ -4043,14 +4071,11 @@ const processAnimalItemUse = (
     const target = entities.state.entities.find(({ id }) => id === request.target)
     if (target === undefined) return { outcome: 'InvalidTarget' as const }
     const pose = player.state.pose.feetPosition
-    const snapshot = isHostileMobSnapshot(target.behaviour) ? target.behaviour.behaviour : target.behaviour
-    const scale = snapshot?._tag === 'EcosystemMob' && (snapshot.animal?.growthTicks ?? 0) > 0 ? 0.5 : 1
-    const dimensions = entityMovementDimensionsOf(target.kind)
-    const halfWidth = dimensions.width * scale / 2
+    const { halfWidth, height } = entityBodyOf(target)
     const x = Math.max(0, Math.abs(pose.x - target.feetPosition.x) - halfWidth)
     const z = Math.max(0, Math.abs(pose.z - target.feetPosition.z) - halfWidth)
     const eye = pose.y + EYE_LEVEL_OFFSET
-    const y = Math.max(target.feetPosition.y - eye, 0, eye - target.feetPosition.y - dimensions.height * scale)
+    const y = Math.max(target.feetPosition.y - eye, 0, eye - target.feetPosition.y - height)
     if (target.dimension !== pose.dimension || Math.hypot(x, y, z) > DEFAULT_MELEE_REACH) {
       return { outcome: 'InvalidTarget' as const }
     }

@@ -161,6 +161,7 @@ export type BlockStateRuleRequest = Readonly<{
         facing: HorizontalBlockStateFacing
         hinge: BlockStateHinge
       }>
+    | Readonly<{ _tag: 'PlaceBed'; facing: HorizontalBlockStateFacing }>
     | Readonly<{
         _tag: 'PlaceStairs'
         block: 'oak_stairs' | 'purpur_stairs'
@@ -211,6 +212,7 @@ export const isRedstoneComponentType = (type: BlockType): type is RedstoneCompon
 
 type PlaceRedstoneComponentOperation = Extract<BlockStateRuleRequest['operation'], { _tag: 'PlaceRedstoneComponent' }>
 type PlaceDoorOperation = Extract<BlockStateRuleRequest['operation'], { _tag: 'PlaceDoor' }>
+type PlaceBedOperation = Extract<BlockStateRuleRequest['operation'], { _tag: 'PlaceBed' }>
 type PlaceStairsOperation = Extract<BlockStateRuleRequest['operation'], { _tag: 'PlaceStairs' }>
 type BoneMealOperation = Extract<BlockStateRuleRequest['operation'], { _tag: 'BoneMeal' }>
 
@@ -727,6 +729,28 @@ const placeDoor = (
     ], position)
   })
 
+/** The foot goes in the requested cell and the head in the cell beyond it. */
+const placeBed = (
+  port: BlockStateWorldPort,
+  foot: BlockPosition,
+  { facing }: PlaceBedOperation,
+): Effect.Effect<BlockStateRuleOutcome> =>
+  Effect.gen(function* () {
+    const footAccess = readAccess(foot, yield* port.read(foot))
+    if (footAccess._tag === 'Failed') return footAccess.failure
+    const head = Result.getOrThrow(adjacentBlockPosition(foot, facing))
+    const headAccess = readAccess(head, yield* port.read(head))
+    if (headAccess._tag === 'Failed') return headAccess.failure
+    for (const { cell } of [footAccess, headAccess]) {
+      if (!Result.getOrThrow(capabilityOfBlockId(cell.block, 'replaceable'))) return { _tag: 'InvalidState', position: foot }
+    }
+    const block = Option.getOrThrow(blockIdOf('bed'))
+    return yield* writeEdits(port, [
+      { position: foot, block, state: { facing, occupied: false, part: 'foot' } },
+      { position: head, block, state: { facing, occupied: false, part: 'head' } },
+    ], foot)
+  })
+
 const placeStairs = (
   port: BlockStateWorldPort,
   position: BlockPosition,
@@ -907,6 +931,7 @@ export const applyBlockStateRule = (
   const { operation } = request
   if (operation._tag === 'ToggleDoor') return toggleDoor(port, request.position)
   if (operation._tag === 'PlaceDoor') return placeDoor(port, request.position, operation)
+  if (operation._tag === 'PlaceBed') return placeBed(port, request.position, operation)
   if (operation._tag === 'PlaceStairs') return placeStairs(port, request.position, operation)
   if (operation._tag === 'RefreshStairShapes') return refreshStairShapes(port, request.position)
   if (operation._tag === 'PlaceRedstoneComponent') return placeRedstoneComponent(port, request.position, operation)

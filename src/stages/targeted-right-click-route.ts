@@ -37,7 +37,7 @@ export type TargetedRightClickRouteFailure = TargetedRightClickRouteInputFailure
 }>
 
 export type TargetedRightClickRouteUnavailable = Readonly<{
-  readonly _tag: Extract<BlockReading['_tag'], 'ChunkNotLoaded' | 'OutOfWorld'>
+  readonly _tag: Extract<BlockReading['_tag'], 'ChunkNotLoaded'>
   readonly position: BlockPosition
 }>
 
@@ -76,10 +76,9 @@ export const targetedRightClickRoute = (
 
     for (const position of candidates) {
       const reading = yield* store.getBlock(position)
-      if (reading._tag === 'ChunkNotLoaded' || reading._tag === 'OutOfWorld') {
-        return { _tag: reading._tag, position }
-      }
-      if (reading.block === 0) continue
+      if (reading._tag === 'ChunkNotLoaded') return { _tag: 'ChunkNotLoaded', position }
+      // The ray can leave through the top of the world and come back to its top layer.
+      if (reading._tag === 'OutOfWorld' || reading.block === 0) continue
 
       const blockType = yield* Effect.fromResult(blockTypeOfId(reading.block))
       if (blockType === undefined) {
