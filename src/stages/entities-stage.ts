@@ -3502,14 +3502,14 @@ const nearestOpenExit = (
   from: Position,
   boxes: ReadonlyArray<ProjectileBlockSurface['bounds']>,
 ): Position | undefined => boxes.flatMap((box) => [
-  { x: from.x, y: from.y, z: box.minZ - EMBEDDED_EXIT_CLEARANCE_BLOCKS },
-  { x: from.x, y: from.y, z: box.maxZ + EMBEDDED_EXIT_CLEARANCE_BLOCKS },
-  { x: box.minX - EMBEDDED_EXIT_CLEARANCE_BLOCKS, y: from.y, z: from.z },
-  { x: box.maxX + EMBEDDED_EXIT_CLEARANCE_BLOCKS, y: from.y, z: from.z },
-  { x: from.x, y: box.maxY + EMBEDDED_EXIT_CLEARANCE_BLOCKS, z: from.z },
-]).map(({ x, y, z }) => ({
+  { x: from.x, y: from.y, z: box.minZ - EMBEDDED_EXIT_CLEARANCE_BLOCKS, distance: from.z - box.minZ },
+  { x: from.x, y: from.y, z: box.maxZ + EMBEDDED_EXIT_CLEARANCE_BLOCKS, distance: box.maxZ - from.z },
+  { x: box.minX - EMBEDDED_EXIT_CLEARANCE_BLOCKS, y: from.y, z: from.z, distance: from.x - box.minX },
+  { x: box.maxX + EMBEDDED_EXIT_CLEARANCE_BLOCKS, y: from.y, z: from.z, distance: box.maxX - from.x },
+  { x: from.x, y: box.maxY + EMBEDDED_EXIT_CLEARANCE_BLOCKS, z: from.z, distance: box.maxY - from.y },
+]).map(({ x, y, z, distance }) => ({
   at: position(PositionAxis(x), PositionAxis(y), PositionAxis(z)),
-  distance: Math.hypot(x - from.x, y - from.y, z - from.z),
+  distance,
 })).sort((left, right) => left.distance - right.distance).find(({ at }) => {
   adapter.resetUnloadedCells()
   const blocking = adapter.world.blockBounds(at, at)
