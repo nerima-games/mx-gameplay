@@ -22,6 +22,7 @@ import {
   makeVillager,
   VILLAGER_RESTOCK_INTERVAL_SECS,
   useVillagerOffer,
+  villagerLevelProgress,
   type VillagerTradeState,
 } from '../src/domain/villager-trade'
 import {
@@ -154,6 +155,59 @@ describe('villager trade state validation', () => {
   })
 })
 
+describe('villager experience', () => {
+  it.each([
+    [undefined, { level: 1, experience: 0, experienceMax: 10 }],
+    [0, { level: 1, experience: 0, experienceMax: 10 }],
+    [9, { level: 1, experience: 9, experienceMax: 10 }],
+    [10, { level: 2, experience: 0, experienceMax: 60 }],
+    [69, { level: 2, experience: 59, experienceMax: 60 }],
+    [70, { level: 3, experience: 0, experienceMax: 80 }],
+    [149, { level: 3, experience: 79, experienceMax: 80 }],
+    [150, { level: 4, experience: 0, experienceMax: 100 }],
+    [249, { level: 4, experience: 99, experienceMax: 100 }],
+    [250, { level: 5, experience: 100, experienceMax: 100 }],
+    [Number.MAX_SAFE_INTEGER, { level: 5, experience: 100, experienceMax: 100 }],
+  ])('turns a total of %s into progress within a level', (total, progress) => {
+    const villager = makeVillager('farmer-1', 'farmer')
+    expect(villagerLevelProgress(total === undefined ? villager : { ...villager, experience: total })).toStrictEqual(progress)
+  })
+
+  it('gains 2 when the villager buys, 1 when it sells, and nothing at the last level', () => {
+    const villager = makeVillager('toolsmith-1', 'toolsmith')
+    const buying = villager.offers.find((offer) => offer.output.item === 'emerald')!
+    const selling = villager.offers.find((offer) => offer.input.item === 'emerald')!
+    const state = addVillager(emptyVillagerTradeState(), villager)
+
+    const bought = useVillagerOffer(state, villager.id, buying.id)!
+    expect(bought.villagers[0]?.experience).toBe(2)
+    expect(useVillagerOffer(bought, villager.id, selling.id)?.villagers[0]?.experience).toBe(3)
+
+    const veteran = addVillager(emptyVillagerTradeState(), { ...villager, experience: 250 })
+    expect(useVillagerOffer(veteran, villager.id, buying.id)?.villagers[0]?.experience).toBe(250)
+  })
+
+  it('keeps experience through a restock', () => {
+    const villager = { ...makeVillager('farmer-1', 'farmer'), experience: 12 }
+    const restocked = advanceVillagerRestock({ villagers: [villager], restockElapsedSecs: 0 }, VILLAGER_RESTOCK_INTERVAL_SECS)
+    expect(restocked.villagers[0]?.experience).toBe(12)
+  })
+
+  it('reads a snapshot without experience and rejects a broken one', () => {
+    const villager = makeVillager('farmer-1', 'farmer')
+    const decode = Schema.decodeUnknownResult(GameplayVillagerTradeSnapshotSchema)
+    const saved = { villagers: [villager], restockElapsedSecs: 0 }
+    expect(isValidVillagerTradeState(saved)).toBe(true)
+    expect(Result.getOrThrow(decode(saved))).toStrictEqual(saved)
+
+    for (const experience of [-1, 1.5, Number.NaN, '3', null, undefined]) {
+      const broken = { villagers: [{ ...villager, experience }], restockElapsedSecs: 0 }
+      expect(isValidVillagerTradeState(broken), String(experience)).toBe(false)
+      expect(Result.isFailure(decode(broken)), String(experience)).toBe(true)
+    }
+  })
+})
+
 describe('useVillagerOffer', () => {
   it('refuses an unknown villager, an unknown offer, and an offer at max uses', () => {
     const villager = makeVillager('farmer-1', 'farmer')
@@ -268,6 +322,25 @@ describe('villager trade execution in the interactions stage', () => {
     ))).toStrictEqual(storageBefore)
     expect(await Effect.runPromise(harness.coordinator.revision)).toBe(revisionBefore)
     expect(await Effect.runPromise(Ref.get(harness.state.pendingVillagerTrades))).toStrictEqual([])
+  })
+
+  it('commits the experience gained by a trade with the offer use', async () => {
+    const harness = await Effect.runPromise(makeTradeStageHarness({
+      trades: { villagers: [{ ...villager, experience: 9 }], restockElapsedSecs: 0 },
+      storage: storageFilledWith([offer.input.item]),
+    }))
+    await Effect.runPromise(queueTrade(harness.state, 'trade-experience'))
+
+    await harness.run()
+
+    const committed = await Effect.runPromise(harness.coordinator.snapshot(
+      GAMEPLAY_VILLAGER_TRADES_OWNER_ID,
+      GameplayVillagerTradeSnapshotSchema,
+    ))
+    const trader = committed.state.villagers[0]!
+    expect(trader.offers[0]?.uses).toBe(1)
+    expect(trader.experience).toBe(11)
+    expect(villagerLevelProgress(trader)).toStrictEqual({ level: 2, experience: 1, experienceMax: 60 })
   })
 
   it('records an unsupported request when the stage has no commit coordinator', async () => {

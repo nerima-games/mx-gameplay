@@ -14,7 +14,16 @@ export type Villager = {
   readonly id: string
   readonly profession: VillagerProfession
   readonly offers: ReadonlyArray<VillagerTradeOffer>
+  /** Total trading experience. Absent means none yet, as in saves written before it existed. */
+  readonly experience?: number
 }
+
+export type VillagerLevelProgress = Readonly<{
+  level: number
+  /** Experience gained since this level began. Equals `experienceMax` at the last level. */
+  experience: number
+  experienceMax: number
+}>
 
 export type VillagerTradeState = {
   readonly villagers: ReadonlyArray<Villager>
@@ -22,6 +31,25 @@ export type VillagerTradeState = {
 }
 
 export const VILLAGER_RESTOCK_INTERVAL_SECS = 300
+
+const LAST_LEVEL_START = 250
+const LEVEL_STARTS = [0, 10, 70, 150, LAST_LEVEL_START] as const
+const EXPERIENCE_WHEN_VILLAGER_BUYS = 2
+const EXPERIENCE_WHEN_VILLAGER_SELLS = 1
+
+export const villagerLevelProgress = (villager: Villager): VillagerLevelProgress => {
+  const total = Math.min(villager.experience ?? 0, LAST_LEVEL_START)
+  const level = LEVEL_STARTS.filter((start) => total >= start).length
+  const levelEnd = LEVEL_STARTS[level] ?? LAST_LEVEL_START
+  const levelStart = LEVEL_STARTS.findLast((start) => start < levelEnd)!
+  return { level, experience: total - levelStart, experienceMax: levelEnd - levelStart }
+}
+
+const experienceAfterTrade = (villager: Villager, offer: VillagerTradeOffer): number => {
+  const total = villager.experience ?? 0
+  if (total >= LAST_LEVEL_START) return total
+  return total + (offer.output.item === 'emerald' ? EXPERIENCE_WHEN_VILLAGER_BUYS : EXPERIENCE_WHEN_VILLAGER_SELLS)
+}
 
 const OFFER_TABLE: Record<VillagerProfession, ReadonlyArray<Omit<VillagerTradeOffer, 'id' | 'uses'>>> = {
   farmer: [
@@ -42,6 +70,9 @@ const isVillagerProfession = (value: unknown): value is VillagerProfession =>
 
 const isPositiveCount = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+
+const isExperience = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 
 const isTradeStack = (
   value: unknown,
@@ -85,6 +116,7 @@ export const isValidVillagerTradeState = (
         villager['id'].length === 0 ||
       villagerIds.has(villager['id']) ||
       !isVillagerProfession(villager['profession']) ||
+      ('experience' in villager && !isExperience(villager['experience'])) ||
       !Array.isArray(villager['offers'])
     ) {
       return false
@@ -147,6 +179,7 @@ export const useVillagerOffer = (
         ? candidate
         : {
             ...candidate,
+            experience: experienceAfterTrade(villager, offer),
             offers: candidate.offers.map((candidateOffer) =>
               candidateOffer.id === offerId
                 ? { ...candidateOffer, uses: candidateOffer.uses + 1 }

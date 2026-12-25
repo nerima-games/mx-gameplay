@@ -382,6 +382,7 @@ export const GameplayVillagerTradeSnapshotSchema: Schema.Codec<VillagerTradeStat
   villagers: Schema.Array(Schema.Struct({
     id: Schema.String,
     profession: Schema.Literals(['farmer', 'toolsmith']),
+    experience: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
     offers: Schema.Array(Schema.Struct({
       id: Schema.String,
       input: Schema.Struct({ item: Schema.Literals(ITEM_TYPES), count: positiveCount }),

@@ -218,6 +218,7 @@ import {
   redstonePlacementFacing,
 } from '../domain/interactions/block-state-rules.js'
 import { cropDrops } from '../domain/interactions/crop-drops.js'
+import { useVillagerOffer } from '../domain/villager-trade.js'
 import {
   resolveFoodUse,
   type InvalidFoodItemId,
@@ -4361,7 +4362,8 @@ export const makeInteractionsStage = (context: GameplayStageContext): StageRegis
             yield* reject('UnknownOffer')
             continue
           }
-          if (offer.uses >= offer.maxUses) {
+          const candidateTrades = useVillagerOffer(tradesSnapshot.success.state, request.villagerId, request.offerId)
+          if (candidateTrades === undefined) {
             yield* reject('OutOfStock')
             continue
           }
@@ -4387,21 +4389,6 @@ export const makeInteractionsStage = (context: GameplayStageContext): StageRegis
             storageSnapshot.success.state,
             added.inventory,
           ))
-          const candidateTrades = Schema.decodeUnknownSync(GameplayVillagerTradeSnapshotSchema)({
-            ...tradesSnapshot.success.state,
-            villagers: tradesSnapshot.success.state.villagers.map((entry) =>
-              entry.id !== request.villagerId
-                ? entry
-                : {
-                    ...entry,
-                    offers: entry.offers.map((candidateOffer) =>
-                      candidateOffer.id === request.offerId
-                        ? { ...candidateOffer, uses: candidateOffer.uses + 1 }
-                        : candidateOffer,
-                    ),
-                  },
-            ),
-          })
           const committed = yield* Effect.result(commit.coordinator.commit({
             expectedRevision: storageSnapshot.success.revision,
             expectedDimensions: [],
