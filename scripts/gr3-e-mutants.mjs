@@ -13,10 +13,16 @@ const mutants = [
   ['e5-b', 'apps/progression-bot/attack.ts', 'entityDimensionsOf(target.kind).height / 2', 'entityDimensionsOf(target.kind).eyeHeight', [T('fight')]],
   ['e5-c', 'src/autopilot/explore.ts', 'if (quarry !== undefined && !', 'if (false && quarry !== undefined && !', [T('fight'), T('decisions')]],
   ['e5-d', 'src/autopilot/explore.ts', "'furnace', 'nether_portal'] as const", "'furnace'] as const", [T('decisions'), T('chores')]],
+  ['e5-e', 'src/autopilot/explore.ts', 'apart(observation, seenBy(observation, updated))', 'seenBy(observation, updated)', [T('decisions')]],
+  ['e5-f', 'apps/progression-bot/full-run.ts', "if (resting.cover !== true && needsCover(observation, memory)) return 'cover'", '', [T('decisions')]],
+  ['e5-g', 'src/autopilot/chores.ts', "phase = open === undefined ? 'rest' : 'out'", "phase = 'rest'", [T('decisions')]],
+  ['e5-h', 'src/autopilot/explore.ts', 'crossing ? previous.best : next.best', 'crossing ? previous.best : ExplorationDistance(distance)', [T('decisions')]],
+  ['e5-i', 'apps/progression-bot/walk.ts', '? NETHER_PITCH : 0', '? 0 : 0', [T('fight')]],
   ['e6-a', 'src/domain/end-portal-travel.ts', 'BlockAxis(76)', 'BlockAxis(60)', ['test/headless-end.test.ts', T('end')]],
   ['e6-b', 'src/headless/end.ts', 'PositionAxis(ground + 1)', 'PositionAxis(64)', ['test/headless-end.test.ts']],
   ['e6-c', 'src/autopilot/explore.ts', '  const { observation, before } = from\n  const found = from.exploration.stronghold', '  const { observation, before } = from\n  if (observation.tick >= 0) return act(from, before, onward)\n  const found = from.exploration.stronghold', [T('decisions'), T('end')]],
   ['e6-d', 'src/autopilot/explore.ts', '{ x: center.x + 0.5, z: center.z + 0.5 + side * (y - PORTAL_FLOOR_Y + PORTAL_CLEARANCE) }', '{ x: center.x + 0.5 + side * (y - PORTAL_FLOOR_Y + PORTAL_CLEARANCE), z: center.z + 0.5 }', [T('decisions'), T('end')]],
+  ['e6-e', 'src/autopilot/explore.ts', 'PositionAxis(frame.position.y), PositionAxis(center.z + 0.5))', 'PositionAxis(frame.position.y), PositionAxis(center.z + 2.5))', [T('decisions'), T('end')]],
 ]
 const testsPassing = (tests) => {
   const run = spawnSync('pnpm', ['exec', 'vitest', 'run', '--testTimeout=60000', ...tests], { encoding: 'utf8', env: { ...process.env, NO_COLOR: '1', FORCE_COLOR: '0' } })

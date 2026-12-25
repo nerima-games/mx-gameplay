@@ -7,7 +7,7 @@ import { isNight, PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, time
 import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { Effect } from 'effect'
 import { constructShelter } from '../../scripts/balance/shelter.js'
-import { afloat, attackerInReach, decideEat, decideFetchWater, decideFlee, decidePack, decideReturnTo, decideEyes, decideHoleUp, decideLeaveNether, decideSparePickaxe, decideSpareSwords, decideStockMeat, decideStrike, cookedMeat, FED_HUNGER, forgetStairs, keepStairs, nearestThreat, nextElementMemory, resumeElement, resumePhases, wantsSparePickaxe, decideRetreat, turnStairs, type Chore } from '../../src/autopilot/chores.js'
+import { afloat, attackerInReach, decideEat, decideFetchWater, decideFlee, decidePack, decideReturnTo, decideEyes, decideTakeCover, joinedBy, leaveQuarry, decideLeaveNether, decideSparePickaxe, decideSpareSwords, decideStockMeat, decideStrike, cookedMeat, FED_HUNGER, forgetStairs, keepStairs, nearestThreat, nextElementMemory, resumeElement, resumePhases, wantsSparePickaxe, decideRetreat, turnStairs, type Chore } from '../../src/autopilot/chores.js'
 import { startAutopilot, type AutopilotMemory, type AutopilotObjective } from '../../src/autopilot/decide.js'
 import { HEADINGS, stairStep, type Heading } from '../../src/autopilot/dig.js'
 import { ExplorationDistance, startExploration } from '../../src/autopilot/explore.js'
@@ -51,6 +51,8 @@ const FLEE_REST_TICKS = 100
 const STRIKE_REST_TICKS = 40
 /** A pickaxe that could not be made is not tried again for this long. */
 const TOOL_REST_TICKS = 100
+/** Cover that was looked for is not looked for again for this long. */
+const COVER_REST_TICKS = 20
 /** The undead under the open sky have burnt by this long after sunrise. */
 const SUNRISE_TICKS = 600
 /** Well below the level a staircase was begun on, the sky does not matter any more. */
@@ -63,10 +65,10 @@ const IDLE_INTERRUPTS = 8
 /** Far more steps than any shaft or staircase dug near the surface needs. */
 const CLIMB_LIMIT = 200
 
-type Interrupt = 'eat' | 'flee' | 'strike' | 'retreat' | 'tool' | 'night'
+type Interrupt = 'cover' | 'eat' | 'flee' | 'strike' | 'retreat' | 'tool' | 'night'
 
 /** The interruptions that lately came to nothing and are left out for a while. */
-export type Resting = Readonly<{ flee: boolean; strike: boolean; tool?: boolean }>
+export type Resting = Readonly<{ flee: boolean; strike: boolean; tool?: boolean; cover?: boolean }>
 
 const inShaft = (observation: AutopilotObservation, memory: AutopilotMemory): boolean => {
   const top = memory.exploration?.stairs?.top
@@ -92,8 +94,14 @@ const nightFalls = (observation: AutopilotObservation): boolean => {
   return isNight(observation.time) || timeOfDay(observation.time) >= NIGHT_START_FRACTION - SHELTER_LEAD_TICKS / observation.time.dayLengthTicks
 }
 
+/** In the nether, a fight that another joins is broken off, and wounds are seen to away from it however well fed the player is. */
+const needsCover = (observation: AutopilotObservation, memory: AutopilotMemory): boolean =>
+  observation.pose.feetPosition.dimension === 'nether'
+  && (joinedBy(memory, observation) !== undefined || (observation.vitals.healthPoints <= EAT_HEALTH && (observation.vitals.hungerPoints >= FED_HUNGER || cookedMeat(observation) > 0)))
+
 /** What has to be seen to before the current element goes on. A half-done smelt or pour is only left to run away or strike back. */
 export const interruptOf = (observation: AutopilotObservation, memory: AutopilotMemory, resting: Resting = { flee: false, strike: false }, healthBefore: number = observation.vitals.healthPoints): Interrupt | undefined => {
+  if (resting.cover !== true && needsCover(observation, memory)) return 'cover'
   if (!resting.flee && threatened(observation)) return 'flee'
   if (!resting.strike && attackerInReach(observation, ATTACKERS) !== undefined) return 'strike'
   if (inShaft(observation, memory) && observation.vitals.hungerPoints > 0 && healthBefore - observation.vitals.healthPoints >= BLOW_DAMAGE) return 'retreat'
@@ -164,6 +172,7 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
   let rested = 0
   let struckOut = 0
   let retooled = 0
+  let covered = 0
   let health: number = (yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints
   /** Where the player last stood on the ground, and whether they are swimming now. */
   let ashore: Readonly<{ x: PositionAxis; z: PositionAxis }> = start.pose.feetPosition
@@ -177,10 +186,10 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
       options.watch?.(observation)
       swimming = afloat(observation)
       if (!swimming) ashore = observation.pose.feetPosition
-      interrupt = interruptible ? interruptOf(observation, current, { flee: observation.tick < rested, strike: observation.tick < struckOut, tool: observation.tick < retooled }, health) : undefined
+      interrupt = interruptible ? interruptOf(observation, current, { flee: observation.tick < rested, strike: observation.tick < struckOut, tool: observation.tick < retooled, cover: observation.tick < covered }, health) : undefined
       health = observation.vitals.healthPoints
       return interrupt !== undefined
-    }, { memory: exploring ? next : plain, session, ...(chore === undefined ? {} : { decide: chore }) })
+    }, { memory: exploring ? next : plain, session, distant: true, ...(chore === undefined ? {} : { decide: chore }) })
     // Without the layer, what was learnt before is kept as it was.
     memory = exploring || exploration === undefined ? result.memory : { ...result.memory, exploration }
     return { result, interrupt }
@@ -249,15 +258,19 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
         if (idle.count >= IDLE_INTERRUPTS) return { _tag: 'GaveUp', reason: 'interrupted over and over without a tick going by', element }
         resumed = { memory: interrupted, failed: result.lastOutcome !== undefined && result.lastOutcome._tag !== 'Completed' }
       }
-      if (interrupt === 'eat') {
-        if ((yield* poseOf(runtime)).feetPosition.dimension === 'nether' && health <= EAT_HEALTH) yield* attempt(meal, decideHoleUp(), false, false)
+      if (interrupt === 'cover') {
+        const hidden = yield* attempt(meal, decideTakeCover(), false, false)
+        if (hidden.result._tag === 'GaveUp') covered = (yield* runtime.observe).tick + COVER_REST_TICKS
+        memory = resumeElement(leaveQuarry(interrupted), memory)
+      } else if (interrupt === 'eat') {
         const eaten = yield* attempt(meal, decideEat, false)
         if (eaten.result._tag === 'GaveUp') return { _tag: 'GaveUp', reason: eaten.result.reason, element }
         memory = resumeElement(interrupted, memory)
       } else if (interrupt === 'flee') {
         const fled = yield* attempt(meal, decideFlee(HOSTILE_KINDS), false)
         if (fled.result._tag === 'GaveUp') rested = (yield* runtime.observe).tick + FLEE_REST_TICKS
-        memory = resumeElement(interrupted, memory)
+        // What it fled from still waits where the staircase had led.
+        memory = turnStairs(resumeElement(interrupted, memory))
       } else if (interrupt === 'strike') {
         const struck = yield* attempt(objective, decideStrike(ATTACKERS), false, false)
         if (struck.result._tag === 'GaveUp') struckOut = (yield* runtime.observe).tick + STRIKE_REST_TICKS

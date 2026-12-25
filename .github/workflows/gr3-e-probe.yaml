@@ -163,11 +163,3 @@ jobs:
       - name: Check
         run: |
           pnpm exec vitest run --testTimeout=60000 test/autopilot test/headless-streaming.test.ts test/headless-end.test.ts --coverage --coverage.include='src/autopilot/**/*.ts' --coverage.include='src/headless/end.ts' --coverage.include='src/domain/end-portal-travel.ts' --coverage.reporter=text --coverage.reportOnFailure
-
-      # The tests written for the review findings, against the code as it was before they were addressed.
-      - name: Review tests on the code before the fixes
-        if: always()
-        run: |
-          git checkout 3859eba7 -- src apps test
-          git checkout c960baf3 -- src/autopilot/chores.ts src/autopilot/explore.ts apps/progression-bot/main.ts apps/progression-bot/full-run.ts
-          pnpm exec vitest run --testTimeout=60000 test/autopilot/decisions.test.ts test/autopilot/chores.test.ts || true

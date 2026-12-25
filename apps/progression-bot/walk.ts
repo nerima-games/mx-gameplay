@@ -15,6 +15,8 @@ const WALK_BLOCKS_PER_TICK = 0.2
 /** Absorbs the float error of a player resting on a block. */
 const GROUND_EPSILON = 0.001
 const WALK_TICK_LIMIT = 100
+/** An enderman looked in the eyes from afar comes for the player, so the way through the nether is gone with the eyes down. */
+const NETHER_PITCH = -Math.PI / 3
 /** Extra ticks to finish a fall that is under way when the walk's ticks run out. */
 const LANDING_TICK_LIMIT = 200
 
@@ -67,7 +69,7 @@ const approach = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, inten
       sneak: false,
       // A sprint off a ledge carries past the landing cell.
       sprint: !dropping && (target === undefined || target.y >= here.y),
-      viewpoint: { yawRadians: Math.atan2(-dx, -dz), pitchRadians: 0 },
+      viewpoint: { yawRadians: Math.atan2(-dx, -dz), pitchRadians: player.success.state.pose.feetPosition.dimension === 'nether' ? NETHER_PITCH : 0 },
     }))
     if (Result.isFailure(stepped)) return { _tag: 'Failed', reason: 'Blocked', cause: stepped.failure }
     const after = (yield* runtime.observe).pose.feetPosition

@@ -10,12 +10,12 @@ import { makeGeneratedWorld } from '../../../src/domain/in-memory-world.js'
 import { makeHeadlessBedPort } from '../../../src/headless/bed.js'
 import { makeHeadlessRuntime, type HeadlessRuntime } from '../../../src/headless/runtime.js'
 import { ChunkRadius, loadTerrainAround, withTerrainStreaming } from '../../../src/headless/streaming.js'
-import { GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../../../src/stages/gameplay-owner-registrations.js'
+import { GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema, GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../../../src/stages/gameplay-owner-registrations.js'
 import type { AutopilotObservation } from '../../../src/autopilot/observation.js'
 import { inventoryGoals } from '../../../src/stages/goal-observation.js'
 import { RUN_ELEMENTS, runFullRun, type RunElement } from '../full-run.js'
 import { writeFileSync } from 'node:fs'
-import { runProgressionBot, traced } from '../main.js'
+import { runProgressionBot, trace, traced } from '../main.js'
 
 const RADIUS = ChunkRadius(3)
 /** The store's default 256 is smaller than the terrain a full run walks over and edits. */
@@ -69,7 +69,17 @@ export const reportRun = (
   }
   const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
     if ((yield* runtime.observe).tick >= maxTicks) return yield* Effect.die(new RunCut('TickLimit'))
+    const healthBefore = (yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints
+    const poseBefore = (yield* runtime.observe).pose.feetPosition
     yield* runtime.tick(input)
+    const healthAfter = (yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints
+    if (healthAfter < healthBefore) {
+      const { tick: hurtAt, pose: { feetPosition: at }, grounded } = yield* runtime.observe
+      const block = yield* stores.forDimension(at.dimension).getBlock({ x: Math.floor(at.x), y: Math.floor(at.y), z: Math.floor(at.z) } as Parameters<ReturnType<typeof stores.forDimension>['getBlock']>[0])
+      const near = (yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)).state.entities
+        .map((entity) => ({ kind: entity.kind, away: Math.hypot(entity.feetPosition.x - at.x, entity.feetPosition.y - at.y, entity.feetPosition.z - at.z) })).filter(({ away }) => away < 16).sort((a, b) => a.away - b.away).slice(0, 4)
+      trace(`! ${hurtAt} hp${healthBefore}->${healthAfter} ${at.dimension[0]}(${at.x.toFixed(1)},${at.y.toFixed(2)},${at.z.toFixed(1)}) fromY=${poseBefore.y.toFixed(2)} grounded=${grounded} in=${JSON.stringify(block)} near=${near.map(({ kind, away }) => `${kind}@${away.toFixed(1)}`).join()}`)
+    }
     report(yield* Ref.get(runtime.state.goalProgress), (yield* runtime.observe).tick)
     if ((yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints <= 0) return yield* Effect.die(new RunCut('Died'))
   })

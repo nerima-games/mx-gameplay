@@ -22,6 +22,8 @@ const PICKUP_DISTANCE = 1
 const PICKUP_TICKS = 20
 /** A drop this deep is still walked down without harm. */
 const SAFE_DROP = 3
+/** Low enough to meet no other enderman's eyes on the way to what one dropped. */
+const PICKUP_PITCH = -Math.PI / 3
 
 /** Where a level step in a direction leads: over a wall one high, onto ground, or nowhere safe. */
 const stepAhead = (stores: ChunkStoreRegistryApi, feet: Readonly<{ x: number; y: number; z: number; dimension: Parameters<ChunkStoreRegistryApi['forDimension']>[0] }>, dx: number, dz: number) => Effect.gen(function* () {
@@ -70,7 +72,11 @@ const stareAt = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, id: En
 
 /** Close in on an enderman without ever looking away from its eyes. */
 const closeIn = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, id: EntityId, stance: Stance) => Effect.gen(function* () {
+  const healthPoints = Effect.map(runtime.state.survivalHunger.snapshot, ({ vitals }) => vitals.healthPoints)
+  const unhurt = yield* healthPoints
   for (let tick = 0; tick < STARE_APPROACH_TICKS; tick += 1) {
+    // The one stared at cannot strike, so another has.
+    if ((yield* healthPoints) < unhurt) return 'Struck' as const
     const ready = yield* stareAt(runtime, stores, id, stance)
     if (ready === undefined) return 'Unavailable' as const
     if (ready) return undefined
@@ -87,7 +93,7 @@ const goTo = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, place: Re
     if (distance <= PICKUP_DISTANCE) return
     const ahead = yield* stepAhead(stores, feet, dx / distance, dz / distance)
     if (ahead === 'none') return
-    yield* runtime.tick({ ...idle, movement: { forward: 1, strafe: 0 }, jump: ahead === 'up' && (yield* runtime.observe).grounded, viewpoint: { yawRadians: Math.atan2(-dx, -dz), pitchRadians: 0 } })
+    yield* runtime.tick({ ...idle, movement: { forward: 1, strafe: 0 }, jump: ahead === 'up' && (yield* runtime.observe).grounded, viewpoint: { yawRadians: Math.atan2(-dx, -dz), pitchRadians: PICKUP_PITCH } })
   }
 })
 
@@ -142,6 +148,7 @@ export const attackHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegis
     const closed = staring ? yield* Effect.result(closeIn(runtime, stores, intent.target, stance)) : Result.succeed(undefined)
     if (Result.isFailure(closed)) return { _tag: 'Failed', reason: 'Blocked', cause: closed.failure }
     if (closed.success === 'Unavailable') return { _tag: 'Failed', reason: 'Unavailable' }
+    if (closed.success === 'Struck') return { _tag: 'Failed', reason: 'OutOfReach' }
     if (closed.success === 'OutOfReach') continue
     const hit = yield* Effect.result(aim)
     if (Result.isFailure(hit)) return { _tag: 'Failed', reason: 'Blocked', cause: hit.failure }
