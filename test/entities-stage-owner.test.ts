@@ -83,7 +83,7 @@ import {
 } from '../src/stages/registration-core.js'
 import { knockbackDirection } from '../src/domain/interactions/knockback.js'
 import { BlockLength } from '@nerima-games/mc-physics'
-import { drainGameplayEntityStageFaults, requestMobKnockback } from '../src/stages/registration.js'
+import { drainGameplayEntityStageFaults, drainPlayerDamages, requestMobKnockback } from '../src/stages/registration.js'
 import { INITIAL_DIMENSION, INITIAL_PLAYER_POSE } from '../src/domain/in-memory-player.js'
 import {
   DroppedItemOwnerSnapshotSchema,
@@ -101,7 +101,7 @@ import { makeFireStage } from '../src/stages/fire-stage.js'
 import { FIRE_TICK_INTERVAL_SECS } from '../src/domain/fire-lifecycle.js'
 import { SHEEP_GRAZING_ODDS } from '../src/domain/mob/animal-interaction.js'
 import { StatusEffectStateSchema } from '../src/domain/status-effect.js'
-import { nextRoll as nextRollResult } from '../src/domain/frame-rolls.js'
+import { drawRolls, nextRoll as nextRollResult } from '../src/domain/frame-rolls.js'
 import {
   CREEPER_KIND,
   PRIMED_TNT_KIND,
@@ -135,6 +135,7 @@ import {
 import type { GameplayStageContext } from '../src/stages/registration-core.js'
 import { FrameServicesLayer } from './support/frame-services.js'
 import { expectTenTickPickupDelay } from './support/pickup-delay.js'
+import { unbreakingArmorSeed } from './support/unbreaking-seed.js'
 
 const nextRoll = (seed: number) => Result.getOrThrow(nextRollResult(seed))
 const rollCasualtyDrops = (...args: Parameters<typeof rollCasualtyDropsResult>) =>
@@ -2817,6 +2818,40 @@ describe('entities stage owner-backed MobSimulation', () => {
     ))).toStrictEqual(projectilesBefore)
     expect(await Effect.runPromise(harness.coordinator.revision)).toBe(revisionBefore)
   })
+
+  for (const { name, spared } of [
+    { name: 'spares', spared: true },
+    { name: 'wears', spared: false },
+  ]) {
+    it(`${name} Unbreaking III armour hit by an arrow according to the durability roll`, async () => {
+      const storage = emptyPlayerStorage()
+      const helmet = Result.getOrThrow(equipmentItem(
+        Result.getOrThrow(itemStack('iron_helmet', StackCount(1), {
+          components: Result.getOrThrow(itemComponents('iron_helmet', {
+            enchantments: Result.getOrThrow(enchantmentsComponent({ 'minecraft:unbreaking': 3 })),
+          })),
+        })),
+        Result.getOrThrow(durability(165, 165)),
+      ))
+      const harness = await Effect.runPromise(makeHarness({
+        entity: null,
+        projectileService: true,
+        playerStorage: { ...storage, equipment: { ...storage.equipment, slots: { ...storage.equipment.slots, head: helmet } } },
+      }))
+      const seed = unbreakingArmorSeed(3, spared)
+      await Effect.runPromise(Ref.set(harness.state.rollSeed, seed))
+      await seedPendingMobProjectileImpact(harness.coordinator)
+
+      await harness.run(makeDeltaTimeSecs(0.05))
+
+      const after = await Effect.runPromise(harness.coordinator.snapshot(
+        GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema,
+      ))
+      expect(await Effect.runPromise(drainPlayerDamages(harness.state))).toHaveLength(1)
+      expect(after.state.equipment.slots.head?.durability?.current).toBe(spared ? 165 : 164)
+      expect(await Effect.runPromise(Ref.get(harness.state.rollSeed))).toBe(Result.getOrThrow(drawRolls(seed, 1)).seed)
+    })
+  }
 
   it('consumes a saved projectile impact after its target has left the roster', async () => {
     const harness = await Effect.runPromise(makeHarness({ entity: null, projectileService: true }))

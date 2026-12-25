@@ -94,6 +94,8 @@ import {
 import {
   DeltaTimeSecs,
   StageId,
+  enchantmentsComponent,
+  itemComponents,
   type BlockPositionKey,
   type FrameServices,
   type GameModule,
@@ -104,7 +106,8 @@ import { disturb, takeBatch } from '../src/domain/falling-block'
 import type { FluidWorkItem } from '../src/domain/fluid-frontier'
 import { chunkCoordsAround } from '../src/domain/chunk-window'
 import { PORTAL_WINDOW_RADIUS } from '../src/domain/interactions/ignite-portal'
-import { DEFAULT_ROLL_SEED } from '../src/domain/frame-rolls'
+import { DEFAULT_ROLL_SEED, drawRolls } from '../src/domain/frame-rolls'
+import { unbreakingArmorSeed } from './support/unbreaking-seed'
 import { StatusEffectStateSchema } from '../src/domain/status-effect.js'
 import {
   gameplayStages,
@@ -991,6 +994,48 @@ describe('fire lifecycle stage integration', () => {
       expect(ownerAfter.state.equipment.slots.head?.durability?.current).toBe(164)
     }),
   )
+
+  for (const { name, spared } of [
+    { name: 'spares', spared: true },
+    { name: 'wears', spared: false },
+  ]) {
+    it.effect(`${name} Unbreaking III armour in fire according to the durability roll`, () =>
+      Effect.gen(function* () {
+        const { state, store, stages, inventory, commit } = yield* builtStages
+        const position = fixtureBlockPosition(0, 64, 0)
+        yield* store.api.setBlock(fixtureBlockPosition(position.x, position.y - 1, position.z), STONE)
+        yield* store.api.setBlock(position, FIRE)
+        yield* Ref.set(state.fireLifecycle, makeFireLifecycleState([position], 29))
+        const seed = unbreakingArmorSeed(3, spared)
+        yield* Ref.set(state.rollSeed, seed)
+        const before = yield* inventory.api.storageSnapshot
+        const helmet = Result.getOrThrow(makeEquipmentItem(
+          Result.getOrThrow(makeItemStack('iron_helmet', 1, {
+            components: Result.getOrThrow(itemComponents('iron_helmet', {
+              enchantments: Result.getOrThrow(enchantmentsComponent({ 'minecraft:unbreaking': 3 })),
+            })),
+          })),
+          Result.getOrThrow(makeDurability(165, 165)),
+        ))
+        yield* commit.coordinator.commit({
+          expectedRevision: yield* commit.coordinator.revision,
+          expectedDimensions: [],
+          changes: [{
+            ownerId: commit.playerStorageOwnerId,
+            state: { ...before, equipment: { ...before.equipment, slots: { ...before.equipment.slots, head: helmet } } },
+          }],
+        })
+
+        const fireStage = stages.find((stage) => stage.id === GAMEPLAY_STAGE_IDS.fire)!
+        yield* fireStage.run(DeltaTimeSecs(FIRE_TICK_INTERVAL_SECS)).pipe(Effect.provide(FrameServicesLayer))
+
+        expect(yield* drainPlayerDamages(state)).toHaveLength(1)
+        const after = yield* commit.coordinator.snapshot(commit.playerStorageOwnerId, PlayerStorageSnapshotSchema)
+        expect(after.state.equipment.slots.head?.durability?.current).toBe(spared ? 165 : 164)
+        expect(yield* Ref.get(state.rollSeed)).toBe(Result.getOrThrow(drawRolls(seed, 1)).seed)
+      }),
+    )
+  }
 
   it.effect('commits fire removal and player storage in one coordinator revision', () =>
     Effect.gen(function* () {
