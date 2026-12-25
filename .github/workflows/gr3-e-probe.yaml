@@ -101,8 +101,9 @@ jobs:
       - name: Check
         run: |
           set +e
-          pnpm typecheck; types=$?
-          pnpm lint; lint=$?
+          types=0
+          for config in build test preview browser; do pnpm exec tsc -p tsconfig.$config.json --pretty false || types=1; done
+          pnpm exec oxlint --deny-warnings src scripts test apps test-browser; lint=$?
           exit $((types + lint))
 
   mutants:

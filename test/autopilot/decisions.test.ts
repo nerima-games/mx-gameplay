@@ -796,6 +796,7 @@ describe('stronghold decisions', () => {
     expect(crossingOf(first, sighting(8.5, 48.5, SLANT, -SLANT))).toEqual({ x: 49, z: 9 })
     expect(crossingOf(first, sighting(8.5, 48.5, 1, 0))).toBeUndefined()
     expect(crossingOf(first, sighting(8.5, 48.5, -SLANT, -SLANT))).toBeUndefined()
+    expect(crossingOf(first, sighting(8.5, 48.5, -SLANT, SLANT))).toBeUndefined()
   })
 
   it('goes aside of the first bearing, to the other side when the one is barred', () => {
@@ -809,7 +810,11 @@ describe('stronghold decisions', () => {
     expect(act(thrown)).toMatchObject({ _tag: 'Wait' })
     expect(thrown.memory.end).toEqual({ origin: first.origin })
     const barred = { [ExplorationKey('place:aside1')]: forever, [ExplorationKey('place:aside-1')]: forever }
-    expect(act(next(seeking(first, { banned: barred })))).toMatchObject({ _tag: 'Wait' })
+    const still = next(seeking(first, { banned: barred }))
+    expect(act(still)).toMatchObject({ _tag: 'Wait' })
+    expect(thrown.memory.exploration?.stronghold).toEqual({ first, second: true })
+    // Two eyes are all there is to spare, even when the second one was thrown from the same place.
+    expect(act(next({ ...still.memory, end: first as NonNullable<AutopilotMemory['end']> }))).toEqual(onward)
   })
 
   it('climbs out of a hole before it looks for the stronghold', () => {
@@ -818,7 +823,7 @@ describe('stronghold decisions', () => {
   })
 
   it('follows the last bearing where the two do not cross', () => {
-    expect(act(next(seeking(sighting(8.5, 80.5, 1, 0), { stronghold: { first } })))).toEqual(onward)
+    expect(act(next(seeking(sighting(8.5, 80.5, 1, 0), { stronghold: { first, second: true } })))).toEqual(onward)
   })
 
   const center = { x: 8, z: 8 }
@@ -827,7 +832,7 @@ describe('stronghold decisions', () => {
     // One block nearer for each one down, and seven to stay outside the walls.
     expect(act(next(seeking(first, { stronghold: known }), see({ pose: poseAt(8.5, 26, 20.5) })))).toMatchObject({ _tag: 'Walk', destination: { x: 8.5, z: 35.5 } })
     expect(act(next(seeking(first, { stronghold: known }), see({ pose: poseAt(8.5, 26, 2.5) })))).toMatchObject({ _tag: 'Walk', destination: { x: 8.5, z: -18.5 } })
-    const found = next(seeking(sighting(8.5, 48.5, SLANT, -SLANT), { stronghold: { first } }))
+    const found = next(seeking(sighting(8.5, 48.5, SLANT, -SLANT), { stronghold: { first, second: true } }))
     expect(found.memory.exploration?.stronghold?.center).toEqual({ x: 49, z: 9 })
   })
 
