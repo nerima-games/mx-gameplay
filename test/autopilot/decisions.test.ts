@@ -521,6 +521,28 @@ describe('digging decisions', () => {
     expect(stopped.memory.exploration?.stairs).toEqual({ top: 70, heading: 2, refused: 1, shifts: 4 })
   })
 
+  it('lays the floor again where it finds a cave under it, and then looks another way', () => {
+    const over = (x: number) => see({ pose: poseAt(x, 64, 8.5), blocks: [cube(8, 63, 8, 'stone')] }, pick)
+    const laid = { intent: { _tag: 'Place', target: { x: 9, y: 63, z: 8 } } }
+    expect(stairStep(over(8.5), 'down', 0, 'cobblestone')).toMatchObject(laid)
+    expect(stairStep(over(8.5), 'down', 0, 'stone_pickaxe')).toMatchObject({ intent: { _tag: 'Select', location: slot(1) } })
+    // From the far half of the cell the player's own floor hides what lies below, so the edge comes first.
+    expect(stairStep(over(8.4), 'down', 0, 'cobblestone')).toMatchObject({ intent: { _tag: 'Walk', destination: { x: 8.85, y: 64, z: 8.5 } } })
+    expect(stairStep(over(8.4), 'down', 2, 'cobblestone')).toMatchObject({ intent: { _tag: 'Place', target: { x: 7 } } })
+    const run = (x: number) => lacking('NoVisibleOre', over(x), { ...deep(), selected: slot(1) })
+    expect(run(8.5)).toMatchObject({ ...laid, memory: { exploration: { stairs: { heading: 1, refused: 1 }, last: { key: 'block:9,62,8' } } } })
+    const nearer = run(8.4)
+    expect(nearer).toMatchObject({ intent: { _tag: 'Walk' }, memory: { exploration: { stairs: { heading: 0, refused: 0 } } } })
+    expect(nearer.memory.exploration?.last?.key).toBeUndefined()
+  })
+
+  it('may go as many stretches again on each new level', () => {
+    const stairs = { top: BlockAxis(70), heading: 2 as Heading, refused: ExplorationCount(2), shifts: ExplorationCount(9) }
+    const at64 = (lowest: number) => decideExploring(deep({ stairs, lowest: BlockAxis(lowest) }), see(), undefined, (memory) => ({ _tag: 'Finished', memory })).memory.exploration?.stairs
+    expect(at64(65)).toEqual({ top: 70, heading: 2, refused: 0 })
+    expect(at64(64)).toEqual(stairs)
+  })
+
   it('counts refusals anew after each step taken', () => {
     const last = { tick: SimulationTick(99), before: deep(), intent: { _tag: 'UseItem' as const }, key: ExplorationKey('stairs:x') }
     const stairs = { top: BlockAxis(70), heading: 2 as Heading, refused: ExplorationCount(2) }
