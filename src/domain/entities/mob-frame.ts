@@ -2231,7 +2231,7 @@ export const planMobMovementRoster = (
     const swimming = swimmingMobState(entry.movement, world)
     const restoreSpeed = (moved: MobMovementState): MobMovementState => swimming === entry.movement
       ? moved
-      : { ...moved, movementSpeed: entry.movement.movementSpeed }
+      : { ...moved, movementSpeed: entry.movement.movementSpeed ?? DEFAULT_MOB_MOVEMENT_SETTINGS.movementSpeed }
     const replayed = failed !== undefined && tracker !== undefined &&
       Equal.equals(failed.movement, entry.movement) && tracker.unchanged(failed.footprint)
       ? failed.step
