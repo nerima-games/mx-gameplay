@@ -730,8 +730,8 @@ describe('digging decisions', () => {
     const begun = decideExploring(layered({ lowest: BlockAxis(30) }), see(), undefined, (memory) => ({ _tag: 'Finished', memory }))
     expect(begun.memory.exploration?.lowest).toBe(64)
     const stairs = { top: BlockAxis(70), heading: 1 as const, refused: ExplorationCount(0), shifts: ExplorationCount(1) }
-    const down = decideExploring({ ...begun.memory, exploration: { ...begun.memory.exploration!, stairs } }, see({ pose: poseAt(8.5, 63, 8.5) }), undefined, (memory) => ({ _tag: 'Finished', memory }))
-    expect(down.memory.exploration?.stairs?.shifts).toBeUndefined()
+    const lower = decideExploring({ ...begun.memory, exploration: { ...begun.memory.exploration!, stairs } }, see({ pose: poseAt(8.5, 63, 8.5) }), undefined, (memory) => ({ _tag: 'Finished', memory }))
+    expect(lower.memory.exploration?.stairs?.shifts).toBeUndefined()
   })
 
   it('counts climbing out as progress, but not hopping about on the surface', () => {
