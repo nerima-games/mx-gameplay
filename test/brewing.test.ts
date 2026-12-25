@@ -386,7 +386,6 @@ describe('basic brewing runtime', () => {
       { bottle: { potion: 'awkward' }, ingredient: 'ghast_tear', output: 'regeneration' },
       { bottle: { potion: 'awkward' }, ingredient: 'glistering_melon_slice', output: 'healing' },
       { bottle: { potion: 'healing' }, ingredient: 'glowstone_dust', output: 'healing_ii' },
-      { bottle: { potion: 'awkward' }, ingredient: 'glowstone_dust', output: 'healing' },
     ]
 
     for (const { bottle, ingredient, output } of recipes) {
@@ -397,6 +396,20 @@ describe('basic brewing runtime', () => {
         ? { _tag: 'Rejected', reason: 'NoEffect' }
         : { _tag: 'Consumed', consumed: { item: potionItem[output], count: 1 }, effect })
     }
+  })
+
+  it('brews nothing from an awkward potion and glowstone dust', () => {
+    expect(brewingOutput({ potion: 'awkward' }, 'glowstone_dust')).toBeUndefined()
+    const awkward: BrewingStandState = {
+      fuelUnits: 1,
+      bottle: { potion: 'awkward' },
+      ingredient: undefined,
+      brewing: undefined,
+    }
+    expect(acceptBrewingIngredient(awkward, 'glowstone_dust')).toStrictEqual([
+      awkward,
+      { _tag: 'Rejected', reason: 'InvalidRecipe' },
+    ])
   })
 
   it('rejects an ingredient that cannot advance a healing or terminal potion', () => {
