@@ -244,17 +244,19 @@ it.effect('drops the egg at the dragon position when the finishing hit lands', (
 
 it.effect('comes back on top of the return column, whatever fills it', () => Effect.gen(function* () {
   const block = (name: Parameters<typeof blockIdOf>[0]) => Option.getOrThrow(blockIdOf(name))
-  const columns: ReadonlyArray<readonly [ReadonlyArray<readonly [string, BlockId]>, number]> = [
+  const columns: ReadonlyArray<readonly [ReadonlyArray<readonly [string, BlockId]>, number, 'unloaded'?]> = [
     [Array.from({ length: 82 }, (_, y) => [`0,${y},0`, block('stone')] as const), 82],
     [[['0,60,0', block('stone')], ['0,61,0', block('water')], ['0,62,0', block('water')]], 63],
     [[['0,70,0', block('stone')], ['0,71,0', block('dandelion')]], 71],
     [[], 64],
+    [[['0,80,0', block('stone')]], 64, 'unloaded'],
   ]
-  for (const [column, expected] of columns) {
-    const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks: new Map(column), loaded: [] } })
+  for (const [column, expected, unloaded] of columns) {
+    const { chunkStore } = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks: new Map(column), loaded: [] } })
+    const overworld = unloaded === undefined ? chunkStore : { ...chunkStore, load: (coord: Parameters<typeof chunkStore.load>[0]) => Effect.tap(chunkStore.load(coord), () => Effect.orDie(chunkStore.unload(coord))) }
     const portal = cell(3, END_ARRIVAL_ORIGIN.y, 3)
     const end = yield* makeInMemoryWorld<MobBehaviour>({ dimension: 'end', world: { blocks: new Map([[`${portal.x},${portal.y},${portal.z}`, END_PORTAL_BLOCK.PORTAL]]), loaded: ['0,0'] }, spawnPose: { feetPosition: position(0, END_ARRIVAL_ORIGIN.y + 1, 0), yawRadians: 0, pitchRadians: 0 } })
-    const runtime = yield* makeHeadlessRuntime(end, RandomSeed(42), { forDimension: (dimension) => dimension === 'end' ? end.chunkStore : world.chunkStore })
+    const runtime = yield* makeHeadlessRuntime(end, RandomSeed(42), { forDimension: (dimension) => dimension === 'end' ? end.chunkStore : overworld })
     yield* runtime.state.enderDragonEncounter.damageByPlayer(200)
     yield* runtime.tick(idle)
     expect(yield* runtime.end.usePortal(portal)).toEqual({ kind: 'Completed' })
