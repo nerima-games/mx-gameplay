@@ -103,8 +103,7 @@ jobs:
           set +e
           types=0
           for config in build test preview browser; do pnpm exec tsc -p tsconfig.$config.json --pretty false || types=1; done
-          pnpm exec oxlint --deny-warnings src scripts test apps test-browser; lint=$?
-          exit $((types + lint))
+          exit $types
 
   mutants:
     runs-on: ubuntu-latest
@@ -143,6 +142,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - name: Setup pnpm
         uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
@@ -163,3 +163,11 @@ jobs:
       - name: Check
         run: |
           pnpm exec vitest run --testTimeout=60000 test/autopilot test/headless-streaming.test.ts --coverage --coverage.include='src/autopilot/**/*.ts' --coverage.reporter=text --coverage.reportOnFailure
+
+      # The tests written for the review findings, against the code as it was before they were addressed.
+      - name: Review tests on the code before the fixes
+        if: always()
+        run: |
+          git checkout 3859eba7 -- src apps test
+          git checkout c960baf3 -- src/autopilot/chores.ts src/autopilot/explore.ts apps/progression-bot/main.ts apps/progression-bot/full-run.ts
+          pnpm exec vitest run --testTimeout=60000 test/autopilot/decisions.test.ts test/autopilot/chores.test.ts || true

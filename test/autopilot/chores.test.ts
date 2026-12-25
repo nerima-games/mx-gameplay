@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@effect/vitest'
-import { BlockAxis, blockIdOf, BlockIdSchema, EntityHealthPoints, EntityKind, InterpolationFraction, RandomSeed, StackCount } from '@nerima-games/mc-kernel'
+import { BlockAxis, blockIdOf, BlockIdSchema, EntityHealthPoints, type EntityId, EntityKind, InterpolationFraction, RandomSeed, StackCount } from '@nerima-games/mc-kernel'
 import { damageAt, itemStack, PlayerStorageSnapshotSchema, ReplicatedPlayerPoseSchema, timeOfDay } from '@nerima-games/mc-sim'
 import { Effect, Option, Result, Schema } from 'effect'
 import { interruptOf, RUN_ELEMENTS, runFullRun } from '../../apps/progression-bot/full-run.js'
@@ -172,6 +172,69 @@ describe('chores', () => {
     const roster = yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)
     expect(roster.state.entities.map((entity) => entity.id)).not.toContain(zombie.id)
     expect((yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints).toBeGreaterThan(8)
+  }))
+
+  it.effect('ends the run when no shelter can be made, even on a staircase', () => Effect.gen(function* () {
+    const world = yield* makeInMemoryWorld<MobBehaviour>({
+      world: { blocks: ground('dirt'), loaded: ['0,0'] },
+      inventory: items([['wooden_pickaxe', 1], ['crafting_table', 1], ['stick', 8]]),
+      spawnPose: { feetPosition: position(8.5, 64, 8.5), yawRadians: 0, pitchRadians: 0 },
+    })
+    const stores = { forDimension: () => world.chunkStore }
+    const real = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
+    let sheltering = false
+    // Night falls on the first step down, and what comes for the player ends the digging of the shelter.
+    const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
+      yield* real.tick(input)
+      if ((yield* real.observe).pose.feetPosition.y < 64) yield* world.time.setTimeOfDay(InterpolationFraction(0.8))
+      if (sheltering) yield* real.state.survivalHunger.damage({ amount: 20, cause: 'generic' })
+    })
+    const runtime: HeadlessRuntime = Object.create(real, { tick: { value: tick, enumerable: true } })
+    const result = yield* runFullRun(runtime, stores, RandomSeed(1), {
+      through: GoalStageId('stone-pickaxe'),
+      watch: (seen) => { sheltering ||= seen.pose.feetPosition.y < 64 && timeOfDay(seen.time) > 0.75 },
+    })
+    expect(result).toEqual({ _tag: 'GaveUp', reason: 'player died while constructing shelter', element: 'stone-pickaxe' })
+  }))
+
+  it.effect('takes the meat out of the furnace after striking down a zombie that came while it cooked', () => Effect.gen(function* () {
+    const blocks = ground('stone')
+    blocks.set('9,64,8', block('furnace'))
+    const world = yield* makeInMemoryWorld<MobBehaviour>({
+      world: { blocks, loaded: ['0,0'] },
+      inventory: items([['stone_pickaxe', 1], ['stone_sword', 1], ['beef', 1], ['coal', 2]]),
+      spawnPose: { feetPosition: position(8.5, 64, 8.5), yawRadians: 0, pitchRadians: 0 },
+    })
+    const stores = { forDimension: () => world.chunkStore }
+    const real = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
+    let cooking = -1
+    const furnace: HeadlessRuntime['furnace'] = { ...real.furnace, operate: (intent) => { cooking += 1; return real.furnace.operate(intent) } }
+    let ticks = 0
+    let zombie: EntityId | undefined
+    const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
+      yield* real.tick(input)
+      if (cooking >= 1 && (ticks += 1) === 190) zombie = (yield* world.entities.spawn({ kind: EntityKind('zombie'), feetPosition: position(6.5, 64, 8.5), healthPoints: EntityHealthPoints(20), behaviour: hostileMobSnapshot(undefined) })).id
+    })
+    const runtime: HeadlessRuntime = Object.create(real, { tick: { value: tick, enumerable: true }, furnace: { value: furnace, enumerable: true } })
+    expect(yield* runFullRun(runtime, stores, RandomSeed(1), { through: GoalStageId('cook-meat') })).toEqual({ _tag: 'Finished' })
+    expect(yield* countOf(runtime, 'cooked_beef')).toBe(1)
+    const roster = yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)
+    expect(zombie).toBeDefined()
+    expect(roster.state.entities.map((entity) => entity.id)).not.toContain(zombie)
+  }))
+
+  it.effect('ends the run when an interruption comes back over and over within one tick', () => Effect.gen(function* () {
+    const world = yield* makeInMemoryWorld<MobBehaviour>({
+      world: { blocks: ground('stone'), loaded: ['0,0'] },
+      inventory: items([['bed', 1]]),
+      spawnPose: { feetPosition: position(8.5, 64, 8.5), yawRadians: 0, pitchRadians: 0 },
+    })
+    const stores = { forDimension: () => world.chunkStore }
+    const real = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
+    // On the second evening the first dawn is long past, so the morning asked for is there at once.
+    const observe = Effect.map(real.observe, (frame) => ({ ...frame, time: { ...frame.time, ticks: frame.time.dayLengthTicks * 1.71 } as typeof frame.time }))
+    const runtime: HeadlessRuntime = Object.create(real, { observe: { value: observe, enumerable: true } })
+    expect(yield* runFullRun(runtime, stores, RandomSeed(1), { through: GoalStageId('stone-pickaxe') })).toEqual({ _tag: 'GaveUp', reason: 'interrupted over and over without a tick going by', element: 'stone-pickaxe' })
   }))
 
   it('fetches water after the bucket is made and before going down for lava', () => {

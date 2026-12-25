@@ -2,15 +2,15 @@
  * A whole run: a written list of goal stages and chores, taken one at a time,
  * with eating, fleeing and the night allowed to interrupt.
  */
-import { NonNegativeTickCount, type RandomSeed } from '@nerima-games/mc-kernel'
+import { NonNegativeTickCount, type PositionAxis, type RandomSeed } from '@nerima-games/mc-kernel'
 import { isNight, PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, timeOfDay } from '@nerima-games/mc-sim'
 import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { Effect } from 'effect'
 import { constructShelter } from '../../scripts/balance/shelter.js'
-import { afloat, attackerInReach, decideEat, decideFetchWater, decideFlee, decidePack, decideReturnTo, decideEyes, decideHoleUp, decideLeaveNether, decideSparePickaxe, decideSpareSwords, decideStockMeat, decideStrike, cookedMeat, FED_HUNGER, forgetStairs, keepStairs, nearestThreat, nextElementMemory, resumeElement, wantsSparePickaxe, decideRetreat, turnStairs, type Chore } from '../../src/autopilot/chores.js'
+import { afloat, attackerInReach, decideEat, decideFetchWater, decideFlee, decidePack, decideReturnTo, decideEyes, decideHoleUp, decideLeaveNether, decideSparePickaxe, decideSpareSwords, decideStockMeat, decideStrike, cookedMeat, FED_HUNGER, forgetStairs, keepStairs, nearestThreat, nextElementMemory, resumeElement, resumePhases, wantsSparePickaxe, decideRetreat, turnStairs, type Chore } from '../../src/autopilot/chores.js'
 import { startAutopilot, type AutopilotMemory, type AutopilotObjective } from '../../src/autopilot/decide.js'
 import { HEADINGS, stairStep, type Heading } from '../../src/autopilot/dig.js'
-import { startExploration } from '../../src/autopilot/explore.js'
+import { ExplorationDistance, startExploration } from '../../src/autopilot/explore.js'
 import type { AutopilotObservation } from '../../src/autopilot/observation.js'
 import { DRAIN_LIMIT_TICKS } from '../../src/autopilot/stages/b.js'
 import { NIGHT_START_FRACTION } from '../../src/domain/day-night.js'
@@ -44,7 +44,7 @@ const EAT_HEALTH = 12
 const EAT_HUNGER = 14
 const FLEE_HEALTH = 8
 /** A creeper is kept further off than it can light its fuse from, however healthy the player. */
-const CREEPER_DISTANCE = 8
+const CREEPER_DISTANCE = ExplorationDistance(8)
 /** A flight that got nowhere is not tried again for this long. */
 const FLEE_REST_TICKS = 100
 /** A blow that could not land is not tried again for this long. */
@@ -58,6 +58,8 @@ const UNDERGROUND_DEPTH = 10
 const WAIT_TICKS = 200
 /** Losing this much between two decisions, while fed, is a blow. */
 const BLOW_DAMAGE = 2
+/** So many interruptions in a row without a tick going by would go on for ever. */
+const IDLE_INTERRUPTS = 8
 /** Far more steps than any shaft or staircase dug near the surface needs. */
 const CLIMB_LIMIT = 200
 
@@ -164,10 +166,11 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
   let retooled = 0
   let health: number = (yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints
   /** Where the player last stood on the ground, and whether they are swimming now. */
-  let ashore: Readonly<{ x: number; z: number }> = start.pose.feetPosition
+  let ashore: Readonly<{ x: PositionAxis; z: PositionAxis }> = start.pose.feetPosition
   let swimming = false
-  const attempt = (objective: AutopilotObjective, chore: Chore | undefined, interruptible: boolean, exploring = true) => Effect.gen(function* () {
-    const next = keepStairs(memory, nextElementMemory(memory, objective))
+  const attempt = (objective: AutopilotObjective, chore: Chore | undefined, interruptible: boolean, exploring = true, resumed?: Readonly<{ memory: AutopilotMemory; failed: boolean }>) => Effect.gen(function* () {
+    const restarted = keepStairs(memory, nextElementMemory(memory, objective))
+    const next = resumed === undefined ? restarted : resumePhases(resumed.memory, restarted, resumed.failed)
     const { exploration, ...plain } = next
     let interrupt: Interrupt | undefined
     const result = yield* runProgressionBot(runtime, stores, objective, seed, (observation, current) => {
@@ -189,12 +192,6 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
     // Nothing can be dug in open water, however far the shelter's own search for a column goes.
     if (swimming) yield* attempt({ start: stage('morning'), end: stage('morning') }, decideReturnTo(ashore), false, false)
     const built = yield* constructShelter(runtime, stores.forDimension('overworld'), { finishAfterDusk: true })
-    const top = memory.exploration?.stairs?.top
-    if (built.status !== 'closed' && top !== undefined && (yield* poseOf(runtime)).feetPosition.y < top) {
-      // A staircase has walls and a roof of its own; only the way in is open.
-      const sat = yield* attempt({ start: stage('morning'), end: stage('morning') }, waitForMorning(), false, false)
-      return sat.result._tag === 'Finished' ? undefined : 'the night on the stairs did not end'
-    }
     if (built.status !== 'closed') return built.reason
     options.note?.({ type: 'shelter', tick: (yield* runtime.observe).tick, position: built.position })
     // The shelter picked up its own tool, so what was in hand is no longer known.
@@ -219,6 +216,7 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
   })
 
   let nights = 0
+  let idle = { tick: -1, count: 0 }
   const from = RUN_ELEMENTS.findIndex((candidate) => candidate === process.env['FROM'])
   for (const [index, element] of RUN_ELEMENTS.entries()) {
     if (index < from || (process.env['SKIP'] ?? '').split(',').includes(element)) continue
@@ -232,6 +230,7 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
       : element === 'leave-nether' ? { start: stage('insert-eye'), end: stage('insert-eye') }
       : { start: element, end: element }
     let skipped = false
+    let resumed: Parameters<typeof attempt>[4]
     for (;;) {
       if (element === 'first-night') {
         if (nights === 0) {
@@ -242,8 +241,14 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
         break
       }
       if (optional && nights > 0) { skipped = true; break }
-      const { result, interrupt } = yield* attempt(objective, CHORES[element], true)
+      const { result, interrupt } = yield* attempt(objective, CHORES[element], true, true, resumed)
       const interrupted = memory
+      if (result._tag === 'Stopped') {
+        const { tick } = result.observation
+        idle = { tick, count: tick === idle.tick ? idle.count + 1 : 0 }
+        if (idle.count >= IDLE_INTERRUPTS) return { _tag: 'GaveUp', reason: 'interrupted over and over without a tick going by', element }
+        resumed = { memory: interrupted, failed: result.lastOutcome !== undefined && result.lastOutcome._tag !== 'Completed' }
+      }
       if (interrupt === 'eat') {
         if ((yield* poseOf(runtime)).feetPosition.dimension === 'nether' && health <= EAT_HEALTH) yield* attempt(meal, decideHoleUp(), false, false)
         const eaten = yield* attempt(meal, decideEat, false)
@@ -261,9 +266,8 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
         yield* attempt(objective, decideRetreat(interrupted.exploration!.stairs!.heading), false, false)
         memory = turnStairs(resumeElement(interrupted, memory))
       } else if (interrupt === 'tool') {
-        const made = yield* attempt(objective, decideSparePickaxe, false)
+        yield* attempt(objective, decideSparePickaxe, false)
         retooled = (yield* runtime.observe).tick + TOOL_REST_TICKS
-        if (made.result._tag === 'GaveUp') return { _tag: 'GaveUp', reason: made.result.reason, element }
         memory = resumeElement(interrupted, memory)
       } else if (interrupt === 'night') {
         const failure = yield* passNight()

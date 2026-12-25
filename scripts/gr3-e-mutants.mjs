@@ -8,7 +8,7 @@ const mutants = [
   ['e4-b', 'src/autopilot/dig.ts', 'return !holdsUp(observation, nx, y - 1, nz) ? fillStep(observation, selected, floor) : walk(nx, y, nz)', 'return walk(nx, y, nz)', [T('decisions'), T('dig')]],
   ['e4-c', 'src/autopilot/dig.ts', 'TUNNEL_SPACING = 7', 'TUNNEL_SPACING = 14', [T('decisions'), T('dig')]],
   ['e4-d', 'apps/progression-bot/full-run.ts', "'fetch-water', stage('diamond-pickaxe'),", "stage('diamond-pickaxe'),", [T('chores')]],
-  ['e4-e', 'src/autopilot/chores.ts', 'if (pickaxeUses(observation) > WORN_USES', 'if (true || pickaxeUses(observation) > WORN_USES', [T('decisions'), T('chores')]],
+  ['e4-e', 'src/autopilot/dig.ts', '<= WORN_USES', '<= -1', [T('decisions'), T('chores')]],
   ['e5-a', 'apps/progression-bot/attack.ts', 'let gone = !staring', 'let gone = true', [T('fight')]],
   ['e5-b', 'apps/progression-bot/attack.ts', 'entityDimensionsOf(target.kind).height / 2', 'entityDimensionsOf(target.kind).eyeHeight', [T('fight')]],
   ['e5-c', 'src/autopilot/explore.ts', 'if (quarry !== undefined && !', 'if (false && quarry !== undefined && !', [T('fight'), T('decisions')]],
