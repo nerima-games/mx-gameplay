@@ -162,7 +162,7 @@ jobs:
 
       - name: Check
         run: |
-          pnpm exec vitest run --testTimeout=60000 test/autopilot test/headless-streaming.test.ts --coverage --coverage.include='src/autopilot/**/*.ts' --coverage.reporter=text --coverage.reportOnFailure
+          pnpm exec vitest run --testTimeout=60000 test/autopilot test/headless-streaming.test.ts test/headless-end.test.ts --coverage --coverage.include='src/autopilot/**/*.ts' --coverage.include='src/headless/end.ts' --coverage.include='src/domain/end-portal-travel.ts' --coverage.reporter=text --coverage.reportOnFailure
 
       # The tests written for the review findings, against the code as it was before they were addressed.
       - name: Review tests on the code before the fixes

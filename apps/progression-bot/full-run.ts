@@ -266,7 +266,7 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
         yield* attempt(objective, decideRetreat(interrupted.exploration!.stairs!.heading), false, false)
         memory = turnStairs(resumeElement(interrupted, memory))
       } else if (interrupt === 'tool') {
-        yield* attempt(objective, decideSparePickaxe, false)
+        yield* attempt(meal, decideSparePickaxe, false)
         retooled = (yield* runtime.observe).tick + TOOL_REST_TICKS
         memory = resumeElement(interrupted, memory)
       } else if (interrupt === 'night') {

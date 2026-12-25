@@ -81,13 +81,13 @@ const closeIn = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, id: En
 /** Walk to where an enderman fell, as far as there is ground. */
 const goTo = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, place: Readonly<{ x: number; z: number }>) => Effect.gen(function* () {
   for (let tick = 0; tick < PICKUP_TICKS; tick += 1) {
-    const { pose, grounded } = yield* runtime.observe
-    const dx = place.x - pose.feetPosition.x, dz = place.z - pose.feetPosition.z
+    const { feetPosition: feet } = (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)).state.pose
+    const dx = place.x - feet.x, dz = place.z - feet.z
     const distance = Math.hypot(dx, dz)
     if (distance <= PICKUP_DISTANCE) return
-    const ahead = yield* stepAhead(stores, pose.feetPosition, dx / distance, dz / distance)
+    const ahead = yield* stepAhead(stores, feet, dx / distance, dz / distance)
     if (ahead === 'none') return
-    yield* runtime.tick({ ...idle, movement: { forward: 1, strafe: 0 }, jump: ahead === 'up' && grounded, viewpoint: { yawRadians: Math.atan2(-dx, -dz), pitchRadians: 0 } })
+    yield* runtime.tick({ ...idle, movement: { forward: 1, strafe: 0 }, jump: ahead === 'up' && (yield* runtime.observe).grounded, viewpoint: { yawRadians: Math.atan2(-dx, -dz), pitchRadians: 0 } })
   }
 })
 

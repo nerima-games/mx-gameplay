@@ -10,8 +10,9 @@ import { DEFAULT_MELEE_REACH } from '../domain/interactions/melee-attack.js'
 import { GoalStageId } from '../domain/goal-catalog.js'
 import { EYE_LEVEL_OFFSET } from '../domain/in-memory-player.js'
 import { betterWeapon } from './stages/a.js'
+import { ENDER_EYE_GOAL } from './stages/d.js'
 import { decideAutopilot, type AutopilotDecision, type AutopilotMemory } from './decide.js'
-import { DIG_FLOOR_Y, HEADINGS, cellBefore, fillStep, headingTowards, oppositeHeading, poolCellOf, roomStep, stairStep, tunnelEnds, tunnelStep, type Column, type Heading } from './dig.js'
+import { cuttable, DIG_FLOOR_Y, HEADINGS, cellBefore, fillStep, headingTowards, oppositeHeading, poolCellOf, roomStep, stairStep, tunnelEnds, tunnelStep, type Column, type Heading } from './dig.js'
 import type { AutopilotIntent, AutopilotOutcome } from './intent.js'
 import type { AutopilotObservation } from './observation.js'
 
@@ -63,6 +64,7 @@ const SURFACE_LEVEL = 60
 /** Rock lies over the next room when it is cut this far from the last. */
 const ROOM_STEP = 5
 const GATE_STAGES: ReadonlyArray<string> = ['portal-frame', 'enter-nether']
+const STRONGHOLD_STAGES: ReadonlyArray<string> = ['stronghold', 'insert-eye', 'enter-end']
 
 /** Mobs are looked for this far from the gate, so that the way back stays short. */
 const HUNT_RADIUS = 64
@@ -294,9 +296,11 @@ const approach = (context: Context, key: ExplorationKey, point: Point): Autopilo
   const tried = exploration.approach?.tried ?? {}
   const previous = tried[key]
   const nearer = previous === undefined || distance < previous.best - 1
-  const next = { ...previous, best: nearer ? ExplorationDistance(distance) : previous.best, misses: ExplorationCount(nearer ? 0 : previous.misses + 1) }
+  const stretched = key.startsWith(feet.dimension === 'nether' ? 'region:' : 'place:')
+  // Past a stretch gone through on the level, walking is given its tries again.
+  const next = { ...(stretched ? {} : previous), best: nearer ? ExplorationDistance(distance) : previous.best, misses: ExplorationCount(nearer ? 0 : previous.misses + 1) }
   const hopeless = next.misses >= ATTEMPT_LIMIT
-  if (key.startsWith(feet.dimension === 'nether' ? 'region:' : 'place:')) {
+  if (stretched) {
     const crossing = previous?.escaped === true && distance > previous.best - CROSSING
     if (crossing || hopeless) {
       const begun: AutopilotExploration = { ...exploration, approach: { key, tried: { ...tried, [key]: { best: crossing ? previous.best : ExplorationDistance(distance), misses: ExplorationCount(0), escaped: true } } } }
@@ -319,7 +323,8 @@ const approach = (context: Context, key: ExplorationKey, point: Point): Autopilo
   return act({ ...context, exploration: updated }, before, { _tag: 'Walk', destination: position(PositionAxis(point.x), PositionAxis(feet.y), PositionAxis(point.z)) }, key)
 }
 
-const squaresApart = (from: Point, to: Point): number => Math.max(Math.abs(from.x - to.x), Math.abs(from.z - to.z))
+/** Both this and the drop fall by one with each stair towards the target. */
+const stepsApart = (from: Point, to: Point): number => Math.abs(from.x - to.x) + Math.abs(from.z - to.z)
 const columnOf = (observation: AutopilotObservation): Column => ({ x: BlockAxis(Math.floor(observation.pose.feetPosition.x)), z: BlockAxis(Math.floor(observation.pose.feetPosition.z)) })
 const columnKey = (way: 'tunnel' | 'reach', { x, z }: Point): ExplorationKey => ExplorationKey(`${way}:${x},${z}`)
 
@@ -367,7 +372,7 @@ const descend = (context: Context, target: Column, level: number): AutopilotDeci
   const y = Math.floor(context.observation.pose.feetPosition.y)
   const stairs = shaftOf(context.exploration) ?? { top: BlockAxis(y), heading: 0 as Heading, refused: ExplorationCount(0) }
   const inward = headingOf(here, target)
-  const room = squaresApart(here, target) > y - level
+  const room = stepsApart(here, target) > y - level
   return takeStairs(context, 'down', stairs.refused > 0 ? stairs : { ...stairs, heading: room ? inward : oppositeHeading(inward) })
 }
 
@@ -375,9 +380,9 @@ const descend = (context: Context, target: Column, level: number): AutopilotDeci
 const toGate = (context: Context, gate: BlockPosition): AutopilotDecision => {
   const feet = context.observation.pose.feetPosition
   const drop = Math.floor(feet.y) - gate.y
-  const apart = squaresApart(columnOf(context.observation), gate)
-  if (drop > 0 && apart <= drop + BLOCK_STANDOFF) return descend(context, gate, gate.y)
-  const step = drop === 0 && apart <= BLOCK_REACH ? advance(context, 'reach', gate) : undefined
+  const near = stepsApart(columnOf(context.observation), gate) <= drop + BLOCK_REACH
+  if (drop > 0 && near) return descend(context, gate, gate.y)
+  const step = drop === 0 && near ? advance(context, 'reach', gate) : undefined
   return step ?? approach(context, blockKey(gate), { x: gate.x + 0.5, z: gate.z + 0.5 })
 }
 
@@ -463,7 +468,8 @@ const surface = (from: Context, homeward = false): Readonly<{ climb: AutopilotDe
     if (climb._tag === 'Continue' || (stairs.escape !== true && below(from.observation, from.exploration))) return { climb }
   }
   const context: Context = { ...from, exploration: above }
-  if (buried(from.observation)) {
+  // Not while a way is being cut on the level.
+  if (buried(from.observation) && from.exploration.last?.key?.startsWith('reach:') !== true) {
     const climb = takeStairs(context, 'up', { top: BlockAxis(Math.floor(from.observation.pose.feetPosition.y) + ESCAPE_RISE), heading: 0, refused: ExplorationCount(0), escape: true })
     if (climb._tag === 'Continue') return { climb }
   }
@@ -566,7 +572,8 @@ const seekStronghold = (from: Context, onward: AutopilotIntent): AutopilotDecisi
   const stronghold = { ...found, first, ...(center === undefined ? {} : { center }) }
   const context: Context = { ...out.context, exploration: { ...out.context.exploration, stronghold } }
   if (center !== undefined) return enterStronghold(context, stronghold, center)
-  if (found?.second === true) return act(context, before, onward)
+  // The second throw has to leave enough for the frames.
+  if (found?.second === true || countOf(observation, 'eye_of_ender') < ENDER_EYE_GOAL) return act(context, before, onward)
   const feet = observation.pose.feetPosition
   const { origin } = first
   if (Math.abs((feet.x - origin.x) * first.bearing.z - (feet.z - origin.z) * first.bearing.x) < ASIDE_OFFSET) {
@@ -595,7 +602,7 @@ const makeRoom = (context: Context): AutopilotDecision => {
   const { observation, exploration } = context
   const feet = observation.pose.feetPosition
   const x = Math.floor(feet.x), y = Math.floor(feet.y), z = Math.floor(feet.z)
-  const wall = observation.blocks.find((block) => block.position.y === y && Math.abs(block.position.x - x) + Math.abs(block.position.z - z) === 1)
+  const wall = cuttable(observation.blocks).find((block) => block.position.y === y && Math.abs(block.position.x - x) + Math.abs(block.position.z - z) === 1)
   if (wall !== undefined) return act(context, context.before, { _tag: 'Break', target: wall.position })
   const [dx, dz] = HEADINGS[exploration.visited.length % HEADINGS.length]!
   const key = ExplorationKey(`room:${x},${z}`)
@@ -607,15 +614,17 @@ const makeRoom = (context: Context): AutopilotDecision => {
 /** Go back below, where the hunt is. */
 const enterGate = (context: Context, gate: BlockPosition): AutopilotDecision => {
   const { observation, before } = context
+  if (Math.floor(observation.pose.feetPosition.y) > gate.y) return toGate(context, gate)
   const entering = decideAutopilot({ ...before, objective: { ...before.objective, end: GoalStageId('enter-nether') } }, { ...observation, blocks: observation.blocks.filter(({ block }) => block === GATE) }, undefined)
   return entering._tag === 'Continue' ? act(context, before, entering.intent) : toGate(context, gate)
 }
 
+const countOf = (observation: AutopilotObservation, item: string): number => observation.storage.inventory.slots.reduce((sum, slot) => sum + (slot?.item === item ? slot.count : 0), 0)
+
 /** What a portal takes is at hand, but no gate stands yet and the player is too high up for one. */
 const aboveGateLevel = ({ observation, exploration, before }: Context): boolean => {
-  const has = (item: string, amount: number) => observation.storage.inventory.slots.reduce((sum, slot) => sum + (slot?.item === item ? slot.count : 0), 0) >= amount
   const { dimension, y } = observation.pose.feetPosition
-  return GATE_STAGES.includes(before.objective.end) && dimension === 'overworld' && Math.floor(y) > GATE_LEVEL && exploration.places[gateKey('overworld')] === undefined && has('obsidian', 10) && has('flint_and_steel', 1)
+  return GATE_STAGES.includes(before.objective.end) && dimension === 'overworld' && Math.floor(y) > GATE_LEVEL && exploration.places[gateKey('overworld')] === undefined && countOf(observation, 'obsidian') >= 10 && countOf(observation, 'flint_and_steel') >= 1
 }
 
 /** Down at the level for a gate, cut a room with a wall to build it against, and where that will not do another one deeper down. */
@@ -632,7 +641,6 @@ const makeSite = (context: Context, seen: AutopilotObservation): AutopilotDecisi
 
 const search = (context: Context, seen: AutopilotObservation, reason: GaveUpReason, gaveUp: AutopilotDecision): AutopilotDecision => {
   const { before, observation } = context
-  const count = (item: string) => observation.storage.inventory.slots.reduce((sum, slot) => sum + (slot?.item === item ? slot.count : 0), 0)
   switch (reason) {
     case 'NoVisibleLog': return searchSurface(context, seen, { blocks: ['oak_log'] })
     case 'NoVisibleAnimal': {
@@ -651,7 +659,7 @@ const search = (context: Context, seen: AutopilotObservation, reason: GaveUpReas
     case 'NoVisibleStone': return digsStone(context, seen)
     case 'NoVisibleOre': return dig(context, ORE_CELLS)
     case 'NoVisibleFluid':
-      if (count('water_bucket') === 0) return searchSurface(context, seen, { blocks: ['water'] })
+      if (countOf(observation, 'water_bucket') === 0) return searchSurface(context, seen, { blocks: ['water'] })
       return before.objective.end === 'obsidian' ? digToLava(context) : gaveUp
     case 'NoPlacementSpace': return GATE_STAGES.includes(before.objective.end) ? makeSite(context, seen) : makeRoom(context)
     case 'NoWalkableFloor': return makeRoom(context)
@@ -666,7 +674,7 @@ const reachable = (context: Context, seen: AutopilotObservation, memory: Inner, 
     const enderman = seen.entities.filter((entity) => entity.kind === 'enderman').sort((a, b) => horizontal(feet, a.position) - horizontal(feet, b.position))[0]
     if (enderman !== undefined) return reachable(context, seen, memory, { _tag: 'Attack', target: enderman.id })
   }
-  if (intent._tag === 'Walk' && feet.dimension === 'overworld' && memory.end?.bearing !== undefined) {
+  if (intent._tag === 'Walk' && feet.dimension === 'overworld' && memory.end?.bearing !== undefined && STRONGHOLD_STAGES.includes(context.before.objective.end)) {
     if (!seen.blocks.some((block) => typeOf(block).startsWith('end_portal_frame'))) return seekStronghold({ ...context, before: memory }, intent)
     const center = context.exploration.stronghold?.center
     // The lava leaves no way round the frames, but every one of them can be seen from on top.
