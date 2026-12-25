@@ -10,6 +10,7 @@ import { DEFAULT_MELEE_REACH } from '../domain/interactions/melee-attack.js'
 import { GoalStageId } from '../domain/goal-catalog.js'
 import { EYE_LEVEL_OFFSET } from '../domain/in-memory-player.js'
 import { betterWeapon } from './stages/a.js'
+import { ENDER_EYE_GOAL } from './stages/d.js'
 import { decideAutopilot, type AutopilotDecision, type AutopilotMemory } from './decide.js'
 import { cuttable, DIG_FLOOR_Y, HEADINGS, cellBefore, fillStep, headingTowards, oppositeHeading, poolCellOf, roomStep, stairStep, tunnelEnds, tunnelStep, type Column, type Heading } from './dig.js'
 import type { AutopilotIntent, AutopilotOutcome } from './intent.js'
@@ -63,6 +64,7 @@ const SURFACE_LEVEL = 60
 /** Rock lies over the next room when it is cut this far from the last. */
 const ROOM_STEP = 5
 const GATE_STAGES: ReadonlyArray<string> = ['portal-frame', 'enter-nether']
+const STRONGHOLD_STAGES: ReadonlyArray<string> = ['stronghold', 'insert-eye', 'enter-end']
 
 /** Mobs are looked for this far from the gate, so that the way back stays short. */
 const HUNT_RADIUS = 64
@@ -570,7 +572,8 @@ const seekStronghold = (from: Context, onward: AutopilotIntent): AutopilotDecisi
   const stronghold = { ...found, first, ...(center === undefined ? {} : { center }) }
   const context: Context = { ...out.context, exploration: { ...out.context.exploration, stronghold } }
   if (center !== undefined) return enterStronghold(context, stronghold, center)
-  if (found?.second === true) return act(context, before, onward)
+  // The second throw has to leave enough for the frames.
+  if (found?.second === true || countOf(observation, 'eye_of_ender') < ENDER_EYE_GOAL) return act(context, before, onward)
   const feet = observation.pose.feetPosition
   const { origin } = first
   if (Math.abs((feet.x - origin.x) * first.bearing.z - (feet.z - origin.z) * first.bearing.x) < ASIDE_OFFSET) {
@@ -616,11 +619,12 @@ const enterGate = (context: Context, gate: BlockPosition): AutopilotDecision => 
   return entering._tag === 'Continue' ? act(context, before, entering.intent) : toGate(context, gate)
 }
 
+const countOf = (observation: AutopilotObservation, item: string): number => observation.storage.inventory.slots.reduce((sum, slot) => sum + (slot?.item === item ? slot.count : 0), 0)
+
 /** What a portal takes is at hand, but no gate stands yet and the player is too high up for one. */
 const aboveGateLevel = ({ observation, exploration, before }: Context): boolean => {
-  const has = (item: string, amount: number) => observation.storage.inventory.slots.reduce((sum, slot) => sum + (slot?.item === item ? slot.count : 0), 0) >= amount
   const { dimension, y } = observation.pose.feetPosition
-  return GATE_STAGES.includes(before.objective.end) && dimension === 'overworld' && Math.floor(y) > GATE_LEVEL && exploration.places[gateKey('overworld')] === undefined && has('obsidian', 10) && has('flint_and_steel', 1)
+  return GATE_STAGES.includes(before.objective.end) && dimension === 'overworld' && Math.floor(y) > GATE_LEVEL && exploration.places[gateKey('overworld')] === undefined && countOf(observation, 'obsidian') >= 10 && countOf(observation, 'flint_and_steel') >= 1
 }
 
 /** Down at the level for a gate, cut a room with a wall to build it against, and where that will not do another one deeper down. */
@@ -637,7 +641,6 @@ const makeSite = (context: Context, seen: AutopilotObservation): AutopilotDecisi
 
 const search = (context: Context, seen: AutopilotObservation, reason: GaveUpReason, gaveUp: AutopilotDecision): AutopilotDecision => {
   const { before, observation } = context
-  const count = (item: string) => observation.storage.inventory.slots.reduce((sum, slot) => sum + (slot?.item === item ? slot.count : 0), 0)
   switch (reason) {
     case 'NoVisibleLog': return searchSurface(context, seen, { blocks: ['oak_log'] })
     case 'NoVisibleAnimal': {
@@ -656,7 +659,7 @@ const search = (context: Context, seen: AutopilotObservation, reason: GaveUpReas
     case 'NoVisibleStone': return digsStone(context, seen)
     case 'NoVisibleOre': return dig(context, ORE_CELLS)
     case 'NoVisibleFluid':
-      if (count('water_bucket') === 0) return searchSurface(context, seen, { blocks: ['water'] })
+      if (countOf(observation, 'water_bucket') === 0) return searchSurface(context, seen, { blocks: ['water'] })
       return before.objective.end === 'obsidian' ? digToLava(context) : gaveUp
     case 'NoPlacementSpace': return GATE_STAGES.includes(before.objective.end) ? makeSite(context, seen) : makeRoom(context)
     case 'NoWalkableFloor': return makeRoom(context)
@@ -671,7 +674,7 @@ const reachable = (context: Context, seen: AutopilotObservation, memory: Inner, 
     const enderman = seen.entities.filter((entity) => entity.kind === 'enderman').sort((a, b) => horizontal(feet, a.position) - horizontal(feet, b.position))[0]
     if (enderman !== undefined) return reachable(context, seen, memory, { _tag: 'Attack', target: enderman.id })
   }
-  if (intent._tag === 'Walk' && feet.dimension === 'overworld' && memory.end?.bearing !== undefined) {
+  if (intent._tag === 'Walk' && feet.dimension === 'overworld' && memory.end?.bearing !== undefined && STRONGHOLD_STAGES.includes(context.before.objective.end)) {
     if (!seen.blocks.some((block) => typeOf(block).startsWith('end_portal_frame'))) return seekStronghold({ ...context, before: memory }, intent)
     const center = context.exploration.stronghold?.center
     // The lava leaves no way round the frames, but every one of them can be seen from on top.

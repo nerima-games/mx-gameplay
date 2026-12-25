@@ -1,4 +1,4 @@
-import { NonNegativeTickCount, PositionAxis, blockTypeOfId, position } from '@nerima-games/mc-kernel'
+import { NonNegativeTickCount, PositionAxis, StackCount, blockTypeOfId, position } from '@nerima-games/mc-kernel'
 import { craftGrid } from '@nerima-games/mc-sim'
 import { END_PORTAL_FRAME_OFFSETS } from '@nerima-games/mc-worldgen'
 import { Result } from 'effect'
@@ -9,7 +9,7 @@ import { betterWeapon } from './a.js'
 import { decideGroupC } from './c.js'
 
 const eyeOfEnder = Result.getOrThrow(craftGrid(2, 1, ['ender_pearl', 'blaze_powder']))
-const ENDER_EYE_GOAL = 13
+export const ENDER_EYE_GOAL: StackCount = StackCount(13)
 const STRONGHOLD_STEP = 24
 const RING_WALK_RADIUS = 4
 const RING_WALK_STEP_RADIANS = Math.PI / 4

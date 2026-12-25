@@ -916,7 +916,8 @@ describe('stronghold decisions', () => {
   const first = sighting(8.5, 8.5, 1, 0)
   const seeking = (latest: ReturnType<typeof sighting> | undefined, changes: Partial<AutopilotExploration> = {}): AutopilotMemory => ({ ...layered(changes, 'insert-eye'), end: latest === undefined ? {} : latest as NonNullable<AutopilotMemory['end']> })
   const onward: AutopilotIntent = { _tag: 'Walk', destination: at(32.5, 64, 8.5) }
-  const next = (memory: AutopilotMemory, observation = see()) => intending(onward, observation, memory)
+  const EYES: Stacks[number] = ['eye_of_ender', 13]
+  const next = (memory: AutopilotMemory, observation = see({}, [EYES])) => intending(onward, observation, memory)
   const forever = SimulationTick(9_999_999)
 
   it('takes two bearings to cross only where both eyes flew towards', () => {
@@ -935,7 +936,7 @@ describe('stronghold decisions', () => {
   it('goes on level a stretch at a time where a side cannot be walked to', () => {
     const key = ExplorationKey('place:aside1')
     const lost = (best: number, misses: number, escaped?: true) => ({ approach: { key, tried: { [key]: { best: ExplorationDistance(best), misses: ExplorationCount(misses), ...(escaped === undefined ? {} : { escaped }) } } } })
-    const run = (changes: Partial<AutopilotExploration>) => next(seeking(first, changes), see({}, [['cobblestone', 4]]))
+    const run = (changes: Partial<AutopilotExploration>) => next(seeking(first, changes), see({}, [['cobblestone', 4], EYES]))
     const begun = run(lost(0, 2))
     expect(begun.memory.exploration?.approach?.tried[key]).toMatchObject({ best: expect.closeTo(100, 0), misses: 0, escaped: true })
     expect(begun.memory.exploration?.last?.key).toMatch(/^reach:/)
@@ -944,7 +945,7 @@ describe('stronghold decisions', () => {
   })
 
   it('throws again once far enough aside, or where no side can be reached', () => {
-    const thrown = next(seeking(first, { stronghold: { first } }), see({ pose: poseAt(70.5, 64, 70.5) }))
+    const thrown = next(seeking(first, { stronghold: { first } }), see({ pose: poseAt(70.5, 64, 70.5) }, [EYES]))
     expect(act(thrown)).toMatchObject({ _tag: 'Wait' })
     expect(thrown.memory.end).toEqual({ origin: first.origin })
     const barred = { [ExplorationKey('place:aside1')]: forever, [ExplorationKey('place:aside-1')]: forever }
@@ -953,6 +954,11 @@ describe('stronghold decisions', () => {
     expect(thrown.memory.exploration?.stronghold).toEqual({ first, second: true })
     // Two eyes are all there is to spare, even when the second one was thrown from the same place.
     expect(act(next({ ...still.memory, end: first as NonNullable<AutopilotMemory['end']> }))).toEqual(onward)
+  })
+
+  it('follows the one bearing with no eye to spare, and lets a chore walk where it will', () => {
+    expect(act(next(seeking(first), see({}, [['eye_of_ender', 12]])))).toEqual(onward)
+    expect(act(next({ ...seeking(first), objective: stage('cook-meat').objective }))).toEqual(onward)
   })
 
   it('climbs out of a hole before it looks for the stronghold', () => {
