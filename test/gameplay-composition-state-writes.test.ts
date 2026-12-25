@@ -50,6 +50,7 @@ import {
   requestBlockPlacement,
   requestBlockPlacementCommand,
   requestBlockUse,
+  drainBlockPlacementResults,
   drainBlockUseResults,
   setPlayerDead,
   requestTargetedBlockPlacement,
@@ -323,6 +324,33 @@ describe('the registered production composition reaches the C7 state writer', ()
         { position: upper, block: blockId('door'), state: { facing: 'north', hinge: 'left', half: 'upper', open: false } },
       ])
       expect(yield* Ref.get(composition.state.consumedItems)).toStrictEqual(['door'])
+    }),
+  )
+
+  it.effect('places a targeted bed over two cells for one item', () =>
+    Effect.gen(function* () {
+      const support = fixtureBlockPosition(0, 1, 0)
+      const foot = fixtureBlockPosition(0, 1, 1)
+      const beyond = fixtureBlockPosition(1, 1, 1)
+      const slots = [...emptySlots()]
+      slots[0] = Result.getOrThrow(makeItemStack('bed', 1))
+      const composition = yield* makeProductionComposition([[support, cell('stone', stateFor('stone'))]], slots)
+      yield* requestBlockPlacementCommand(composition.state, {
+        requestId: 'bed-placement',
+        positionKey: blockPositionKeyOf(foot),
+        heldItem: 'bed',
+        targeting: { facing: 'east', hitFace: 'south', hitY: Schema.decodeUnknownSync(StairHitHeightSchema)(0.5) },
+      })
+      yield* runFrames(composition.stages, 1, FRAME_DELTA)
+
+      expect(composition.stateWorld.batches.map(({ edits }) => edits)).toMatchObject([[
+        { position: foot, block: blockId('bed'), state: { facing: 'east', part: 'foot' } },
+        { position: beyond, block: blockId('bed'), state: { facing: 'east', part: 'head' } },
+      ]])
+      expect(yield* drainBlockPlacementResults(composition.state)).toMatchObject([
+        { success: true, consumed: true, outcome: { _tag: 'Placed', alsoPlaced: [beyond] } },
+      ])
+      expect(yield* Ref.get(composition.state.consumedItems)).toStrictEqual(['bed'])
     }),
   )
 

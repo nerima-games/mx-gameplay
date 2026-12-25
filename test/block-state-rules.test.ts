@@ -564,6 +564,48 @@ describe('block state rules', () => {
     }),
   )
 
+  it.effect('bed placement writes the foot here and the head in the cell ahead', () =>
+    Effect.gen(function* () {
+      for (const facing of ['north', 'east', 'south', 'west'] as const) {
+        const head = step(position, facing)
+        const world = memoryWorld([[head, { block: blockId('water'), state: stateOf('water') }]])
+
+        expect(yield* applyRuleAt(world.port, { _tag: 'PlaceBed', facing }), facing).toMatchObject({ _tag: 'Applied' })
+        expect(world.writes, facing).toStrictEqual([[
+          { position, block: blockId('bed'), state: { facing, occupied: false, part: 'foot' } },
+          { position: head, block: blockId('bed'), state: { facing, occupied: false, part: 'head' } },
+        ]])
+      }
+    }),
+  )
+
+  it.effect('bed placement writes nothing without two free, readable cells', () =>
+    Effect.gen(function* () {
+      const placeBed = { _tag: 'PlaceBed', facing: 'east' } as const
+      const head = step(position, 'east')
+      const stone = { block: blockId('stone'), state: stateOf('stone') }
+      for (const cells of [[[position, stone]], [[head, stone]]] as const) {
+        const world = memoryWorld(cells)
+        expect(yield* applyRuleAt(world.port, placeBed)).toStrictEqual({ _tag: 'InvalidState', position })
+        expect(world.writes).toHaveLength(0)
+      }
+
+      const world = memoryWorld([])
+      for (const missing of [position, head]) {
+        const port: BlockStateWorldPort = {
+          ...world.port,
+          read: (at) => keyOf(at) === keyOf(missing)
+            ? Effect.succeed({ _tag: 'Unavailable', reason: 'ChunkNotLoaded' })
+            : world.port.read(at),
+        }
+        expect(yield* applyRuleAt(port, placeBed)).toStrictEqual({
+          _tag: 'Unavailable', position: missing, reason: 'ChunkNotLoaded',
+        })
+      }
+      expect(world.writes).toHaveLength(0)
+    }),
+  )
+
   it.effect('door placement rejects overflow, occupied cells, failed reads, and unsupported writes', () =>
     Effect.gen(function* () {
       const upperPosition = above(position)
