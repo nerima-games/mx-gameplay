@@ -214,7 +214,9 @@ import {
   type BlockStateRuleRequest,
   type BlockStateRuleOutcome,
   type SaplingTreeSpaceResult,
+  isPlayerFacingBlockType,
   isRedstoneComponentType,
+  oppositeFacing,
   redstonePlacementFacing,
 } from '../domain/interactions/block-state-rules.js'
 import { cropDrops } from '../domain/interactions/crop-drops.js'
@@ -2855,7 +2857,13 @@ const processPlacement = (
                     block: blockType,
                     facing: redstonePlacementFacing(blockType, targeting),
                   }
-                : undefined
+                : isPlayerFacingBlockType(blockType) && targeting !== undefined && blockStateWorld !== undefined
+                  ? {
+                      _tag: 'PlacePlayerFacingBlock',
+                      block: blockType,
+                      facing: oppositeFacing(targeting.facing),
+                    }
+                  : undefined
 
         let committedEdits: ReadonlyArray<Readonly<{ position: BlockPosition; block: BlockId }>> = planned.edits
         let placementOutcome: typeof planned.outcome = planned.outcome

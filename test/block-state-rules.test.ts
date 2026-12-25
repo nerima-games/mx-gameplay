@@ -46,6 +46,7 @@ import {
   type HorizontalBlockStateFacing,
   type SaplingTreeSpaceStatus,
   REDSTONE_COMPONENT_TYPES,
+  PLAYER_FACING_BLOCK_TYPES,
   redstonePlacementFacing,
 } from '../src/domain/interactions/block-state-rules.js'
 import { makeBlockStateRulesStage } from '../src/stages/block-state-rules-stage.js'
@@ -1330,6 +1331,27 @@ describe('redstone components', () => {
   it.effect('refuses an occupied cell', () => Effect.gen(function* () {
     const world = memoryWorld([[position, { block: blockId('stone'), state: {} }]])
     const outcome = yield* applyRuleAt(world.port, { _tag: 'PlaceRedstoneComponent', block: 'repeater', facing: 'east' })
+    expect(outcome._tag).toBe('InvalidState')
+    expect(world.writes).toEqual([])
+  }))
+
+  it.effect('writes a player-facing container with its default state and the chosen facing', () => Effect.gen(function* () {
+    for (const block of PLAYER_FACING_BLOCK_TYPES) {
+      for (const facing of ['north', 'east', 'south', 'west'] as const) {
+        const world = memoryWorld([])
+        const outcome = yield* applyRuleAt(world.port, { _tag: 'PlacePlayerFacingBlock', block, facing })
+        expect(outcome._tag).toBe('Applied')
+        expect(world.cells.get(keyOf(position))).toEqual({
+          block: blockId(block),
+          state: { ...stateOf(block), facing },
+        })
+      }
+    }
+  }))
+
+  it.effect('refuses a player-facing container in an occupied cell', () => Effect.gen(function* () {
+    const world = memoryWorld([[position, { block: blockId('stone'), state: {} }]])
+    const outcome = yield* applyRuleAt(world.port, { _tag: 'PlacePlayerFacingBlock', block: 'chest', facing: 'east' })
     expect(outcome._tag).toBe('InvalidState')
     expect(world.writes).toEqual([])
   }))
