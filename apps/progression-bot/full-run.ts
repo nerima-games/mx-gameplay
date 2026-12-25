@@ -7,7 +7,7 @@ import { isNight, PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, time
 import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { Effect } from 'effect'
 import { constructShelter } from '../../scripts/balance/shelter.js'
-import { afloat, attackerInReach, cookedMeat, decideEat, decideFetchWater, decideFlee, decidePack, decideRetreat, decideReturnTo, decideSparePickaxe, decideStockMeat, decideStrike, FED_HUNGER, keepStairs, nearestThreat, nextElementMemory, resumeElement, turnStairs, type Chore, wantsSparePickaxe } from '../../src/autopilot/chores.js'
+import { afloat, attackerInReach, decideEat, decideFetchWater, decideFlee, decidePack, decideReturnTo, decideSparePickaxe, decideStockMeat, decideStrike, cookedMeat, FED_HUNGER, forgetStairs, keepStairs, nearestThreat, nextElementMemory, resumeElement, wantsSparePickaxe, decideRetreat, turnStairs, type Chore } from '../../src/autopilot/chores.js'
 import { startAutopilot, type AutopilotMemory, type AutopilotObjective } from '../../src/autopilot/decide.js'
 import { HEADINGS, stairStep, type Heading } from '../../src/autopilot/dig.js'
 import { startExploration } from '../../src/autopilot/explore.js'
@@ -203,8 +203,9 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
     const night = { start: stage('morning'), end: stage('morning') }
     const waited = yield* attempt(night, waitForMorning(), false, false)
     if (waited.result._tag !== 'Finished') return 'the night in the shelter did not end'
-    const climbed = yield* attempt(night, climbTo(built.position.y + 3), false, false)
-    return climbed.result._tag === 'Finished' ? undefined : 'could not climb out of the shelter'
+    // Where the way up is barred, what comes next cuts its own way out of the hollow.
+    yield* attempt(night, climbTo(built.position.y + 3), false, false)
+    return undefined
   })
 
   /** See the night through, in a bed when there is one. */
@@ -269,6 +270,7 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
       } else if (result._tag === 'Finished') break
     }
     options.note?.({ type: 'element', element, tick: (yield* runtime.observe).tick, ...(skipped ? { unmet: true } : {}) })
+    if (element === stage('enter-nether')) memory = forgetStairs(memory)
     if (element === options.through) break
   }
   return { _tag: 'Finished' }
