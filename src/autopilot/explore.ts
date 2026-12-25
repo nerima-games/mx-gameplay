@@ -705,8 +705,11 @@ const reachable = (context: Context, seen: AutopilotObservation, memory: Inner, 
   }
   if (intent._tag === 'Walk' && feet.dimension === 'overworld' && memory.end?.bearing !== undefined && STRONGHOLD_STAGES.includes(context.before.objective.end)) {
     const frame = seen.blocks.find((block) => typeOf(block).startsWith('end_portal_frame'))
-    if (frame === undefined) return seekStronghold({ ...context, before: memory }, intent)
-    const center = context.exploration.stronghold?.center
+    const { center, dug } = context.exploration.stronghold ?? {}
+    const here = columnOf(context.observation)
+    // Through a hole still too low to pass, the frames are in sight before the way in is cut.
+    const outside = dug === true && center !== undefined && Math.max(Math.abs(here.x - center.x), Math.abs(here.z - center.z)) > PORTAL_APPROACH
+    if (frame === undefined || outside) return seekStronghold({ ...context, before: memory }, intent)
     // The lava leaves no way round the frames, and each hides another from outside, but from between them all twelve are in sight.
     if (center !== undefined) return act(context, memory, { _tag: 'Walk', destination: position(PositionAxis(center.x + 0.5), PositionAxis(frame.position.y), PositionAxis(center.z + 0.5)) })
   }
