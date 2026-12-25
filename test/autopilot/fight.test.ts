@@ -72,7 +72,7 @@ describe('fighting an enderman', () => {
       yield* world.entities.spawn({ kind: EntityKind('enderman'), feetPosition: position(x, 64, z), healthPoints: EntityHealthPoints(healthPoints ?? 40), behaviour: hostileMobSnapshot(STEADY_ENDERMAN, anger) })
     }
     const stores = { forDimension: () => world.chunkStore }
-    return { stores, world, runtime: yield* makeHeadlessRuntime(world, RandomSeed(1), stores) }
+    return { stores, runtime: yield* makeHeadlessRuntime(world, RandomSeed(1), stores) }
   })
 
   // Angry ones jump about at random and may both be gone from sight after one walk, so the wall is no further than that.
@@ -111,16 +111,22 @@ describe('fighting an enderman', () => {
     expect(yield* healthOf(runtime)).toBe(13)
   }))
 
-  it.effect.each([['resting after its own', 6], ['going for the drop', 24]] as const)('stops %s once another enderman strikes', ([, arrival]) => Effect.gen(function* () {
-    const { runtime, stores, world } = yield* field([0.5, 64, 0.5], [{ x: 0.5, z: -1.9, healthPoints: 1 }])
-    const [target] = (yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)).state.entities
+  it.effect.each([['resting after its own', 6], ['going for the drop', 23]] as const)('stops %s once another enderman strikes', ([, arrival]) => Effect.gen(function* () {
+    const { runtime, stores } = yield* field([0.5, 64, 0.5], [{ x: 0.5, z: -1.9, healthPoints: 1 }, { x: 1.1, z: 0.9 }])
+    const [target, other] = (yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)).state.entities
+    const provokeOther = Effect.gen(function* () {
+      const { revision, state } = yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)
+      const behaviour = hostileMobSnapshot(STEADY_ENDERMAN, { endermanAnger: { target: PLAYER_BLAST_ENTITY_ID, stareTicks: 5, expiresAt: SimulationTick(600) } })
+      const entities = state.entities.map((entity) => entity.id === other!.id ? { ...entity, behaviour } : entity)
+      yield* runtime.coordinator.commit({ expectedRevision: revision, expectedDimensions: [], changes: [{ ownerId: GAMEPLAY_ENTITIES_OWNER_ID, state: { ...state, entities } }] })
+    })
     let ticks = 0
     let struckAt: number | undefined
     const tick: typeof runtime.tick = (input) => Effect.gen(function* () {
       yield* runtime.tick(input)
       ticks += 1
       if (struckAt === undefined && (yield* healthOf(runtime)) === 13) struckAt = ticks
-      if (ticks === arrival) yield* world.entities.spawn({ kind: EntityKind('enderman'), feetPosition: position(1.3, 64, 1.3), healthPoints: EntityHealthPoints(40), behaviour: hostileMobSnapshot(STEADY_ENDERMAN, { endermanAnger: { target: PLAYER_BLAST_ENTITY_ID, stareTicks: 5, expiresAt: SimulationTick(600) } }) })
+      if (ticks === arrival) yield* Effect.orDie(provokeOther)
     })
     const timed: typeof runtime = Object.create(runtime, { tick: { value: tick, enumerable: true } })
     expect(yield* attackHeadless(timed, stores, { _tag: 'Attack', target: target!.id }, undefined)).toEqual({ _tag: 'Completed' })
