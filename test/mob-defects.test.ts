@@ -357,6 +357,21 @@ describe('J-06 an enderman in daylight', () => {
   })
 })
 
+describe('J-06 an enderman in daylight without a usable roll', () => {
+  it('reports the fault and stays', () => {
+    const roster = rosterWith(mobAt('enderman', 'enderman', 0.5, 64, 0.5, hostileMobSnapshot(STEADY_ENDERMAN)))
+    const swept = planMobRosterSweep(roster, {
+      target: position(20, 64, 0), simulationTick: SimulationTick(1), dt: DeltaTimeSecs(0.05), endermanGaze: observation,
+      undeadDaylight: new Map([[EntityId('enderman'), { exposed: true, inWater: false }]]),
+    }, Number.NaN)
+
+    expect(swept.faults).toStrictEqual([{
+      _tag: 'MobFrameRuleFault', entityId: EntityId('enderman'), failure: { _tag: 'InvalidFrameRollInput', field: 'seed' },
+    }])
+    expect(swept.teleports).toStrictEqual([])
+  })
+})
+
 describe('J-06 an enderman after a teleport', () => {
   it.effect('drops the body it had, so it is not carried back', () => Effect.gen(function* () {
     const blocks = new Map<string, ReturnType<typeof idOf>>()

@@ -8041,12 +8041,15 @@ describe('mobs that read their surroundings', () => {
       store: { ...harness.context.store, getLight: () => Effect.succeed({ _tag: 'Light' as const, sky: 15, block: 0 }) },
     }
     const stage = makeEntitiesStage(context)
-    let distance = 0
-    for (let tick = 0; tick < ticks && distance <= 4; tick += 1) {
-      await Effect.runPromise(stage.run(makeDeltaTimeSecs(0.05)).pipe(Effect.provide(FrameServicesLayer)))
-      const [moved] = (await Effect.runPromise(strictRoster(harness.coordinator))).state.entities
-      distance = Math.hypot(moved!.feetPosition.x - 8.5, moved!.feetPosition.z - 0.5)
-    }
+    const distance = await Effect.runPromise(Effect.gen(function* () {
+      let moved = 0
+      for (let tick = 0; tick < ticks && moved <= 4; tick += 1) {
+        yield* stage.run(makeDeltaTimeSecs(0.05))
+        const [current] = (yield* strictRoster(harness.coordinator)).state.entities
+        moved = Math.hypot(current!.feetPosition.x - 8.5, current!.feetPosition.z - 0.5)
+      }
+      return moved
+    }).pipe(Effect.provide(FrameServicesLayer)))
 
     expect(distance).toBeGreaterThan(4)
   })
