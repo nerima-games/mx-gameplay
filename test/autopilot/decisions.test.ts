@@ -89,6 +89,13 @@ describe('chore decisions', () => {
     expect(run(entity('dropped_item', 9.5, 8.5), entity('primed_tnt', 9.5, 8.5))).toMatchObject({ _tag: 'Place', target: { x: 9, y: 64, z: 8 } })
   })
 
+  it('places a furnace only on a floor it can reach', () => {
+    const inSightOnly = cube(4, 63, 6, 'stone')
+    const run = (blocks: AutopilotObservation['blocks']) => act(decideStockMeat({ ...stage('cook-meat'), selected: slot(1) }, see({ blocks }, [['beef', 8], ['furnace', 1]]), undefined))
+    expect(run([inSightOnly, cube(9, 63, 8, 'stone')])).toMatchObject({ _tag: 'Place', target: { x: 9, y: 64, z: 8 } })
+    expect(run([inSightOnly])).toBe('NoPlacementSpace')
+  })
+
   it('loads, fuels, waits for and empties the furnace', () => {
     const blocks = [cube(12, 64, 8, 'furnace'), cube(9, 64, 8, 'furnace')]
     const run = (items: Stacks, memory: AutopilotMemory) => decideStockMeat(memory, see({ blocks }, items), undefined)
@@ -269,6 +276,13 @@ describe('exploring decisions', () => {
     expect(act(intending({ _tag: 'Craft', grid, station: far }))).toMatchObject({ _tag: 'Walk' })
     expect(act(intending({ _tag: 'UseBlock', target: blockPosition(8, 80, 8) }))).toMatchObject({ _tag: 'Walk', destination: { x: 8.5, z: 8.5 } })
     expect(act(intending({ _tag: 'Attack', target: EntityId('gone') }))).toMatchObject({ _tag: 'Attack' })
+  })
+
+  it('uses a block 4.4 blocks away and walks to one 4.6 blocks away', () => {
+    const target = blockPosition(13, 65, 8)
+    const from = (distance: number) => act(intending({ _tag: 'UseBlock', target }, see({ pose: poseAt(13 - distance, 64, 8.5) })))
+    expect(from(4.4)).toEqual({ _tag: 'UseBlock', target })
+    expect(from(4.6)).toMatchObject({ _tag: 'Walk' })
   })
 
   it('walks back to a station out of sight and leaves out what is banned', () => {

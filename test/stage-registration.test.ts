@@ -99,6 +99,7 @@ import {
   type GameModule,
   type StageRegistration,
 } from '@nerima-games/mc-kernel'
+import { CREATIVE_BLOCK_REACH } from '../src/index'
 import { disturb, takeBatch } from '../src/domain/falling-block'
 import type { FluidWorkItem } from '../src/domain/fluid-frontier'
 import { chunkCoordsAround } from '../src/domain/chunk-window'
@@ -3930,6 +3931,46 @@ describe('the targeted-block family resolves through the same raycast as placeme
       const target = yield* resolveTargetedBlock(store.api, targetingContextFor(commit))
       expect(Option.getOrUndefined(target)?.position).toStrictEqual(AIMED_AT)
     }),
+  )
+
+  /** Aim at the near face of the farmland from this many blocks in front of it. */
+  const aimingFrom = (distance: number) =>
+    builtStagesInWorld(
+      world([[AIMED_AT, Option.getOrThrow(blockIdOf('farmland'))]]),
+      ['0,0'],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { playerPose: { ...AIMING_POSE, feetPosition: fixturePosition(0.5, 0, 1 + distance) } },
+    )
+
+  it.effect.each([{ distance: 4.4, reached: true }, { distance: 4.6, reached: false }])(
+    'survival reach at $distance blocks from the eyes is $reached',
+    ({ distance, reached }) =>
+      Effect.gen(function* () {
+        const { state, store, commit } = yield* aimingFrom(distance)
+        const targeting = cropTargetingContextFor(commit)
+        expect(Option.isSome(yield* resolveTargetedBlock(store.api, targeting))).toBe(reached)
+        expect(Option.isSome(yield* requestTargetedBlockBreak(state, store.api, targeting))).toBe(reached)
+        expect(Option.isSome(yield* requestTargetedCropPlanting(state, store.api, targeting, 'plant', 'potato'))).toBe(reached)
+        expect(yield* Ref.get(state.pendingBreaks)).toHaveLength(reached ? 1 : 0)
+        expect(yield* Ref.get(state.pendingItemUses)).toHaveLength(reached ? 1 : 0)
+      }),
+  )
+
+  it.effect.each([{ distance: 4.9, reached: true }, { distance: 5.1, reached: false }])(
+    'creative reach at $distance blocks from the eyes is $reached',
+    ({ distance, reached }) =>
+      Effect.gen(function* () {
+        const { state, store, commit } = yield* aimingFrom(distance)
+        const targeting = cropTargetingContextFor(commit)
+        expect(Option.isSome(yield* resolveTargetedBlock(store.api, targeting, CREATIVE_BLOCK_REACH))).toBe(reached)
+        expect(Option.isSome(yield* requestTargetedCropPlanting(state, store.api, targeting, 'plant', 'potato', CREATIVE_BLOCK_REACH))).toBe(reached)
+      }),
   )
 
   it.effect('resolveTargetedBlock is None when nothing is within reach', () =>

@@ -271,7 +271,7 @@ describe('headless runtime', () => {
 
   it.effect('mines only a visible block within reach over time', () => Effect.gen(function* () {
     const dirt = Option.getOrThrow(blockIdOf('dirt'))
-    for (const [distance, targetZ, wall, broken] of [[4.9, -1, false, true], [5.1, -1, false, false], [4.5, -1, true, false], [4.5, -10, false, false], [4.5, -10, true, false]] as const) {
+    for (const [distance, targetZ, wall, broken] of [[4.4, -1, false, true], [4.6, -1, false, false], [4.4, -1, true, false], [4.4, -10, false, false], [4.4, -10, true, false]] as const) {
       const blocks = new Map<string, typeof stone>([[`2,65,${targetZ}`, dirt]])
       for (let z = -1; z <= 6; z += 1) blocks.set(`2,63,${z}`, stone)
       if (wall) for (let y = 64; y <= 67; y += 1) blocks.set(`2,${y},${targetZ === -10 ? 0 : 2}`, stone)
