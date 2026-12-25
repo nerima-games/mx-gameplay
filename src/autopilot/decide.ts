@@ -2,6 +2,7 @@ import { blockTypeOfId, type BlockPosition, type ItemType, type PositionAxis, ty
 import { Result } from 'effect'
 import type { StorageLocation } from '@nerima-games/mc-sim'
 import { GoalStageId } from '../domain/goal-catalog.js'
+import type { AutopilotExploration } from './explore.js'
 import type { AutopilotIntent, AutopilotOutcome } from './intent.js'
 import type { AutopilotObservation } from './observation.js'
 import { decideGroupA } from './stages/a.js'
@@ -10,11 +11,11 @@ import { decideGroupC } from './stages/c.js'
 import { decideGroupD } from './stages/d.js'
 
 export type AutopilotObjective = Readonly<{ start: GoalStageId; end: GoalStageId }>
-export type AutopilotMemory = Readonly<{ objective: AutopilotObjective; seed: RandomSeed; selected?: StorageLocation; smeltPhase?: 'fuel' | 'wait' | 'collect'; pour?: Readonly<{ cell: BlockPosition; tick: AutopilotObservation['tick'] }>; eating?: Readonly<{ item: ItemType; count: StackCount }>; nightSeen?: boolean; end?: Readonly<{ bearing?: Readonly<{ x: PositionAxis; z: PositionAxis }>; origin?: Readonly<{ x: PositionAxis; z: PositionAxis }>; dragonDefeated?: boolean }> }>
+export type AutopilotMemory = Readonly<{ objective: AutopilotObjective; seed: RandomSeed; selected?: StorageLocation; smeltPhase?: 'fuel' | 'wait' | 'collect'; pour?: Readonly<{ cell: BlockPosition; tick: AutopilotObservation['tick'] }>; eating?: Readonly<{ item: ItemType; count: StackCount }>; nightSeen?: boolean; end?: Readonly<{ bearing?: Readonly<{ x: PositionAxis; z: PositionAxis }>; origin?: Readonly<{ x: PositionAxis; z: PositionAxis }>; dragonDefeated?: boolean }>; exploration?: AutopilotExploration }>
 export type AutopilotDecision =
   | { readonly _tag: 'Continue'; readonly memory: AutopilotMemory; readonly intent: AutopilotIntent }
   | { readonly _tag: 'Finished'; readonly memory: AutopilotMemory }
-  | { readonly _tag: 'GaveUp'; readonly memory: AutopilotMemory; readonly reason: 'UnsupportedObjective' | 'NoVisibleLog' | 'NoVisibleAnimal' | 'NoVisibleStone' | 'NoVisibleOre' | 'NoVisibleFluid' | 'NoVisibleGravel' | 'NoVisibleMob' | 'NoVisibleFortress' | 'NoVisibleStronghold' | 'NoFuel' | 'NoPlacementSpace' | 'NoWalkableFloor' }
+  | { readonly _tag: 'GaveUp'; readonly memory: AutopilotMemory; readonly reason: 'UnsupportedObjective' | 'NoVisibleLog' | 'NoVisibleAnimal' | 'NoVisibleStone' | 'NoVisibleOre' | 'NoVisibleFluid' | 'NoVisibleGravel' | 'NoVisibleMob' | 'NoVisibleFortress' | 'NoVisibleStronghold' | 'NoFuel' | 'NoPlacementSpace' | 'NoWalkableFloor' | 'SearchExhausted' }
   | { readonly _tag: 'GaveUp'; readonly memory: AutopilotMemory; readonly reason: 'ActionFailed'; readonly outcome: Exclude<AutopilotOutcome, { readonly _tag: 'Completed' }> }
 
 const groupBEnds: ReadonlyArray<GoalStageId> = ['torch', 'shelter-or-bed', 'morning', 'iron-ore', 'smelt-iron', 'iron-pickaxe', 'bucket', 'diamonds', 'diamond-pickaxe', 'obsidian'].map((end) => GoalStageId(end))

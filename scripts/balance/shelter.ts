@@ -117,7 +117,8 @@ const chooseColumn = (seen: ReadonlyMap<string, Reading>, fluids: ReadonlySet<st
     .sort((a, b) => Number(a.crowded) - Number(b.crowded) || a.distance - b.distance)[0]?.stand
 }
 
-export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi): Effect.Effect<{ status: 'unmeasurable', reason: string, operations: OperationRecord[], columns: Cell[] } | { status: 'closed', reason: string, operations: OperationRecord[], columns: Cell[], position: { x: number, y: number, z: number } }, unknown> => Effect.gen(function* () {
+/** A measurement gives up once night has begun; `finishAfterDusk` keeps building through it. */
+export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi, { finishAfterDusk = false }: Readonly<{ finishAfterDusk?: boolean }> = {}): Effect.Effect<{ status: 'unmeasurable', reason: string, operations: OperationRecord[], columns: Cell[] } | { status: 'closed', reason: string, operations: OperationRecord[], columns: Cell[], position: { x: number, y: number, z: number } }, unknown> => Effect.gen(function* () {
   const context = { coordinator: runtime.coordinator, playerOwnerId: GAMEPLAY_PLAYER_OWNER_ID, entitiesOwnerId: GAMEPLAY_ENTITIES_OWNER_ID }
   const operations: OperationRecord[] = []
   /** Where digging began, one entry per attempt. */
@@ -134,7 +135,7 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi)
     const health = (yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints
     operations.push({ tick: current.tick, intent, result: health <= 0 ? 'dead' : intent, position: current.pose.feetPosition, health })
     if (health <= 0) abandoned = 'player died while constructing shelter'
-    else if (isNight(current.time)) abandoned ??= 'night began before the shelter was closed'
+    else if (!finishAfterDusk && isNight(current.time)) abandoned ??= 'night began before the shelter was closed'
     return current
   })
   const storage = Effect.map(runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema), (snapshot) => snapshot.state)

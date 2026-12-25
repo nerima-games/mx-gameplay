@@ -11,7 +11,9 @@ import { makeHeadlessBedPort } from '../../../src/headless/bed.js'
 import { makeHeadlessRuntime, type HeadlessRuntime } from '../../../src/headless/runtime.js'
 import { ChunkRadius, loadTerrainAround, withTerrainStreaming } from '../../../src/headless/streaming.js'
 import { GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../../../src/stages/gameplay-owner-registrations.js'
+import type { AutopilotObservation } from '../../../src/autopilot/observation.js'
 import { inventoryGoals } from '../../../src/stages/goal-observation.js'
+import { RUN_ELEMENTS, runFullRun, type RunElement } from '../full-run.js'
 import { runProgressionBot } from '../main.js'
 
 const RADIUS = ChunkRadius(3)
@@ -20,10 +22,11 @@ const CHUNK_CAPACITY = ChunkCapacity(4096)
 
 const stages = GOAL_CATALOG.flatMap((goal) => goal.stages)
 
-export type RunSeedOptions = Readonly<{ seed: number; objective: GoalStageId; maxTicks: number }>
+/** With `through`, the run takes the elements of a full run in order up to that one, and `objective` is not used. */
+export type RunSeedOptions = Readonly<{ seed: number; objective: GoalStageId; maxTicks: number; through?: RunElement }>
 
 export const parseRunSeedArgs = (args: ReadonlyArray<string>): RunSeedOptions => {
-  const { values } = parseArgs({ args: [...args], options: { seed: { type: 'string' }, objective: { type: 'string', default: 'return-portal' }, 'max-ticks': { type: 'string' } } })
+  const { values } = parseArgs({ args: [...args], options: { seed: { type: 'string' }, objective: { type: 'string', default: 'return-portal' }, through: { type: 'string' }, 'max-ticks': { type: 'string' } } })
   const integer = (name: string, text: string | undefined, minimum: number): number => {
     const value = text === undefined || text.trim() === '' ? Number.NaN : Number(text)
     if (!Number.isSafeInteger(value) || value < minimum) throw new Error(`--${name} must be an integer of at least ${minimum}`)
@@ -31,7 +34,9 @@ export const parseRunSeedArgs = (args: ReadonlyArray<string>): RunSeedOptions =>
   }
   const objective = GoalStageId(values.objective)
   if (!stages.some((stage) => stage.id === objective)) throw new Error(`--objective is not a goal stage: ${values.objective}`)
-  return { seed: integer('seed', values.seed, 0), objective, maxTicks: integer('max-ticks', values['max-ticks'], 1) }
+  const through = RUN_ELEMENTS.find((element) => element === values.through)
+  if (values.through !== undefined && through === undefined) throw new Error(`--through is not an element of a full run: ${values.through}`)
+  return { seed: integer('seed', values.seed, 0), objective, maxTicks: integer('max-ticks', values['max-ticks'], 1), ...(through === undefined ? {} : { through }) }
 }
 
 type Write = (record: Readonly<Record<string, unknown>>) => void
@@ -43,16 +48,16 @@ class RunCut {
   }
 }
 
-export type RunOutcome = RunCut['outcome'] | Exclude<Effect.Success<ReturnType<typeof runProgressionBot>>['_tag'], 'Stopped'>
+export type RunOutcome = RunCut['outcome'] | 'Finished' | 'GaveUp'
 
 /** Run the bot from logs to the objective, running no tick past the limit, and report each stage as the game completes it. */
 export const reportRun = (
   runtime: HeadlessRuntime,
   stores: ChunkStoreRegistryApi,
   time: TimeServiceApi,
-  { seed, objective, maxTicks }: RunSeedOptions,
+  { seed, objective, maxTicks, through }: RunSeedOptions,
   write: Write,
-): Effect.Effect<RunOutcome, Effect.Error<ReturnType<typeof runProgressionBot>>> => Effect.gen(function* () {
+): Effect.Effect<RunOutcome, unknown> => Effect.gen(function* () {
   const reached = new Set<GoalStageId>()
   const report = (progress: GoalProgress, at: number): void => {
     for (const stage of Object.values(progress).flatMap((done) => [...(done ?? [])])) {
@@ -71,22 +76,27 @@ export const reportRun = (
   const bed = makeHeadlessBedPort({ coordinator: runtime.coordinator, stores, time, weather: runtime.state.weather, tick })
   const limited: HeadlessRuntime = Object.create(runtime, { tick: { value: tick, enumerable: true }, bed: { value: bed, enumerable: true } })
   // Crafting advances no tick, so an item can be made and used up between two of them.
-  const observed = runProgressionBot(limited, stores, { start: GoalStageId('logs'), end: objective }, RandomSeed(seed), (observation) => {
-    report(updateGoalProgress(GOAL_CATALOG, {}, observation.goals), observation.tick)
+  const watch = (observation: AutopilotObservation): void => { report(updateGoalProgress(GOAL_CATALOG, {}, observation.goals), observation.tick) }
+  const single = runProgressionBot(limited, stores, { start: GoalStageId('logs'), end: objective }, RandomSeed(seed), (observation) => {
+    watch(observation)
     return false
-  })
-  const end = yield* observed.pipe(
-    Effect.flatMap((result) => result._tag === 'Stopped' ? Effect.die(new Error('the seed runner never asks the bot to stop')) : Effect.succeed({
-      outcome: result._tag,
-      ...(result._tag === 'GaveUp' ? { reason: result.reason, ...(result.reason === 'ActionFailed' ? { failure: result.outcome } : {}) } : {}),
-    })),
+  }).pipe(Effect.flatMap((result) => result._tag === 'Stopped' ? Effect.die(new Error('the seed runner never asks the bot to stop')) : Effect.succeed({
+    outcome: result._tag,
+    ...(result._tag === 'GaveUp' ? { reason: result.reason, ...(result.reason === 'ActionFailed' ? { failure: result.outcome } : {}) } : {}),
+  })))
+  const full = (last: RunElement) => runFullRun(limited, stores, RandomSeed(seed), { through: last, note: write, watch }).pipe(Effect.map((result) => ({
+    outcome: result._tag,
+    ...(result._tag === 'GaveUp' ? { reason: result.reason, element: result.element, ...(result.outcome === undefined ? {} : { failure: result.outcome }) } : {}),
+  })))
+  const run: Effect.Effect<Readonly<{ outcome: RunOutcome }>, unknown> = through === undefined ? single : full(through)
+  const end = yield* run.pipe(
     Effect.catchDefect((defect) => defect instanceof RunCut ? Effect.succeed({ outcome: defect.outcome }) : Effect.die(defect)),
   )
   const frame = yield* runtime.observe
   const storage = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)
   report(updateGoalProgress(GOAL_CATALOG, yield* Ref.get(runtime.state.goalProgress), inventoryGoals(storage.state)), frame.tick)
   write({
-    type: 'result', seed, objective, maxTicks, ...end,
+    type: 'result', seed, ...(through === undefined ? { objective } : { through }), maxTicks, ...end,
     tick: frame.tick,
     health: (yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints,
     position: frame.pose.feetPosition,

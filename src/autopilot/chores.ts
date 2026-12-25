@@ -1,0 +1,143 @@
+/**
+ * Work that belongs to no goal stage: eating, laying in meat and getting away
+ * from danger. Each is a pure decision in the shape of `decideAutopilot`, so the
+ * exploring layer can search and retry for it too.
+ */
+import { BlockAxis, NonNegativeTickCount, PositionAxis, SimulationTick, StackCount, blockPosition, blockTypeOfId, position, type ItemType } from '@nerima-games/mc-kernel'
+import { VANILLA_FUEL_RULES, VANILLA_SMELTING_RECIPES, craftGrid } from '@nerima-games/mc-sim'
+import type { EntityKind } from '@nerima-games/mc-sim'
+import { Array as Arr, Brand, Option, Result } from 'effect'
+import { startAutopilot, type AutopilotDecision, type AutopilotMemory, type AutopilotObjective } from './decide.js'
+import { ExplorationCount, ExplorationKey, type AutopilotExploration } from './explore.js'
+import type { AutopilotIntent, AutopilotOutcome } from './intent.js'
+import type { AutopilotObservation } from './observation.js'
+
+const RAW_MEATS = ['beef', 'porkchop', 'chicken', 'mutton'] as const
+const COOKED_MEATS = ['cooked_beef', 'cooked_porkchop', 'cooked_chicken', 'cooked_mutton'] as const
+const ANIMALS: ReadonlyArray<string> = ['cow', 'pig', 'chicken', 'sheep']
+/** Cooked meat to have in hand before going underground. */
+export const MEAT_STOCK = 8
+/** Eating stops here; a fuller bar would waste the meat. */
+export const FED_HUNGER = 18
+const FLEE_DISTANCE = 8
+const TICKS_PER_SECOND = 20
+
+const planksGrid = Result.getOrThrow(craftGrid(1, 1, ['oak_log']))
+const furnaceGrid = Result.getOrThrow(craftGrid(3, 3, ['cobblestone', 'cobblestone', 'cobblestone', 'cobblestone', undefined, 'cobblestone', 'cobblestone', 'cobblestone', 'cobblestone']))
+
+const burnSecs = (fuel: string) => Number(Option.getOrThrow(Arr.findFirst(VANILLA_FUEL_RULES, (rule) => rule.fuel === fuel)).burnTimeSecs)
+const cookSecs = (input: string) => Number(Option.getOrThrow(Arr.findFirst(VANILLA_SMELTING_RECIPES, (recipe) => recipe.input === input)).cookTimeSecs)
+
+export type Chore = (memory: AutopilotMemory, observation: AutopilotObservation, lastOutcome: AutopilotOutcome | undefined) => AutopilotDecision
+
+const count = (observation: AutopilotObservation, item: ItemType): number => observation.storage.inventory.slots.reduce((sum, slot) => sum + (slot?.item === item ? slot.count : 0), 0)
+export type MeatCount = number & Brand.Brand<'MeatCount'>
+export const MeatCount: Brand.Constructor<MeatCount> = Brand.nominal<MeatCount>()
+export const cookedMeat = (observation: AutopilotObservation): MeatCount => MeatCount(COOKED_MEATS.reduce((sum, item) => sum + count(observation, item), 0))
+
+/** A new objective searches afresh: regions gone through for something else may hold what it wants. */
+const nextExploration = (exploration: AutopilotExploration, sameObjective: boolean): AutopilotExploration => {
+  const { last: _last, approach: _approach, stairs: _stairs, lowest: _lowest, batch: _batch, ...learnt } = exploration
+  return { ...learnt, ...(sameObjective && _stairs !== undefined ? { stairs: _stairs } : {}), visited: sameObjective ? learnt.visited : [], stalled: ExplorationCount(0), progress: { mark: ExplorationKey(''), tick: SimulationTick(0) } }
+}
+
+/** The memory the next element of a run starts from: what was learnt carries over, the phases of the last one do not. */
+export const nextElementMemory = (memory: AutopilotMemory, objective: AutopilotObjective): AutopilotMemory => ({
+  ...startAutopilot(objective, memory.seed),
+  ...(memory.selected === undefined ? {} : { selected: memory.selected }),
+  ...(memory.exploration === undefined ? {} : { exploration: nextExploration(memory.exploration, memory.objective.end === objective.end) }),
+  ...(memory.end === undefined ? {} : { end: memory.end }),
+})
+
+/**
+ * An interruption is a detour: the element goes on under its own objective, with
+ * the staircase it was using and the ground it had covered.
+ */
+export const resumeElement = (interrupted: AutopilotMemory, detour: AutopilotMemory): AutopilotMemory => {
+  const held = interrupted.exploration
+  if (held === undefined || detour.exploration === undefined) return { ...detour, objective: interrupted.objective }
+  const { visited, stairs, lowest } = held
+  return { ...detour, objective: interrupted.objective, exploration: { ...detour.exploration, visited, ...(stairs === undefined ? {} : { stairs }), ...(lowest === undefined ? {} : { lowest }) } }
+}
+
+const continueWith = (memory: AutopilotMemory, intent: AutopilotIntent): AutopilotDecision => ({ _tag: 'Continue', memory, intent })
+
+/** Select the item unless it is already in hand. */
+const holding = (memory: AutopilotMemory, observation: AutopilotObservation, item: ItemType): AutopilotDecision | undefined => {
+  const slots = observation.storage.inventory.slots
+  const selected = memory.selected?._tag === 'Inventory' ? slots[memory.selected.slotIndex]?.item : undefined
+  return selected === item ? undefined : continueWith(memory, { _tag: 'Select', location: { _tag: 'Inventory', slotIndex: slots.findIndex((slot) => slot?.item === item) } })
+}
+
+/** Eat cooked meat until well fed. */
+export const decideEat: Chore = (memory, observation) => {
+  const meat = COOKED_MEATS.find((item) => count(observation, item) > 0)
+  if (meat === undefined || observation.vitals.hungerPoints >= FED_HUNGER) return { _tag: 'Finished', memory }
+  return holding(memory, observation, meat) ?? continueWith(memory, { _tag: 'UseItem' })
+}
+
+/**
+ * Hunt until the meat in hand makes up the stock, then cook it one kind at a
+ * time, a whole stack in one go.
+ */
+export const decideStockMeat: Chore = (memory, observation) => {
+  const gaveUp = (reason: 'NoVisibleAnimal' | 'NoVisibleLog' | 'NoVisibleStone' | 'NoPlacementSpace'): AutopilotDecision => ({ _tag: 'GaveUp', memory, reason })
+  if (memory.smeltPhase === undefined && cookedMeat(observation) >= MEAT_STOCK) return { _tag: 'Finished', memory }
+  const feet = observation.pose.feetPosition
+  const nearestBlock = (type: string) => observation.blocks
+    .filter((block) => Result.getOrThrow(blockTypeOfId(block.block)) === type)
+    .sort((a, b) => Math.hypot(a.position.x + 0.5 - feet.x, a.position.z + 0.5 - feet.z) - Math.hypot(b.position.x + 0.5 - feet.x, b.position.z + 0.5 - feet.z))[0]
+  const held = RAW_MEATS.reduce((sum, item) => sum + count(observation, item), 0)
+  if (memory.smeltPhase === undefined && cookedMeat(observation) + held < MEAT_STOCK) {
+    const animal = observation.entities
+      .filter((entity) => ANIMALS.includes(entity.kind))
+      .sort((a, b) => Math.hypot(a.position.x - feet.x, a.position.z - feet.z) - Math.hypot(b.position.x - feet.x, b.position.z - feet.z))[0]
+    if (animal === undefined) return gaveUp('NoVisibleAnimal')
+    const weapon = (['iron_sword', 'stone_sword'] as const).find((item) => count(observation, item) > 0)
+    return (weapon === undefined ? undefined : holding(memory, observation, weapon)) ?? continueWith(memory, { _tag: 'Attack', target: animal.id })
+  }
+  const furnace = nearestBlock('furnace')
+  if (furnace === undefined) {
+    if (count(observation, 'furnace') === 0) {
+      const table = nearestBlock('crafting_table')
+      return table !== undefined && count(observation, 'cobblestone') >= 8 ? continueWith(memory, { _tag: 'Craft', grid: furnaceGrid, station: table.position }) : gaveUp('NoVisibleStone')
+    }
+    const support = observation.blocks.find((block) => block.position.y === Math.floor(feet.y) - 1 && (block.position.x !== Math.floor(feet.x) || block.position.z !== Math.floor(feet.z))
+      && !observation.blocks.some((other) => other.position.x === block.position.x && other.position.y === block.position.y + 1 && other.position.z === block.position.z))
+    if (support === undefined) return gaveUp('NoPlacementSpace')
+    return holding(memory, observation, 'furnace') ?? continueWith(memory, { _tag: 'Place', target: blockPosition(support.position.x, BlockAxis(support.position.y + 1), support.position.z) })
+  }
+  const station = furnace.position
+  const exploration = memory.exploration
+  const batch = exploration?.batch
+  if (memory.smeltPhase === undefined) {
+    // Short of cooked meat yet not short of meat in all, so some of it is raw.
+    const raw = RAW_MEATS.find((item) => count(observation, item) > 0)!
+    const load = count(observation, raw)
+    const next: AutopilotMemory = { ...memory, smeltPhase: 'fuel', ...(exploration === undefined ? {} : { exploration: { ...exploration, batch: ExplorationCount(load) } }) }
+    return continueWith(next, { _tag: 'Smelt', station, operation: { _tag: 'InsertInput', item: raw, count: StackCount(load) } })
+  }
+  // Without the size of the load, cook for the largest one a stock can need.
+  const secs = (batch ?? MEAT_STOCK) * cookSecs('beef')
+  if (memory.smeltPhase === 'fuel') {
+    const coal = Math.floor(secs / burnSecs('coal')) + 1, planks = Math.floor(secs / burnSecs('oak_planks')) + 1
+    const fuel = count(observation, 'coal') >= coal ? { item: 'coal', count: coal } as const : count(observation, 'oak_planks') >= planks ? { item: 'oak_planks', count: planks } as const : undefined
+    if (fuel !== undefined) return continueWith({ ...memory, smeltPhase: 'wait' }, { _tag: 'Smelt', station, operation: { _tag: 'InsertFuel', item: fuel.item, count: StackCount(fuel.count) } })
+    return count(observation, 'oak_log') > 0 ? continueWith(memory, { _tag: 'Craft', grid: planksGrid }) : gaveUp('NoVisibleLog')
+  }
+  if (memory.smeltPhase === 'wait') return continueWith({ ...memory, smeltPhase: 'collect' }, { _tag: 'Wait', ticks: NonNegativeTickCount(Math.ceil(secs * TICKS_PER_SECOND) + 1) })
+  const { smeltPhase: _done, ...collected } = memory
+  return continueWith(collected, { _tag: 'Smelt', station, operation: { _tag: 'CollectOutput' } })
+}
+
+/** Walk directly away from the nearest of the threats given. */
+export const decideFlee = (threats: ReadonlyArray<EntityKind>): Chore => (memory, observation) => {
+  const feet = observation.pose.feetPosition
+  const threat = observation.entities
+    .filter((entity) => threats.includes(entity.kind))
+    .sort((a, b) => Math.hypot(a.position.x - feet.x, a.position.z - feet.z) - Math.hypot(b.position.x - feet.x, b.position.z - feet.z))[0]
+  if (threat === undefined) return { _tag: 'Finished', memory }
+  const dx = feet.x - threat.position.x, dz = feet.z - threat.position.z
+  const length = Math.hypot(dx, dz) || 1
+  return continueWith(memory, { _tag: 'Walk', destination: position(PositionAxis(feet.x + dx / length * FLEE_DISTANCE), PositionAxis(feet.y), PositionAxis(feet.z + dz / length * FLEE_DISTANCE)) })
+}
