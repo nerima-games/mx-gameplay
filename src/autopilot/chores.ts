@@ -10,6 +10,7 @@ import { Array as Arr, Brand, Option, Result } from 'effect'
 import { decideAutopilot, startAutopilot, type AutopilotDecision, type AutopilotMemory, type AutopilotObjective } from './decide.js'
 import { FILL, HEADINGS, fillStep, oppositeHeading, pickaxesWorn, stairStep, tunnelStep, type Heading } from './dig.js'
 import { COMPANY_DISTANCE, ExplorationCount, ExplorationDistance, ExplorationKey, type AutopilotExploration } from './explore.js'
+import { freeFloor } from './free-floor.js'
 import type { AutopilotIntent, AutopilotOutcome } from './intent.js'
 import type { AutopilotObservation } from './observation.js'
 
@@ -162,11 +163,9 @@ const nearestSeen = (observation: AutopilotObservation, type: string): Autopilot
   return observation.blocks.filter((block) => Result.getOrThrow(blockTypeOfId(block.block)) === type).sort((a, b) => away(a) - away(b))[0]
 }
 
-/** Put a held station down on a floor block next to the player that has nothing on it. */
+/** Put a held station down on a floor block next to the player that nothing stands on. */
 const placeBeside = (memory: AutopilotMemory, observation: AutopilotObservation, item: ItemType): AutopilotDecision => {
-  const feet = observation.pose.feetPosition
-  const support = observation.blocks.find((block) => block.position.y === Math.floor(feet.y) - 1 && (block.position.x !== Math.floor(feet.x) || block.position.z !== Math.floor(feet.z))
-    && !observation.blocks.some((other) => other.position.x === block.position.x && other.position.y === block.position.y + 1 && other.position.z === block.position.z))
+  const support = freeFloor(observation)[0]
   if (support === undefined) return { _tag: 'GaveUp', memory, reason: 'NoPlacementSpace' }
   return holding(memory, observation, item) ?? continueWith(memory, { _tag: 'Place', target: blockPosition(support.position.x, BlockAxis(support.position.y + 1), support.position.z) })
 }

@@ -12,7 +12,7 @@ import {
   blockIdOf,
   chunkCoord
 } from "@nerima-games/mc-kernel"
-import type { BlockType } from "@nerima-games/mc-kernel"
+import type { BlockStateValues, BlockType } from "@nerima-games/mc-kernel"
 import {
   ChunkCapacity,
   ChunkStoreRegistry,
@@ -384,6 +384,103 @@ describe("breakBlock support cascade transaction", () => {
     const afterOwner = await readOwnerStorage(fixture.coordinator, fixture.context.ownerId)
     expect(afterOwner.state).toEqual(beforeOwner.state)
     expect(await Effect.runPromise(fixture.localInventory.storageSnapshot)).toEqual(fixture.initialLocalStorage)
+  })
+})
+
+describe("the two halves of a door or bed", () => {
+  const at = (x: number, y: number, z: number) => decode(BlockPositionSchema)({ x, y, z })
+  const stone = blockId("stone")
+  const bed = blockId("bed")
+  const doorHalf = (half: "lower" | "upper") =>
+    ({ block: door, state: { facing: "north", hinge: "left", half, open: false, powered: false } }) as const
+  const bedPart = (part: "foot" | "head", facing: "north" | "east" = "east") =>
+    ({ block: bed, state: { facing, occupied: false, part } }) as const
+  type Cell = Readonly<{ block: typeof door; state?: BlockStateValues }>
+
+  const breakOne = async (
+    cells: ReadonlyArray<readonly [ReturnType<typeof positionAt>, Cell]>,
+    target: ReturnType<typeof positionAt>,
+  ) => {
+    const fixture = await makeFixture()
+    const written = await Effect.runPromise(Effect.forEach(cells, ([position, { block, state }]) =>
+      fixture.store.setBlock(position, block, state)))
+    expect(written.map(({ _tag }) => _tag)).toEqual(cells.map(() => "Written"))
+    const result = await Effect.runPromise(breakBlock(fixture.store, target, {
+      ...fixture.context,
+      readBlockState: (position) => Effect.map(Effect.orDie(fixture.store.getBlockWithState(position)), (reading) =>
+        reading._tag === "Block"
+          ? { _tag: "Found", cell: { block: reading.block, state: reading.state ?? {} } }
+          : { _tag: "Unavailable", reason: reading._tag }),
+    }))
+    const left = await readBlocks(fixture.store, cells.map(([position]) => position))
+    return { result, left: left.map((reading) => reading._tag === "Block" ? reading.block : reading._tag) }
+  }
+
+  it.each(["lower", "upper"] as const)("removes the whole door when its %s half is broken", async (broken) => {
+    const lower = at(4, 60, 4)
+    const upper = at(4, 61, 4)
+    const { result, left } = await breakOne(
+      [[lower, doorHalf("lower")], [upper, doorHalf("upper")]],
+      broken === "lower" ? lower : upper,
+    )
+
+    expect(result).toMatchObject({
+      _tag: "CommittedCascade",
+      yielded: door,
+      removed: broken === "lower" ? [lower, upper] : [upper, lower],
+    })
+    expect(left).toEqual([AIR_BLOCK_ID, AIR_BLOCK_ID])
+  })
+
+  it.each(["foot", "head"] as const)("removes the whole bed and what stood on it when its %s is broken", async (broken) => {
+    const foot = at(4, 60, 4)
+    const head = at(5, 60, 4)
+    const torches = [at(4, 61, 4), at(5, 61, 4)] as const
+    const { result, left } = await breakOne([
+      [foot, bedPart("foot")],
+      [head, bedPart("head")],
+      ...torches.map((position) => [position, { block: blockId("torch") }] as const),
+    ], broken === "foot" ? foot : head)
+
+    expect(result).toMatchObject({ _tag: "CommittedCascade", yielded: bed })
+    expect(left).toEqual([AIR_BLOCK_ID, AIR_BLOCK_ID, AIR_BLOCK_ID, AIR_BLOCK_ID])
+  })
+
+  it.each([
+    ["another bed's foot", bedPart("foot")],
+    ["a head that faces another way", bedPart("head", "north")],
+    ["a different block", { block: stone }],
+  ] as const)("breaks a lone foot without touching %s", async (_name, neighbor) => {
+    const foot = at(4, 60, 4)
+    const { result, left } = await breakOne([[foot, bedPart("foot")], [at(5, 60, 4), neighbor]], foot)
+
+    expect(result).toMatchObject({ _tag: "CommittedCascade", removed: [foot] })
+    expect(left).toEqual([AIR_BLOCK_ID, neighbor.block])
+  })
+
+  it("refuses to break half a bed whose other half is not loaded", async () => {
+    const foot = at(15, 60, 4)
+    const { result, left } = await breakOne([[foot, bedPart("foot")]], foot)
+
+    expect(result).toEqual({
+      _tag: "TransactionFailure",
+      failure: { _tag: "BlockUnavailable", reason: "chunk-not-loaded" },
+    })
+    expect(left).toEqual([bed])
+  })
+
+  it.each([
+    ["cannot be read", { _tag: "Unsupported", operation: "readState" }],
+    ["has no direction", { _tag: "Found", cell: { block: bed, state: {} } }],
+  ] as const)("breaks a bed alone when its state %s", async (_name, reading) => {
+    const fixture = await makeFixture()
+    const foot = at(4, 60, 4)
+    await Effect.runPromise(fixture.store.setBlock(foot, bed))
+
+    expect(await Effect.runPromise(breakBlock(fixture.store, foot, {
+      ...fixture.context,
+      readBlockState: () => Effect.succeed(reading),
+    }))).toMatchObject({ _tag: "CommittedCascade", removed: [foot] })
   })
 })
 

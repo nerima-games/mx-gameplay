@@ -234,8 +234,8 @@ describe('cross-area gameplay scenarios through gameplayStages', () => {
       yield* requestBlockBreak(rig.state, leaves, {})
       yield* runFrame(rig.stages)
 
-      const storage = yield* storageSnapshot(rig.commit)
-      expect(countItem(storage.state.inventory.slots, 'apple')).toBe(1)
+      const dropped = yield* rig.commit.coordinator.snapshot(GAMEPLAY_DROPPED_ITEMS_OWNER_ID, DroppedItemOwnerSnapshotSchema)
+      expect(dropped.state.items.map(({ behaviour }) => [behaviour.item, behaviour.count])).toStrictEqual([['apple', 1]])
       expect(yield* rig.store.blockAt(leaves)).toBeUndefined()
       expect(yield* Ref.get(rig.state.rollSeed)).not.toBe(133)
     }),

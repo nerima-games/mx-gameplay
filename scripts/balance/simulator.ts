@@ -66,6 +66,7 @@ import {
   setBlockBreakRequest,
   type BalanceTimeServiceReading,
 } from './gameplay-harness.js'
+import { takeMined } from './take-mined.js'
 
 const dayPhase = (fraction: number) => Result.getOrThrow(dayPhaseResult(fraction))
 const hostileSpawnsAllowed = (fraction: number) => Result.getOrThrow(hostileSpawnsAllowedResult(fraction))
@@ -615,6 +616,7 @@ export const simulateSeed = async (
         yield* step(miningTicks - 1)
         yield* runtime.state.survivalHunger.submit({ _tag: 'mine', blocks: 1 })
         yield* setBlockBreakRequest(runtime, minedBlockPosition, miningLootContextForItem(item))
+        yield* takeMined(runtime, minedBlockPosition)
         yield* step(1)
         const actualBlock = yield* runtime.world.chunkStore.getBlock(minedBlockPosition)
         if (actualBlock._tag !== 'Block' || actualBlock.block !== AIR_BLOCK_ID) {

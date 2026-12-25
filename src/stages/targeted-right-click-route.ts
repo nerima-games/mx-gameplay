@@ -15,11 +15,11 @@ import {
   type BlockPosition,
 } from '@nerima-games/mc-kernel'
 import type { BlockReading, ChunkStoreApi } from '@nerima-games/mc-worldgen'
+import { DEFAULT_BLOCK_REACH } from '../domain/interactions/block-reach.js'
 import {
   rightClickRoute,
   type RightClickRoute,
 } from '../domain/interactions/right-click-target.js'
-import { DEFAULT_BLOCK_REACH } from './registration.js'
 
 const blockPositionAt = (x: number, y: number, z: number): BlockPosition =>
   blockPosition(BlockAxis(x + 0), BlockAxis(y + 0), BlockAxis(z + 0))
@@ -37,7 +37,7 @@ export type TargetedRightClickRouteFailure = TargetedRightClickRouteInputFailure
 }>
 
 export type TargetedRightClickRouteUnavailable = Readonly<{
-  readonly _tag: Extract<BlockReading['_tag'], 'ChunkNotLoaded' | 'OutOfWorld'>
+  readonly _tag: Extract<BlockReading['_tag'], 'ChunkNotLoaded'>
   readonly position: BlockPosition
 }>
 
@@ -76,10 +76,9 @@ export const targetedRightClickRoute = (
 
     for (const position of candidates) {
       const reading = yield* store.getBlock(position)
-      if (reading._tag === 'ChunkNotLoaded' || reading._tag === 'OutOfWorld') {
-        return { _tag: reading._tag, position }
-      }
-      if (reading.block === 0) continue
+      if (reading._tag === 'ChunkNotLoaded') return { _tag: 'ChunkNotLoaded', position }
+      // The ray can leave through the top of the world and come back to its top layer.
+      if (reading._tag === 'OutOfWorld' || reading.block === 0) continue
 
       const blockType = yield* Effect.fromResult(blockTypeOfId(reading.block))
       if (blockType === undefined) {

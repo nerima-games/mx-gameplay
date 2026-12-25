@@ -42,26 +42,14 @@ const dirtDropFromLootRules = () => {
   return drop
 }
 
-const assertDirtInPlayerStorage = (site: Site): void => {
-  const expected = dirtDropFromLootRules()
-  const storage = runBrowserDebugEffect(site.observePlayerStorage())
-  const actualCount = storage.inventory.slots.reduce(
-    (count, slot) => count + (slot?.item === expected.item ? slot.count : 0),
-    0,
-  )
-  if (actualCount !== expected.count) {
-    throw new Error(`browser-debug: expected ${String(expected.count)} ${expected.item}, observed ${String(actualCount)}`)
-  }
-}
-
 const assertDirtDropAt = (site: Site, target: ReturnType<typeof at>): void => {
   const expected = dirtDropFromLootRules()
   const observed = runBrowserDebugEffect(site.observeDroppedItems()).some((drop) =>
     drop.item === expected.item &&
     drop.count === expected.count &&
-    Number(drop.position.x) === Number(target.x) &&
-    Number(drop.position.y) === Number(target.y) &&
-    Number(drop.position.z) === Number(target.z),
+    Math.floor(drop.position.x) === Number(target.x) &&
+    Math.floor(drop.position.y) === Number(target.y) &&
+    Math.floor(drop.position.z) === Number(target.z),
   )
   if (!observed) {
     throw new Error(`browser-debug: expected ${String(expected.count)} ${expected.item} drop at ${String(target.x)},${String(target.y)},${String(target.z)}`)
@@ -127,7 +115,7 @@ const spawnCreeperAttempt = (site: Site): MobSpawnAttempt => ({
 export const interactionsBlockScenarios: ReadonlyArray<ScenarioDefinition> = [
   {
     id: 'block-mining',
-    title: 'Break dirt and collect its drop',
+    title: 'Break dirt and leave its drop on the ground',
     area: 'interactions-blocks',
     isDefault: false,
     mount: (context) =>
@@ -142,7 +130,7 @@ export const interactionsBlockScenarios: ReadonlyArray<ScenarioDefinition> = [
               const target = at(2, 64)
               runBrowserDebugEffect(requestBreak(site, target))
               advanceUntil(site, () => site.world.peekBlock(target) === AIR_BLOCK_ID, 'dirt mining')
-              assertDirtInPlayerStorage(site)
+              assertDirtDropAt(site, target)
             },
           },
         ],

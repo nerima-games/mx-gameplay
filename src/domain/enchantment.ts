@@ -23,14 +23,18 @@ import {
   type EnchantmentsComponent,
 } from '@nerima-games/mc-kernel/domain/item-enchantments'
 import {
+  AnvilEnchantmentId,
   enchantmentTableOutputItemOf as simEnchantmentTableOutputItemOf,
+  enchantmentTableRuleFor,
   generateEnchantmentTableOffers as generateEnchantmentTableOffersWithSim,
   isDamageableItemType,
   isValidDurabilityForItem,
   type Durability,
   type EnchantmentTableError,
   type EnchantmentTableItem,
+  type EnchantmentTableOffer,
   type EnchantmentTableOffers,
+  type EnchantmentTableRandom,
   EnchantmentTableOfferSchema as SimEnchantmentTableOfferSchema,
   type EquipmentSlot,
 } from '@nerima-games/mc-sim'
@@ -369,18 +373,83 @@ export const EnchantmentBookshelfCountSchema: Schema.Codec<EnchantmentBookshelfC
 export const EnchantmentTableShelfCountSchema: Schema.Codec<EnchantmentBookshelfCount, number> = Schema.Int
   .check(Schema.isBetween({ minimum: 0, maximum: 15 }))
   .pipe(Schema.brand('EnchantmentBookshelfCount'))
+/** Decides whether the table may offer an enchantment for an item, which is `'book'` for an unenchanted book. */
+export type EnchantmentTableFilter = (enchantment: EnchantmentId, item: EnchantmentTableItem) => boolean
+
+type EnchantmentTableCandidate = Enchantment & Readonly<{ weight: number }>
+
+const enchantmentTableCandidates = (
+  item: EnchantmentTableItem,
+  power: number,
+  accepted: ReadonlySet<string>,
+): ReadonlyArray<EnchantmentTableCandidate> => ENCHANTMENT_IDS.flatMap((id) => {
+  const rule = enchantmentTableRuleFor(id)
+  if (rule.treasureOnly || (item !== 'book' && !enchantmentAppliesTo(id, item)) || !accepted.has(id)) return []
+  for (let level = rule.maxLevel; level >= 1; level -= 1) {
+    const minimum = rule.minCost.base + rule.minCost.perLevelAboveFirst * (level - 1)
+    const maximum = rule.maxCost.base + rule.maxCost.perLevelAboveFirst * (level - 1)
+    // The rule table bounds every level by its registry maximum, which fits the kernel range.
+    if (power >= minimum && power <= maximum) {
+      return [{ id, level: Result.getOrThrow(EnchantmentLevel.result(level)), weight: rule.weight }]
+    }
+  }
+  return []
+})
+
+const selectEnchantmentTableCandidates = (
+  candidates: ReadonlyArray<EnchantmentTableCandidate>,
+  power: number,
+  random: EnchantmentTableRandom,
+): EnchantmentTableOffer['enchantments'] => {
+  const selected: Array<EnchantmentTableOffer['enchantments'][number]> = []
+  let remaining = candidates
+  let currentPower = power
+  // Each pass removes at least the chosen candidate, so the loop ends after at most `candidates.length` passes.
+  while (remaining.length > 0) {
+    let ticket = random.nextInt(remaining.reduce((total, { weight }) => total + weight, 0))
+    const chosen = remaining.find(({ weight }) => (ticket -= weight) < 0)!
+    // Every registry ID satisfies the anvil enchantment ID format.
+    selected.push({ id: Result.getOrThrow(AnvilEnchantmentId(chosen.id)), level: chosen.level })
+    remaining = remaining.filter(({ id }) => id !== chosen.id && !enchantmentsConflict(id, chosen.id))
+    if (random.nextInt(50) > currentPower) break
+    currentPower = Math.floor(currentPower / 2)
+  }
+  return selected
+}
+
+/**
+ * Generates the three table offers for an item. When `allows` rejects part of an offer, that offer keeps
+ * its costs and draws its enchantments again from the accepted ones. It has none when no accepted enchantment fits.
+ */
 export const generateEnchantmentTableOffersForItem = (
   item: EnchantmentTableItem,
   seed: RandomSeedValue,
   bookshelfCount: EnchantmentBookshelfCount,
+  allows?: EnchantmentTableFilter,
 ): Result.Result<EnchantmentTableOffers, EnchantmentTableError | Brand.BrandError> => {
   const validSeed = RandomSeed.result(seed)
   if (Result.isFailure(validSeed)) return Result.fail(validSeed.failure)
-  return generateEnchantmentTableOffersWithSim({
+  const offers = generateEnchantmentTableOffersWithSim({
     item,
     bookshelfCount,
     random: enchantmentTableRandomForSeed(validSeed.success),
   })
+  if (allows === undefined) return offers
+  const accepted = new Set<string>(ENCHANTMENT_IDS.filter((id) => allows(id, item)))
+  const restrict = (offer: EnchantmentTableOffer | undefined): EnchantmentTableOffer | undefined => {
+    if (offer === undefined || offer.enchantments.every(({ id }) => accepted.has(id))) return offer
+    // mixSeed returns an unsigned 32-bit integer, which RandomSeed accepts.
+    const random = enchantmentTableRandomForSeed(RandomSeed(
+      mixSeed(normalizeSeed(validSeed.success) ^ Math.imul(offer.lapisCost, 0x85ebca6b)),
+    ))
+    return {
+      ...offer,
+      enchantments: selectEnchantmentTableCandidates(
+        enchantmentTableCandidates(item, offer.levelCost, accepted), offer.levelCost, random,
+      ),
+    }
+  }
+  return Result.map(offers, ([first, second, third]) => [restrict(first), restrict(second), restrict(third)] as const)
 }
 
 export const enchantmentTableResultItemOf = (item: EnchantmentTableItem): ItemType =>
@@ -460,9 +529,11 @@ const EnchantmentOfferInputSchema = Schema.Union([
   SimEnchantmentTableOfferSchema,
 ])
 
+/** Applies an offer. Pass the `allows` filter the offer was generated with, or the offer is rejected as invalid. */
 export const applyEnchantmentOffer = (
   state: EnchantmentTableState,
   input: unknown,
+  allows?: EnchantmentTableFilter,
 ): EnchantmentTransactionResult => {
   const decodedOffer = Schema.decodeUnknownResult(EnchantmentOfferInputSchema)(input)
   if (Result.isFailure(decodedOffer)) return rejectTransaction(state, 'invalid_offer')
@@ -492,7 +563,7 @@ export const applyEnchantmentOffer = (
     const slot = (offer.lapisCost - 1) as EnchantmentTableSlot
     const expected = Result.getOrUndefined(
       Result.map(
-        generateEnchantmentTableOffersForItem(itemSnapshot.value.item, seed, bookshelfCount),
+        generateEnchantmentTableOffersForItem(itemSnapshot.value.item, seed, bookshelfCount, allows),
         (offers) => offers[slot],
       ),
     )
@@ -506,7 +577,9 @@ export const applyEnchantmentOffer = (
     requiredPlayerLevel = Math.max(offer.levelCost, offer.lapisCost)
   } else {
     const expected = offerForValidInput(state.seed, state.bookshelfCount, offer.slot)
-    if (!legacyOffersMatch(offer, expected)) return rejectTransaction(state, 'invalid_offer')
+    if (!legacyOffersMatch(offer, expected) || allows?.(offer.enchantment.id, itemSnapshot.value.item) === false) {
+      return rejectTransaction(state, 'invalid_offer')
+    }
     offeredEnchantments = [offer.enchantment]
     requiredPlayerLevel = offer.requiredPlayerLevel
   }

@@ -81,7 +81,7 @@ import {
   requestMobSpawn,
   recordGameplayEntityStageFault,
 } from '../src/stages/registration-core.js'
-import { drainGameplayEntityStageFaults } from '../src/stages/registration.js'
+import { drainGameplayEntityStageFaults, drainPlayerDamages } from '../src/stages/registration.js'
 import { INITIAL_DIMENSION, INITIAL_PLAYER_POSE } from '../src/domain/in-memory-player.js'
 import {
   DroppedItemOwnerSnapshotSchema,
@@ -99,7 +99,7 @@ import { makeFireStage } from '../src/stages/fire-stage.js'
 import { FIRE_TICK_INTERVAL_SECS } from '../src/domain/fire-lifecycle.js'
 import { SHEEP_GRAZING_ODDS } from '../src/domain/mob/animal-interaction.js'
 import { StatusEffectStateSchema } from '../src/domain/status-effect.js'
-import { nextRoll as nextRollResult } from '../src/domain/frame-rolls.js'
+import { drawRolls, nextRoll as nextRollResult } from '../src/domain/frame-rolls.js'
 import {
   CREEPER_KIND,
   PRIMED_TNT_KIND,
@@ -133,6 +133,7 @@ import {
 import type { GameplayStageContext } from '../src/stages/registration-core.js'
 import { FrameServicesLayer } from './support/frame-services.js'
 import { expectTenTickPickupDelay } from './support/pickup-delay.js'
+import { unbreakingArmorSeed } from './support/unbreaking-seed.js'
 
 const nextRoll = (seed: number) => Result.getOrThrow(nextRollResult(seed))
 const rollCasualtyDrops = (...args: Parameters<typeof rollCasualtyDropsResult>) =>
@@ -2790,6 +2791,40 @@ describe('entities stage owner-backed MobSimulation', () => {
     expect(await Effect.runPromise(harness.coordinator.revision)).toBe(revisionBefore)
   })
 
+  for (const { name, spared } of [
+    { name: 'spares', spared: true },
+    { name: 'wears', spared: false },
+  ]) {
+    it(`${name} Unbreaking III armour hit by an arrow according to the durability roll`, async () => {
+      const storage = emptyPlayerStorage()
+      const helmet = Result.getOrThrow(equipmentItem(
+        Result.getOrThrow(itemStack('iron_helmet', StackCount(1), {
+          components: Result.getOrThrow(itemComponents('iron_helmet', {
+            enchantments: Result.getOrThrow(enchantmentsComponent({ 'minecraft:unbreaking': 3 })),
+          })),
+        })),
+        Result.getOrThrow(durability(165, 165)),
+      ))
+      const harness = await Effect.runPromise(makeHarness({
+        entity: null,
+        projectileService: true,
+        playerStorage: { ...storage, equipment: { ...storage.equipment, slots: { ...storage.equipment.slots, head: helmet } } },
+      }))
+      const seed = unbreakingArmorSeed(3, spared)
+      await Effect.runPromise(Ref.set(harness.state.rollSeed, seed))
+      await seedPendingMobProjectileImpact(harness.coordinator)
+
+      await harness.run(makeDeltaTimeSecs(0.05))
+
+      const after = await Effect.runPromise(harness.coordinator.snapshot(
+        GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema,
+      ))
+      expect(await Effect.runPromise(drainPlayerDamages(harness.state))).toHaveLength(1)
+      expect(after.state.equipment.slots.head?.durability?.current).toBe(spared ? 165 : 164)
+      expect(await Effect.runPromise(Ref.get(harness.state.rollSeed))).toBe(Result.getOrThrow(drawRolls(seed, 1)).seed)
+    })
+  }
+
   it('consumes a saved projectile impact after its target has left the roster', async () => {
     const harness = await Effect.runPromise(makeHarness({ entity: null, projectileService: true }))
     const staleTarget = EntityId('test:despawned-target')
@@ -5206,6 +5241,107 @@ describe('entities stage owner-backed MobSimulation', () => {
       damage: { cause: 'explosion' },
     }])
     expect(damages[0]?.damage.amount).toBeGreaterThan(0)
+  })
+
+  it('sets off a row of TNT one blast at a time', async () => {
+    const cellAt = (x: number) => blockPosition(BlockAxis(x), BlockAxis(64), BlockAxis(8))
+    const tnt = Option.getOrThrow(blockIdOf('tnt'))
+    const firstId = EntityId('test:tnt-row')
+    const harness = await Effect.runPromise(makeHarness({
+      entity: null,
+      blocks: [[cellAt(6), tnt], [cellAt(8), tnt], [cellAt(10), STONE]],
+      tntSources: { sources: [{ tntId: firstId, killCredit: 'player-triggered-tnt' }] },
+      tnt: {
+        tnts: [{
+          id: firstId,
+          dimension: INITIAL_DIMENSION,
+          center: { x: 4.5, y: 64.5, z: 8.5 },
+          state: { kind: 'primed', remainingFuseSecs: 0 },
+        }],
+      },
+    }))
+    const read = () => Effect.runPromise(Effect.all({
+      tnts: Effect.map(harness.coordinator.snapshot(TNT_REPLICATED_OWNER_ID, TntServiceSnapshotSchema), ({ state }) => state.tnts),
+      sources: Effect.map(
+        harness.coordinator.snapshot(GAMEPLAY_TNT_SOURCES_OWNER_ID, GameplayTntSourcesSnapshotSchema),
+        ({ state }) => state.sources,
+      ),
+      blocks: Effect.all([6, 8, 10].map((x) => harness.store.blockAt(cellAt(x)))),
+    }))
+
+    await harness.run(makeDeltaTimeSecs(0.05))
+    const first = await read()
+    expect(first.blocks).toStrictEqual([undefined, tnt, STONE])
+    expect(first.tnts.map(({ state }) => state.kind)).toStrictEqual(['detonated', 'primed'])
+    expect(first.tnts[1]).toMatchObject({ dimension: INITIAL_DIMENSION, center: { x: 6.5, y: 64.5, z: 8.5 } })
+    const caught = first.tnts[1]?.state
+    const fuse = caught?.kind === 'primed' ? caught.remainingFuseSecs : Number.NaN
+    expect(fuse).toBeGreaterThanOrEqual(0.5)
+    expect(fuse).toBeLessThan(1.5)
+    expect(first.sources).toStrictEqual([{ tntId: first.tnts[1]?.id, killCredit: 'player-triggered-tnt' }])
+
+    await harness.run(makeDeltaTimeSecs(1.5))
+    const second = await read()
+    expect(second.blocks).toStrictEqual([undefined, undefined, STONE])
+    expect(second.tnts.map(({ state }) => state.kind)).toStrictEqual(['detonated', 'detonated', 'primed'])
+
+    await harness.run(makeDeltaTimeSecs(1.5))
+    const third = await read()
+    expect(third.blocks).toStrictEqual([undefined, undefined, undefined])
+    expect(third.tnts.map(({ state }) => state.kind)).toStrictEqual(['detonated', 'detonated', 'detonated'])
+    expect(new Set(third.tnts.map(({ id }) => id)).size).toBe(3)
+    expect(third.sources).toStrictEqual([])
+    expect(harness.tntCommits()).toBe(3)
+  })
+
+  it('gives no player credit to TNT lit by a blast that no player triggered', async () => {
+    const harness = await Effect.runPromise(makeHarness({
+      entity: null,
+      blocks: [[blockPosition(BlockAxis(6), BlockAxis(64), BlockAxis(8)), Option.getOrThrow(blockIdOf('tnt'))]],
+      tnt: {
+        tnts: [{
+          id: EntityId('test:tnt-uncredited'),
+          dimension: INITIAL_DIMENSION,
+          center: { x: 4.5, y: 64.5, z: 8.5 },
+          state: { kind: 'primed', remainingFuseSecs: 0 },
+        }],
+      },
+    }))
+
+    await harness.run(makeDeltaTimeSecs(0.05))
+
+    const { tnt, sources } = await Effect.runPromise(Effect.all({
+      tnt: harness.coordinator.snapshot(TNT_REPLICATED_OWNER_ID, TntServiceSnapshotSchema),
+      sources: harness.coordinator.snapshot(GAMEPLAY_TNT_SOURCES_OWNER_ID, GameplayTntSourcesSnapshotSchema),
+    }))
+    expect(tnt.state.tnts.map(({ state }) => state.kind)).toStrictEqual(['detonated', 'primed'])
+    expect(sources.state.sources).toStrictEqual([])
+  })
+
+  it('lights the TNT a creeper blast reaches in the same commit', async () => {
+    const cell = blockPosition(BlockAxis(2), BlockAxis(64), BlockAxis(0))
+    const { harness } = await makeMobBlastHarness([[cell, Option.getOrThrow(blockIdOf('tnt'))]])
+
+    await harness.run(makeDeltaTimeSecs(0.02))
+
+    const { state } = await Effect.runPromise(harness.coordinator.snapshot(TNT_REPLICATED_OWNER_ID, TntServiceSnapshotSchema))
+    expect(state.tnts).toMatchObject([{ center: { x: 2.5, y: 64.5, z: 0.5 }, state: { kind: 'primed' } }])
+    expect(await Effect.runPromise(harness.store.blockAt(cell))).toBeUndefined()
+    expect(harness.commits()).toBe(1)
+  })
+
+  it('only breaks the TNT a creeper blast reaches when no TNT owner is registered', async () => {
+    const cell = blockPosition(BlockAxis(2), BlockAxis(64), BlockAxis(0))
+    const { harness } = await makeMobBlastHarness([[cell, Option.getOrThrow(blockIdOf('tnt'))]])
+    const { tntOwnerId: _owner, tntService: _service, ...commit } = harness.context.commit!
+
+    await Effect.runPromise(makeEntitiesStage({ ...harness.context, commit }).run(makeDeltaTimeSecs(0.02)).pipe(
+      Effect.provide(FrameServicesLayer),
+    ))
+
+    const { state } = await Effect.runPromise(harness.coordinator.snapshot(TNT_REPLICATED_OWNER_ID, TntServiceSnapshotSchema))
+    expect(state.tnts).toStrictEqual([])
+    expect(await Effect.runPromise(harness.store.blockAt(cell))).toBeUndefined()
   })
 
   it('leaves the falling-block queue alone when a TNT blast destroys no blocks', async () => {
