@@ -117,6 +117,7 @@ describe('chore decisions', () => {
     const from = (kind: string) => (away: number) => fleeFrom(seeing(kind, 6))(stage('cook-meat'), seeing(kind, away), undefined)._tag
     expect([6, 12, 16.5, 17.5].map(from('creeper'))).toEqual(['Continue', 'Continue', 'Continue', 'Finished'])
     expect([6, 12].map(from('zombie'))).toEqual(['Continue', 'Finished'])
+    expect(fleeFrom(seeing('creeper', 9))(stage('cook-meat'), seeing('creeper', 9), undefined)._tag).toBe('Finished')
   })
 
   it('walks away from one it has given up attacking, but not for ever where the way is barred', () => {
