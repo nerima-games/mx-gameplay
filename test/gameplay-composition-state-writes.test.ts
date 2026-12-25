@@ -14,6 +14,7 @@ import {
   defaultBlockState,
   blockIdOf,
   blockPositionKeyOf,
+  validateWorldWriteBatch,
 } from '@nerima-games/mc-kernel'
 import type { BlockPosition, BlockType, BlockStateValues, Dimension, WorldRevision, WorldWriteBatch, WorldWriteCommit } from '@nerima-games/mc-kernel'
 import { ChunkStore, LightQueueUnderflowError, type ChunkStoreApi } from '@nerima-games/mc-worldgen'
@@ -92,6 +93,7 @@ type AdapterWrite = Readonly<{
 
 const makeStateWorld = (
   store: import('@nerima-games/mc-worldgen').ChunkStoreApi,
+  coordinator: WorldCommitCoordinatorApi,
   initial: ReadonlyArray<readonly [BlockPosition, BlockStateCell]>,
   portOverrides: Partial<Pick<BlockStateWorldPort, 'read' | 'write'>> = {},
 ) => {
@@ -105,9 +107,11 @@ const makeStateWorld = (
     applyBatch: (batch) => Effect.gen(function* () {
       const decoded = Schema.decodeUnknownSync(WorldWriteBatchSchema)(batch)
       batches.push(decoded)
+      expect(Result.isSuccess(validateWorldWriteBatch(decoded))).toBe(true)
       for (const edit of decoded.edits) {
-        expect(edit.state).toBeDefined()
-        cells.set(blockKey(edit.position), { block: edit.block, state: edit.state! })
+        const stateless = Object.keys(Result.getOrThrow(defaultBlockState(edit.block))).length === 0
+        expect(edit.state === undefined).toBe(stateless)
+        cells.set(blockKey(edit.position), { block: edit.block, state: edit.state ?? {} })
         yield* store.setBlock(edit.position, edit.block).pipe(
           Effect.catchTags({
             BlockStateCodecFailure: () => Effect.fail(Schema.decodeUnknownSync(WorldWriteInvalidBatch)({
@@ -134,25 +138,31 @@ const makeStateWorld = (
         _tag: 'Found',
         cell: cells.get(blockKey(position)) ?? { block: AIR_BLOCK_ID, state: stateFor('air') },
       })),
-      write: portOverrides.write ?? ((edits) => {
+      write: portOverrides.write ?? ((edits) => Effect.gen(function* () {
         adapterWrites.push({
           dimension,
           ...(ownerChanges === undefined ? {} : { ownerChanges }),
           ...(expectedWorldRevision === undefined ? {} : { expectedWorldRevision }),
           edits,
         })
+        const currentRevision = yield* coordinator.revision
+        const expectedRevision = expectedWorldRevision ?? currentRevision
+        if (expectedRevision !== currentRevision) return { _tag: 'Unsupported' as const, operation: 'writeState' as const }
+        if (ownerChanges !== undefined) {
+          yield* Effect.orDie(coordinator.commit({ expectedRevision, expectedDimensions: [], changes: ownerChanges }))
+        }
         const batch: WorldWriteBatch = {
           world: Schema.decodeUnknownSync(WorldIdSchema)('gp1-composition-test'),
-          expectedWorldRevision: expectedWorldRevision ?? worldRevision,
+          expectedWorldRevision: expectedRevision,
           dimension: Schema.decodeUnknownSync(DimensionIdSchema)(dimension),
           expectedDimensionRevision: dimensionRevision,
           edits,
         }
-        return Effect.match(c7Port.applyBatch(batch), {
+        return yield* Effect.match(c7Port.applyBatch(batch), {
           onFailure: () => ({ _tag: 'Unsupported' as const, operation: 'writeState' as const }),
           onSuccess: () => ({ _tag: 'Written' as const }),
         })
-      }),
+      })),
     }),
   }
 
@@ -184,7 +194,7 @@ const makeProductionComposition = (
     crops,
   })
   const coordinator = coordinatorOverride?.(commit.coordinator) ?? commit.coordinator
-  const stateWorld = makeStateWorld(storeApi, initial, portOverrides)
+  const stateWorld = makeStateWorld(storeApi, coordinator, initial, portOverrides)
   const services = Layer.mergeAll(
     Layer.succeed(ChunkStore, storeApi),
     roster.layer,
@@ -889,6 +899,80 @@ describe('the registered production composition reaches the C7 state writer', ()
       expect(composition.stateWorld.batches).toHaveLength(0)
       expect(composition.stateWorld.cells.get(blockKey(blockedSapling))?.state.stage).toBe(1)
       expect(composition.stateWorld.cells.get(blockKey(unloadedSapling))?.state.stage).toBe(1)
+    }),
+  )
+
+  const DARK = { getLight: () => Effect.succeed({ _tag: 'Light' as const, sky: 0, block: 0 }) }
+  const typeAt = (
+    composition: Effect.Success<ReturnType<typeof makeProductionComposition>>,
+    position: BlockPosition,
+  ): BlockId | undefined => composition.stateWorld.cells.get(blockKey(position))?.block
+
+  for (const { plant, support, beside } of [
+    { plant: 'sugar_cane', support: 'sand', beside: 'water' },
+    { plant: 'cactus', support: 'sand', beside: 'sand' },
+  ] as const) {
+    it.effect(`grows ${plant} by one block at its random tick`, () =>
+      Effect.gen(function* () {
+        const base = fixtureBlockPosition(4, 64, 4)
+        const above = fixtureBlockPosition(4, 65, 4)
+        const composition = yield* makeProductionComposition([
+          [fixtureBlockPosition(4, 63, 4), cell(support, stateFor(support))],
+          [fixtureBlockPosition(5, 63, 4), cell(beside, stateFor(beside))],
+          [base, cell(plant, { age: 15 })],
+        ])
+        yield* Ref.set(composition.state.rollSeed, 1)
+        yield* runFrames(composition.stages, 1, DeltaTimeSecs(1))
+
+        expect(typeAt(composition, above)).toBe(blockId(plant))
+        expect(composition.stateWorld.cells.get(blockKey(above))?.state.age).toBe(0)
+        expect(composition.stateWorld.cells.get(blockKey(base))?.state.age).toBe(0)
+      }),
+    )
+  }
+
+  it.effect('spreads a mushroom to a dark supported cell nearby', () =>
+    Effect.gen(function* () {
+      const mushroom = fixtureBlockPosition(8, 64, 8)
+      const floor = Array.from({ length: 256 }, (_, index) =>
+        [fixtureBlockPosition(index % 16, 63, Math.floor(index / 16)), cell('dirt', stateFor('dirt'))] as const)
+      const composition = yield* makeProductionComposition(
+        [...floor, [mushroom, cell('brown_mushroom', stateFor('brown_mushroom'))]],
+        emptySlots(),
+        { crops: [] },
+        {},
+        DARK,
+      )
+      yield* Ref.set(composition.state.rollSeed, 1)
+      yield* runFrames(composition.stages, 1, DeltaTimeSecs(1))
+
+      const mushrooms = [...composition.stateWorld.cells.values()].filter(({ block }) => block === blockId('brown_mushroom'))
+      expect(mushrooms).toHaveLength(2)
+    }),
+  )
+
+  it.effect('grows crops on farmland near water faster than crops far from it', () =>
+    Effect.gen(function* () {
+      const [near, far] = [fixtureBlockPosition(4, 64, 4), fixtureBlockPosition(14, 64, 4)]
+      const composition = yield* makeProductionComposition(
+        [
+          [fixtureBlockPosition(0, 63, 4), cell('water', stateFor('water'))],
+          ...[near, far].flatMap((position) => [
+            [fixtureBlockPosition(position.x, 63, position.z), cell('farmland', stateFor('farmland'))] as const,
+            [position, cell('potato_crop', { age: 0 })] as const,
+          ]),
+        ],
+        emptySlots(),
+        Schema.decodeUnknownSync(CropSnapshotSchema)({
+          crops: [near, far].map((position) => ({ dimension: 'overworld', position, crop: 'potato_crop', growthSecs: 0 })),
+        }),
+      )
+      yield* runFrames(composition.stages, 12, DeltaTimeSecs(8))
+
+      const { crops } = (yield* composition.commit.coordinator.snapshot(GAMEPLAY_CROPS_OWNER_ID, CropSnapshotSchema)).state
+      const [nearSecs, farSecs] = [near, far].map(({ x }) => crops.find(({ position }) => position.x === x)?.growthSecs ?? 0)
+      expect(farSecs).toBeCloseTo(96, 9)
+      expect(nearSecs).toBeGreaterThan(Number(farSecs) * 1.2)
     }),
   )
 })

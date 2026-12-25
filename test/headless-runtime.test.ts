@@ -632,6 +632,49 @@ describe('headless runtime', () => {
     expect(block._tag === 'Block' ? block.state?.['age'] : undefined).toBe(1)
   }))
 
+  it.effect('grows a sapling into an oak with bone meal and spends only the uses that changed it', () => Effect.gen(function* () {
+    const position = blockPosition(BlockAxis(4), BlockAxis(64), BlockAxis(5))
+    const sapling = Option.getOrThrow(blockIdOf('sapling'))
+    const log = Option.getOrThrow(blockIdOf('oak_log'))
+    const world = yield* makeInMemoryWorld<MobBehaviour>({ world: contents(), spawnPose })
+    yield* world.chunkStore.setBlock(position, sapling, Result.getOrThrow(defaultBlockState(sapling)))
+    yield* world.inventory.add('bone_meal', 64)
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
+    const boneMeal = runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema).pipe(
+      Effect.map(({ state }) => state.inventory.slots.reduce((sum, slot) => sum + (slot?.item === 'bone_meal' ? slot.count : 0), 0)),
+    )
+
+    for (let use = 0; use < 20; use += 1) {
+      yield* requestBoneMeal(runtime.state, `sapling-${use}`, position)
+      yield* runtime.tick({ ...input, movement: { forward: 0, strafe: 0 } })
+    }
+
+    for (const height of [0, 1, 2, 3]) {
+      const at = blockPosition(position.x, BlockAxis(position.y + height), position.z)
+      expect(yield* world.chunkStore.getBlock(at)).toEqual({ _tag: 'Block', block: log })
+    }
+    // One use advances the sapling and one grows the tree; the misses spend nothing.
+    expect(yield* boneMeal).toBe(62)
+  }))
+
+  it.effect('brings up plants on grass for one bone meal', () => Effect.gen(function* () {
+    const grass = Option.getOrThrow(blockIdOf('grass_block'))
+    const world = yield* makeInMemoryWorld<MobBehaviour>({ world: contents(), spawnPose })
+    for (const x of [3, 4, 5]) {
+      for (const z of [4, 5, 6]) yield* world.chunkStore.setBlock(blockPosition(BlockAxis(x), BlockAxis(63), BlockAxis(z)), grass)
+    }
+    yield* world.inventory.add('bone_meal', 4)
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
+
+    yield* requestBoneMeal(runtime.state, 'grass', blockPosition(BlockAxis(4), BlockAxis(63), BlockAxis(5)))
+    yield* runtime.tick({ ...input, movement: { forward: 0, strafe: 0 } })
+
+    expect(yield* world.chunkStore.getBlock(blockPosition(BlockAxis(4), BlockAxis(64), BlockAxis(5))))
+      .toEqual({ _tag: 'Block', block: Option.getOrThrow(blockIdOf('tall_grass')) })
+    const storage = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)
+    expect(storage.state.inventory.slots.find((slot) => slot?.item === 'bone_meal')?.count).toBe(3)
+  }))
+
   it.effect('applies the first drowning damage as two health points', () => Effect.gen(function* () {
     const water = Option.getOrThrow(blockIdOf('water'))
     const blocks = new Map<string, typeof water>()

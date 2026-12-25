@@ -83,7 +83,7 @@ const memoryWorld = (initial: ReadonlyArray<readonly [BlockPosition, BlockStateC
     })),
     write: (edits) => Effect.sync(() => {
       writes.push(edits)
-      for (const edit of edits) cells.set(keyOf(edit.position), { block: edit.block, state: edit.state })
+      for (const edit of edits) cells.set(keyOf(edit.position), { block: edit.block, state: edit.state ?? {} })
       return { _tag: 'Written' }
     }),
   }
