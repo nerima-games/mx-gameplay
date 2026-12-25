@@ -80,25 +80,27 @@ describe('staircase', () => {
   }))
 })
 
-/** Deepslate with one round lava pool at (24, 7..9, 9), across the first line to be tunnelled, and a pocket for the player at its start. */
-const pool = (items: ReadonlyArray<readonly [Parameters<typeof itemStack>[0], number]>) => Effect.gen(function* () {
+/** Rock with one round lava pool at (24, 7..9, 9), across the first line to be tunnelled, and a pocket for the player at its start. */
+const pool = (rock: 'stone' | 'deepslate', items: ReadonlyArray<readonly [Parameters<typeof itemStack>[0], number]>) => Effect.gen(function* () {
   const blocks = new Map<string, typeof BlockIdSchema.Type>()
-  for (let x = 0; x < 48; x += 1) for (let z = 0; z < 32; z += 1) for (let y = 4; y <= 13; y += 1) blocks.set(`${x},${y},${z}`, block('deepslate'))
+  for (let x = 0; x < 48; x += 1) for (let z = 0; z < 32; z += 1) for (let y = 4; y <= 13; y += 1) blocks.set(`${x},${y},${z}`, block(rock))
   for (let y = 7; y <= 9; y += 1) for (let x = 20; x <= 28; x += 1) for (let z = 5; z <= 13; z += 1) {
     if (Math.hypot(x - 24, z - 9) <= y - 5) blocks.set(`${x},${y},${z}`, block('lava'))
   }
-  for (const y of [8, 9]) blocks.delete(`14,${y},9`)
+  for (const y of [8, 9]) blocks.delete(`17,${y},9`)
   const world = yield* makeInMemoryWorld<MobBehaviour>({
     world: { blocks, loaded: ['0,0', '1,0', '2,0', '0,1', '1,1', '2,1'] },
     inventory: items.map(([item, count]) => Result.getOrThrow(itemStack(item, StackCount(count)))),
-    spawnPose: { feetPosition: position(14.5, 8, 9.5), yawRadians: 0, pitchRadians: 0 },
+    spawnPose: { feetPosition: position(17.5, 8, 9.5), yawRadians: 0, pitchRadians: 0 },
   })
   const stores = { forDimension: () => world.chunkStore }
   const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
   const frame = yield* runtime.observe
+  const line = { cells: [{ x: BlockAxis(0), z: BlockAxis(0) }], from: { x: BlockAxis(17), z: BlockAxis(9) }, next: ExplorationCount(1) }
+  /** Already on the way to the far end of the line, so that nothing is dug away from the pool first. */
   const start = (end: string): AutopilotMemory => ({
     ...startAutopilot({ start: GoalStageId(end), end: GoalStageId(end) }, RandomSeed(1)),
-    exploration: { ...startExploration({ tick: frame.tick, pose: { feetPosition: frame.pose.feetPosition } as never }), stairs: { top: BlockAxis(60), heading: 0, refused: ExplorationCount(0) } },
+    exploration: { ...startExploration({ tick: frame.tick, pose: { feetPosition: frame.pose.feetPosition } as never }), stairs: { top: BlockAxis(60), heading: 0, refused: ExplorationCount(0) }, tunnel: line },
   })
   const burnt: Array<string> = []
   /** Run until `done`, noting every decision made while standing in lava or hurt. */
@@ -113,7 +115,7 @@ const pool = (items: ReadonlyArray<readonly [Parameters<typeof itemStack>[0], nu
 
 describe('lava pool', () => {
   it.effect('tunnels past the pool it breaks into without touching the lava', () => Effect.gen(function* () {
-    const { runtime, run, burnt } = yield* pool([['stone_pickaxe', 1], ['stone_pickaxe', 1], ['cobblestone', 64]])
+    const { runtime, run, burnt } = yield* pool('stone', [['stone_pickaxe', 1], ['stone_pickaxe', 1], ['cobblestone', 64]])
     const result = yield* run('iron-pickaxe', (x, tick) => x > 32 || tick > 6000, (memory) => ({ _tag: 'GaveUp', memory, reason: 'NoVisibleOre' }))
     expect(burnt).toEqual([])
     expect(result._tag).toBe('Stopped')
@@ -121,7 +123,7 @@ describe('lava pool', () => {
   }))
 
   it.effect('turns the pool into ten obsidian', () => Effect.gen(function* () {
-    const { run, burnt } = yield* pool([['iron_pickaxe', 1], ['diamond_pickaxe', 1], ['water_bucket', 1], ['cobblestone', 64]])
+    const { run, burnt } = yield* pool('deepslate', [['iron_pickaxe', 1], ['diamond_pickaxe', 1], ['water_bucket', 1], ['cobblestone', 64]])
     const result = yield* run('obsidian', (_x, tick) => tick > 9000)
     expect(burnt).toEqual([])
     expect(result).toMatchObject({ _tag: 'Finished' })
