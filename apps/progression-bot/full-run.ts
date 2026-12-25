@@ -7,7 +7,7 @@ import { isNight, PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, time
 import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { Effect } from 'effect'
 import { constructShelter } from '../../scripts/balance/shelter.js'
-import { decideEat, decideFetchWater, decideFlee, decidePack, decideSparePickaxe, decideStockMeat, cookedMeat, FED_HUNGER, keepStairs, nearestThreat, nextElementMemory, resumeElement, wantsSparePickaxe, type Chore } from '../../src/autopilot/chores.js'
+import { afloat, decideEat, decideFetchWater, decideFlee, decidePack, decideReturnTo, decideSparePickaxe, decideStockMeat, cookedMeat, FED_HUNGER, keepStairs, nearestThreat, nextElementMemory, resumeElement, wantsSparePickaxe, type Chore } from '../../src/autopilot/chores.js'
 import { startAutopilot, type AutopilotMemory, type AutopilotObjective } from '../../src/autopilot/decide.js'
 import { HEADINGS, stairStep, type Heading } from '../../src/autopilot/dig.js'
 import { startExploration } from '../../src/autopilot/explore.js'
@@ -24,8 +24,8 @@ export type RunElement = GoalStageId | 'first-night' | 'stock-meat' | 'pack' | '
 const stage = (id: string): GoalStageId => GoalStageId(id)
 
 export const RUN_ELEMENTS: ReadonlyArray<RunElement> = [
-  stage('stone-pickaxe'), stage('stone-sword'), stage('cook-meat'),
-  stage('shelter-or-bed'), 'first-night', 'pack', 'stock-meat',
+  stage('stone-pickaxe'), stage('stone-sword'), stage('cook-meat'), 'pack',
+  stage('shelter-or-bed'), 'first-night', 'stock-meat',
   stage('iron-pickaxe'), stage('bucket'), 'fetch-water', stage('diamond-pickaxe'), stage('obsidian'), stage('flint-and-steel'),
   'stock-meat', stage('enter-nether'), stage('blaze-rods'), stage('ender-pearls'),
   stage('insert-eye'), stage('enter-end'), stage('defeat-dragon'), stage('return-portal'),
@@ -137,12 +137,17 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
 
   /** Run one stage or chore from a fresh memory until it ends or something interrupts it. */
   let rested = 0
+  /** Where the player last stood on the ground, and whether they are swimming now. */
+  let ashore: Readonly<{ x: number; z: number }> = start.pose.feetPosition
+  let swimming = false
   const attempt = (objective: AutopilotObjective, chore: Chore | undefined, interruptible: boolean, exploring = true) => Effect.gen(function* () {
     const next = keepStairs(memory, nextElementMemory(memory, objective))
     const { exploration, ...plain } = next
     let interrupt: Interrupt | undefined
     const result = yield* runProgressionBot(runtime, stores, objective, seed, (observation, current) => {
       options.watch?.(observation)
+      swimming = afloat(observation)
+      if (!swimming) ashore = observation.pose.feetPosition
       interrupt = interruptible ? interruptOf(observation, current) : undefined
       if (interrupt === 'flee' && observation.tick < rested) interrupt = undefined
       return interrupt !== undefined
@@ -155,6 +160,8 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
   const meal = { start: stage('cook-meat'), end: stage('cook-meat') }
 
   const shelter = () => Effect.gen(function* () {
+    // Nothing can be dug in open water, however far the shelter's own search for a column goes.
+    if (swimming) yield* attempt({ start: stage('morning'), end: stage('morning') }, decideReturnTo(ashore), false, false)
     const built = yield* constructShelter(runtime, stores.forDimension('overworld'), { finishAfterDusk: true })
     const top = memory.exploration?.stairs?.top
     if (built.status !== 'closed' && top !== undefined && (yield* poseOf(runtime)).feetPosition.y < top) {
@@ -185,7 +192,7 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
   })
 
   let nights = 0
-  for (const element of RUN_ELEMENTS) {
+  for (const element of RUN_ELEMENTS.slice(Math.max(0, RUN_ELEMENTS.findIndex((candidate) => candidate === process.env['FROM'])))) {
     const objective: AutopilotObjective = element === 'first-night' ? { start: stage('morning'), end: stage('morning') }
       : element === 'stock-meat' ? meal
       : element === 'pack' ? { start: stage('logs'), end: stage('logs') }

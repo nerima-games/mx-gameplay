@@ -26,6 +26,9 @@ const LOG_STOCK = 12
 /** With this few blocks left to cut, a new pickaxe is made while the old one still can. */
 const WORN_USES = 10
 const TICKS_PER_SECOND = 20
+const ARRIVED = 1
+/** Enough to swim back across a lake a day's search has led over. */
+const RETURN_WALKS = 16
 
 const planksGrid = Result.getOrThrow(craftGrid(1, 1, ['oak_log']))
 const tableGrid = Result.getOrThrow(craftGrid(2, 2, ['oak_planks', 'oak_planks', 'oak_planks', 'oak_planks']))
@@ -45,7 +48,7 @@ export const cookedMeat = (observation: AutopilotObservation): MeatCount => Meat
 
 /** A new objective searches afresh: regions gone through for something else may hold what it wants. */
 const nextExploration = (exploration: AutopilotExploration, sameObjective: boolean): AutopilotExploration => {
-  const { last: _last, approach: _approach, stairs: _stairs, lowest: _lowest, batch: _batch, ...learnt } = exploration
+  const { last: _last, approach: _approach, stairs: _stairs, lowest: _lowest, highest: _highest, batch: _batch, ...learnt } = exploration
   return { ...learnt, ...(sameObjective && _stairs !== undefined ? { stairs: _stairs } : {}), visited: sameObjective ? learnt.visited : [], stalled: ExplorationCount(0), progress: { mark: ExplorationKey(''), tick: SimulationTick(0) } }
 }
 
@@ -188,6 +191,23 @@ export const decideStockMeat: Chore = (memory, observation) => {
   if (memory.smeltPhase === 'wait') return continueWith({ ...memory, smeltPhase: 'collect' }, { _tag: 'Wait', ticks: NonNegativeTickCount(Math.ceil(secs * TICKS_PER_SECOND) + 1) })
   const { smeltPhase: _done, ...collected } = memory
   return continueWith(collected, { _tag: 'Smelt', station, operation: { _tag: 'CollectOutput' } })
+}
+
+/** Whether the player is swimming. */
+export const afloat = (observation: AutopilotObservation): boolean => {
+  const feet = observation.pose.feetPosition
+  return observation.blocks.some(({ position: at, block }) => at.x === Math.floor(feet.x) && at.y === Math.floor(feet.y) && at.z === Math.floor(feet.z) && Result.getOrThrow(blockTypeOfId(block)) === 'water')
+}
+
+/** Go back to a place stood on before; ends after a set number of walks, there or not. */
+export const decideReturnTo = (place: Readonly<{ x: number; z: number }>): Chore => {
+  let walks = 0
+  return (memory, observation) => {
+    const feet = observation.pose.feetPosition
+    if (walks >= RETURN_WALKS || Math.hypot(place.x - feet.x, place.z - feet.z) <= ARRIVED) return { _tag: 'Finished', memory }
+    walks += 1
+    return continueWith(memory, { _tag: 'Walk', destination: position(PositionAxis(place.x), PositionAxis(feet.y), PositionAxis(place.z)) })
+  }
 }
 
 /** The nearest of the kinds given in sight within a distance. */

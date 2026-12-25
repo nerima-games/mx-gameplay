@@ -1,8 +1,8 @@
 /** One bot run on generated terrain, reported as JSON Lines. */
 import { parseArgs } from 'node:util'
-import { RandomSeed } from '@nerima-games/mc-kernel'
+import { RandomSeed, StackCount } from '@nerima-games/mc-kernel'
 import { ChunkCapacity, generatedDimensionChunkSource, NoiseSeed, type ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
-import { PlayerStorageSnapshotSchema, type TimeServiceApi } from '@nerima-games/mc-sim'
+import { itemStack, PlayerStorageSnapshotSchema, type TimeServiceApi } from '@nerima-games/mc-sim'
 import { Effect, Ref, Result } from 'effect'
 import type { MobBehaviour } from '../../../src/domain/entities/mob-frame.js'
 import { GOAL_CATALOG, GoalStageId, updateGoalProgress, type GoalProgress } from '../../../src/domain/goal-catalog.js'
@@ -109,7 +109,8 @@ const runSeed = (options: RunSeedOptions, write: Write) => Effect.gen(function* 
   const { seed } = options
   const noiseSeed = Result.getOrThrow(NoiseSeed.result(seed))
   const generated = { seed, chunkCapacity: CHUNK_CAPACITY }
-  const overworld = yield* makeGeneratedWorld<MobBehaviour>(generated)
+  const kit = (process.env['KIT'] ?? '').split(',').filter((entry) => entry !== '').map((entry) => { const [item, count] = entry.split(':'); return Result.getOrThrow(itemStack(item as Parameters<typeof itemStack>[0], StackCount(Number(count)))) })
+  const overworld = yield* makeGeneratedWorld<MobBehaviour>({ ...generated, ...(kit.length === 0 ? {} : { inventory: Array.from({ length: 36 }, (_, index) => kit[index]) }) })
   const nether = yield* makeGeneratedWorld<MobBehaviour>({ ...generated, chunkSource: generatedDimensionChunkSource(noiseSeed, 'nether') })
   const end = yield* makeGeneratedWorld<MobBehaviour>({ ...generated, chunkSource: generatedDimensionChunkSource(noiseSeed, 'end') })
   const worlds = { overworld, nether, end }

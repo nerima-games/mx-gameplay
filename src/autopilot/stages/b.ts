@@ -176,7 +176,8 @@ export const decideGroupB = (memory: AutopilotMemory, observation: AutopilotObse
     if (count('coal') > 0 && count('stick') > 0) return continueWith({ _tag: 'Craft', grid: torchGrid })
     if (count('coal') === 0) {
       if (count('wooden_pickaxe') === 0) return prerequisite('wooden-pickaxe', decideGroupA)
-      return mine(['coal_ore'], 'wooden_pickaxe')
+      // Down a staircase the pickaxe in hand is the digging's choice until there is coal to cut.
+      return memory.exploration === undefined ? holding('wooden_pickaxe') ?? breakNearest('coal_ore', 'NoVisibleOre') : mine(['coal_ore'], 'wooden_pickaxe')
     }
     if (count('oak_planks') >= 2) return continueWith({ _tag: 'Craft', grid: sticksGrid })
     return logsToPlanks()

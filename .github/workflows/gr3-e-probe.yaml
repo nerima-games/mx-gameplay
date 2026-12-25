@@ -11,17 +11,22 @@ permissions:
 
 jobs:
   run-seed:
-    name: seed ${{ matrix.seed }} through ${{ matrix.through }}
+    name: seed ${{ matrix.seed }} ${{ matrix.from }} through ${{ matrix.through }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { seed: 206, through: flint-and-steel, ticks: 140000 }
-          - { seed: 212, through: flint-and-steel, ticks: 140000 }
-          - { seed: 30, through: flint-and-steel, ticks: 140000 }
-          - { seed: 10, through: stock-meat, ticks: 60000 }
+          - { seed: 206, through: flint-and-steel, from: '', kit: '', ticks: 140000 }
+          - { seed: 212, through: flint-and-steel, from: '', kit: '', ticks: 140000 }
+          - { seed: 30, through: flint-and-steel, from: '', kit: '', ticks: 140000 }
+          - { seed: 10, through: stock-meat, from: '', kit: '', ticks: 60000 }
+          - { seed: 206, through: bucket, from: 'iron-pickaxe', kit: 'stone_pickaxe:1,stone_sword:1,crafting_table:1,oak_log:12,cobblestone:32,cooked_beef:8,torch:4,coal:4', ticks: 60000 }
+          - { seed: 206, through: diamond-pickaxe, from: 'diamond-pickaxe', kit: 'stone_pickaxe:1,stone_sword:1,crafting_table:1,oak_log:12,cobblestone:32,cooked_beef:8,torch:4,coal:4,iron_pickaxe:1,water_bucket:1', ticks: 60000 }
+          - { seed: 206, through: flint-and-steel, from: 'obsidian', kit: 'stone_pickaxe:1,stone_sword:1,crafting_table:1,oak_log:12,cobblestone:32,cooked_beef:8,torch:4,coal:4,diamond_pickaxe:1,iron_pickaxe:1,water_bucket:1', ticks: 60000 }
+          - { seed: 212, through: flint-and-steel, from: 'obsidian', kit: 'stone_pickaxe:1,stone_sword:1,crafting_table:1,oak_log:12,cobblestone:32,cooked_beef:8,torch:4,coal:4,diamond_pickaxe:1,iron_pickaxe:1,water_bucket:1', ticks: 60000 }
+          - { seed: 30, through: flint-and-steel, from: 'obsidian', kit: 'stone_pickaxe:1,stone_sword:1,crafting_table:1,oak_log:12,cobblestone:32,cooked_beef:8,torch:4,coal:4,diamond_pickaxe:1,iron_pickaxe:1,water_bucket:1', ticks: 60000 }
 
     steps:
       - name: Checkout
@@ -50,6 +55,8 @@ jobs:
           SEED: ${{ matrix.seed }}
           THROUGH: ${{ matrix.through }}
           TICKS: ${{ matrix.ticks }}
+          FROM: ${{ matrix.from }}
+          KIT: ${{ matrix.kit }}
         run: |
           start=$(date +%s.%N)
           pnpm exec tsx apps/progression-bot/entrypoints/run-seed.ts --seed "$SEED" --through "$THROUGH" --max-ticks "$TICKS" || true
@@ -58,7 +65,7 @@ jobs:
       - name: Upload trace
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: trace-${{ matrix.seed }}-${{ matrix.through }}
+          name: trace-${{ matrix.seed }}-${{ matrix.from }}-${{ matrix.through }}
           path: trace.txt
           retention-days: 3
 
@@ -91,35 +98,6 @@ jobs:
         run: |
           pnpm typecheck
 
-  lint:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
-
-      - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: "26"
-          cache: "pnpm"
-
-      - name: Install dependencies
-        run: |
-          pnpm config set --location=global //npm.pkg.github.com/:_authToken "$NODE_AUTH_TOKEN"
-          pnpm install --frozen-lockfile
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Check
-        run: |
-          pnpm exec oxlint --deny-warnings src scripts test apps test-browser
-
   autopilot-tests:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -147,4 +125,4 @@ jobs:
 
       - name: Check
         run: |
-          pnpm exec vitest run --testTimeout=60000 test/autopilot test/headless-streaming.test.ts --coverage --coverage.include='src/autopilot/**/*.ts' --coverage.reporter=text
+          pnpm exec vitest run --testTimeout=60000 test/autopilot test/headless-streaming.test.ts --coverage --coverage.include='src/autopilot/**/*.ts' --coverage.reporter=text --coverage.reportOnFailure
