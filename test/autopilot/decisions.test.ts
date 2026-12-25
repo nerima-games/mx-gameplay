@@ -784,7 +784,7 @@ describe('portal and hunt decisions', () => {
     const run = (blocks: AutopilotObservation['blocks'] = [], end = 'ender-pearls') => lacking('NoVisibleMob', see({ blocks }), layered({ places }, end))
     expect(run().memory.exploration?.last?.key).toBe('block:48,64,8')
     expect(act(run([cube(10, 64, 8, 'nether_portal')]))).toMatchObject({ _tag: 'Walk', destination: { x: 10.5, z: 8.5 } })
-    expect(act(run([cube(8, 64, 8, 'nether_portal')]))).toMatchObject({ _tag: 'Wait', ticks: 20 })
+    for (const y of [64, 65]) expect(act(run([cube(8, y, 8, 'nether_portal')]))).toMatchObject({ _tag: 'Wait', ticks: 20 })
     expect(run([], 'insert-eye').memory.exploration?.last?.key).toMatch(/^region:/)
   })
 
@@ -907,27 +907,27 @@ describe('portal and hunt decisions', () => {
 
   it('does not hole up without a wall, and gets out of one it cannot finish', () => {
     const hurt = { ...SPAWN_VITALS, healthPoints: 8 as typeof SPAWN_VITALS.healthPoints }
-    const at = (x: number, blocks: AutopilotObservation['blocks'], items: Stacks = [['cobblestone', 8]]) => see({ pose: poseAt(x, 64, 8.5), blocks, vitals: hurt }, items)
+    const from = (x: number, blocks: AutopilotObservation['blocks'], items: Stacks = [['cobblestone', 8]]) => see({ pose: poseAt(x, 64, 8.5), blocks, vitals: hurt }, items)
     const wall = [cube(9, 64, 8, 'netherrack'), cube(9, 65, 8, 'netherrack')]
     const floors = [cube(9, 63, 8, 'netherrack'), cube(8, 63, 8, 'netherrack')]
     const memory: AutopilotMemory = { ...stage('cook-meat'), selected: slot(0) }
     const lost = { _tag: 'TimedOut' } as const
-    expect(decideHoleUp()(stage('cook-meat'), at(8.5, []), undefined)._tag).toBe('Finished')
-    expect(decideHoleUp()(memory, at(8.5, [...wall, cube(9, 66, 8, 'lava')]), undefined)._tag).toBe('Finished')
+    expect(decideHoleUp()(stage('cook-meat'), from(8.5, []), undefined)._tag).toBe('Finished')
+    expect(decideHoleUp()(memory, from(8.5, [...wall, cube(9, 66, 8, 'lava')]), undefined)._tag).toBe('Finished')
     const other = [cube(8, 64, 9, 'netherrack'), cube(8, 65, 9, 'netherrack')]
-    expect(act(decideHoleUp()(memory, at(8.5, [...wall, cube(9, 66, 8, 'lava'), ...other]), undefined))).toMatchObject({ _tag: 'Break', target: { x: 8, z: 9 } })
+    expect(act(decideHoleUp()(memory, from(8.5, [...wall, cube(9, 66, 8, 'lava'), ...other]), undefined))).toMatchObject({ _tag: 'Break', target: { x: 8, z: 9 } })
     const barred = decideHoleUp()
-    expect(act(barred(memory, at(8.5, wall), undefined))).toMatchObject({ _tag: 'Break' })
-    expect(barred(memory, at(8.5, wall), lost)._tag).toBe('Finished')
+    expect(act(barred(memory, from(8.5, wall), undefined))).toMatchObject({ _tag: 'Break' })
+    expect(barred(memory, from(8.5, wall), lost)._tag).toBe('Finished')
     const stuck = decideHoleUp()
-    expect(act(stuck(memory, at(8.5, wall), undefined))).toMatchObject({ _tag: 'Break' })
-    expect(act(stuck(memory, at(9.5, floors), lost))).toMatchObject({ _tag: 'Place', target: { x: 8, y: 64 } })
-    expect(act(stuck(memory, at(9.5, floors), lost))).toEqual({ _tag: 'Wait', ticks: 100 })
-    const bare = decideHoleUp()
-    expect(act(bare(stage('cook-meat'), at(8.5, wall, []), undefined))).toMatchObject({ _tag: 'Break' })
-    expect(act(bare(stage('cook-meat'), at(9.5, floors, []), lost))).toEqual({ _tag: 'Wait', ticks: 100 })
-    const taken = Array.from({ length: 40 }, () => bare(stage('cook-meat'), at(9.5, floors, []), { _tag: 'Completed' })._tag)
-    expect(taken.filter((tag) => tag === 'Continue')).toHaveLength(38)
+    expect(act(stuck(memory, from(8.5, wall), undefined))).toMatchObject({ _tag: 'Break' })
+    expect(act(stuck(memory, from(9.5, floors), lost))).toMatchObject({ _tag: 'Place', target: { x: 8, y: 64 } })
+    expect(stuck(memory, from(9.5, floors), lost)._tag).toBe('Finished')
+    expect(decideHoleUp()(memory, from(8.5, wall, [['cobblestone', 1]]), undefined)._tag).toBe('Finished')
+    const closed = decideHoleUp()
+    expect(act(closed(memory, from(8.5, wall), undefined))).toMatchObject({ _tag: 'Break' })
+    const taken = Array.from({ length: 40 }, () => closed(memory, from(9.5, [...floors, cube(8, 64, 8, 'cobblestone'), cube(8, 65, 8, 'cobblestone')]), lost)._tag)
+    expect(taken.filter((tag) => tag === 'Continue')).toHaveLength(39)
     expect(taken[39]).toBe('Finished')
   })
 
@@ -935,7 +935,7 @@ describe('portal and hunt decisions', () => {
     const wall = (...xs: ReadonlyArray<number>) => xs.flatMap((x) => [cube(x, 64, 8, 'netherrack'), cube(x, 65, 8, 'netherrack')])
     const hole = decideHoleUp(NonNegativeTickCount(780))
     const step = (tick: number, x: number, blocks: AutopilotObservation['blocks']) =>
-      act(hole({ ...stage('cook-meat'), selected: slot(0) }, see({ tick: SimulationTick(tick), pose: poseAt(x, 64, 8.5), blocks }, [['stone_pickaxe', 1]]), { _tag: 'Completed' }))
+      act(hole({ ...stage('cook-meat'), selected: slot(0) }, see({ tick: SimulationTick(tick), pose: poseAt(x, 64, 8.5), blocks }, [['stone_pickaxe', 1], ['cobblestone', 2]]), { _tag: 'Completed' }))
     expect(step(90, 8.5, wall(9))).toMatchObject({ _tag: 'Break' })
     for (const tick of [100, 879]) expect(step(tick, 10.5, wall(9, 11))).toEqual({ _tag: 'Wait', ticks: 100 })
     expect(step(880, 10.5, wall(9, 11))).toMatchObject({ _tag: 'Break', target: { x: 9 } })
@@ -966,10 +966,11 @@ describe('portal and hunt decisions', () => {
     expect(run([other(20)])).toBeUndefined()
     expect(run([entity('blaze', 11, 8.5, 'near'), other(20)])).toBeUndefined()
     expect(run([near, other(20)], leaveQuarry(memory))).toBeUndefined()
-    expect(interruptOf(see({ entities: [near, other(20)] }), memory)).toBeUndefined()
+    const time = { ticks: 12000, dayLengthTicks: 24000 } as AutopilotObservation['time']
+    expect(interruptOf(see({ time, entities: [near, other(20)] }), memory)).toBeUndefined()
     expect(joinedBy(stage('ender-pearls'), see({ entities: [near, other(20)] }))).toBeUndefined()
     expect(leaveQuarry(stage('ender-pearls'))).toEqual(stage('ender-pearls'))
-    const hurt = (hungerPoints: number, items: Stacks = [], pose = below(8.5)) => interruptOf(see({ pose, vitals: { ...SPAWN_VITALS, healthPoints: 12 as typeof SPAWN_VITALS.healthPoints, hungerPoints: hungerPoints as typeof SPAWN_VITALS.hungerPoints } }, items), layered())
+    const hurt = (hungerPoints: number, items: Stacks = [], pose = below(8.5)) => interruptOf(see({ time, pose, vitals: { ...SPAWN_VITALS, healthPoints: 12 as typeof SPAWN_VITALS.healthPoints, hungerPoints: hungerPoints as typeof SPAWN_VITALS.hungerPoints } }, items), layered())
     expect(hurt(20)).toBe('cover')
     expect(hurt(17, [['cooked_beef', 1]])).toBe('cover')
     expect(hurt(17)).toBeUndefined()
@@ -979,12 +980,18 @@ describe('portal and hunt decisions', () => {
   it('gets clear of the endermen before it cuts into a wall', () => {
     const wall = [cube(7, 64, 8, 'netherrack'), cube(7, 65, 8, 'netherrack')]
     const memory = stage('cook-meat')
-    const seen = (x: number, blocks: AutopilotObservation['blocks'] = []) => see({ blocks, distant: { blocks: [], entities: [entity('enderman', x, 8.5)] } })
+    const beside = [cube(8, 64, 9, 'netherrack'), cube(8, 65, 9, 'netherrack')]
+    const further = [cube(5, 64, 8, 'netherrack'), cube(5, 65, 8, 'netherrack')]
+    const seen = (x: number, blocks: AutopilotObservation['blocks'] = []) => see({ blocks, distant: { blocks: [], entities: [entity('enderman', x, 8.5)] } }, [['cobblestone', 8]])
     const cover = decideTakeCover()
-    expect(act(cover(memory, seen(11, wall), undefined))).toMatchObject({ _tag: 'Walk', destination: { x: 0.5, z: 8.5 } })
-    expect(act(cover(memory, seen(11, wall), { _tag: 'Failed', reason: 'Blocked' }))).toMatchObject({ _tag: 'Break', target: { x: 7 } })
-    expect(act(cover(memory, seen(11, wall), { _tag: 'Completed' }))).toMatchObject({ _tag: 'Break', target: { x: 7 } })
-    expect(act(decideTakeCover()(memory, seen(15, wall), undefined))).toMatchObject({ _tag: 'Break', target: { x: 7 } })
+    expect(act(cover(memory, seen(11, beside), undefined))).toMatchObject({ _tag: 'Walk', destination: { x: 4.5, z: 8.5 } })
+    expect(act(cover(memory, seen(11, beside), { _tag: 'Failed', reason: 'Blocked' }))).toMatchObject({ _tag: 'Break', target: { z: 9 } })
+    expect(act(cover(memory, seen(11, beside), { _tag: 'Completed' }))).toMatchObject({ _tag: 'Break', target: { z: 9 } })
+    const first = (x: number, blocks: AutopilotObservation['blocks'], outcome?: Parameters<typeof cover>[2]) => act(decideTakeCover()(memory, seen(x, blocks), outcome))
+    expect(first(15, beside)).toMatchObject({ _tag: 'Break', target: { z: 9 } })
+    expect(first(11, wall)).toMatchObject({ _tag: 'Break', target: { x: 7 } })
+    expect(first(11, further)).toMatchObject({ _tag: 'Walk', destination: { x: 6.5 } })
+    expect(first(11, [], { _tag: 'Failed', reason: 'Blocked' })).toMatchObject({ _tag: 'Walk', destination: { x: 0.5 } })
   })
 
   it('keeps walking away where there is no wall, and rests once it is alone', () => {
@@ -992,7 +999,7 @@ describe('portal and hunt decisions', () => {
     const beside = see({ entities: [entity('enderman', 18.5, 8.5)] })
     const cover = decideTakeCover()
     const kept = Array.from({ length: 4 }, () => act(cover(memory, beside, undefined)))
-    expect(kept.map((intent) => typeof intent === 'string' ? intent : intent._tag)).toEqual(['Walk', 'Walk', 'Walk', 'Finished'])
+    expect(kept.map((intent) => typeof intent === 'string' ? intent : intent._tag)).toEqual(['Walk', 'Walk', 'Walk', 'SearchExhausted'])
     const vitals = (healthPoints: number, hungerPoints: number) => ({ ...SPAWN_VITALS, healthPoints: healthPoints as typeof SPAWN_VITALS.healthPoints, hungerPoints: hungerPoints as typeof SPAWN_VITALS.hungerPoints })
     const alone = (health: number, hunger: number, items: Stacks = []) => act(decideTakeCover()(memory, see({ vitals: vitals(health, hunger) }, items), undefined))
     expect(alone(8, 20)).toEqual({ _tag: 'Wait', ticks: 20 })

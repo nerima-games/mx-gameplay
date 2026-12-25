@@ -8,7 +8,7 @@ import { VANILLA_FUEL_RULES, VANILLA_SMELTING_RECIPES, craftGrid } from '@nerima
 import { EntityKind } from '@nerima-games/mc-sim'
 import { Array as Arr, Brand, Option, Result } from 'effect'
 import { decideAutopilot, startAutopilot, type AutopilotDecision, type AutopilotMemory, type AutopilotObjective } from './decide.js'
-import { HEADINGS, fillStep, oppositeHeading, pickaxesWorn, stairStep, tunnelStep, type Heading } from './dig.js'
+import { FILL, HEADINGS, fillStep, oppositeHeading, pickaxesWorn, stairStep, tunnelStep, type Heading } from './dig.js'
 import { COMPANY_DISTANCE, ExplorationCount, ExplorationDistance, ExplorationKey, type AutopilotExploration } from './explore.js'
 import type { AutopilotIntent, AutopilotOutcome } from './intent.js'
 import type { AutopilotObservation } from './observation.js'
@@ -36,6 +36,8 @@ const EYE_STOCK = 14
 /** How far into a wall the player goes to eat, and the actions and waits that may take. */
 const HOLE_DEPTH = 2
 const HOLE_ACTIONS = 40
+/** What it takes to close the way in, one block for the feet and one for the head. */
+const DOORWAY_BLOCKS = 2
 const HOLE_WAIT_TICKS = 100
 const HEALED = 18
 const ENDERMEN: ReadonlyArray<EntityKind> = [EntityKind('enderman')]
@@ -45,6 +47,8 @@ const ANGER_TICKS = 780
 const COVER_LEAD = ExplorationDistance(6)
 /** Walks and rests in the open while there is no wall to cut into. */
 const COVER_ACTIONS = 40
+/** As far as blocks are seen on every side. */
+const CLEAR_STEPS = 4
 const REST_TICKS = 20
 const TICKS_PER_SECOND = 20
 const ARRIVED = 1
@@ -291,8 +295,9 @@ const mend = (memory: AutopilotMemory, observation: AutopilotObservation, ticks:
 
 /**
  * Cut into a wall beside the player, close the way in, eat and heal there for at
- * least as long as asked, and open it again. Ends at once where there is no wall to cut into, and after a
- * set number of actions whatever happens.
+ * least as long as asked, and open it again. Ends at once where there is no wall
+ * to cut into or nothing to close it with, as soon as it cannot be closed, and
+ * after a set number of actions whatever happens.
  */
 export const decideHoleUp = (stay: NonNegativeTickCount = NonNegativeTickCount(0)): Chore => {
   let actions = 0
@@ -308,7 +313,7 @@ export const decideHoleUp = (stay: NonNegativeTickCount = NonNegativeTickCount(0
     const solid = (cx: number, cy: number, cz: number) => observation.blocks.some(({ position: at }) => at.x === cx && at.y === cy && at.z === cz)
     if (hole === undefined) {
       const heading = HEADINGS.findIndex(([dx, dz], index) => solid(x + dx, y, z + dz) && solid(x + dx, y + 1, z + dz) && tunnelStep(observation, index as Heading, selected)._tag === 'Act')
-      if (heading < 0) return { _tag: 'Finished', memory }
+      if (heading < 0 || FILL.reduce((sum, item) => sum + count(observation, item), 0) < DOORWAY_BLOCKS) return { _tag: 'Finished', memory }
       hole = { x, z, heading: heading as Heading }
     }
     const next = (intent: AutopilotIntent): AutopilotDecision => {
@@ -328,7 +333,7 @@ export const decideHoleUp = (stay: NonNegativeTickCount = NonNegativeTickCount(0
       const step = open === undefined || (filling && failed) ? undefined : fillStep(observation, selected, blockPosition(BlockAxis(x - dx), BlockAxis(open), BlockAxis(z - dz)))
       filling = true
       if (step?._tag === 'Act') return next(step.intent)
-      phase = 'rest'
+      phase = open === undefined ? 'rest' : 'out'
     }
     if (phase === 'rest') {
       closed ??= observation.tick
@@ -437,6 +442,20 @@ export const leaveQuarry = (memory: AutopilotMemory): AutopilotMemory => {
   return { ...memory, exploration }
 }
 
+/** The way straight away from a threat as far as it is open and in sight, or undefined with a wall right there. */
+const clearWay = (observation: AutopilotObservation, threat: Entity): AutopilotIntent | undefined => {
+  const feet = observation.pose.feetPosition
+  const dx = feet.x - threat.position.x, dz = feet.z - threat.position.z
+  const length = Math.max(1, Math.hypot(dx, dz))
+  let way: AutopilotIntent | undefined
+  for (let step = 1; step <= CLEAR_STEPS; step += 1) {
+    const x = Math.floor(feet.x + dx / length * step), z = Math.floor(feet.z + dz / length * step)
+    if (observation.blocks.some(({ position: at }) => at.x === x && at.y === Math.floor(feet.y) + 1 && at.z === z)) break
+    way = { _tag: 'Walk', destination: position(PositionAxis(x + 0.5), PositionAxis(feet.y), PositionAxis(z + 0.5)) }
+  }
+  return way
+}
+
 /**
  * Get away from the endermen and into a wall until they have calmed down. Where
  * there is no wall, keep walking away, and rest in the open once none is near.
@@ -449,11 +468,14 @@ export const decideTakeCover = (): Chore => {
   return (memory, observation, lastOutcome, sighted = observation) => {
     const away = inside || actions >= COVER_ACTIONS ? undefined : flee(memory, observation, lastOutcome, sighted)
     const barred = lastOutcome !== undefined && lastOutcome._tag !== 'Completed'
+    const threat = nearestThreat(sighted, ENDERMEN, COMPANY_DISTANCE)
+    const way = away?._tag !== 'Continue' || threat === undefined || barred ? undefined : clearWay(observation, threat)
     actions += 1
-    if (away?._tag === 'Continue' && !barred && nearestThreat(sighted, ENDERMEN, COVER_LEAD) !== undefined) return away
+    if (way !== undefined && nearestThreat(sighted, ENDERMEN, COVER_LEAD) !== undefined) return continueWith(memory, way)
     const hole = holeUp(memory, observation, inside ? lastOutcome : undefined)
     inside ||= hole._tag === 'Continue'
-    if (inside || away === undefined || away._tag === 'GaveUp') return hole
-    return away._tag === 'Continue' ? away : mend(memory, observation, NonNegativeTickCount(REST_TICKS)) ?? hole
+    if (inside || away === undefined) return hole
+    if (away._tag === 'Finished') return mend(memory, observation, NonNegativeTickCount(REST_TICKS)) ?? hole
+    return way === undefined ? away : continueWith(memory, way)
   }
 }
