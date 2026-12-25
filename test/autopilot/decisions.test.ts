@@ -696,6 +696,14 @@ describe('digging decisions', () => {
     expect(up([cube(12, 66, 8, 'stone')], [cube(8, 60, 8, 'bedrock')]).memory.exploration?.stairs).toBeUndefined()
   })
 
+  it('leaves a staircase begun on a hill once it is out below, with nothing to climb', () => {
+    const stairs = { top: BlockAxis(92), heading: 0 as const, refused: ExplorationCount(0) }
+    const out = (far: number) => lacking('NoVisibleGravel', see({ pose: poseAt(8.5, 64, 8.5), blocks: [cube(8, 60, 8, 'bedrock')], distant: { blocks: [cube(8 + far, 66, 8, 'stone')], entities: [] } }, pick), deep({ stairs }))
+    expect(act(out(12))).toBe('SearchExhausted')
+    expect(out(40).memory.exploration?.stairs).toBeUndefined()
+    expect(act(out(40))).toMatchObject({ _tag: 'Walk' })
+  })
+
   it('climbs back to a station above, and forgets one too far off', () => {
     const table = (y: number) => ({ [ExplorationKey('overworld:crafting_table')]: blockPosition(9, y, 8) })
     let seen: AutopilotObservation | undefined

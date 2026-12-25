@@ -386,11 +386,13 @@ const stepOut = (context: Context): AutopilotDecision | undefined => {
   return undefined
 }
 
+/** Whether nothing further off is in sight, as in a tunnel. */
+const enclosed = ({ pose, distant }: AutopilotObservation): boolean => (distant?.blocks ?? []).every((block) => horizontal(pose.feetPosition, block.position) <= ENCLOSED_RANGE)
+
 /** Whether there is only rock around, in a place no staircase was dug down to. */
-const buried = ({ pose, distant }: AutopilotObservation): boolean => {
-  const { feetPosition: feet } = pose
-  const blocks = distant?.blocks ?? []
-  return (feet.dimension === 'nether' || feet.y < SURFACE_LEVEL) && blocks.length > 0 && blocks.every((block) => horizontal(feet, block.position) <= ENCLOSED_RANGE)
+const buried = (observation: AutopilotObservation): boolean => {
+  const { feetPosition: feet } = observation.pose
+  return (feet.dimension === 'nether' || feet.y < SURFACE_LEVEL) && (observation.distant?.blocks ?? []).length > 0 && enclosed(observation)
 }
 
 /** Go down to end beside a column at the given level, making the room for the staircase first where it starts too close. */
@@ -477,12 +479,10 @@ const seal = (context: Context): AutopilotDecision | undefined => {
 
 /** Whether the way to anything on the surface starts with a climb: at the bottom of a staircase, or inside a hill. */
 const sunken = (observation: AutopilotObservation, stairs: NonNullable<AutopilotExploration['stairs']>): boolean => {
-  const feet = observation.pose.feetPosition
-  const y = Math.floor(feet.y)
+  const y = Math.floor(observation.pose.feetPosition.y)
   if (stairs.escape === true) return y < stairs.top
   if (y < stairs.top - SHAFT_DEPTH) return true
-  const blocks = observation.distant?.blocks ?? []
-  return blocks.length === 0 ? y < stairs.top : blocks.every((block) => horizontal(feet, block.position) <= ENCLOSED_RANGE)
+  return enclosed(observation) && ((observation.distant?.blocks ?? []).length > 0 || y < stairs.top)
 }
 
 /** The climb out of the staircase or hollow the player is in, or else what is left to know once that is behind them. */
@@ -492,7 +492,8 @@ const surface = (from: Context, homeward = false): Readonly<{ climb: AutopilotDe
   const { stairs, lowest: _lowest, highest: _highest, ...above } = from.exploration
   if (stairs !== undefined && sunken(from.observation, stairs)) {
     const climb = takeStairs(from, 'up', stairs)
-    if (climb._tag === 'Continue' || (stairs.escape !== true && below(from.observation, from.exploration))) return { climb }
+    // The staircase may have been begun on a hill and come out below it, with nothing higher to climb.
+    if (climb._tag === 'Continue' || (stairs.escape !== true && below(from.observation, from.exploration) && enclosed(from.observation))) return { climb }
   }
   const context: Context = { ...from, exploration: above }
   // Not while a way is being cut on the level.
