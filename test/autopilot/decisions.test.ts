@@ -736,7 +736,7 @@ describe('portal and hunt decisions', () => {
     const lost = { approach: { key, tried: { [key]: { best: ExplorationDistance(0), misses: ExplorationCount(2) } } } }
     const laying = run([['cobblestone', 4]], lost)
     expect(act(laying)).toMatchObject({ _tag: 'Select', location: slot(0) })
-    expect(laying.memory.exploration?.approach?.tried[key]?.escaped).toBe(true)
+    expect(laying.memory.exploration?.approach?.tried[key]).toEqual({ best: 0, misses: 0, escaped: true })
     expect(act(run([['cobblestone', 4]], { approach: laying.memory.exploration!.approach! }))).toMatchObject({ _tag: 'Select', location: slot(0) })
     const across = run([['cobblestone', 4]], { approach: { key, tried: { [key]: { best: ExplorationDistance(99), misses: ExplorationCount(0), escaped: true } } } })
     expect(across.memory.exploration?.last?.key).toBe(key)
