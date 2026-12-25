@@ -75,7 +75,7 @@ export const runProgressionBot = (runtime: HeadlessRuntime, stores: ChunkStoreRe
     const decision = memory.exploration === undefined ? decide(memory, observation, lastOutcome) : decideExploring(memory, observation, lastOutcome, decide)
     memory = decision.memory
     const at = player.state.pose.feetPosition
-    const head = `${frame.tick} ${objective.end} (${at.x.toFixed(1)},${at.y.toFixed(1)},${at.z.toFixed(1)}) hp${vitals.healthPoints} f${vitals.hungerPoints}`
+    const head = `${frame.tick} ${objective.end} (${at.x.toFixed(1)},${at.y.toFixed(1)},${at.z.toFixed(1)}) hp${vitals.healthPoints} f${vitals.hungerPoints}${(observation.distant?.entities ?? []).filter((entity) => !['cow', 'pig', 'chicken', 'sheep'].includes(entity.kind) && Math.hypot(entity.position.x - at.x, entity.position.z - at.z) < 16).map((entity) => ` ${entity.kind}@${Math.hypot(entity.position.x - at.x, entity.position.z - at.z).toFixed(0)}`).join('')}`
     if (decision._tag !== 'Continue') {
       trace(`${head} ${decision._tag} ${JSON.stringify({ ...decision, memory: { ...decision.memory, exploration: { ...decision.memory.exploration, visited: decision.memory.exploration?.visited.length, last: undefined, banned: Object.keys(decision.memory.exploration?.banned ?? {}).length } } })} held=${storage.state.inventory.slots.flatMap((slot) => slot === undefined ? [] : [`${slot.item}=${slot.count}`]).join()}`)
       return decision

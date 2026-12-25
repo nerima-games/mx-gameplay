@@ -2,6 +2,7 @@ import { BlockAxis, NonNegativeTickCount, StackCount, blockPosition, blockTypeOf
 import { VANILLA_FUEL_RULES, VANILLA_SMELTING_RECIPES, craftGrid, type CraftGrid } from '@nerima-games/mc-sim'
 import { Array as Arr, Option, Result } from 'effect'
 import { betterWeapon, decideGroupA } from './a.js'
+import { cellBefore } from '../dig.js'
 import type { AutopilotDecision, AutopilotMemory } from '../decide.js'
 import type { AutopilotObservation } from '../observation.js'
 import { NIGHT_START_FRACTION, DAWN_FRACTION, isNight } from '../../domain/day-night.js'
@@ -125,11 +126,14 @@ export const decideGroupB = (memory: AutopilotMemory, observation: AutopilotObse
     if (needsPickaxe) return sticksFor(2) ?? craftAtTable(ironPickaxeGrid)
     return craftAtTable(bucketGrid)
   }
-  /** A cell beside a visible lava source that is not a visible block, outside the player's own column; a hidden solid there would make the pour fail rather than do harm. */
+  /**
+   * A cell beside a visible lava source that is not a visible block, outside the player's own column; a hidden solid there would make the pour fail rather than do harm.
+   * When exploring, only the cell the lava is seen through, which is sure to be open.
+   */
   const pourCell = () => {
     const key = (x: number, y: number, z: number) => `${x},${y},${z}`
     const solid = new Set(observation.blocks.map((block) => key(block.position.x, block.position.y, block.position.z)))
-    const cells = observation.blocks.filter((block) => blockType(block) === 'lava').flatMap((lava) => NEIGHBOURS.map(([dx, dz]) => blockPosition(BlockAxis(lava.position.x + dx), lava.position.y, BlockAxis(lava.position.z + dz))))
+    const cells = observation.blocks.filter((block) => blockType(block) === 'lava').flatMap((lava) => memory.exploration === undefined ? NEIGHBOURS.map(([dx, dz]) => blockPosition(BlockAxis(lava.position.x + dx), lava.position.y, BlockAxis(lava.position.z + dz))) : [cellBefore(feet, lava.position)])
       .filter((cell) => !solid.has(key(cell.x, cell.y, cell.z)) && (cell.x !== Math.floor(feet.x) || cell.z !== Math.floor(feet.z)))
     return cells.sort((a, b) => Math.hypot(a.x + 0.5 - feet.x, a.y + 0.5 - feet.y, a.z + 0.5 - feet.z) - Math.hypot(b.x + 0.5 - feet.x, b.y + 0.5 - feet.y, b.z + 0.5 - feet.z))[0]
   }
@@ -172,7 +176,7 @@ export const decideGroupB = (memory: AutopilotMemory, observation: AutopilotObse
     if (count('coal') > 0 && count('stick') > 0) return continueWith({ _tag: 'Craft', grid: torchGrid })
     if (count('coal') === 0) {
       if (count('wooden_pickaxe') === 0) return prerequisite('wooden-pickaxe', decideGroupA)
-      return holding('wooden_pickaxe') ?? breakNearest('coal_ore', 'NoVisibleOre')
+      return mine(['coal_ore'], 'wooden_pickaxe')
     }
     if (count('oak_planks') >= 2) return continueWith({ _tag: 'Craft', grid: sticksGrid })
     return logsToPlanks()
