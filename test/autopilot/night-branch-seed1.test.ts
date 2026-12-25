@@ -10,6 +10,8 @@ describe('night branches', () => {
   it.effect('measures seed 1 sheltered in its own world', () => Effect.gen(function* () {
     const world = yield* openSeed1EveningWorld()
     const result = yield* runNightBranch(() => Effect.succeed(world), objective, RandomSeed(1), 'shelter')
+    console.log('RESULT', JSON.stringify({ death: result.death, hostileDamages: result.hostileDamages, result: result.operations.at(-1)?.result,
+      tick: result.operations.at(-1)?.tick, forkTick: result.forkTick, origin: result.origin, closedAtEnd: result.shelter?.closedAtEnd }))
     expect(result.death).toEqual({ status: 'observed', value: false })
     expect(result.shelter?.closedAtEnd).toBe(true)
     expect(result.hostileDamages).toBe(0)
