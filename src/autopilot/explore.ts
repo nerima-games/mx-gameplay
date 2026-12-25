@@ -12,6 +12,7 @@ import { betterWeapon } from './stages/a.js'
 import { ENDER_EYE_GOAL } from './stages/d.js'
 import { decideAutopilot, type AutopilotDecision, type AutopilotMemory } from './decide.js'
 import { cuttable, DIG_FLOOR_Y, HEADINGS, cellBefore, fillStep, gatherStep, headingTowards, oppositeHeading, poolCellOf, roomStep, stairStep, tunnelEnds, tunnelStep, type Column, type Heading } from './dig.js'
+import { enterFortress, FORTRESS_STOCK, FortressCount, fortressStock, leaveFortress, type Fortress, type FortressStep } from './fortress.js'
 import type { AutopilotIntent, AutopilotOutcome } from './intent.js'
 import type { AutopilotObservation } from './observation.js'
 
@@ -26,6 +27,8 @@ const BAN_TICKS = 600
 const SHUN_TICKS = 1200
 /** Nothing gathered, visited or dug for this long ends the search. */
 const PROGRESS_LIMIT_TICKS = 6000
+/** Waiting beside a bed gathers nothing, and night is never a day off. */
+const NIGHTFALL_LIMIT_TICKS = 24_000
 /** An interruption counts towards that for no longer than this: a night is not spent searching. */
 const INTERRUPTION_TICKS = 200
 /** Below, coming to a region is headway this many times: what is hunted moves, but going to and fro must end. */
@@ -80,6 +83,12 @@ const STRONGHOLD_STAGES: ReadonlyArray<string> = ['stronghold', 'insert-eye', 'e
 
 /** Mobs are looked for this far from the gate, so that the way back stays short. */
 const HUNT_RADIUS = 64
+/** Blazes keep to fortresses. One stands somewhere about the middle of about every third square of 256 blocks, and from the middle its walls are in sight. */
+const FORTRESS_STRIDE = 256 / REGION_SIZE
+const FORTRESS_RADIUS = 560
+/** This near the middle of a cell beside the wall, it is climbed. */
+const WALL_ARRIVAL = 1.6
+const BLAZE_STAGES: ReadonlyArray<string> = ['defeat-blaze', 'blaze-rods', 'blaze-powder']
 const QUARRY: ReadonlyArray<string> = ['blaze', 'enderman']
 
 /** The second eye is thrown from about this far off, half aside and half along the way the first one flew. */
@@ -146,6 +155,8 @@ export type AutopilotExploration = Readonly<{
   room?: BlockPosition
   /** The first throw of an eye, whether a second one was thrown, the middle of the portal where the two crossed, and whether the way down to it is begun. */
   stronghold?: Readonly<{ first: Sighting; second?: true; center?: Column; dug?: true }>
+  /** The fortress being gone into, until the ground outside is reached again. */
+  fortress?: Fortress
   /** How many items the furnace was given in one go. */
   batch?: ExplorationCount
 }>
@@ -554,7 +565,9 @@ const searchSurface = (from: Context, seen: AutopilotObservation, wanted: Readon
   // The search below began at the gate, not where the one above did.
   const nether = feet.dimension === 'nether'
   const origin: Point = nether ? exploration.places[gateKey('nether')] ?? feet : exploration.origin
-  const radius = nether ? HUNT_RADIUS : SEARCH_RADIUS
+  const fortress = nether && wanted.kinds?.includes('blaze') === true
+  const radius = fortress ? FORTRESS_RADIUS : nether ? HUNT_RADIUS : SEARCH_RADIUS
+  const passedOver = (index: number) => fortress && (index - FORTRESS_STRIDE / 2) % FORTRESS_STRIDE !== 0
   const entity = (seen.distant?.entities ?? [])
     .filter((found) => wanted.kinds?.includes(found.kind) === true && (!nether || horizontal(origin, found.position) <= radius))
     .sort((a, b) => horizontal(feet, a.position) - horizontal(feet, b.position))[0]
@@ -573,7 +586,9 @@ const searchSurface = (from: Context, seen: AutopilotObservation, wanted: Readon
   const reach = Math.ceil(radius / REGION_SIZE)
   const originX = Math.floor(origin.x / REGION_SIZE), originZ = Math.floor(origin.z / REGION_SIZE)
   for (let rx = originX - reach; rx <= originX + reach; rx += 1) {
+    if (passedOver(rx)) continue
     for (let rz = originZ - reach; rz <= originZ + reach; rz += 1) {
+      if (passedOver(rz)) continue
       const key = regionKey(feet.dimension, rx, rz)
       const point = { x: middle(rx), z: middle(rz) }
       if (visited.has(key) || horizontal(origin, point) > radius) continue
@@ -589,7 +604,7 @@ const searchSurface = (from: Context, seen: AutopilotObservation, wanted: Readon
   }
   if (best !== undefined) return approach(context, best.key, best.point)
   // What is hunted below comes to places gone through before.
-  if (nether && visited.size > 0) return searchSurface({ ...context, exploration: { ...exploration, visited: [] } }, seen, wanted)
+  if (nether && !fortress && visited.size > 0) return searchSurface({ ...context, exploration: { ...exploration, visited: [] } }, seen, wanted)
   // Rather where endermen were than nowhere.
   return soonest === undefined ? exhausted(context) : approach(context, soonest.key, soonest.point)
 }
@@ -715,6 +730,52 @@ const makeSite = (context: Context, seen: AutopilotObservation): AutopilotDecisi
   return step._tag === 'Act' ? act(context, context.before, step.intent) : dig({ ...context, exploration: { ...exploration, room: blockPosition(BlockAxis(x), BlockAxis(y), BlockAxis(z)) } }, ORE_CELLS)
 }
 
+/** A fortress lies whole within its square. One that would not do is left alone for good. */
+const fortressKey = ({ x, z }: Point): ExplorationKey => ExplorationKey(`region:fortress:${Math.floor(x / (FORTRESS_STRIDE * REGION_SIZE))},${Math.floor(z / (FORTRESS_STRIDE * REGION_SIZE))}`)
+const shutKey = (shut: number): ExplorationKey => ExplorationKey(`shut:${shut}`)
+
+const actOnFortress = (context: Context, { fortress, step }: FortressStep): AutopilotDecision | undefined => {
+  if (step._tag === 'Refused') return undefined
+  const shuts = step.intent._tag === 'Place' && fortress.middle !== undefined && fortress.inside !== true
+  const key = shuts ? shutKey(fortress.shut) : targetKey(step.intent) ?? ExplorationKey(`fortress:${step.intent._tag}`)
+  return (context.exploration.banned[key] ?? 0) > context.observation.tick ? undefined : act({ ...context, exploration: { ...context.exploration, fortress } }, context.before, step.intent, key)
+}
+
+/** Out of the fortress and down to the ground, once there is nothing more to do in there. */
+const outOfFortress = (context: Context): AutopilotDecision | undefined => {
+  const { fortress } = context.exploration
+  const way = fortress === undefined ? undefined : leaveFortress(context.observation, fortress, inHand(context))
+  return way === undefined ? undefined : actOnFortress(context, way)
+}
+
+/** Go up to the fortress in sight or made for before, and into it. Undefined when there is none that will do. */
+const toFortress = (context: Context, seen: AutopilotObservation): AutopilotDecision | undefined => {
+  const { observation, exploration } = context
+  const feet = observation.pose.feetPosition
+  const usable = (wall: Point) => (exploration.banned[fortressKey(wall)] ?? 0) <= observation.tick
+  const away = ({ x, z }: Point) => horizontal(feet, { x: x + 0.5, z: z + 0.5 })
+  const known = exploration.fortress
+  if (known?.foot === undefined) {
+    const wall = [...(known === undefined ? [] : [known.wall]), ...(seen.distant?.blocks ?? []).filter((block) => typeOf(block) === 'nether_brick').map(({ position: { x, z } }) => ({ x, z }))]
+      .filter(usable).sort((a, b) => away(a) - away(b))[0]
+    if (wall === undefined) return undefined
+    const fortress: Fortress = { wall, shut: FortressCount(0) }
+    const made: Context = { ...context, exploration: { ...exploration, fortress } }
+    if (away(wall) > WALL_ARRIVAL) return approach(made, fortressKey(wall), standoff(feet, { x: wall.x + 0.5, z: wall.z + 0.5 }, 1))
+    if (fortressStock(observation) < FORTRESS_STOCK) {
+      const gathering = gatherStep(observation, inHand(context), (cell) => (exploration.banned[wallKey(cell)] ?? 0) <= observation.tick, true)
+      if (gathering._tag === 'Act') return act(made, context.before, gathering.intent, gathering.intent._tag === 'Break' ? wallKey(gathering.intent.target) : ExplorationKey('reach:wall'))
+    }
+  }
+  const fortress = known?.foot === undefined ? { wall: columnOf(observation), shut: FortressCount(0) } : known
+  // A cell that will not be filled is left open.
+  const shut = fortress.middle !== undefined && (exploration.banned[shutKey(fortress.shut)] ?? 0) > observation.tick ? { ...fortress, shut: FortressCount(fortress.shut + 1) } : fortress
+  const entered = actOnFortress(context, enterFortress(observation, shut, inHand(context)))
+  if (entered !== undefined) return entered
+  const given: Context = { ...context, exploration: { ...exploration, banned: { ...exploration.banned, [fortressKey(fortress.wall)]: FOREVER } } }
+  return outOfFortress(given)
+}
+
 const search = (context: Context, seen: AutopilotObservation, reason: GaveUpReason, gaveUp: AutopilotDecision): AutopilotDecision => {
   const { before, observation } = context
   switch (reason) {
@@ -729,7 +790,9 @@ const search = (context: Context, seen: AutopilotObservation, reason: GaveUpReas
       const gate = context.exploration.places[gateKey('overworld')]
       if (observation.pose.feetPosition.dimension === 'overworld' && gate !== undefined && end !== 'insert-eye') return enterGate(context, gate)
       // With the eyes made, only the way back is looked for.
-      return searchSurface(context, seen, { kinds: end === 'insert-eye' ? [] : [end === 'ender-pearls' ? 'enderman' : 'blaze'] })
+      if (end === 'insert-eye') return searchSurface(context, seen, { kinds: [] })
+      if (end === 'ender-pearls') return searchSurface(context, seen, { kinds: ['enderman'] })
+      return (observation.pose.feetPosition.dimension === 'nether' ? toFortress(context, seen) : undefined) ?? searchSurface(context, seen, { kinds: ['blaze'] })
     }
     case 'NoVisibleGravel': return searchSurface(context, seen, { blocks: ['gravel'] })
     case 'NoVisibleStone': return digsStone(context, seen)
@@ -859,9 +922,13 @@ export const decideExploring = (memory: AutopilotMemory, observation: AutopilotO
   const progress = { ...(mark === counted.mark ? { ...counted, tick: SimulationTick(counted.tick + away) } : { mark, tick: observation.tick, most }), ...(nether ? { arrivals, region: here, kills } : {}) }
   const stalled = ExplorationCount(last !== undefined && last.tick === observation.tick ? exploration.stalled + 1 : 0)
   const { stairs: _previous, ...rest } = exploration
-  const updated: AutopilotExploration = { ...rest, failures, banned, visited, lowest, highest, progress, stalled, places: remember(exploration, observation), ...(stairs === undefined ? {} : { stairs }) }
+  const filled = !failed && rest.fortress !== undefined && last?.key === shutKey(rest.fortress.shut) && last.intent._tag === 'Place'
+  const updated: AutopilotExploration = {
+    ...rest, failures, banned, visited, lowest, highest, progress, stalled, places: remember(exploration, observation), ...(stairs === undefined ? {} : { stairs }),
+    ...(filled ? { fortress: { ...rest.fortress!, shut: FortressCount(rest.fortress!.shut + 1) } } : {}),
+  }
   const context: Context = { observation, exploration: updated, before: current }
-  if (stalled >= STALL_LIMIT || observation.tick - progress.tick >= PROGRESS_LIMIT_TICKS) return exhausted(context)
+  if (stalled >= STALL_LIMIT || observation.tick - progress.tick >= (current.objective.end === 'morning' ? NIGHTFALL_LIMIT_TICKS : PROGRESS_LIMIT_TICKS)) return exhausted(context)
   const sealing = seal(context)
   if (sealing !== undefined) return sealing
   const { quarry, ...unburdened } = updated
@@ -871,6 +938,14 @@ export const decideExploring = (memory: AutopilotMemory, observation: AutopilotO
   }
   if (aboveGateLevel(context)) return dig(context, ORE_CELLS)
   const seen = apart(observation, seenBy(observation, updated))
+  const { fortress } = updated
+  if (fortress?.foot !== undefined && fortress.inside !== true || fortress !== undefined && !BLAZE_STAGES.includes(current.objective.end)) {
+    const wanted = BLAZE_STAGES.includes(current.objective.end) && (banned[fortressKey(fortress.wall)] ?? 0) <= observation.tick
+    const step = wanted ? toFortress(context, seen) : outOfFortress(context)
+    if (step !== undefined) return step
+    const { fortress: _left, ...outside } = updated
+    return decideExploring({ ...current, exploration: { ...outside, stalled: exploration.stalled } }, observation, undefined, inner)
+  }
   const remembered: AutopilotMemory = { ...current, exploration: updated }
   let decision = inner(remembered, seen, undefined, observation)
   if (decision._tag === 'Continue' && decision.intent._tag === 'Select' && last?.intent._tag === 'Select' && last.tick === observation.tick) {

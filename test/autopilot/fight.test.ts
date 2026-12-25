@@ -59,10 +59,10 @@ describe('fighting an enderman', () => {
     expect(picked.reduce((sum, found) => sum + found, 0)).toBeGreaterThan(0)
   }))
 
-  const field = (spawn: readonly [number, number, number], endermen: ReadonlyArray<Readonly<{ x: number; z: number; angryUntil?: number; healthPoints?: number }>>) => Effect.gen(function* () {
+  const field = (spawn: readonly [number, number, number], endermen: ReadonlyArray<Readonly<{ x: number; z: number; angryUntil?: number; healthPoints?: number }>>, wall?: number) => Effect.gen(function* () {
     const blocks = new Map<string, BlockId>()
     const rock = Option.getOrThrow(blockIdOf('netherrack'))
-    for (let x = -16; x < 16; x += 1) for (let z = -16; z < 16; z += 1) for (let y = 63; y < (x < -9 ? 69 : 64); y += 1) blocks.set(`${x},${y},${z}`, rock)
+    for (let x = -16; x < 16; x += 1) for (let z = -16; z < 16; z += 1) for (let y = 63; y < (x < -9 || z === wall ? 69 : 64); y += 1) blocks.set(`${x},${y},${z}`, rock)
     const slots = [...emptySlots()]
     const items: ReadonlyArray<readonly [ItemType, number]> = [['stone_pickaxe', 1], ['cobblestone', 8], ['cooked_beef', 4]]
     items.forEach(([item, count], index) => { slots[index] = Result.getOrThrow(itemStack(item, StackCount(count))) })
@@ -175,6 +175,31 @@ describe('fighting an enderman', () => {
     expect(Math.hypot(chased!.feetPosition.x - feet.x, chased!.feetPosition.z - feet.z)).toBeLessThan(3)
     expect(chased!.feetPosition.z).toBeGreaterThan(5)
     expect(yield* healthOf(runtime)).toBe(20)
+  }))
+
+  it.effect.each([['stays there', true], ['is gone from there', false]] as const)('looks for one that jumps behind a wall only where it last saw it, whether it %s', ([, stays]) => Effect.gen(function* () {
+    const { runtime, stores } = yield* field([0.5, 64, 0.5], [{ x: 0.5, z: -1.9 }], 4)
+    const [target] = (yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)).state.entities
+    const hide = Effect.gen(function* () {
+      const { revision, state } = yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)
+      const entities = !stays && ticks > 20 ? [] : state.entities.map((entity) => ({ ...entity, behaviour: hostileMobSnapshot(STEADY_ENDERMAN), feetPosition: position(0.5, 64, 12.5) }))
+      yield* runtime.coordinator.commit({ expectedRevision: revision, expectedDimensions: [], changes: [{ ownerId: GAMEPLAY_ENTITIES_OWNER_ID, state: { ...state, entities } }] })
+    })
+    let ticks = 0
+    let nearest = Number.POSITIVE_INFINITY
+    const tick: typeof runtime.tick = (input) => Effect.gen(function* () {
+      yield* runtime.tick(input)
+      ticks += 1
+      if (ticks < 15) return
+      yield* Effect.orDie(hide)
+      const { x, z } = (yield* runtime.observe).pose.feetPosition
+      expect(z).toBeLessThan(1)
+      nearest = Math.min(nearest, Math.hypot(x - 0.5, z + 1.9))
+    })
+    const timed: typeof runtime = Object.create(runtime, { tick: { value: tick, enumerable: true } })
+    expect(yield* attackHeadless(timed, stores, { _tag: 'Attack', target: target!.id }, undefined)).toEqual({ _tag: 'Completed' })
+    expect(nearest).toBeLessThan(1.5)
+    expect(ticks).toBeLessThan(90)
   }))
 
   it.effect('does not take a blow that an enderman lives through for its end', () => Effect.gen(function* () {
