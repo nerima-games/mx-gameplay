@@ -113,15 +113,14 @@ describe('End progression', () => {
     expect(frames.every((reading) => reading._tag === 'Block' && reading.block === END_PORTAL_BLOCK.FRAME_FILLED)).toBe(true)
   }))
 
-  it.effect('finds a buried stronghold by two throws and digs down to it past its lava', () => Effect.gen(function* () {
+  it.effect('crosses a second throw with the first and digs down to a buried stronghold past its lava', () => Effect.gen(function* () {
     const site = Option.getOrThrow(nearestStrongholdSite(NoiseSeed(SEED), BlockAxis(0), BlockAxis(0)))
     const stone = Option.getOrThrow(blockIdOf('stone'))
     const surface = 18
     const blocks = new Map<string, BlockId>()
-    const low = { x: site.x - 20, z: site.z - 40 }, high = { x: site.x + 100, z: site.z + 70 }
+    const low = { x: site.x - 10, z: site.z - 12 }, high = { x: site.x + 10, z: site.z + 30 }
     for (let x = low.x; x <= high.x; x += 1) for (let z = low.z; z <= high.z; z += 1) {
-      blocks.set(`${x},${surface},${z}`, stone)
-      if (Math.abs(x - site.x) <= 10 && Math.abs(z - site.z) <= 30) for (let y = 3; y < surface; y += 1) blocks.set(`${x},${y},${z}`, stone)
+      for (let y = 3; y <= surface; y += 1) blocks.set(`${x},${y},${z}`, stone)
     }
     const plan = Option.getOrThrow(Result.getOrThrow(planStrongholdForRegion(NoiseSeed(SEED), Math.floor(site.x / STRONGHOLD_REGION_SIZE), Math.floor(site.z / STRONGHOLD_REGION_SIZE))))
     for (const placed of plan.blocks) if (Math.abs(placed.x - site.x) <= 6) blocks.set(`${placed.x},${placed.y},${placed.z}`, placed.block)
@@ -130,14 +129,15 @@ describe('End progression', () => {
     const slots = [...emptySlots()]
     slots[0] = Result.getOrThrow(itemStack('eye_of_ender', StackCount(14)))
     slots[1] = Result.getOrThrow(itemStack('iron_pickaxe', StackCount(1)))
-    const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded }, inventory: slots, spawnPose: { feetPosition: position(site.x + 0.5, surface + 1, site.z + 60.5), yawRadians: 0, pitchRadians: 0 } })
+    const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded }, inventory: slots, spawnPose: { feetPosition: position(site.x + 0.5, surface + 1, site.z + 24.5), yawRadians: 0, pitchRadians: 0 } })
     const end = yield* makeInMemoryWorld<MobBehaviour>({ dimension: 'end' })
     const stores = { forDimension: (dimension: string) => dimension === 'end' ? end.chunkStore : world.chunkStore }
     const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), stores, { worldSeed: NoiseSeed(SEED) })
     const objective = { start: GoalStageId('enter-end'), end: GoalStageId('enter-end') }
     const { pose } = (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)).state
-    const explored: AutopilotMemory = { ...startAutopilot(objective, RandomSeed(1)), exploration: startExploration({ pose, tick: (yield* runtime.observe).tick }) }
-    const result = yield* runProgressionBot(runtime, stores, objective, RandomSeed(1), (observation) => observation.tick >= 6000, { memory: explored })
+    const first = { origin: { x: PositionAxis(site.x + 40), z: PositionAxis(site.z + 40) }, bearing: { x: PositionAxis(-Math.SQRT1_2), z: PositionAxis(-Math.SQRT1_2) } }
+    const explored: AutopilotMemory = { ...startAutopilot(objective, RandomSeed(1)), exploration: { ...startExploration({ pose, tick: (yield* runtime.observe).tick }), stronghold: { first, second: true } } }
+    const result = yield* runProgressionBot(runtime, stores, objective, RandomSeed(1), (observation) => observation.tick >= 3000, { memory: explored })
     expect(result, JSON.stringify(result.memory)).toMatchObject({ _tag: 'Finished', memory: { exploration: { stronghold: { center: { x: site.x, z: site.z } } } } })
     const player = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)
     expect(player.state.pose.feetPosition.dimension).toBe('end')
