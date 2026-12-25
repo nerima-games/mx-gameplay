@@ -594,7 +594,7 @@ describe('digging decisions', () => {
   })
 
   it('gives the tunnel up where every way on is barred', () => {
-    const barred = Object.fromEntries(['9,8', '8,9', '7,8', '8,7'].map((column) => [`tunnel:${column}`, SimulationTick(999)]))
+    const barred = Object.fromEntries(['9,8', '8,9', '7,8', '8,7'].map((key) => [`tunnel:${key}`, SimulationTick(999)]))
     expect(act(lacking('NoVisibleOre', see({ pose: down, blocks: floor }, pick), deep({ banned: barred })))).toBe('SearchExhausted')
   })
 
