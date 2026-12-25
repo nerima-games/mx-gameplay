@@ -244,7 +244,7 @@ export const decideStrike = (attackers: ReadonlyArray<EntityKind>): Chore => {
 }
 
 /** Walk directly away from the nearest of the threats given until it is far enough off. */
-export const decideFlee = (threats: ReadonlyArray<EntityKind>, within = FLEE_DISTANCE): Chore => (memory, observation) => {
+export const decideFlee = (threats: ReadonlyArray<EntityKind>, within: number = FLEE_DISTANCE): Chore => (memory, observation) => {
   const feet = observation.pose.feetPosition
   const threat = nearestThreat(observation, threats, within)
   if (threat === undefined) return { _tag: 'Finished', memory }

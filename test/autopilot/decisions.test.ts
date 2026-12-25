@@ -392,7 +392,7 @@ describe('digging decisions', () => {
 
   it('walls off lava in sight, except when it has come for it', () => {
     const lava = [...floor, cube(11, 8, 8, 'lava')]
-    const run = (memory: AutopilotMemory, blocks = lava, items = pick) => act(intending({ _tag: 'UseItem' }, see({ pose: down, blocks }, items), memory))
+    const run = (memory: AutopilotMemory, blocks: AutopilotObservation['blocks'] = lava, items = pick) => act(intending({ _tag: 'UseItem' }, see({ pose: down, blocks }, items), memory))
     const filling = { ...deep(), selected: slot(1) }
     expect(run(deep())).toMatchObject({ _tag: 'Select', location: slot(1) })
     expect(run(filling)).toMatchObject({ _tag: 'Place', target: { x: 10, y: 8, z: 8 } })
@@ -465,8 +465,8 @@ describe('digging decisions', () => {
 
   it('cuts its way out of a hollow before it gives a region up', () => {
     const hollow = [[9, 8], [8, 9], [7, 8], [8, 7]].flatMap(([x, z]) => [63, 64, 65, 66].map((y) => cube(x!, y, z!, 'stone')))
-    const run = (tick: number, memory: AutopilotMemory, blocks = hollow) => lacking('NoVisibleLog', see({ blocks, tick: SimulationTick(tick) }, pick), memory) as Extract<AutopilotDecision, { _tag: 'Continue' }>
-    const stuck = (memory: AutopilotMemory, blocks = hollow) => [100, 101, 102, 103].reduce((held, tick) => run(tick, held, blocks).memory, memory)
+    const run = (tick: number, memory: AutopilotMemory, blocks: AutopilotObservation['blocks'] = hollow) => lacking('NoVisibleLog', see({ blocks, tick: SimulationTick(tick) }, pick), memory) as Extract<AutopilotDecision, { _tag: 'Continue' }>
+    const stuck = (memory: AutopilotMemory, blocks: AutopilotObservation['blocks'] = hollow) => [100, 101, 102, 103].reduce((held, tick) => run(tick, held, blocks).memory, memory)
     const out = stuck(layered())
     expect(out.exploration).toMatchObject({ banned: {}, stairs: { top: 72, escape: true } })
     expect(run(104, out).intent).toMatchObject({ _tag: expect.stringMatching(/^(Select|Break)$/) })
