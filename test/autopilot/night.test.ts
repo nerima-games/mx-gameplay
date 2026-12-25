@@ -11,6 +11,7 @@ import { makeInMemoryWorld } from '../../src/domain/in-memory-world.js'
 import { makeHeadlessRuntime } from '../../src/headless/runtime.js'
 import { GAMEPLAY_ENTITIES_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID, GameplayEntityRosterSchema } from '../../src/stages/gameplay-owner-registrations.js'
 import { position } from '../support/coordinate-fixtures.js'
+import { expectToMoveOnlyAfterPrey, recordDecisions } from '../support/recorded-decisions.js'
 
 type BlockName = Parameters<typeof blockIdOf>[0]
 type Layout = Readonly<{ coal?: boolean; sheep?: number }>
@@ -58,15 +59,15 @@ describe('first night, bed route', () => {
     const { runtime, stores, world } = yield* makeNight()
     // Keeps the simulated wait for dusk within the default test timeout.
     yield* world.time.restore({ ticks: 12_000, dayLengthTicks: 24_000 })
-    const start = (yield* runtime.observe).pose.feetPosition
+    const { steps, decide } = recordDecisions()
     const dayLength = (yield* runtime.observe).time.dayLengthTicks
     let nightEnteredAt: number | undefined
     const watched = { ...runtime, tick: (input: Parameters<typeof runtime.tick>[0]) => Effect.tap(runtime.tick(input), () => Effect.gen(function* () {
       if (nightEnteredAt === undefined && (yield* runtime.observe).time.ticks > Math.round(NIGHT_START_FRACTION * dayLength)) nightEnteredAt = yield* Ref.get(runtime.state.tickCount)
     })) }
-    const result = yield* runProgressionBot(watched, stores, { start: GoalStageId('logs'), end: GoalStageId('morning') }, RandomSeed(42))
+    const result = yield* runProgressionBot(watched, stores, { start: GoalStageId('logs'), end: GoalStageId('morning') }, RandomSeed(42), undefined, { decide })
     expect(result, JSON.stringify(result)).toMatchObject({ _tag: 'Finished' })
-    expect((yield* runtime.observe).pose.feetPosition).toEqual(start)
+    expectToMoveOnlyAfterPrey(steps)
     expect(Result.getOrThrow(isNight((yield* runtime.observe).time.ticks / dayLength))).toBe(false)
     expect(nightEnteredAt).toBeDefined()
     expect((yield* Ref.get(runtime.state.tickCount)) - (nightEnteredAt ?? 0)).toBeLessThan(1000)
