@@ -7,7 +7,7 @@ import { isNight, PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, time
 import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { Effect } from 'effect'
 import { constructShelter } from '../../scripts/balance/shelter.js'
-import { afloat, attackerInReach, cookedMeat, decideEat, decideFetchWater, decideFlee, decidePack, decideRetreat, decideReturnTo, decideSparePickaxe, decideStockMeat, decideStrike, FED_HUNGER, keepStairs, nearestThreat, nextElementMemory, resumeElement, resumePhases, turnStairs, type Chore, wantsSparePickaxe } from '../../src/autopilot/chores.js'
+import { afloat, attackerInReach, decideEat, decideFetchWater, decideFlee, decidePack, decideReturnTo, decideSparePickaxe, decideStockMeat, decideStrike, cookedMeat, FED_HUNGER, forgetStairs, keepStairs, nearestThreat, nextElementMemory, resumeElement, resumePhases, wantsSparePickaxe, decideRetreat, turnStairs, type Chore } from '../../src/autopilot/chores.js'
 import { startAutopilot, type AutopilotMemory, type AutopilotObjective } from '../../src/autopilot/decide.js'
 import { HEADINGS, stairStep, type Heading } from '../../src/autopilot/dig.js'
 import { ExplorationDistance, startExploration } from '../../src/autopilot/explore.js'
@@ -274,6 +274,7 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
       } else if (result._tag === 'Finished') break
     }
     options.note?.({ type: 'element', element, tick: (yield* runtime.observe).tick, ...(skipped ? { unmet: true } : {}) })
+    if (element === stage('enter-nether')) memory = forgetStairs(memory)
     if (element === options.through) break
   }
   return { _tag: 'Finished' }

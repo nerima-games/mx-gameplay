@@ -127,6 +127,26 @@ export const tunnelStep = (observation: AutopilotObservation, heading: Heading, 
   return !holdsUp(observation, nx, y - 1, nz) ? fillStep(observation, selected, floor) : walk(nx, y, nz)
 }
 
+/**
+ * The next block to cut for a room ahead: four wide, three deep and three high,
+ * and one higher over the middle of the far row. That leaves a wall to build a
+ * portal against. Refused once nothing is left to cut, or beside a fluid.
+ */
+export const roomStep = (observation: AutopilotObservation, heading: Heading, selected: ItemType | undefined): StairStep => {
+  const feet = observation.pose.feetPosition
+  const [dx, dz] = HEADINGS[heading]
+  const inRoom = ({ x, y, z }: BlockPosition): boolean => {
+    const east = x - Math.floor(feet.x), south = z - Math.floor(feet.z), up = y - Math.floor(feet.y)
+    const ahead = east * dx + south * dz
+    const across = dx === 0 ? east : south
+    if (ahead < 0 || ahead > 2 || up < 0) return false
+    return up < 3 ? across >= -1 && across <= 2 : up === 3 && ahead === 2 && (across === 0 || across === 1)
+  }
+  const away = ({ x, y, z }: BlockPosition) => Math.hypot(x + 0.5 - feet.x, y + 0.5 - feet.y - EYE_LEVEL_OFFSET, z + 0.5 - feet.z)
+  const next = observation.blocks.filter((block) => inRoom(block.position)).sort((a, b) => away(a.position) - away(b.position))[0]?.position
+  return next === undefined || isWet(observation, [[next.x, next.y, next.z]]) ? { _tag: 'Refused' } : cut(observation, selected, false, next.x, next.y, next.z)
+}
+
 /** How far past the two ends a way round is looked for. */
 const DETOUR = 8
 

@@ -75,6 +75,13 @@ export const keepStairs = (from: AutopilotMemory, to: AutopilotMemory): Autopilo
   return to.exploration === undefined || stairs === undefined ? to : { ...to, exploration: { ...to.exploration, stairs, ...(lowest === undefined ? {} : { lowest }) } }
 }
 
+/** In another dimension the way back up is no way at all. */
+export const forgetStairs = (memory: AutopilotMemory): AutopilotMemory => {
+  if (memory.exploration === undefined) return memory
+  const { stairs: _stairs, lowest: _lowest, highest: _highest, room: _room, ...exploration } = memory.exploration
+  return { ...memory, exploration }
+}
+
 /**
  * An interruption is a detour: the element goes on under its own objective, with
  * the staircase it was using and the ground it had covered.

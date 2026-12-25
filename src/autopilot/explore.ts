@@ -9,7 +9,7 @@ import { DEFAULT_MELEE_REACH } from '../domain/interactions/melee-attack.js'
 import { EYE_LEVEL_OFFSET } from '../domain/in-memory-player.js'
 import { betterWeapon } from './stages/a.js'
 import { decideAutopilot, type AutopilotDecision, type AutopilotMemory } from './decide.js'
-import { DIG_FLOOR_Y, HEADINGS, cellBefore, fillStep, headingTowards, oppositeHeading, poolCellOf, stairStep, tunnelEnds, tunnelStep, type Column, type Heading } from './dig.js'
+import { DIG_FLOOR_Y, HEADINGS, cellBefore, fillStep, headingTowards, oppositeHeading, poolCellOf, roomStep, stairStep, tunnelEnds, tunnelStep, type Column, type Heading } from './dig.js'
 import type { AutopilotIntent, AutopilotOutcome } from './intent.js'
 import type { AutopilotObservation } from './observation.js'
 
@@ -51,6 +51,12 @@ const SEAL_RANGE = 4
 /** Remembered lava that is still out of sight from here is gone. */
 const LAVA_ARRIVAL = 1.5
 const FOREVER = SimulationTick(Number.MAX_SAFE_INTEGER)
+
+/** Deep enough for rock on every side of a room, on level ground at least. */
+const ROOM_DEPTH = 6
+/** Rock lies over the next room when it is cut this much lower than the last. */
+const ROOM_STEP = 5
+const GATE_STAGES: ReadonlyArray<string> = ['portal-frame', 'enter-nether']
 
 /** Mobs are looked for this far from the gate, so that the way back stays short. */
 const HUNT_RADIUS = 64
@@ -98,6 +104,8 @@ export type AutopilotExploration = Readonly<{
   tunnel?: Readonly<{ cells: ReadonlyArray<Column>; from: Column; next: ExplorationCount }>
   /** The mob last struck and where it stood, to pick up what it drops. */
   quarry?: Readonly<{ id: string; at: Point }>
+  /** The level of the last room cut for a portal; it did not do, or the portal would stand. */
+  room?: BlockAxis
   /** How many items the furnace was given in one go. */
   batch?: ExplorationCount
 }>
@@ -432,6 +440,16 @@ const makeRoom = (context: Context): AutopilotDecision => {
   return approach(context, key, { x: x + 0.5 + dx * 2, z: z + 0.5 + dz * 2 })
 }
 
+/** Below ground, cut a room with a wall to build a portal against, and where that will not do another one deeper down. */
+const makeSite = (context: Context, seen: AutopilotObservation): AutopilotDecision => {
+  const { exploration } = context
+  const y = Math.floor(context.observation.pose.feetPosition.y)
+  const stairs = shaftOf(exploration)
+  if (stairs === undefined || y > (exploration.room === undefined ? stairs.top - ROOM_DEPTH : exploration.room - ROOM_STEP)) return dig(context, ORE_CELLS)
+  const step = roomStep(seen, stairs.heading, inHand(context))
+  return step._tag === 'Act' ? act(context, context.before, step.intent) : dig({ ...context, exploration: { ...exploration, room: BlockAxis(y) } }, ORE_CELLS)
+}
+
 const search = (context: Context, seen: AutopilotObservation, reason: GaveUpReason, gaveUp: AutopilotDecision): AutopilotDecision => {
   const { before, observation } = context
   const count = (item: string) => observation.storage.inventory.slots.reduce((sum, slot) => sum + (slot?.item === item ? slot.count : 0), 0)
@@ -449,7 +467,7 @@ const search = (context: Context, seen: AutopilotObservation, reason: GaveUpReas
     case 'NoVisibleFluid':
       if (count('water_bucket') === 0) return searchSurface(context, seen, { blocks: ['water'] })
       return before.objective.end === 'obsidian' ? digToLava(context) : gaveUp
-    case 'NoPlacementSpace':
+    case 'NoPlacementSpace': return GATE_STAGES.includes(before.objective.end) ? makeSite(context, seen) : makeRoom(context)
     case 'NoWalkableFloor': return makeRoom(context)
     default: return gaveUp
   }
@@ -473,6 +491,12 @@ const reachable = (context: Context, seen: AutopilotObservation, memory: Inner, 
     if (target !== undefined && ANIMALS.includes(target.kind) && horizontal(feet, target.position) > Math.min(ATTACK_DISTANCE, DEFAULT_MELEE_REACH)) {
       return approach(context, entityKey(target.id), standoff(feet, target.position, ATTACK_STANDOFF))
     }
+  }
+  if (intent._tag === 'Walk') {
+    const key = ExplorationKey(`walk:${Math.floor(intent.destination.x)},${Math.floor(intent.destination.z)}`)
+    // There is a place for the portal in sight, but no way to it.
+    if ((context.exploration.banned[key] ?? 0) > context.observation.tick && GATE_STAGES.includes(memory.objective.end)) return makeSite(context, seen)
+    return act(context, memory, intent, key)
   }
   const station = intent._tag === 'Craft' || intent._tag === 'Smelt' ? intent.station : intent._tag === 'UseBlock' ? intent.target : undefined
   if (station !== undefined && !withinReach(context.observation, station)) {
