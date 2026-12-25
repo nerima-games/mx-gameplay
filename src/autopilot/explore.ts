@@ -82,7 +82,8 @@ export type AutopilotExploration = Readonly<{
   /** The target being walked to, and how near each one walked to has been, to tell whether that gets anywhere. */
   approach?: Readonly<{ key: ExplorationKey; tried: Readonly<Record<ExplorationKey, Readonly<{ best: ExplorationDistance; misses: ExplorationCount; escaped?: true }>>> }>
   stalled: ExplorationCount
-  progress: Readonly<{ mark: ExplorationKey; tick: SimulationTick }>
+  /** When something was last newly gathered, visited or dug, and the most held of each item: handling the same blocks again is no headway. */
+  progress: Readonly<{ mark: ExplorationKey; tick: SimulationTick; most?: Readonly<Record<string, number>> }>
   /** The staircase in use: the level it was begun on and the way it goes down. One cut to escape a hollow only goes up to its top. */
   stairs?: Readonly<{ top: BlockAxis; heading: Heading; refused: ExplorationCount; shifts?: ExplorationCount; escape?: true }>
   lowest?: BlockAxis
@@ -409,7 +410,10 @@ const makeRoom = (context: Context): AutopilotDecision => {
   const wall = observation.blocks.find((block) => block.position.y === y && Math.abs(block.position.x - x) + Math.abs(block.position.z - z) === 1)
   if (wall !== undefined) return act(context, context.before, { _tag: 'Break', target: wall.position })
   const [dx, dz] = HEADINGS[exploration.visited.length % HEADINGS.length]!
-  return approach(context, ExplorationKey(`room:${x},${z}`), { x: x + 0.5 + dx * 2, z: z + 0.5 + dz * 2 })
+  const key = ExplorationKey(`room:${x},${z}`)
+  // On a ledge there is nowhere to walk to, but a floor can be laid.
+  if ((exploration.banned[key] ?? 0) > observation.tick) return advance(context, 'reach', { x: x + dx * 2, z: z + dz * 2 }) ?? exhausted(context)
+  return approach(context, key, { x: x + 0.5 + dx * 2, z: z + 0.5 + dz * 2 })
 }
 
 const search = (context: Context, seen: AutopilotObservation, reason: GaveUpReason, gaveUp: AutopilotDecision): AutopilotDecision => {
@@ -481,7 +485,7 @@ export const decideExploring = (memory: AutopilotMemory, observation: AutopilotO
       if (count >= limit) banned = { ...banned, [last.key]: SimulationTick(observation.tick + BAN_TICKS) }
       if (last.key.startsWith('stairs:') && stairs !== undefined) stairs = { ...stairs, heading: ((stairs.heading + 1) % HEADINGS.length) as Heading, refused: ExplorationCount(stairs.refused + 1) }
     }
-  } else if (stairs !== undefined && last?.key?.startsWith('stairs:') === true) stairs = { ...stairs, refused: ExplorationCount(0) }
+  } else if (stairs !== undefined && last?.key?.startsWith('stairs:') === true && last.intent._tag !== 'Place') stairs = { ...stairs, refused: ExplorationCount(0) }
   const feet = observation.pose.feetPosition
   const here = regionKey(feet.dimension, Math.floor(feet.x / REGION_SIZE), Math.floor(feet.z / REGION_SIZE))
   const visited = exploration.visited.includes(here) ? exploration.visited : [...exploration.visited, here]
@@ -491,11 +495,15 @@ export const decideExploring = (memory: AutopilotMemory, observation: AutopilotO
   const highest = BlockAxis(level < (exploration.lowest ?? level) ? level : Math.max(exploration.highest ?? level, level))
   // A step down that was taken clears the headings refused before it.
   if (stairs !== undefined && lowest < (exploration.lowest ?? lowest)) stairs = { ...stairs, refused: ExplorationCount(0) }
-  const gathered = observation.storage.inventory.slots.flatMap((slot) => slot === undefined ? [] : [`${slot.item}=${slot.count}`]).join()
+  const held: Record<string, number> = {}
+  for (const slot of observation.storage.inventory.slots) if (slot !== undefined) held[slot.item] = (held[slot.item] ?? 0) + slot.count
+  const most: Record<string, number> = { ...exploration.progress.most }
+  for (const [item, amount] of Object.entries(held)) most[item] = Math.max(most[item] ?? 0, amount)
+  const gathered = Object.entries(most).map(([item, amount]) => `${item}=${amount}`).join()
   // On the surface the level changes with every hop.
   const depth = stairs === undefined ? '' : `${lowest},${highest}`
   const mark = ExplorationKey(`${gathered}|${visited.length}|${depth}`)
-  const progress = mark === exploration.progress.mark ? exploration.progress : { mark, tick: observation.tick }
+  const progress = mark === exploration.progress.mark ? exploration.progress : { mark, tick: observation.tick, most }
   const stalled = ExplorationCount(last !== undefined && last.tick === observation.tick ? exploration.stalled + 1 : 0)
   const { stairs: _previous, ...rest } = exploration
   const updated: AutopilotExploration = { ...rest, failures, banned, visited, lowest, highest, progress, stalled, places: remember(exploration, observation), ...(stairs === undefined ? {} : { stairs }) }

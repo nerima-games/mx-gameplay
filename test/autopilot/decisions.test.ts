@@ -309,6 +309,9 @@ describe('exploring decisions', () => {
   it('makes room by cutting a wall or else stepping aside', () => {
     expect(act(lacking('NoPlacementSpace', see({ blocks: [cube(9, 64, 8, 'stone')] })))).toMatchObject({ _tag: 'Break' })
     expect(act(lacking('NoWalkableFloor', see()))).toMatchObject({ _tag: 'Walk' })
+    const ledge = layered({ banned: { [ExplorationKey('room:8,8')]: SimulationTick(700) } })
+    expect(act(lacking('NoPlacementSpace', see({}, [['cobblestone', 4]]), { ...ledge, selected: slot(0) }))).toMatchObject({ _tag: 'Place', target: { y: 63 } })
+    expect(act(lacking('NoPlacementSpace', see(), ledge))).toBe('SearchExhausted')
   })
 
   it.effect('sees no creature of another dimension far off', () => Effect.gen(function* () {
@@ -460,6 +463,23 @@ describe('digging decisions', () => {
     const stairs = { top: BlockAxis(70), heading: 2 as Heading, refused: ExplorationCount(2) }
     const taken = decideExploring(deep({ last, stairs, lowest: BlockAxis(8) }), see(), { _tag: 'Completed' }, (memory) => ({ _tag: 'Finished', memory }))
     expect(taken.memory.exploration?.stairs).toEqual({ top: 70, heading: 2, refused: 0 })
+  })
+
+  it('steps onto the floor it has laid instead of digging it up for a staircase', () => {
+    const laid = { tick: SimulationTick(99), before: deep(), intent: { _tag: 'Place' as const, target: blockPosition(9, 63, 8) }, key: ExplorationKey('stairs:0,0') }
+    const stairs = { top: BlockAxis(70), heading: 0 as Heading, refused: ExplorationCount(4) }
+    const blocks = [cube(8, 63, 8, 'stone'), cube(9, 63, 8, 'cobblestone')]
+    const next = decideExploring(deep({ last: laid, stairs, lowest: BlockAxis(8) }), see({ blocks }, pick), { _tag: 'Completed' }, (memory) => ({ _tag: 'GaveUp', memory, reason: 'NoVisibleOre' }))
+    expect(act(next)).toMatchObject({ _tag: 'Walk', destination: { x: 9.5, y: 64, z: 8.5 } })
+  })
+
+  it('does not take digging up and laying the same block for headway', () => {
+    const finish = (memory: AutopilotMemory, tick: number, stones: number) => decideExploring(memory, see({ tick: SimulationTick(tick) }, [['cobblestone', stones]]), undefined, (inner) => ({ _tag: 'Finished', memory: inner }))
+    const first = finish(layered(), 100, 5)
+    const fewer = finish(first.memory, 3000, 4)
+    expect(finish(fewer.memory, 6099, 5)._tag).toBe('Finished')
+    expect(finish(fewer.memory, 6100, 5)._tag).toBe('GaveUp')
+    expect(finish(fewer.memory, 6100, 6)._tag).toBe('Finished')
   })
 
   it('takes a step that ends on the old level for a failed one', () => {
