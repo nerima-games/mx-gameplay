@@ -386,11 +386,13 @@ const stepOut = (context: Context): AutopilotDecision | undefined => {
   return undefined
 }
 
+/** Whether nothing further off is in sight, as in a tunnel. */
+const enclosed = ({ pose, distant }: AutopilotObservation): boolean => (distant?.blocks ?? []).every((block) => horizontal(pose.feetPosition, block.position) <= ENCLOSED_RANGE)
+
 /** Whether there is only rock around, in a place no staircase was dug down to. */
-const buried = ({ pose, distant }: AutopilotObservation): boolean => {
-  const { feetPosition: feet } = pose
-  const blocks = distant?.blocks ?? []
-  return (feet.dimension === 'nether' || feet.y < SURFACE_LEVEL) && blocks.length > 0 && blocks.every((block) => horizontal(feet, block.position) <= ENCLOSED_RANGE)
+const buried = (observation: AutopilotObservation): boolean => {
+  const { feetPosition: feet } = observation.pose
+  return (feet.dimension === 'nether' || feet.y < SURFACE_LEVEL) && (observation.distant?.blocks ?? []).length > 0 && enclosed(observation)
 }
 
 /** Go down to end beside a column at the given level, making the room for the staircase first where it starts too close. */
@@ -477,12 +479,10 @@ const seal = (context: Context): AutopilotDecision | undefined => {
 
 /** Whether the way to anything on the surface starts with a climb: at the bottom of a staircase, or inside a hill. */
 const sunken = (observation: AutopilotObservation, stairs: NonNullable<AutopilotExploration['stairs']>): boolean => {
-  const feet = observation.pose.feetPosition
-  const y = Math.floor(feet.y)
+  const y = Math.floor(observation.pose.feetPosition.y)
   if (stairs.escape === true) return y < stairs.top
   if (y < stairs.top - SHAFT_DEPTH) return true
-  const blocks = observation.distant?.blocks ?? []
-  return blocks.length === 0 ? y < stairs.top : blocks.every((block) => horizontal(feet, block.position) <= ENCLOSED_RANGE)
+  return enclosed(observation) && ((observation.distant?.blocks ?? []).length > 0 || y < stairs.top)
 }
 
 /** The climb out of the staircase or hollow the player is in, or else what is left to know once that is behind them. */
@@ -492,7 +492,8 @@ const surface = (from: Context, homeward = false): Readonly<{ climb: AutopilotDe
   const { stairs, lowest: _lowest, highest: _highest, ...above } = from.exploration
   if (stairs !== undefined && sunken(from.observation, stairs)) {
     const climb = takeStairs(from, 'up', stairs)
-    if (climb._tag === 'Continue' || (stairs.escape !== true && below(from.observation, from.exploration))) return { climb }
+    // The staircase may have been begun on a hill and come out below it, with nothing higher to climb.
+    if (climb._tag === 'Continue' || (stairs.escape !== true && below(from.observation, from.exploration) && enclosed(from.observation))) return { climb }
   }
   const context: Context = { ...from, exploration: above }
   // Not while a way is being cut on the level.
@@ -705,8 +706,11 @@ const reachable = (context: Context, seen: AutopilotObservation, memory: Inner, 
   }
   if (intent._tag === 'Walk' && feet.dimension === 'overworld' && memory.end?.bearing !== undefined && STRONGHOLD_STAGES.includes(context.before.objective.end)) {
     const frame = seen.blocks.find((block) => typeOf(block).startsWith('end_portal_frame'))
-    if (frame === undefined) return seekStronghold({ ...context, before: memory }, intent)
-    const center = context.exploration.stronghold?.center
+    const { center, dug } = context.exploration.stronghold ?? {}
+    const here = columnOf(context.observation)
+    // Through a hole still too low to pass, the frames are in sight before the way in is cut.
+    const outside = dug === true && center !== undefined && Math.max(Math.abs(here.x - center.x), Math.abs(here.z - center.z)) > PORTAL_APPROACH
+    if (frame === undefined || outside) return seekStronghold({ ...context, before: memory }, intent)
     // The lava leaves no way round the frames, and each hides another from outside, but from between them all twelve are in sight.
     if (center !== undefined) return act(context, memory, { _tag: 'Walk', destination: position(PositionAxis(center.x + 0.5), PositionAxis(frame.position.y), PositionAxis(center.z + 0.5)) })
   }
@@ -780,11 +784,13 @@ export const decideExploring = (memory: AutopilotMemory, observation: AutopilotO
   const here = regionKey(feet.dimension, Math.floor(feet.x / REGION_SIZE), Math.floor(feet.z / REGION_SIZE))
   const visited = exploration.visited.includes(here) ? exploration.visited : [...exploration.visited, here]
   const level = Math.floor(feet.y)
-  const lowest = BlockAxis(Math.min(exploration.lowest ?? level, level))
+  // How deep the last staircase went says nothing about the next.
+  const deepest = stairs === undefined ? level : exploration.lowest ?? level
+  const lowest = BlockAxis(Math.min(deepest, level))
   // Only a new lowest level starts the count of the climb again: going back down to the last one is no headway.
-  const highest = BlockAxis(level < (exploration.lowest ?? level) ? level : Math.max(exploration.highest ?? level, level))
+  const highest = BlockAxis(level < deepest ? level : Math.max(exploration.highest ?? level, level))
   // A step down that was taken clears the headings refused before it, and the stretches gone to find it.
-  if (stairs !== undefined && lowest < (exploration.lowest ?? lowest)) {
+  if (stairs !== undefined && lowest < deepest) {
     const { shifts: _shifts, ...deeper } = stairs
     stairs = { ...deeper, refused: ExplorationCount(0) }
   }

@@ -1,12 +1,12 @@
 import { describe, expect, it } from '@effect/vitest'
-import { EntityHealthPoints, RandomSeed, SimulationTick, StackCount, blockIdOf, type BlockId, type ItemType } from '@nerima-games/mc-kernel'
+import { BlockAxis, EntityHealthPoints, RandomSeed, SimulationTick, StackCount, blockIdOf, blockPosition, type BlockId, type ItemType } from '@nerima-games/mc-kernel'
 import { EntityKind, itemStack } from '@nerima-games/mc-sim'
 import { Effect, Option, Result } from 'effect'
 import { runProgressionBot } from '../../apps/progression-bot/main.js'
 import { walkHeadless } from '../../apps/progression-bot/walk.js'
-import { decideTakeCover } from '../../src/autopilot/chores.js'
+import { decideLeaveNether, decideTakeCover } from '../../src/autopilot/chores.js'
 import { startAutopilot } from '../../src/autopilot/decide.js'
-import { startExploration } from '../../src/autopilot/explore.js'
+import { ExplorationKey, startExploration } from '../../src/autopilot/explore.js'
 import { hostileMobSnapshot, STEADY_ENDERMAN, type MobBehaviour } from '../../src/domain/entities/mob-frame.js'
 import { DroppedItemOwnerSnapshotSchema } from '../../src/domain/entities/dropped-item.js'
 import { GoalStageId } from '../../src/domain/goal-catalog.js'
@@ -130,5 +130,30 @@ describe('walking with a creeper about', () => {
     const { walk, away } = yield* meadow(true)
     expect(yield* walk(-0.5)).toEqual({ _tag: 'Completed' })
     expect(yield* away).toBeLessThanOrEqual(8)
+  }))
+})
+
+describe('going home from a hunt', () => {
+  it.effect('walks back to the gate it remembers from out of sight of it, and through', () => Effect.gen(function* () {
+    const id = (item: Parameters<typeof blockIdOf>[0]) => Option.getOrThrow(blockIdOf(item))
+    const blocks = new Map<string, BlockId>([['1,64,1', id('nether_portal')], ['1,65,1', id('nether_portal')]])
+    for (let x = 0; x < 48; x += 1) for (let z = 0; z < 16; z += 1) blocks.set(`${x},63,${z}`, id('netherrack'))
+    const slots = [...emptySlots()]
+    slots[0] = Result.getOrThrow(itemStack('eye_of_ender', StackCount(14)))
+    const nether = yield* makeInMemoryWorld<MobBehaviour>({ dimension: 'nether', world: { blocks, loaded: ['0,0', '1,0', '2,0'] }, inventory: slots, spawnPose: { feetPosition: position(45.5, 64, 8.5), yawRadians: 0, pitchRadians: 0 } })
+    const overworld = yield* makeInMemoryWorld<MobBehaviour>()
+    const stores = { forDimension: (dimension: string) => dimension === 'nether' ? nether.chunkStore : overworld.chunkStore }
+    const runtime = yield* makeHeadlessRuntime(nether, RandomSeed(1), stores)
+    const player = Effect.map(runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema), ({ state }) => state.pose)
+    const home = { start: GoalStageId('insert-eye'), end: GoalStageId('insert-eye') }
+    const exploration = { ...startExploration({ pose: yield* player, tick: (yield* runtime.observe).tick }), places: { [ExplorationKey('nether:nether_portal')]: blockPosition(BlockAxis(1), BlockAxis(64), BlockAxis(1)) } }
+    let gateSeenAtFirst: boolean | undefined
+    const result = yield* runProgressionBot(runtime, stores, home, RandomSeed(1), (seen) => {
+      gateSeenAtFirst ??= [...seen.blocks, ...(seen.distant?.blocks ?? [])].some(({ block }) => block === id('nether_portal'))
+      return seen.tick > 2000
+    }, { memory: { ...startAutopilot(home, RandomSeed(1)), exploration }, decide: decideLeaveNether, distant: true })
+    expect(gateSeenAtFirst).toBe(false)
+    expect(result._tag).toBe('Finished')
+    expect((yield* player).feetPosition.dimension).toBe('overworld')
   }))
 })

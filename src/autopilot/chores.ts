@@ -41,6 +41,8 @@ const DOORWAY_BLOCKS = 2
 const HOLE_WAIT_TICKS = 100
 const HEALED = 18
 const ENDERMEN: ReadonlyArray<EntityKind> = [EntityKind('enderman')]
+/** The others in the nether that attack unprovoked. */
+const NETHER_ATTACKERS: ReadonlyArray<EntityKind> = [EntityKind('blaze'), EntityKind('wither_skeleton'), EntityKind('ghast')]
 /** An enderman that was looked in the eyes stays angry no longer than this. */
 const ANGER_TICKS = 780
 /** An enderman nearer than this gets to the player before a hole is cut and closed. */
@@ -458,11 +460,13 @@ const clearWay = (observation: AutopilotObservation, threat: Entity): AutopilotI
 
 /**
  * Get away from the endermen and into a wall until they have calmed down. Where
- * there is no wall, keep walking away, and rest in the open once none is near.
+ * there is no wall, keep walking away, and rest in the open once neither they
+ * nor any other attacker is near.
  */
 export const decideTakeCover = (): Chore => {
   const holeUp = decideHoleUp(NonNegativeTickCount(ANGER_TICKS))
   const flee = decideFlee(ENDERMEN, COMPANY_DISTANCE)
+  const evade = decideFlee(NETHER_ATTACKERS)
   let actions = 0
   let inside = false
   return (memory, observation, lastOutcome, sighted = observation) => {
@@ -475,7 +479,10 @@ export const decideTakeCover = (): Chore => {
     const hole = holeUp(memory, observation, inside ? lastOutcome : undefined)
     inside ||= hole._tag === 'Continue'
     if (inside || away === undefined) return hole
-    if (away._tag === 'Finished') return mend(memory, observation, NonNegativeTickCount(REST_TICKS)) ?? hole
+    if (away._tag === 'Finished') {
+      const evaded = evade(memory, observation, lastOutcome, sighted)
+      return evaded._tag === 'Finished' ? mend(memory, observation, NonNegativeTickCount(REST_TICKS)) ?? hole : evaded
+    }
     return way === undefined ? away : continueWith(memory, way)
   }
 }

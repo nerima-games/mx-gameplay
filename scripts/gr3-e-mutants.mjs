@@ -33,6 +33,10 @@ const every = [
   ['e6b-a', 'apps/progression-bot/full-run.ts', 'decideFlee(CREEPERS, SHAKEN_OFF_DISTANCE)', 'decideFlee(CREEPERS)', [T('decisions')]],
   ['e6b-b', 'apps/progression-bot/walk.ts', 'company?.includes(id) !== true', 'false', [T('fight')]],
   ['e6-f', 'src/autopilot/explore.ts', "\n    return takeStairs(context, 'down', underWay(stairs) ?", "\n    return takeStairs(context, 'down', stairs.refused > 0 ?", [T('decisions')]],
+  ['e5-k', 'src/autopilot/chores.ts', "return evaded._tag === 'Finished' ?", 'return true ?', [T('decisions')]],
+  ['e5-l', 'src/autopilot/explore.ts', 'const deepest = stairs === undefined ? level :', 'const deepest = false ? level :', [T('decisions')]],
+  ['e6-g', 'src/autopilot/explore.ts', 'if (frame === undefined || outside)', 'if (frame === undefined)', [T('decisions'), T('end')]],
+  ['e6b-c', 'src/autopilot/explore.ts', ' && enclosed(from.observation))) return { climb }', ')) return { climb }', [T('decisions')]],
 ]
 const mutants = every.filter((_, index) => index % shards === shard)
 console.log(`shard ${shard} of ${shards}: ${mutants.length} of ${every.length} mutants`)

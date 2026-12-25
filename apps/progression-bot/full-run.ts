@@ -187,9 +187,12 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
     const next = resumed === undefined ? restarted : resumePhases(resumed.memory, restarted, resumed.failed)
     const { exploration, ...plain } = next
     let interrupt: Interrupt | undefined
+    /** Whether there was still something to run from at the last look. */
+    let menaced = false
     const result = yield* runProgressionBot(runtime, stores, objective, seed, (observation, current) => {
       options.watch?.(observation)
       swimming = afloat(observation)
+      menaced = threatened(observation)
       if (!swimming) ashore = observation.pose.feetPosition
       interrupt = interruptible ? interruptOf(observation, current, { flee: observation.tick < rested, strike: observation.tick < struckOut, tool: observation.tick < retooled, cover: observation.tick < covered }, health) : undefined
       health = observation.vitals.healthPoints
@@ -197,7 +200,7 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
     }, { memory: exploring ? next : plain, session, distant: true, ...(chore === undefined ? {} : { decide: chore }) })
     // Without the layer, what was learnt before is kept as it was.
     memory = exploring || exploration === undefined ? result.memory : { ...result.memory, exploration }
-    return { result, interrupt }
+    return { result, interrupt, menaced }
   })
 
   const meal = { start: stage('cook-meat'), end: stage('cook-meat') }
@@ -273,7 +276,8 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
         memory = resumeElement(interrupted, memory)
       } else if (interrupt === 'flee' && result._tag === 'Stopped') {
         const fled = yield* attempt(meal, fleeFrom(result.observation), false)
-        if (fled.result._tag === 'GaveUp') rested = (yield* runtime.observe).tick + FLEE_REST_TICKS
+        // Cornered out of a creeper's reach, it runs again as soon as the creeper comes near.
+        if (fled.result._tag === 'GaveUp' && fled.menaced) rested = (yield* runtime.observe).tick + FLEE_REST_TICKS
         // What it fled from still waits where the staircase had led.
         memory = turnStairs(resumeElement(interrupted, memory))
       } else if (interrupt === 'strike') {

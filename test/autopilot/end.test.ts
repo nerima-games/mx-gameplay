@@ -137,13 +137,7 @@ describe('End progression', () => {
     const { pose } = (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)).state
     const first = { origin: { x: PositionAxis(site.x + 40), z: PositionAxis(site.z + 40) }, bearing: { x: PositionAxis(-Math.SQRT1_2), z: PositionAxis(-Math.SQRT1_2) } }
     const explored: AutopilotMemory = { ...startAutopilot(objective, RandomSeed(1)), exploration: { ...startExploration({ pose, tick: (yield* runtime.observe).tick }), stronghold: { first, second: true } } }
-    const result = yield* runProgressionBot(runtime, stores, objective, RandomSeed(1), (observation, at) => {
-      const { x, y, z } = observation.pose.feetPosition
-      const frames = observation.blocks.filter(({ block }) => block === END_PORTAL_BLOCK.FRAME_EMPTY || block === END_PORTAL_BLOCK.FRAME_FILLED).map(({ position: f, block }) => `${f.x - site.x},${f.z - site.z}${block === END_PORTAL_BLOCK.FRAME_FILLED ? '*' : ''}`)
-      const eyes = observation.storage.inventory.slots.reduce((sum, slot) => sum + (slot?.item === 'eye_of_ender' ? slot.count : 0), 0)
-      console.log(`@@ ${observation.tick} (${(x - site.x).toFixed(3)},${y},${(z - site.z).toFixed(3)}) eyes=${eyes} last=${JSON.stringify(at.exploration?.last?.intent)} frames=${frames.join(' ')}`)
-      return observation.tick >= 3000
-    }, { memory: explored })
+    const result = yield* runProgressionBot(runtime, stores, objective, RandomSeed(1), (observation) => observation.tick >= 3000, { memory: explored })
     expect(result, JSON.stringify(result.memory)).toMatchObject({ _tag: 'Finished', memory: { exploration: { stronghold: { center: { x: site.x, z: site.z } } } } })
     const player = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)
     expect(player.state.pose.feetPosition.dimension).toBe('end')
