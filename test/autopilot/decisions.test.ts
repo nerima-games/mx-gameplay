@@ -4,7 +4,7 @@ import { craftGrid, EntityKind, itemStack, PlayerStorageSnapshotSchema, Replicat
 import { Effect, Option, Result, Schema } from 'effect'
 import { attackerInReach, cookedMeat, afloat, decideEat, decideFetchWater, decideFlee, decideEyes, decideHoleUp, decideLeaveNether, decideTakeCover, joinedBy, leaveQuarry, decidePack, decideReturnTo, decideSparePickaxe, decideSpareSwords, decideStockMeat, decideStockNetherMeat, decideStrike, forgetStairs, keepStairs, nextElementMemory, resumeElement, resumePhases, decideRetreat, turnStairs, wantsSparePickaxe } from '../../src/autopilot/chores.js'
 import { startAutopilot, type AutopilotDecision, type AutopilotMemory } from '../../src/autopilot/decide.js'
-import { cellBefore, HEADINGS, headingTowards, poolCellOf, roomStep, stairStep, tunnelEnds, tunnelStep, type Column, type Heading } from '../../src/autopilot/dig.js'
+import { cellBefore, gatherStep, HEADINGS, headingTowards, poolCellOf, roomStep, stairStep, tunnelEnds, tunnelStep, type Column, type Heading } from '../../src/autopilot/dig.js'
 import { crossingOf, decideExploring, ExplorationCount, ExplorationDistance, ExplorationKey, shunEndermen, startExploration, type AutopilotExploration } from '../../src/autopilot/explore.js'
 import type { AutopilotIntent } from '../../src/autopilot/intent.js'
 import { observeDistant, type AutopilotObservation } from '../../src/autopilot/observation.js'
@@ -184,6 +184,31 @@ describe('chore decisions', () => {
     expect(resumePhases({ ...stage('cook-meat'), smeltPhase: 'collect' }, stage('cook-meat'), true)).toEqual({ ...stage('cook-meat'), smeltPhase: 'collect' })
     expect(resumePhases(interrupted, stage('cook-meat'), false).exploration).toBeUndefined()
     expect(resumePhases(layered(), restarted, false)).toEqual(restarted)
+  })
+
+  it('goes on counting after an interruption how long there has been no headway', () => {
+    const search = (memory: AutopilotMemory, tick: number, changes: Partial<AutopilotObservation> = {}, items: Stacks = []) => intending({ _tag: 'Wait', ticks: NonNegativeTickCount(1) }, see({ tick: SimulationTick(tick), ...changes }, items), memory)
+    const interrupt = (memory: AutopilotMemory) => {
+      const resumed = resumeElement(memory, nextElementMemory(memory, stage('shelter-or-bed').objective))
+      return resumePhases(memory, keepStairs(resumed, nextElementMemory(resumed, memory.objective)), false)
+    }
+    const begun = search(search(layered(), 100).memory, 3000).memory
+    // A meal takes a few ticks, and may itself be interrupted.
+    const fed = search(interrupt(interrupt(begun)), 3050).memory
+    expect(act(search(fed, 6099))).toMatchObject({ _tag: 'Wait' })
+    expect(act(search(fed, 6100))).toBe('SearchExhausted')
+    // Hardly any of a night counts.
+    const rested = search(interrupt(begun), 16_000).memory
+    expect(act(search(rested, 18_899))).toMatchObject({ _tag: 'Wait' })
+    expect(act(search(rested, 18_900))).toBe('SearchExhausted')
+    // Something new does away with the count.
+    expect(act(search(search(interrupt(begun), 3050, {}, [['oak_log', 1]]).memory, 9049))).toMatchObject({ _tag: 'Wait' })
+    // Neither does a climb count again for having been broken off.
+    const dug = layered({ stairs: { top: BlockAxis(70), heading: 0, refused: ExplorationCount(0) } })
+    const climbed = search(search(dug, 100).memory, 200, { pose: poseAt(8.5, 66, 8.5) }).memory
+    const lower = { pose: poseAt(8.5, 65, 8.5) }
+    expect(act(search(search(interrupt(climbed), 250, lower).memory, 6199, lower))).toMatchObject({ _tag: 'Wait' })
+    expect(act(search(search(interrupt(climbed), 250, lower).memory, 6200, lower))).toBe('SearchExhausted')
   })
 
   it('strikes the attacker beside it once, with the best sword it has', () => {
@@ -846,6 +871,44 @@ describe('portal and hunt decisions', () => {
     const stranded = run([], lost)
     expect(act(stranded)).toEqual({ _tag: 'Wait', ticks: 1 })
     expect(stranded.memory.exploration?.banned[key]).toBeGreaterThan(9_999_999)
+  })
+
+  it('cuts netherrack out of the walls to lay floors with before it goes across', () => {
+    const wall = [cube(8, 64, 10, 'netherrack'), cube(8, 65, 9, 'netherrack'), cube(8, 63, 8, 'netherrack')]
+    const gather = (blocks: AutopilotObservation['blocks'], items: Stacks, selected: Item = 'stone_pickaxe', allowed = (_: unknown) => true) => gatherStep(see({ pose: below(8.5), blocks }, items), selected, allowed)
+    const pick = ['stone_pickaxe', 1] as const
+    expect(gather(wall, [pick])).toMatchObject({ intent: { _tag: 'Break', target: { x: 8, y: 65, z: 9 } } })
+    expect(gather(wall, [pick], 'cobblestone')).toMatchObject({ intent: { _tag: 'Select', location: slot(0) } })
+    expect(gather(wall, [pick], 'stone_pickaxe', (cell) => cell !== wall[1]!.position)).toMatchObject({ intent: { _tag: 'Break', target: { x: 8, y: 64, z: 10 } } })
+    expect(gather(wall, [pick, ['netherrack', 60], ['cobblestone', 3]])).toMatchObject({ intent: { _tag: 'Break' } })
+    expect(gather(wall, [pick, ['netherrack', 60], ['cobblestone', 4]])).toEqual({ _tag: 'Refused' })
+    expect(gather(wall, [])).toEqual({ _tag: 'Refused' })
+    // Not the floor, what is out of reach, what holds the lava back, nor anything that would not serve.
+    expect(gather([cube(8, 63, 9, 'netherrack'), cube(8, 64, 14, 'netherrack'), cube(8, 64, 9, 'soul_sand')], [pick])).toEqual({ _tag: 'Refused' })
+    expect(gather([cube(8, 64, 9, 'netherrack'), cube(8, 64, 10, 'lava')], [pick])).toEqual({ _tag: 'Refused' })
+    expect(tunnelStep(see({ pose: below(8.5) }, [['netherrack', 1]]), 0, 'netherrack')).toMatchObject({ intent: { _tag: 'Place', target: { x: 9, y: 63, z: 8 } } })
+  })
+
+  it('goes on across once there is enough to lay floors with, or no wall left to cut', () => {
+    const beside = cube(7, 64, 8, 'netherrack')
+    const enclosed = { tick: SimulationTick(110), distant: { blocks: [beside], entities: [] } }
+    const run = (items: Stacks, blocks: AutopilotObservation['blocks'], changes: Partial<AutopilotExploration> = {}, seen: Partial<AutopilotObservation> = {}) => lacking('NoVisibleMob', see({ pose: below(8.5), blocks, ...seen }, items), { ...layered(changes, 'ender-pearls'), selected: slot(0) })
+    const pick = ['stone_pickaxe', 1] as const
+    const key = run([pick], []).memory.exploration!.last!.key!
+    const lost = { approach: { key, tried: { [key]: { best: ExplorationDistance(0), misses: ExplorationCount(2) } } } }
+    const cutting = run([pick], [beside], lost)
+    expect(act(cutting)).toEqual({ _tag: 'Break', target: beside.position })
+    // Rock all around is no reason to climb out while on the way across.
+    const { last, approach } = cutting.memory.exploration!
+    expect(act(run([pick, ['netherrack', 1]], [beside], { last: last!, approach: approach! }, enclosed))).toEqual({ _tag: 'Break', target: beside.position })
+    expect(act(run([pick, ['netherrack', 64]], [beside], { last: last!, approach: approach! }, enclosed))).toMatchObject({ _tag: 'Select', location: slot(1) })
+    // The same wall failing three times is left alone.
+    let decision = cutting
+    for (let tick = 110; tick < 140; tick += 10) {
+      if (decision._tag !== 'Continue') throw new Error('expected an action')
+      decision = decideExploring(decision.memory, see({ ...enclosed, tick: SimulationTick(tick), pose: below(8.5), blocks: [beside] }, [pick, ['netherrack', 1]]), { _tag: 'Failed', reason: 'OutOfReach' }, (inner) => ({ _tag: 'GaveUp', memory: inner, reason: 'NoVisibleMob' }))
+    }
+    expect(act(decision)).toMatchObject({ _tag: 'Select', location: slot(1) })
   })
 
   it('cuts its way up where there is only rock around', () => {
