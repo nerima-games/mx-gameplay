@@ -3301,6 +3301,34 @@ describe('retrying item-use intents after owner revision conflicts', () => {
     expect(harness.commitCalls()).toBe(1)
   })
 
+  it('grants every enchanted golden apple effect with its absorption hearts', async () => {
+    const vitals = { ...SPAWN_VITALS, hungerPoints: HungerPoints(10) }
+    const harness = await Effect.runPromise(makeHarness({
+      playerStorage: playerStorageWithItem('enchanted_golden_apple', 1),
+      vitals,
+    }))
+    await Effect.runPromise(requestFoodUse(harness.state, 'enchanted-golden-apple-effects', 'enchanted_golden_apple', {
+      healthPoints: vitals.healthPoints,
+      hungerPoints: vitals.hungerPoints,
+      maxHungerPoints: vitals.maxHungerPoints,
+    }, { _tag: 'Inventory', slotIndex: 0 }))
+
+    await harness.run()
+
+    const status = await Effect.runPromise(harness.coordinator.snapshot(
+      GAMEPLAY_STATUS_EFFECTS_OWNER_ID,
+      StatusEffectStateSchema,
+    ))
+    expect(status.state.effects.map(({ type, amplifier, remainingSecs }) => ({ type, amplifier, remainingSecs })))
+      .toStrictEqual([
+        { type: 'absorption', amplifier: 3, remainingSecs: 120 },
+        { type: 'fire_resistance', amplifier: 0, remainingSecs: 300 },
+        { type: 'regeneration', amplifier: 1, remainingSecs: 20 },
+        { type: 'resistance', amplifier: 0, remainingSecs: 300 },
+      ])
+    expect(status.state.absorptionHealthPoints).toBe(16)
+  })
+
   it('does not consume effectful food when its status-effect owner is unavailable', async () => {
     const vitals = { ...SPAWN_VITALS, hungerPoints: HungerPoints(10) }
     const requestVitals = {

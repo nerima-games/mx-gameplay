@@ -123,6 +123,25 @@ describe('progression bot', () => {
     expect(remaining.filter((block) => block._tag === 'Block' && block.block === 0)).toHaveLength(13)
   }))
 
+  it.effect('takes feet a rounding error below the ground as standing on it', () => Effect.gen(function* () {
+    const stone = Option.getOrThrow(blockIdOf('stone'))
+    const world = yield* makeInMemoryWorld<MobBehaviour>({
+      world: { blocks: new Map([['2,63,4', stone]]), loaded: ['0,0'] },
+      spawnPose: { feetPosition: position(2.5, 64, 4.5), yawRadians: 0, pitchRadians: 0 },
+    })
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
+    const { pose } = (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)).state
+    const storage = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)
+    const frame = yield* runtime.observe
+    const vitals = (yield* runtime.state.survivalHunger.snapshot).vitals
+    const heightSeen = (y: number) => Effect.map(observeForAutopilot({
+      tick: frame.tick, pose: { ...pose, feetPosition: Schema.decodeUnknownSync(WorldPositionSchema)({ ...pose.feetPosition, y }) }, storage: storage.state, vitals, time: frame.time, goals: {}, entities: [], getBlock: world.chunkStore.getBlock,
+    }), (observation) => observation.pose.feetPosition.y)
+    expect(yield* heightSeen(63.99999999999999)).toBe(64)
+    expect(yield* heightSeen(64)).toBe(64)
+    expect(yield* heightSeen(63.99)).toBe(63.99)
+  }))
+
   it.effect('does not observe a log hidden behind a wall and retains action failure', () => Effect.gen(function* () {
     const log = Option.getOrThrow(blockIdOf('oak_log'))
     const stone = Option.getOrThrow(blockIdOf('stone'))

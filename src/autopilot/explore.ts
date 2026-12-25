@@ -29,8 +29,10 @@ const ATTACK_STANDOFF = 0.75
 /** A distant block is approached to here, where the close observation sees it. */
 const BLOCK_STANDOFF = 2
 
-/** Sideways steps one staircase may take to get past what it cannot cut. */
+/** Stretches along the level one staircase may take to get past what it cannot cut. */
 const SHIFT_LIMIT = 16
+/** Each stretch is a step longer than the last, up to this: a cave may be wide, and looking under every step breaks the floor. */
+const STRETCH_LIMIT = 8
 /** Pool squares tunnelled through before the search for ore, or for lava, ends. */
 const ORE_CELLS = 4
 const LAVA_CELLS = 2
@@ -41,8 +43,9 @@ const STATION_RANGE = 16
 const ENCLOSED_RANGE = 16
 /** Further down a staircase than this, a wide view is only a cave. */
 const SHAFT_DEPTH = 10
-/** How far up a way out of a hollow is cut. */
+/** How far up the first way out of a hollow is cut, and the furthest any is; each is twice as high as the one before. */
 const ESCAPE_RISE = 8
+const ESCAPE_RISE_LIMIT = 64
 /** Lava seen this close is walled off before it runs any nearer. */
 const SEAL_RANGE = 4
 /** Remembered lava that is still out of sight from here is gone. */
@@ -82,8 +85,8 @@ export type AutopilotExploration = Readonly<{
   stalled: ExplorationCount
   /** When something was last newly gathered, visited or dug, and the most held of each item: handling the same blocks again is no headway. */
   progress: Readonly<{ mark: ExplorationKey; tick: SimulationTick; most?: Readonly<Record<ExplorationKey, ExplorationCount>> }>
-  /** The staircase in use: the level it was begun on and the way it goes down. One cut to escape a hollow only goes up to its top. */
-  stairs?: Readonly<{ top: BlockAxis; heading: Heading; refused: ExplorationCount; shifts?: ExplorationCount; escape?: true }>
+  /** The staircase in use: the level it was begun on, the way it goes down and the steps left along the level. One cut to escape a hollow only goes up to its top. */
+  stairs?: Readonly<{ top: BlockAxis; heading: Heading; refused: ExplorationCount; shifts?: ExplorationCount; ahead?: ExplorationCount; escape?: true }>
   lowest?: BlockAxis
   /** The highest level since the lowest one was reached, so that climbing out counts as getting somewhere. */
   highest?: BlockAxis
@@ -198,19 +201,29 @@ const standoff = (feet: Point, target: Point, distance: number): Point => {
 }
 
 /** Cut or take one step of a staircase, turning when this heading will not do. */
-const takeStairs = (context: Context, direction: 'down' | 'up', stairs: NonNullable<AutopilotExploration['stairs']>, keep = false): AutopilotDecision => {
+const takeStairs = (context: Context, direction: 'down' | 'up', { ahead = ExplorationCount(0), ...stairs }: NonNullable<AutopilotExploration['stairs']>, keep = false): AutopilotDecision => {
   const { observation, before } = context
   const selected = inHand(context)
+  const onward = direction === 'down' && ahead > 0 ? tunnelStep(observation, stairs.heading, selected) : undefined
+  if (onward?._tag === 'Act') {
+    const walks = onward.intent._tag === 'Walk'
+    const next = { ...stairs, ahead: ExplorationCount(walks ? ahead - 1 : ahead) }
+    return act({ ...context, exploration: { ...context.exploration, stairs: next } }, before, onward.intent, ExplorationKey(`stairs:along:${ahead}`))
+  }
   let heading = stairs.heading
   let refused: number = stairs.refused
   for (; refused < HEADINGS.length; refused += 1) {
     // Going up retraces the way down first.
     const taken = direction === 'down' ? heading : oppositeHeading(heading)
     const step = stairStep(observation, direction, taken, selected, keep)
+    const turned = ((heading + 1) % HEADINGS.length) as Heading
     if (step._tag === 'Act') {
-      return act({ ...context, exploration: { ...context.exploration, stairs: { ...stairs, heading, refused: ExplorationCount(refused) } } }, before, step.intent, step.intent._tag === 'Walk' ? ExplorationKey(`stairs:${cellKey(step.intent.destination)}`) : undefined)
+      // Laying the floor again is the last thing done about a heading.
+      const next = step.intent._tag === 'Place' ? { ...stairs, heading: turned, refused: ExplorationCount(refused + 1) } : { ...stairs, heading, refused: ExplorationCount(refused) }
+      const steps = step.intent._tag === 'Walk' && Math.floor(step.intent.destination.y) !== Math.floor(observation.pose.feetPosition.y)
+      return act({ ...context, exploration: { ...context.exploration, stairs: next } }, before, step.intent, steps ? ExplorationKey(`stairs:${cellKey(step.intent.destination)}`) : undefined)
     }
-    heading = ((heading + 1) % HEADINGS.length) as Heading
+    heading = turned
   }
   // Nothing goes this way from here, so go on from a little further along, turning back only at a dead end.
   const shifts = stairs.shifts ?? 0
@@ -221,7 +234,7 @@ const takeStairs = (context: Context, direction: 'down' | 'up', stairs: NonNulla
     const step = tunnelStep(observation, along, selected)
     if (step._tag === 'Refused' || shifts >= SHIFT_LIMIT) continue
     const walks = step.intent._tag === 'Walk'
-    const next = { ...stairs, heading: along, refused: ExplorationCount(walks ? 0 : HEADINGS.length), shifts: ExplorationCount(walks ? shifts + 1 : shifts) }
+    const next = { ...stairs, heading: along, refused: ExplorationCount(walks ? 0 : HEADINGS.length), shifts: ExplorationCount(walks ? shifts + 1 : shifts), ahead: ExplorationCount(walks ? Math.min(shifts, STRETCH_LIMIT) : 0) }
     return act({ ...context, exploration: { ...context.exploration, stairs: next } }, before, step.intent, step.intent._tag === 'Break' ? undefined : ExplorationKey(`stairs:${shifts},${along}`))
   }
   return exhausted(context)
@@ -243,7 +256,8 @@ const approach = (context: Context, key: ExplorationKey, point: Point): Autopilo
   const hopeless = next.misses >= ATTEMPT_LIMIT
   if (hopeless && key.startsWith('region:') && next.escaped !== true) {
     const begun: AutopilotExploration = { ...exploration, approach: { key, tried: { ...tried, [key]: { ...next, misses: ExplorationCount(0), escaped: true } } } }
-    const out = takeStairs({ ...context, exploration: begun }, 'up', { top: BlockAxis(Math.floor(feet.y) + ESCAPE_RISE), heading: oppositeHeading(headingOf(feet, point)), refused: ExplorationCount(0), escape: true })
+    const rise = Math.min(ESCAPE_RISE * 2 ** Object.values(tried).filter(({ escaped }) => escaped).length, ESCAPE_RISE_LIMIT)
+    const out = takeStairs({ ...context, exploration: begun }, 'up', { top: BlockAxis(Math.floor(feet.y) + rise), heading: oppositeHeading(headingOf(feet, point)), refused: ExplorationCount(0), escape: true })
     if (out._tag === 'Continue') return out
   }
   // A region that cannot be walked to is given up for good, without counting as visited.
@@ -331,7 +345,7 @@ const seal = (context: Context): AutopilotDecision | undefined => {
   if (step._tag === 'Refused') return undefined
   if (step.intent._tag !== 'Place') return act(context, before, step.intent)
   const banned = { ...exploration.banned, [columnKey('tunnel', cell)]: FOREVER, [columnKey('tunnel', lava.position)]: FOREVER }
-  const stairs = exploration.stairs!
+  const { ahead: _ahead, ...stairs } = exploration.stairs!
   const turned = { ...stairs, heading: ((stairs.heading + 1) % HEADINGS.length) as Heading }
   return act({ ...context, exploration: { ...exploration, banned, stairs: turned } }, before, step.intent, key)
 }
@@ -396,11 +410,11 @@ const digsStone = (context: Context, seen: AutopilotObservation): AutopilotDecis
 }
 
 /** Make somewhere to put a block down: cut a wall beside the player, or else move. */
-const makeRoom = (context: Context): AutopilotDecision => {
+const makeRoom = (context: Context, seen: AutopilotObservation): AutopilotDecision => {
   const { observation, exploration } = context
   const feet = observation.pose.feetPosition
   const x = Math.floor(feet.x), y = Math.floor(feet.y), z = Math.floor(feet.z)
-  const wall = observation.blocks.find((block) => block.position.y === y && Math.abs(block.position.x - x) + Math.abs(block.position.z - z) === 1)
+  const wall = seen.blocks.find((block) => block.position.y === y && Math.abs(block.position.x - x) + Math.abs(block.position.z - z) === 1)
   if (wall !== undefined) return act(context, context.before, { _tag: 'Break', target: wall.position })
   const [dx, dz] = HEADINGS[exploration.visited.length % HEADINGS.length]!
   const key = ExplorationKey(`room:${x},${z}`)
@@ -426,7 +440,7 @@ const search = (context: Context, seen: AutopilotObservation, reason: GaveUpReas
       if (count('water_bucket') === 0) return searchSurface(context, seen, { blocks: ['water'] })
       return before.objective.end === 'obsidian' ? digToLava(context) : gaveUp
     case 'NoPlacementSpace':
-    case 'NoWalkableFloor': return makeRoom(context)
+    case 'NoWalkableFloor': return makeRoom(context, seen)
     default: return gaveUp
   }
 }
@@ -477,7 +491,10 @@ export const decideExploring = (memory: AutopilotMemory, observation: AutopilotO
       const limit = last.intent._tag === 'Place' && (digging || last.key.startsWith('seal:')) ? 1 : ATTEMPT_LIMIT
       failures = { ...failures, [last.key]: ExplorationCount(count % limit) }
       if (count >= limit) banned = { ...banned, [last.key]: SimulationTick(observation.tick + BAN_TICKS) }
-      if (last.key.startsWith('stairs:') && stairs !== undefined) stairs = { ...stairs, heading: ((stairs.heading + 1) % HEADINGS.length) as Heading, refused: ExplorationCount(stairs.refused + 1) }
+      if (last.key.startsWith('stairs:') && stairs !== undefined) {
+        const { ahead: _ahead, ...halted } = stairs
+        stairs = { ...halted, heading: ((stairs.heading + 1) % HEADINGS.length) as Heading, refused: ExplorationCount(stairs.refused + 1) }
+      }
     }
   } else if (stairs !== undefined && last?.key?.startsWith('stairs:') === true && last.intent._tag !== 'Place') stairs = { ...stairs, refused: ExplorationCount(0) }
   const feet = observation.pose.feetPosition
@@ -487,8 +504,11 @@ export const decideExploring = (memory: AutopilotMemory, observation: AutopilotO
   const lowest = BlockAxis(Math.min(exploration.lowest ?? level, level))
   // Only a new lowest level starts the count of the climb again: going back down to the last one is no headway.
   const highest = BlockAxis(level < (exploration.lowest ?? level) ? level : Math.max(exploration.highest ?? level, level))
-  // A step down that was taken clears the headings refused before it.
-  if (stairs !== undefined && lowest < (exploration.lowest ?? lowest)) stairs = { ...stairs, refused: ExplorationCount(0) }
+  // A step down that was taken clears the headings refused before it, and the stretches gone to find it.
+  if (stairs !== undefined && lowest < (exploration.lowest ?? lowest)) {
+    const { shifts: _shifts, ...deeper } = stairs
+    stairs = { ...deeper, refused: ExplorationCount(0) }
+  }
   const held: Record<string, number> = {}
   for (const slot of observation.storage.inventory.slots) if (slot !== undefined) held[slot.item] = (held[slot.item] ?? 0) + slot.count
   const most: Record<ExplorationKey, ExplorationCount> = { ...exploration.progress.most }
@@ -506,7 +526,13 @@ export const decideExploring = (memory: AutopilotMemory, observation: AutopilotO
   const sealing = seal(context)
   if (sealing !== undefined) return sealing
   const seen = seenBy(observation, updated)
-  const decision = inner({ ...current, exploration: updated }, seen, undefined, observation)
+  const remembered: AutopilotMemory = { ...current, exploration: updated }
+  let decision = inner(remembered, seen, undefined, observation)
+  if (decision._tag === 'Continue' && decision.intent._tag === 'Select' && last?.intent._tag === 'Select' && last.tick === observation.tick) {
+    // The search took something else in hand for its next step; going back and forth would take no time, and so never end.
+    const satisfied = inner({ ...remembered, selected: decision.intent.location }, seen, undefined, observation)
+    if (satisfied._tag === 'GaveUp') decision = { ...satisfied, memory: remembered }
+  }
   const { exploration: chosen = updated, ...next } = decision.memory
   const after: Context = { ...context, exploration: chosen }
   if (decision._tag === 'Finished') return { _tag: 'Finished', memory: { ...next, exploration: chosen } }
