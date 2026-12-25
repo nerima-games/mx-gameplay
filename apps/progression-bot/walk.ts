@@ -65,9 +65,10 @@ const approach = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, inten
     if (supported && tick % LOOKOUT_TICKS === 0) {
       const creepers = yield* Effect.result(creepersInSight(runtime, stores))
       if (Result.isFailure(creepers)) return { _tag: 'Failed', reason: 'Unavailable', cause: creepers.failure }
-      company ??= creepers.success
+      const met = company ?? creepers.success
+      company = met
       // One that has come near since the walk began is to be seen to first.
-      if (creepers.success.some((id) => company?.includes(id) !== true)) return { _tag: 'TimedOut' }
+      if (creepers.success.some((id) => !met.includes(id))) return { _tag: 'TimedOut' }
     }
     // Stopping in mid-air would leave the next walk with no cell to steer the fall into.
     if (supported && (hurt || tick >= WALK_TICK_LIMIT)) break
