@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@effect/vitest'
-import { EntityHealthPoints, RandomSeed, blockIdOf } from '@nerima-games/mc-kernel'
+import { EntityHealthPoints, RandomSeed, blockIdOf, type BlockId } from '@nerima-games/mc-kernel'
 import { EntityKind, HOTBAR_SIZE, HOTBAR_START, PlayerStorageSnapshotSchema } from '@nerima-games/mc-sim'
 import { Effect, Option } from 'effect'
 import { runProgressionBot } from '../../apps/progression-bot/main.js'
@@ -10,6 +10,15 @@ import { makeInMemoryWorld } from '../../src/domain/in-memory-world.js'
 import { makeHeadlessRuntime } from '../../src/headless/runtime.js'
 import { GAMEPLAY_ENTITIES_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID, GameplayEntityRosterSchema } from '../../src/stages/gameplay-owner-registrations.js'
 import { position } from '../support/coordinate-fixtures.js'
+
+/** Leave a free cell beside the player: the cow fills the only other cells in reach. */
+const openAlcove = (blocks: Map<string, BlockId>, stone: BlockId) => {
+  blocks.set('3,63,4', stone)
+  for (const y of [64, 65]) {
+    blocks.delete(`3,${y},4`)
+    for (const x of [0, 4]) blocks.set(`${x},${y},4`, stone)
+  }
+}
 
 describe('animal actions', () => {
   it.effect('obtains meat from an animal in the initial world', () => Effect.gen(function* () {
@@ -47,6 +56,7 @@ describe('animal actions', () => {
     const blocks = new Map<string, typeof stone>([['2,65,2', log], ['2,65,1', log], ['2,65,0', log], ['2,63,2', stone], ['2,63,4', stone], ['2,63,3', stone], ['1,63,2', stone]])
     for (const x of [1, 3]) for (const z of [3, 4, 5]) for (const y of [64, 65]) blocks.set(`${x},${y},${z}`, stone)
     for (const y of [64, 65]) blocks.set(`2,${y},5`, stone)
+    openAlcove(blocks, stone)
     const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,0'] }, spawnPose: { feetPosition: position(2.5, 64, 4.5), yawRadians: 0, pitchRadians: 0 } })
     const cow = yield* world.entities.spawn({ kind: EntityKind('cow'), feetPosition: position(2.5, 64, 3.3), healthPoints: EntityHealthPoints(10), behaviour: hostileMobSnapshot(undefined) })
     const stores = { forDimension: () => world.chunkStore }
@@ -67,6 +77,7 @@ describe('animal actions', () => {
     const blocks = new Map<string, typeof stone>([['2,65,2', log], ['2,65,1', log], ['2,65,0', log], ['2,63,2', stone], ['2,63,4', stone], ['2,63,3', stone], ['1,63,2', stone], ['2,63,5', stone], ['3,63,4', stone], ['1,63,4', stone]])
     for (const x of [1, 3]) for (const z of [3, 4, 5]) for (const y of [64, 65]) blocks.set(`${x},${y},${z}`, stone)
     for (const y of [64, 65]) blocks.set(`2,${y},5`, stone)
+    openAlcove(blocks, stone)
     const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,0'] }, spawnPose: { feetPosition: position(2.5, 64, 4.5), yawRadians: 0, pitchRadians: 0 } })
     const cow = yield* world.entities.spawn({ kind: EntityKind('cow'), feetPosition: position(2.5, 64, 3.3), healthPoints: EntityHealthPoints(10), behaviour: hostileMobSnapshot(undefined) })
     const stores = { forDimension: () => world.chunkStore }

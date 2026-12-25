@@ -182,7 +182,20 @@ describe('targetedRightClickRoute', () => {
     }),
   )
 
-  it.effect('preserves the OutOfWorld reading', () =>
+  it.effect('looks past the cells above the build limit to the block on the top layer', () =>
+    Effect.gen(function* () {
+      const top = blockPosition(0, 255, 0)
+      const world = yield* makeInMemoryWorld({
+        world: { blocks: new Map([[cellKey(top), CRAFTING_TABLE_ID]]), loaded: [chunkKey(chunkOf(top))] },
+        spawnPose: { feetPosition: fixturePosition(0.5, 256, 0.5), yawRadians: 0, pitchRadians: -Math.PI / 2 },
+      })
+
+      expect(yield* targetedRightClickRoute(world.chunkStore, yield* world.player.pose))
+        .toEqual({ kind: 'craftingTable', at: top })
+    }),
+  )
+
+  it.effect('finds nothing when the whole ray is outside the world', () =>
     Effect.gen(function* () {
       const world = yield* makeTargetedWorld(CRAFTING_TABLE_ID)
       const store = {
@@ -190,7 +203,7 @@ describe('targetedRightClickRoute', () => {
         getBlock: (_position: BlockPosition) => Effect.succeed({ _tag: 'OutOfWorld' as const }),
       }
 
-      expect(yield* targetedRightClickRoute(store, world.pose)).toMatchObject({ _tag: 'OutOfWorld' })
+      expect(yield* targetedRightClickRoute(store, world.pose)).toBeUndefined()
     }),
   )
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@effect/vitest'
 import { Effect, Option, Ref, Result, Schema, Stream } from 'effect'
-import { DeltaTimeSecs, StackCount, blockIdOf, type ItemType, enchantmentsComponent, itemComponents, BlockId, WorldRevisionSchema, textComponent, RepairCost, MaxStackSize, type BlockPosition } from '@nerima-games/mc-kernel'
+import { AIR_BLOCK_ID, DeltaTimeSecs, StackCount, blockIdOf, type ItemType, enchantmentsComponent, itemComponents, BlockId, WorldRevisionSchema, textComponent, RepairCost, MaxStackSize, type BlockPosition } from '@nerima-games/mc-kernel'
 import {
   DomainEventBus,
   EntityId,
@@ -309,7 +309,7 @@ describe('held-item throwing through entity frame processing', () => {
     }),
   )
 
-  it.effect('retains the existing water drag while advancing a thrown stack', () =>
+  it.effect('slows a thrown stack in water and lifts it instead of letting it sink', () =>
     Effect.gen(function* () {
       const drop = thrownRecord('water-drag', position(8.5, 65.5, 8.5), { x: 2, y: 2, z: 0 })
       const slice = yield* makeSlice({
@@ -320,8 +320,34 @@ describe('held-item throwing through entity frame processing', () => {
       const after = (yield* slice.snapshot()).state.items[0]
       expect(after?.feetPosition.x).toBeCloseTo(8.6)
       expect(after?.velocity?.x).toBeCloseTo(1.6)
-      expect(after?.velocity?.y).toBeCloseTo(0.96)
+      expect(after?.velocity?.y).toBeCloseTo(1.68)
       expect(after?.behaviour.count).toBe(1)
+    }),
+  )
+
+  it.effect('brings an item that fell into water back up and leaves it floating at the surface', () =>
+    Effect.gen(function* () {
+      const stone = Option.getOrThrow(blockIdOf('stone'))
+      const water = Option.getOrThrow(blockIdOf('water'))
+      const slice = yield* makeSlice({
+        drops: { items: [thrownRecord('floating', position(8.5, 64.72, 8.5), { x: 0, y: 0, z: 0 })] },
+        blocks: world([
+          [blockPosition(8, 61, 8), stone], [blockPosition(8, 62, 8), water], [blockPosition(8, 63, 8), water],
+        ]),
+      })
+      let lowest = Number.POSITIVE_INFINITY
+      for (let tick = 0; tick < 200; tick += 1) {
+        yield* slice.step()
+        const height = (yield* slice.snapshot()).state.items[0]?.feetPosition.y
+        lowest = Math.min(lowest, height === undefined ? lowest : height)
+      }
+      const floating = yield* slice.snapshot()
+      expect(lowest).toBeLessThan(63.5)
+      expect(floating.state.items[0]?.feetPosition.y).toBeCloseTo(63.79)
+      expect(floating.state.items[0]?.velocity).toEqual({ x: 0, y: 0, z: 0 })
+      yield* slice.step()
+      expect(yield* slice.snapshot()).toEqual(floating)
+      expect(yield* Ref.get(slice.state.operationFailures)).toEqual([])
     }),
   )
 
@@ -696,6 +722,23 @@ describe('held-item throwing through entity frame processing', () => {
         _tag: 'EntityWorldDataFault', source: 'DroppedItemMotion',
       })])
       expect(yield* Ref.get(slice.state.operationFailures)).toEqual([])
+    }),
+  )
+
+  it.effect('rests a fully enclosed item and lets it fall again once the block is gone', () =>
+    Effect.gen(function* () {
+      const drop = buried
+      const slice = yield* makeSlice({ drops: { items: [drop] }, blocks: stoneAt(around(8, 64, 8)) })
+      yield* slice.step()
+      const resting = yield* slice.snapshot()
+      expect(resting.state.items).toEqual([{ ...drop, velocity: { x: 0, y: 0, z: 0 } }])
+      yield* slice.step()
+      expect((yield* slice.snapshot()).revision).toBe(resting.revision)
+      expect(yield* Ref.get(slice.state.operationFailures)).toEqual([])
+
+      yield* slice.store.setBlock(blockPosition(8, 64, 8), AIR_BLOCK_ID)
+      yield* slice.step()
+      expect((yield* slice.snapshot()).state.items[0]?.feetPosition.y).toBeLessThan(drop.feetPosition.y)
     }),
   )
 

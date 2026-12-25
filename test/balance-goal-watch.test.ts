@@ -4,6 +4,7 @@ import { PlayerStorageSnapshotSchema, timeOfDay } from '@nerima-games/mc-sim'
 import { Effect, Option, Ref, Result } from 'effect'
 import { makeGoalWatch } from '../scripts/balance/goal-watch.js'
 import type { TimedGoal } from '../scripts/balance/progression.js'
+import { takeMined } from '../scripts/balance/take-mined.js'
 import { dayPhase } from '../src/domain/day-night.js'
 import type { MobBehaviour } from '../src/domain/entities/mob-frame.js'
 import { makeInMemoryWorld } from '../src/domain/in-memory-world.js'
@@ -72,6 +73,7 @@ describe('goal watch', () => {
     const watch = yield* makeGoalWatch(yield* open(7200, true))
     let acquired: number | undefined
     for (let step = 0; step < 120 && acquired === undefined; step += 1) {
+      yield* takeMined(watch.runtime, { x: 2, y: 65, z: 3 })
       yield* watch.runtime.tick({ ...idle, mine: true, viewpoint: { yawRadians: 0, pitchRadians: 0 } })
       const storage = yield* watch.runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)
       if (storage.state.inventory.slots.some((slot) => slot?.item === 'oak_log')) acquired = (yield* watch.runtime.observe).tick

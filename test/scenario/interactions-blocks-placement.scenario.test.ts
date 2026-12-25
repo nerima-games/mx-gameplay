@@ -15,7 +15,9 @@ import { makeEntityManagerDouble } from '../support/entity-manager-double'
 import { makePlayerServiceDouble } from '../support/player-service-double'
 import { emptySlots, makeInventoryDouble } from '../support/inventory-service-double'
 import { blockPosition } from '../support/coordinate-fixtures'
+import { DroppedItemOwnerSnapshotSchema } from '../../src/domain/entities/dropped-item'
 import type { MobBehaviour } from '../../src/domain/entities/mob-frame'
+import { GAMEPLAY_DROPPED_ITEMS_OWNER_ID } from '../../src/stages/gameplay-owner-registrations'
 import { runFrame } from '../support/frame-runner'
 import { makeGameplayCommitServices, makeTransactionalChunkStoreDouble } from '../support/transactional-stage-doubles'
 
@@ -96,10 +98,12 @@ describe('block placement gameplay scenarios', () => {
 
       expect(yield* store.blockAt(target)).toBeUndefined()
       const afterMining = yield* commit.coordinator.snapshot(
-        commit.playerStorageOwnerId,
-        PlayerStorageSnapshotSchema,
+        GAMEPLAY_DROPPED_ITEMS_OWNER_ID,
+        DroppedItemOwnerSnapshotSchema,
       )
-      expect(countOwnerItem(Schema.decodeUnknownSync(PlayerStorageSnapshotSchema)(afterMining.state), 'sand')).toBe(1)
+      expect(afterMining.state.items).toMatchObject([
+        { behaviour: { _tag: 'DroppedItem', item: 'sand', count: 1 } },
+      ])
     }),
   )
 })
