@@ -919,6 +919,9 @@ describe('portal and hunt decisions', () => {
     const lost = { approach: { key, tried: { [key]: { best: ExplorationDistance(0), misses: ExplorationCount(2) } } } }
     const cutting = run([pick], [beside], lost)
     expect(act(cutting)).toEqual({ _tag: 'Break', target: beside.position })
+    const switching = run([['netherrack', 1], pick], [beside], lost)
+    expect(act(switching)).toMatchObject({ _tag: 'Select', location: slot(1) })
+    expect(switching.memory.exploration?.last?.key).toBe('reach:wall')
     // Rock all around is no reason to climb out while on the way across.
     const { last, approach } = cutting.memory.exploration!
     expect(act(run([pick, ['netherrack', 1]], [beside], { last: last!, approach: approach! }, enclosed))).toEqual({ _tag: 'Break', target: beside.position })
