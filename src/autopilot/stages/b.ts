@@ -1,7 +1,7 @@
 import { BlockAxis, NonNegativeTickCount, StackCount, blockPosition, blockTypeOfId } from '@nerima-games/mc-kernel'
 import { VANILLA_FUEL_RULES, VANILLA_SMELTING_RECIPES, craftGrid, type CraftGrid } from '@nerima-games/mc-sim'
 import { Array as Arr, Option, Result } from 'effect'
-import { betterWeapon, decideGroupA } from './a.js'
+import { decideGroupA, hunt } from './a.js'
 import { cellBefore } from '../dig.js'
 import type { AutopilotDecision, AutopilotMemory } from '../decide.js'
 import { freeFloor } from '../free-floor.js'
@@ -67,9 +67,7 @@ export const decideGroupB = (memory: AutopilotMemory, observation: AutopilotObse
   /** Swing the strongest weapon held; compare by damage so equal-damage tools cannot trigger endless re-selection. */
   const attackNearest = (kind: string): AutopilotDecision => {
     const animal = observation.entities.filter((entity) => entity.kind === kind).sort((a, b) => Math.hypot(a.position.x - feet.x, a.position.z - feet.z) - Math.hypot(b.position.x - feet.x, b.position.z - feet.z))[0]
-    if (animal === undefined) return { _tag: 'GaveUp', memory, reason: 'NoVisibleAnimal' }
-    const best = betterWeapon(memory, observation)
-    return best !== undefined ? continueWith({ _tag: 'Select', location: best }) : continueWith({ _tag: 'Attack', target: animal.id })
+    return animal === undefined ? { _tag: 'GaveUp', memory, reason: 'NoVisibleAnimal' } : hunt(memory, observation, animal)
   }
   /** A cell on top of a visible floor block next to the player, where a held block can go. */
   const placement = (item: string): AutopilotDecision => {
