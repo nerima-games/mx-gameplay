@@ -478,7 +478,9 @@ export const decideTakeCover = (): Chore => {
     if (way !== undefined && nearestThreat(sighted, ENDERMEN, COVER_LEAD) !== undefined) return continueWith(memory, way)
     const hole = holeUp(memory, observation, inside ? lastOutcome : undefined)
     inside ||= hole._tag === 'Continue'
-    if (inside || away === undefined) return hole
+    if (inside) return hole
+    // Neither hidden nor well after all that: there may be time to eat or to strike back before it is tried again.
+    if (away === undefined) return { _tag: 'GaveUp', memory, reason: 'SearchExhausted' }
     if (away._tag === 'Finished') {
       const evaded = evade(memory, observation, lastOutcome, sighted)
       return evaded._tag === 'Finished' ? mend(memory, observation, NonNegativeTickCount(REST_TICKS)) ?? hole : evaded
