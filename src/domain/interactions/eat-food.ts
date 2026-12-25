@@ -12,7 +12,6 @@ import { Brand, Result } from 'effect'
 import type { PlayerVitals } from '../in-memory-vitals.js'
 import {
   persistentStatusEffectApplicationFromValidatedFields,
-  type PersistentStatusEffectType,
   type ValidatedPersistentStatusEffectApplication,
 } from '../status-effect.js'
 
@@ -33,16 +32,6 @@ for (const definition of VANILLA_FOOD_DEFINITIONS) {
   foodProperties[definition.item] = foodPropertiesOf(definition)
 }
 export const FOOD_PROPERTIES: Readonly<Partial<Record<ItemType, FoodProperties>>> = foodProperties
-
-const STATUS_EFFECT_TYPE_BY_FOOD_NAME: Readonly<Partial<Record<FoodStatusEffectName, PersistentStatusEffectType>>> = {
-  hunger: 'hunger',
-  nausea: 'nausea',
-  poison: 'poison',
-  regeneration: 'regeneration',
-}
-
-const statusEffectTypeOf = (name: FoodStatusEffectName): PersistentStatusEffectType | undefined =>
-  STATUS_EFFECT_TYPE_BY_FOOD_NAME[name]
 
 type FoodKernel014Override = {
   readonly alwaysEdible?: true
@@ -79,15 +68,11 @@ const effectsOfFood = (
     return []
   }
 
-  const amplifier = foodEffectAmplifierOf(food, effect)
-  const type = statusEffectTypeOf(effect.name)
-  return type === undefined
-    ? []
-    : [persistentStatusEffectApplicationFromValidatedFields({
-        type,
-        amplifier,
-        durationSecs: effect.durationSecs,
-      })]
+  return [persistentStatusEffectApplicationFromValidatedFields({
+    type: effect.name,
+    amplifier: foodEffectAmplifierOf(food, effect),
+    durationSecs: effect.durationSecs,
+  })]
 })
 
 export type FoodUseRequest = {
