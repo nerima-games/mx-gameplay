@@ -11,3 +11,5 @@ Fix six mob behaviours: farm animals and bees are no longer despawned for being 
 A mob standing in an unloaded chunk no longer moves or takes path searches.
 
 Hostile walkers with nobody in follow range now wander like farm animals instead of standing where they spawned. Flying and water mobs are unchanged.
+
+Endermen stay where they stand until angered. In daylight they now teleport on about 4% of ticks, as in Java, instead of on every tick. Spiders judge the light at their own eye height and no longer climb into cactus.

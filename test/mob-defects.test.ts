@@ -253,11 +253,11 @@ describe('a hostile walker with nobody in follow range', () => {
     stepEcosystemMob(EntityKind(kind), initialEcosystemMobState(), self, target, 0.05).state.movementGoal)
 
   it.each(['zombie', 'zombie_villager', 'skeleton', 'wither_skeleton', 'creeper', 'spider', 'witch', 'zombified_piglin',
-    'enderman', 'endermite'])('%s wanders', (kind) => {
+    'endermite'])('%s wanders', (kind) => {
     for (const goal of goalsOf(kind)) expect(goal).not.toStrictEqual(self)
   })
 
-  it.each(['blaze', 'drowned', 'villager'])('%s stays where it is', (kind) => {
+  it.each(['enderman', 'blaze', 'drowned', 'villager'])('%s stays where it is', (kind) => {
     expect(goalsOf(kind)).toStrictEqual([self, self])
   })
 })
@@ -315,6 +315,18 @@ describe('a spider without a path', () => {
     expect(beforeLava.body.z).toBe(3.2)
   }))
 
+  it.effect('does not climb into a cactus', () => Effect.gen(function* () {
+    const riseAgainst = (wall: BlockType) => {
+      const blocks = channel('stone', 1)
+      fill(blocks, [5, 11], [64, 65], [6, 6], wall)
+      const state = bodyAt('spider', 64, 5.3, 15.5)
+      return Effect.map(advance(blocks, state), (after) => after.body.y - state.body.y)
+    }
+
+    expect(yield* riseAgainst('stone')).toBeGreaterThan(0)
+    expect(yield* riseAgainst('cactus')).toBeLessThanOrEqual(0)
+  }))
+
   it.effect('reports a body the physics step cannot take', () => Effect.gen(function* () {
     const world = yield* waterWorld(channel('stone', 1))
     const state = bodyAt('spider', 64, 2.5, 15.5)
@@ -331,6 +343,18 @@ describe('a spider without a path', () => {
     expect((yield* advance(channel('stone', 1), { ...slowless, goal: bodyAt('spider', 64, 2.5, 15.5).goal })).body.z)
       .toBeGreaterThan(2.5)
   }))
+})
+
+describe('J-06 an enderman in daylight', () => {
+  // The first roll of these seeds is just below and just at Java's 4% per tick.
+  it.each([['below', 168_921_240, 1], ['at', 1_576_598_240, 0]] as const)('%s the chance', (_name, seed, teleports) => {
+    const swept = planMobRosterSweep(rosterWith(mobAt('enderman', 'enderman', 0.5, 64, 0.5, hostileMobSnapshot(STEADY_ENDERMAN))), {
+      target: position(20, 64, 0), simulationTick: SimulationTick(1), dt: DeltaTimeSecs(0.05), endermanGaze: observation,
+      undeadDaylight: new Map([[EntityId('enderman'), { exposed: true, inWater: false }]]),
+    }, RandomSeed(seed))
+
+    expect(swept.teleports).toHaveLength(teleports)
+  })
 })
 
 describe('J-06 an enderman after a teleport', () => {

@@ -285,6 +285,20 @@ const safeFooting = (world: MobMovementWorldAdapter, x: number, y: number, z: nu
   return 'drop'
 }
 
+const HAZARD_PROBE_BLOCKS = 0.1
+
+/** Whether a body moved slightly along `(x, z)` would touch something harmful. */
+const hazardAhead = (world: MobMovementWorldAdapter, { body, profile }: MobMovementState, x: number, z: number): boolean => {
+  const cells = (centre: number, size: number) => {
+    const first = Math.floor(centre - size / 2 + 1e-9)
+    return Array.from({ length: Math.floor(centre + size / 2 - 1e-9) - first + 1 }, (_, index) => first + index)
+  }
+  return cells(body.x + x * HAZARD_PROBE_BLOCKS, profile.width).some((cellX) =>
+    cells(body.y, profile.height).some((cellY) =>
+      cells(body.z + z * HAZARD_PROBE_BLOCKS, profile.width).some((cellZ) =>
+        world.hazardAt({ x: BlockAxis(cellX), y: BlockAxis(cellY), z: BlockAxis(cellZ) }) !== null)))
+}
+
 /**
  * One tick for a spider that has no path to its goal: it heads straight for it
  * and climbs whatever blocks it horizontally, as Java's spider does. mc-sim's
@@ -315,6 +329,7 @@ export const stepSpiderWithoutPath = (
   return Result.flatMap(step({ ...state.body, vx, vz }), (walked) => {
     const advanced = Math.hypot(walked.body.x - state.body.x, walked.body.z - state.body.z)
     if (advanced < speed * MOVEMENT_DELTA_SECS / 2) {
+      if (hazardAhead(world, state, dx / distance, dz / distance)) return stepMobWithoutPath(state, world)
       // Straight up: a body touching a wall and pushed into it does not move at all.
       return Result.map(
         step({ ...state.body, vx: BlocksPerSecond(0), vz: BlocksPerSecond(0), vy: BlocksPerSecond(speed - GRAVITY_Y * MOVEMENT_DELTA_SECS) }),

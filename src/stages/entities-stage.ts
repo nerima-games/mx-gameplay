@@ -324,6 +324,8 @@ const burnsByDay = (kind: import('@nerima-games/mc-sim').EntityKind): boolean =>
 const sensesSurroundings = (kind: import('@nerima-games/mc-sim').EntityKind): boolean =>
   burnsByDay(kind) || kind === 'spider' || kind === 'enderman'
 
+const SPIDER_EYE_HEIGHT = 0.65
+
 const hasUndeadDaylightCandidates = (roster: GameplayEntityRoster, dimension: string): boolean =>
   roster.entities.some((entity) => entity.dimension === dimension && sensesSurroundings(entity.kind))
 
@@ -366,7 +368,7 @@ const undeadDaylightFacts = (
       const feetX = BlockAxis.result(Math.floor(entity.feetPosition.x))
       const feetY = BlockAxis.result(Math.floor(entity.feetPosition.y))
       const feetZ = BlockAxis.result(Math.floor(entity.feetPosition.z))
-      const headY = BlockAxis.result(Math.floor(entity.feetPosition.y + PLAYER_DIMENSIONS.eyeHeight))
+      const headY = BlockAxis.result(Math.floor(entity.feetPosition.y + (entity.kind === 'spider' ? SPIDER_EYE_HEIGHT : PLAYER_DIMENSIONS.eyeHeight)))
       if (Result.isFailure(feetX) || Result.isFailure(feetY) || Result.isFailure(feetZ) || Result.isFailure(headY)) {
         // Claiming water stops a burn; any other mob senses nothing in an unreadable cell.
         facts.set(entity.id, { exposed: false, inWater: burnsByDay(entity.kind) })

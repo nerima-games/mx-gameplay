@@ -164,7 +164,7 @@ export const MOB_MOVEMENT_POLICIES: ReadonlyMap<EntityKind, MobMovementPolicy> =
 /** Hostile walkers that roam while nobody is theirs to chase, instead of standing where they spawned. */
 const IDLE_WANDERER_KINDS: ReadonlySet<EntityKind> = new Set([
   ZOMBIE_KIND, ZOMBIE_VILLAGER_KIND, SKELETON_KIND, WITHER_SKELETON_KIND, CREEPER_KIND, SPIDER_KIND, WITCH_KIND,
-  ZOMBIFIED_PIGLIN_KIND, ENDERMAN_KIND, ENDERMITE_KIND,
+  ZOMBIFIED_PIGLIN_KIND, ENDERMITE_KIND,
 ])
 
 const movementPolicyFor = (kind: EntityKind): MobMovementPolicy | undefined => MOB_MOVEMENT_POLICIES.get(kind)

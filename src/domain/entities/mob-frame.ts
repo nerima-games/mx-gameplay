@@ -347,6 +347,9 @@ import {
   type MobSize,
 } from '../mob/mob-drop.js'
 
+/** Java's daytime EnderMan roll at full brightness: `nextFloat() * 30 < (1 - 0.4) * 2` per tick. */
+const ENDERMAN_DAYLIGHT_TELEPORT_CHANCE = 0.04
+
 const makeMobDropRollSequence = Brand.nominal<MobDropRollSequence>()
 
 // ---------------------------------------------------------------------------
@@ -1843,7 +1846,18 @@ const makeMobFrameSweep = (senses: MobFrameSenses, seed: number): MobFrameSweep 
           // Looking at the enderman pauses pursuit without clearing that target.
           const surroundings = senses.undeadDaylight?.get(entity.id)
           const inWater = surroundings?.inWater === true
-          const exposedToDaylight = surroundings?.exposed === true
+          let exposedToDaylight = false
+          if (surroundings?.exposed === true && !inWater && !struck) {
+            const daylight = nextRoll(cursor)
+            if (Result.isFailure(daylight)) {
+              return {
+                transition: UNCHANGED,
+                emit: { _tag: 'MobFrameRuleFault', entityId: entity.id, failure: daylight.failure },
+              }
+            }
+            cursor = daylight.success.seed
+            exposedToDaylight = daylight.success.roll < ENDERMAN_DAYLIGHT_TELEPORT_CHANCE
+          }
           const staredAtClose = staring && anger?.stareTicks === 5 &&
             distance < ENDERMAN_STARE_TELEPORT_DISTANCE_BLOCKS
           if (!struck && !inWater && !exposedToDaylight && !staredAtClose && (target === undefined || staring)) {
