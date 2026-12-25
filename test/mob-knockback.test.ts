@@ -4,6 +4,8 @@ import {
   BlockAxis,
   blockIdOf,
   blockPosition,
+  BlockStateIndex,
+  BlockStateLength,
   ChunkAxis,
   chunkCoord,
   DimensionIdSchema,
@@ -21,6 +23,7 @@ import { EntityId, EntityKind, INITIAL_PLAYER_POSE, makeTimeService, type Entity
 import { openChunkWindow } from '../src/domain/chunk-window'
 import {
   hostileMobSnapshot,
+  initialBehaviourOfKind,
   planMobKnockbackRoster,
   planMobMovementRoster,
   type MobBehaviour,
@@ -29,6 +32,7 @@ import {
 } from '../src/domain/entities/mob-frame'
 import { mobMovementWorldFromChunkWindow } from '../src/domain/entities/mob-movement-world'
 import { initialEcosystemMobState } from '../src/domain/mob/mob-ecosystem'
+import { FRESH_PRIMED_TNT } from '../src/domain/mob/primed-tnt'
 import {
   GAMEPLAY_ENTITIES_OWNER_ID,
   GAMEPLAY_VITALS_OWNER_ID,
@@ -51,6 +55,7 @@ const block = (x: number, y: number, z: number) => blockPosition(BlockAxis(x), B
 const at = (x: number, y: number, z: number) => position(PositionAxis(x), PositionAxis(y), PositionAxis(z))
 const blockId = (type: BlockType) => Option.getOrThrow(blockIdOf(type))
 const OVERWORLD = Schema.decodeUnknownSync(DimensionIdSchema)('overworld')
+const PLAYER = EntityId('mx-gameplay:player-avatar')
 const NO_GAZE = { target: undefined, looking: new Set<EntityId>(), visible: new Set<EntityId>() }
 
 type Blocks = ReadonlyArray<readonly [ReturnType<typeof block>, BlockId]>
@@ -73,8 +78,8 @@ const push = (distance: number, direction: MobKnockback['direction'] = { _tag: '
 })
 
 type Port = Effect.Success<ReturnType<typeof portOver>>
-const step = (roster: MobRoster, port: Port, tick: number, target?: ReturnType<typeof at>) => {
-  const planned = Result.getOrThrow(planMobMovementRoster(roster, target, port, SimulationTick(tick), 'overworld', NO_GAZE))
+const step = (roster: MobRoster, port: Port, tick: number, target?: ReturnType<typeof at>, gaze: Parameters<typeof planMobMovementRoster>[5] = NO_GAZE) => {
+  const planned = Result.getOrThrow(planMobMovementRoster(roster, target, port, SimulationTick(tick), 'overworld', gaze))
   expect(planned.faults).toStrictEqual([])
   return planned.roster
 }
@@ -127,6 +132,56 @@ describe('planMobKnockbackRoster', () => {
     for (let tick = 1; tick <= 5; tick += 1) roster = step(roster, port, tick)
 
     expect(feetOf(roster).y).toBeLessThan(64)
+  }))
+
+  it.effect.each([
+    ['an enderman that is not angry', 'enderman', initialBehaviourOfKind(EntityKind('enderman')), NO_GAZE],
+    ['an angry enderman that is watched', 'enderman', hostileMobSnapshot({ _tag: 'Steady' }, {
+      ecosystem: { ...initialEcosystemMobState(), provoked: true },
+      endermanAnger: { target: PLAYER, stareTicks: 5, expiresAt: SimulationTick(400) },
+    }), { target: PLAYER, looking: new Set([EntityId('mob')]), visible: new Set([EntityId('mob')]) }],
+    ['a villager, which has no behaviour', 'villager', undefined, NO_GAZE],
+  ] as const)('drops %s to the ground below the edge it is pushed off', ([, kind, behaviour, gaze]) => Effect.gen(function* () {
+    const port = yield* portOver([...FLOOR.map(([cell, id]) => [block(cell.x, 60, cell.z), id] as const), [block(8, 63, 6), STONE]])
+    const player = at(8.5, 64, 2.5)
+    let roster = planMobKnockbackRoster(rosterOf(mobOf(kind, at(8.5, 64, 6.9), behaviour)), [push(0.7)], port)
+    for (let tick = 1; tick <= 40; tick += 1) roster = step(roster, port, tick, player, gaze)
+
+    expect(feetOf(roster).x).toBe(8.5)
+    expect(feetOf(roster).y).toBeCloseTo(61)
+    expect(feetOf(roster).z).toBeCloseTo(7.6)
+    expect(step(roster, port, 41, player, gaze).entities[0]).toBe(roster.entities[0])
+  }))
+
+  it.effect('leaves a falling mob where it is while its fall cannot be read', () => Effect.gen(function* () {
+    const port = yield* portOver([[block(8, 63, 6), STONE]])
+    const roster = planMobKnockbackRoster(rosterOf(mobOf('villager', at(8.5, 64, 6.9), undefined)), [push(0.7)], port)
+    const failure = { _tag: 'EntityWorldCorruptBuffer' as const, cell: block(8, 64, 7), index: BlockStateIndex(1), length: BlockStateLength(0) }
+    const plan = (world: Port) => Result.getOrThrow(
+      planMobMovementRoster(roster, undefined, world, SimulationTick(1), 'overworld', NO_GAZE),
+    )
+
+    for (const world of [
+      { ...port, queryFailure: () => failure },
+      { ...port, bodyOverlapsUnloadedCell: () => Result.fail(failure) },
+    ]) {
+      const planned = plan(world)
+      expect(planned.faults).toMatchObject([{ reason: 'world-query-failed', entityId: EntityId('mob'), worldFailure: failure }])
+      expect(planned.roster.entities[0]).toBe(roster.entities[0])
+    }
+    const unloaded = plan({ ...port, bodyOverlapsUnloadedCell: () => Result.succeed(true) })
+    expect(unloaded.faults).toStrictEqual([])
+    expect(unloaded.roster.entities[0]).toBe(roster.entities[0])
+  }))
+
+  it.effect('does not drop a flyer or a swimmer without a behaviour', () => Effect.gen(function* () {
+    const port = yield* portOver([[block(8, 64, 6), blockId('water')], [block(8, 64, 7), blockId('water')]])
+    for (const kind of ['bat', 'squid']) {
+      const roster = planMobKnockbackRoster(rosterOf(mobOf(kind, at(8.5, 64, 6.5), undefined)), [push(0.35)], port)
+
+      expect(feetOf(roster).z).toBeCloseTo(6.85)
+      expect(step(roster, port, 1).entities[0]).toBe(roster.entities[0])
+    }
   }))
 
   it.effect.each([
@@ -223,10 +278,19 @@ describe('planMobKnockbackRoster', () => {
 
   it.effect('moves a mob that has no movement of its own', () => Effect.gen(function* () {
     const port = yield* portOver(FLOOR)
-    const pushed = planMobKnockbackRoster(rosterOf(mobOf('villager', at(8.5, 64, 6.5), undefined)), [push(0.35)], port)
+    let roster = planMobKnockbackRoster(rosterOf(mobOf('villager', at(8.5, 64, 6.5), undefined)), [push(0.35)], port)
+    for (let tick = 1; tick <= 20; tick += 1) roster = step(roster, port, tick)
+
+    expect(feetOf(roster).z).toBeCloseTo(6.85)
+    expect(feetOf(roster).y).toBeCloseTo(64)
+  }))
+
+  it.effect('keeps the state of an entity that is not a mob', () => Effect.gen(function* () {
+    const port = yield* portOver(FLOOR)
+    const pushed = planMobKnockbackRoster(rosterOf(mobOf('primed_tnt', at(8.5, 64, 6.5), FRESH_PRIMED_TNT)), [push(0.35)], port)
 
     expect(feetOf(pushed).z).toBeCloseTo(6.85)
-    expect(pushed.entities[0]?.behaviour).toBeUndefined()
+    expect(pushed.entities[0]?.behaviour).toBe(FRESH_PRIMED_TNT)
   }))
 
   it.effect('leaves a shulker, a broken state and an unreadable place where they are', () => Effect.gen(function* () {
@@ -300,6 +364,19 @@ describe('a hit through the shipped stages', () => {
 
     expect((yield* feet).z).toBeGreaterThan(8.3)
     expect(yield* Ref.get(state.pendingMobKnockbacks)).toStrictEqual([])
+  }))
+
+  it.effect.each(['enderman', 'villager'])('a %s thrown into the air comes down again', (kind) => Effect.gen(function* () {
+    const { state, stages, feet } = yield* scene(mobOf(kind, at(8.5, 64, 7.5), initialBehaviourOfKind(EntityKind(kind))))
+    yield* requestMobKnockback(state, push(1, { _tag: 'StraightUp' }))
+
+    yield* runFrame(stages)
+    yield* runFrame(stages)
+    const thrown = yield* feet
+    for (let frame = 0; frame < 20; frame += 1) yield* runFrame(stages)
+
+    expect(thrown.y).toBeGreaterThan(64.5)
+    expect((yield* feet).y).toBeCloseTo(64)
   }))
 
   it.effect('forgets the pushes while mobs do not move', () => Effect.gen(function* () {
