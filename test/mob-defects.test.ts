@@ -13,6 +13,7 @@ import {
   MAX_PASSIVE_COUNT,
   planSpawnAttemptsOnRoster,
   STEADY_ENDERMAN,
+  sweepMobs,
   type MobBehaviour,
   type MobEntity,
   type MobRoster,
@@ -22,6 +23,7 @@ import { makeInMemoryWorld } from '../src/domain/in-memory-world.js'
 import { SkyLightLevel } from '../src/domain/mob/hostile-spawn.js'
 import { initialEcosystemMobState, stepEcosystemMob } from '../src/domain/mob/mob-ecosystem.js'
 import { chunkCoord, position } from './support/coordinate-fixtures.js'
+import { makeEntityManagerDouble } from './support/entity-manager-double.js'
 
 const observation = { target: EntityId('test:player'), looking: new Set<EntityId>(), visible: new Set<EntityId>() }
 
@@ -358,18 +360,20 @@ describe('J-06 an enderman in daylight', () => {
 })
 
 describe('J-06 an enderman in daylight without a usable roll', () => {
-  it('reports the fault and stays', () => {
-    const roster = rosterWith(mobAt('enderman', 'enderman', 0.5, 64, 0.5, hostileMobSnapshot(STEADY_ENDERMAN)))
-    const swept = planMobRosterSweep(roster, {
+  it.effect('reports the fault and stays', () => Effect.gen(function* () {
+    const manager = yield* makeEntityManagerDouble<MobBehaviour>()
+    const enderman = yield* manager.api.spawn({ kind: EntityKind('enderman'), feetPosition: position(0.5, 64, 0.5),
+      healthPoints: EntityHealthPoints(40), behaviour: hostileMobSnapshot(STEADY_ENDERMAN) })
+    const swept = yield* sweepMobs(manager.api, {
       target: position(20, 64, 0), simulationTick: SimulationTick(1), dt: DeltaTimeSecs(0.05), endermanGaze: observation,
-      undeadDaylight: new Map([[EntityId('enderman'), { exposed: true, inWater: false }]]),
+      undeadDaylight: new Map([[enderman.id, { exposed: true, inWater: false }]]),
     }, Number.NaN)
 
     expect(swept.faults).toStrictEqual([{
-      _tag: 'MobFrameRuleFault', entityId: EntityId('enderman'), failure: { _tag: 'InvalidFrameRollInput', field: 'seed' },
+      _tag: 'MobFrameRuleFault', entityId: enderman.id, failure: { _tag: 'InvalidFrameRollInput', field: 'seed' },
     }])
     expect(swept.teleports).toStrictEqual([])
-  })
+  }))
 })
 
 describe('J-06 an enderman after a teleport', () => {
