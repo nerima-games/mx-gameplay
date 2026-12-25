@@ -74,6 +74,8 @@ const every = [
   ['e5-zt', 'src/autopilot/explore.ts', 'kills: killsAfter(exploration.progress, outcome)', 'kills: killsAfter(exploration.progress, undefined)', [T('decisions')]],
   ['e5-zu', 'apps/progression-bot/attack.ts', 'CHASE_TICKS = 300', 'CHASE_TICKS = 0', [T('fight')]],
   ['e5-zv', 'apps/progression-bot/attack.ts', 'staring && gone ?', 'staring ?', [T('fight')]],
+  ['e6c-a', 'src/autopilot/dig.ts', '[nx, y + 1, nz], [nx, y + 2, nz]]', '[nx, y + 2, nz], [nx, y + 1, nz]]', [T('dig')]],
+  ['e6c-b', 'src/autopilot/explore.ts', "step._tag === 'Act' && !barred", "step._tag === 'Act'", [T('decisions')]],
 ]
 const mutants = every.filter((_, index) => index % shards === shard)
 console.log(`shard ${shard} of ${shards}: ${mutants.length} of ${every.length} mutants`)

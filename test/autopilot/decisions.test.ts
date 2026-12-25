@@ -478,6 +478,20 @@ describe('exploring decisions', () => {
     expect(stairStep(see(), 'up', 0, undefined)).toEqual({ _tag: 'Refused' })
   })
 
+  it('turns the staircase away from a block it could not cut three times', () => {
+    const walls = [cube(8, 64, 9, 'stone'), cube(9, 64, 8, 'stone'), cube(7, 64, 8, 'stone'), cube(8, 64, 7, 'stone'), cube(8, 65, 9, 'stone')]
+    const memory = { ...layered({ stairs: { top: BlockAxis(70), heading: 3, refused: ExplorationCount(0) } }), selected: slot(0) }
+    const climb = (from: AutopilotMemory, tick: number, outcome?: AutopilotOutcome) =>
+      decideExploring(from, see({ tick: SimulationTick(tick), blocks: walls }, [['stone_pickaxe', 1]]), outcome, (inner) => ({ _tag: 'GaveUp', memory: inner, reason: 'NoVisibleLog' }))
+    let decision = climb(memory, 100)
+    for (const tick of [101, 102]) {
+      expect(act(decision)).toEqual({ _tag: 'Break', target: { x: 8, y: 65, z: 9 } })
+      decision = climb(decision.memory, tick, { _tag: 'Failed', reason: 'OutOfReach' })
+    }
+    expect(act(decision)).toEqual({ _tag: 'Break', target: { x: 8, y: 65, z: 9 } })
+    expect(act(climb(decision.memory, 103, { _tag: 'Failed', reason: 'OutOfReach' }))).toMatchObject({ _tag: 'Walk', destination: { x: 7.5, y: 65, z: 8.5 } })
+  })
+
   it('makes room by cutting a wall or else stepping aside', () => {
     expect(act(lacking('NoPlacementSpace', see({ blocks: [cube(9, 64, 8, 'stone')] })))).toMatchObject({ _tag: 'Break' })
     // A wall that would not be cut is left for the next one.
