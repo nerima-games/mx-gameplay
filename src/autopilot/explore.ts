@@ -3,7 +3,8 @@
  * a search and a failed action into a bounded retry. A memory without
  * `exploration` gets exactly the inner decision.
  */
-import { BlockAxis, PositionAxis, SimulationTick, blockIdOf, blockPosition, blockTypeOfId, position, type BlockPosition } from '@nerima-games/mc-kernel'
+import { BlockAxis, NonNegativeTickCount, PositionAxis, SimulationTick, blockIdOf, blockPosition, blockTypeOfId, position, type BlockPosition } from '@nerima-games/mc-kernel'
+import { STRONGHOLD_FLOOR_Y } from '@nerima-games/mc-worldgen'
 import { Brand, Option, Result } from 'effect'
 import { DEFAULT_MELEE_REACH } from '../domain/interactions/melee-attack.js'
 import { EYE_LEVEL_OFFSET } from '../domain/in-memory-player.js'
@@ -62,12 +63,30 @@ const GATE_STAGES: ReadonlyArray<string> = ['portal-frame', 'enter-nether']
 const HUNT_RADIUS = 64
 const QUARRY: ReadonlyArray<string> = ['blaze', 'enderman']
 
+/** The second eye is thrown from about this far off, half aside and half along the way the first one flew. */
+const ASIDE_DISTANCE = 100
+/** This far off the first bearing, a second one crosses it at a usable angle. */
+const ASIDE_OFFSET = 60
+/** Bearings closer than a degree cross nowhere in particular. */
+const LEAST_CROSSING = Math.sin(Math.PI / 180)
+const PORTAL_FLOOR_Y = STRONGHOLD_FLOOR_Y + 1
+/** The walls stand six from the middle; the way down ends outside them. */
+const PORTAL_CLEARANCE = 7
+/** Between the walls and the frames, clear of the lava on the other two sides. */
+const PORTAL_APPROACH = 4
+/** From on top of a frame in the middle of a side all twelve are in sight. */
+const FRAME_OFFSET = 2
+const ENTRY_DISTANCE = 2
+
 const ANIMALS: ReadonlyArray<string> = ['cow', 'pig', 'chicken', 'sheep']
 
 type Inner = Omit<AutopilotMemory, 'exploration'>
 type Point = Readonly<{ x: number; z: number }>
 type GaveUpReason = Extract<AutopilotDecision, { readonly _tag: 'GaveUp' }>['reason']
 type Block = AutopilotObservation['blocks'][number]
+
+/** Where an eye was thrown from and the way it flew. */
+type Sighting = Readonly<{ origin: Point; bearing: Point }>
 
 /** Names a region, a target, a remembered station or a state of progress. */
 export type ExplorationKey = string & Brand.Brand<'ExplorationKey'>
@@ -106,6 +125,8 @@ export type AutopilotExploration = Readonly<{
   quarry?: Readonly<{ id: string; at: Point }>
   /** Where the last room was cut for a portal; it did not do, or the portal would stand. */
   room?: BlockPosition
+  /** The first throw of an eye, the middle of the portal where a second one crossed it, and whether the way down to it is begun. */
+  stronghold?: Readonly<{ first: Sighting; center?: Column; dug?: true }>
   /** How many items the furnace was given in one go. */
   batch?: ExplorationCount
 }>
@@ -267,13 +288,14 @@ const approach = (context: Context, key: ExplorationKey, point: Point): Autopilo
   const nearer = previous === undefined || distance < previous.best - 1
   const next = { ...previous, best: nearer ? ExplorationDistance(distance) : previous.best, misses: ExplorationCount(nearer ? 0 : previous.misses + 1) }
   const hopeless = next.misses >= ATTEMPT_LIMIT
-  if (hopeless && key.startsWith('region:') && next.escaped !== true) {
+  const place = key.startsWith('region:') || key.startsWith('place:')
+  if (hopeless && place && next.escaped !== true) {
     const begun: AutopilotExploration = { ...exploration, approach: { key, tried: { ...tried, [key]: { ...next, misses: ExplorationCount(0), escaped: true } } } }
     const out = takeStairs({ ...context, exploration: begun }, 'up', { top: BlockAxis(Math.floor(feet.y) + ESCAPE_RISE), heading: oppositeHeading(headingOf(feet, point)), refused: ExplorationCount(0), escape: true })
     if (out._tag === 'Continue') return out
   }
   // A region that cannot be walked to is given up for good, without counting as visited.
-  const until = key.startsWith('region:') ? FOREVER : SimulationTick(observation.tick + BAN_TICKS)
+  const until = place ? FOREVER : SimulationTick(observation.tick + BAN_TICKS)
   const updated: AutopilotExploration = {
     ...exploration,
     // Once the ban is over, the target is judged afresh.
@@ -348,6 +370,9 @@ const seal = (context: Context): AutopilotDecision | undefined => {
   const feet = observation.pose.feetPosition
   const here = columnOf(observation)
   const away = ({ position: at }: Block) => Math.hypot(at.x + 0.5 - feet.x, at.y - feet.y, at.z + 0.5 - feet.z)
+  const portal = exploration.stronghold?.center
+  // The lava in the portal room keeps to its basins.
+  if (portal !== undefined && Math.max(Math.abs(portal.x - here.x), Math.abs(portal.z - here.z)) <= PORTAL_CLEARANCE) return undefined
   const lava = observation.blocks.filter((block) => block.block === LAVA && away(block) <= SEAL_RANGE).sort((a, b) => away(a) - away(b))[0]
   if (lava === undefined) return undefined
   const cell = cellBefore(feet, lava.position)
@@ -372,16 +397,23 @@ const sunken = (observation: AutopilotObservation, stairs: NonNullable<Autopilot
   return blocks.length === 0 ? y < stairs.top : blocks.every((block) => horizontal(feet, block.position) <= ENCLOSED_RANGE)
 }
 
+/** The climb out of the staircase or hollow the player is in, or else what is left to know once that is behind them. */
+const surface = (from: Context): Readonly<{ climb: AutopilotDecision } | { climb?: never; context: Context }> => {
+  const { stairs, lowest: _lowest, highest: _highest, ...above } = from.exploration
+  if (stairs !== undefined && sunken(from.observation, stairs)) {
+    const climb = takeStairs(from, 'up', stairs)
+    if (climb._tag === 'Continue' || (stairs.escape !== true && below(from.observation, from.exploration))) return { climb }
+  }
+  return { context: { ...from, exploration: above } }
+}
+
 /** Walk to the nearest thing wanted that is seen far off, or else to the nearest region not yet visited. */
 const searchSurface = (from: Context, seen: AutopilotObservation, wanted: Readonly<{ blocks?: ReadonlyArray<string>; kinds?: ReadonlyArray<string> }>): AutopilotDecision => {
   const { observation } = from
   const feet = observation.pose.feetPosition
-  const { stairs, lowest: _lowest, highest: _highest, ...above } = from.exploration
-  if (stairs !== undefined && sunken(observation, stairs)) {
-    const climb = takeStairs(from, 'up', stairs)
-    if (climb._tag === 'Continue' || (stairs.escape !== true && below(observation, from.exploration))) return climb
-  }
-  const context: Context = { ...from, exploration: above }
+  const out = surface(from)
+  if (out.climb !== undefined) return out.climb
+  const { context } = out
   const { exploration } = context
   // The search below began at the gate, not where the one above did.
   const nether = feet.dimension === 'nether'
@@ -416,6 +448,72 @@ const searchSurface = (from: Context, seen: AutopilotObservation, wanted: Readon
   if (best !== undefined) return approach(context, best.key, best.point)
   // What is hunted below comes to places gone through before.
   return nether && visited.size > 0 ? searchSurface({ ...context, exploration: { ...exploration, visited: [] } }, seen, wanted) : exhausted(context)
+}
+
+/** Where two eyes flew towards, unless they flew side by side or apart. */
+export const crossingOf = (first: Sighting, second: Sighting): Column | undefined => {
+  const sine = first.bearing.x * second.bearing.z - first.bearing.z * second.bearing.x
+  const along = ((second.origin.x - first.origin.x) * second.bearing.z - (second.origin.z - first.origin.z) * second.bearing.x) / sine
+  if (Math.abs(sine) < LEAST_CROSSING || along <= 0) return undefined
+  return { x: Math.round(first.origin.x + first.bearing.x * along), z: Math.round(first.origin.z + first.bearing.z * along) }
+}
+
+/** Go down beside the portal room and in through its wall, from one of the two sides without lava. */
+const enterStronghold = (context: Context, stronghold: NonNullable<AutopilotExploration['stronghold']>, center: Column): AutopilotDecision => {
+  const { observation, exploration } = context
+  const feet = observation.pose.feetPosition
+  const here = columnOf(observation)
+  const y = Math.floor(feet.y)
+  const near = here.z >= center.z ? 1 : -1
+  if (stronghold.dug === true) {
+    if (y <= PORTAL_FLOOR_Y) return advance(context, 'reach', { x: center.x, z: center.z + near * PORTAL_APPROACH }) ?? exhausted(context)
+    const stairs = exploration.stairs!
+    const inward = headingOf(here, center)
+    // One step nearer for each one down; what a detour has used up is made good by going the other way.
+    const room = Math.max(Math.abs(here.x - center.x), Math.abs(here.z - center.z)) >= y - PORTAL_FLOOR_Y + PORTAL_CLEARANCE
+    return takeStairs(context, 'down', stairs.refused > 0 ? stairs : { ...stairs, heading: room ? inward : oppositeHeading(inward) })
+  }
+  let { banned } = exploration
+  for (const side of [near, -near]) {
+    const key = ExplorationKey(`place:entry${side}`)
+    if ((banned[key] ?? 0) > observation.tick) continue
+    const point = { x: center.x + 0.5, z: center.z + 0.5 + side * (y - PORTAL_FLOOR_Y + PORTAL_CLEARANCE) }
+    if (horizontal(feet, point) > ENTRY_DISTANCE) return approach({ ...context, exploration: { ...exploration, banned } }, key, point)
+    const down = takeStairs({ ...context, exploration: { ...exploration, stronghold: { ...stronghold, dug: true } } }, 'down', { top: BlockAxis(y), heading: side > 0 ? 3 : 1, refused: ExplorationCount(0) })
+    if (down._tag === 'Continue') return down
+    banned = { ...banned, [key]: FOREVER }
+  }
+  return exhausted(context)
+}
+
+/** Throw a second eye from aside of the first bearing, and make for where the two cross. */
+const seekStronghold = (from: Context, onward: AutopilotIntent): AutopilotDecision => {
+  const { observation, before } = from
+  const found = from.exploration.stronghold
+  // Once the way down is begun, its staircase is not one to climb out of.
+  const out = found?.dug === true ? { context: from } : surface(from)
+  if (out.climb !== undefined) return out.climb
+  const { bearing, ...thrown } = before.end!
+  const latest: Sighting = { bearing: bearing!, origin: thrown.origin! }
+  const first = found?.first ?? latest
+  const second = first.origin.x !== latest.origin.x || first.origin.z !== latest.origin.z
+  const center = found?.center ?? (second ? crossingOf(first, latest) : undefined)
+  const stronghold = { ...found, first, ...(center === undefined ? {} : { center }) }
+  const context: Context = { ...out.context, exploration: { ...out.context.exploration, stronghold } }
+  if (center !== undefined) return enterStronghold(context, stronghold, center)
+  if (second) return act(context, before, onward)
+  const feet = observation.pose.feetPosition
+  const { origin } = first
+  if (Math.abs((feet.x - origin.x) * first.bearing.z - (feet.z - origin.z) * first.bearing.x) < ASIDE_OFFSET) {
+    for (const turn of [1, -1]) {
+      const key = ExplorationKey(`place:aside${turn}`)
+      if ((context.exploration.banned[key] ?? 0) > observation.tick) continue
+      const step = ASIDE_DISTANCE * Math.SQRT1_2
+      return approach(context, key, { x: origin.x + (first.bearing.x - turn * first.bearing.z) * step, z: origin.z + (first.bearing.z + turn * first.bearing.x) * step })
+    }
+  }
+  // Without a bearing the stage rules throw the next eye.
+  return act(context, { ...before, end: thrown }, { _tag: 'Wait', ticks: NonNegativeTickCount(1) })
 }
 
 const digsStone = (context: Context, seen: AutopilotObservation): AutopilotDecision => {
@@ -486,6 +584,12 @@ const reachable = (context: Context, seen: AutopilotObservation, memory: Inner, 
     // Walking up to an enderman means looking away from its eyes, so the attack does the last of the way itself.
     const enderman = seen.entities.filter((entity) => entity.kind === 'enderman').sort((a, b) => horizontal(feet, a.position) - horizontal(feet, b.position))[0]
     if (enderman !== undefined) return reachable(context, seen, memory, { _tag: 'Attack', target: enderman.id })
+  }
+  if (intent._tag === 'Walk' && feet.dimension === 'overworld' && memory.end?.bearing !== undefined) {
+    if (!seen.blocks.some((block) => typeOf(block).startsWith('end_portal_frame'))) return seekStronghold({ ...context, before: memory }, intent)
+    const center = context.exploration.stronghold?.center
+    // The lava leaves no way round the frames, but every one of them can be seen from on top.
+    if (center !== undefined) return act(context, memory, { _tag: 'Walk', destination: position(PositionAxis(center.x + 0.5), PositionAxis(feet.y), PositionAxis(center.z + 0.5 + (feet.z >= center.z + 0.5 ? FRAME_OFFSET : -FRAME_OFFSET))) })
   }
   if (intent._tag === 'Attack') {
     const quarry = seen.entities.find((entity) => entity.id === intent.target && QUARRY.includes(entity.kind))
