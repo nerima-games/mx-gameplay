@@ -1,11 +1,13 @@
 /**
- * Staircases one cell at a time: down to look for stone and ore, up to get back out.
+ * Staircases and level tunnels one cell at a time: down to look for stone and
+ * ore, along to look for lava, up to get back out.
  *
  * The executor only walks onto a floor it has seen and never next to lava, so a
  * step that turns out to have no floor fails there and another heading is tried.
  */
-import { BlockAxis, PositionAxis, blockPosition, blockTypeOfId, position, type ItemType } from '@nerima-games/mc-kernel'
+import { BlockAxis, PositionAxis, blockPosition, blockTypeOfId, position, resolvedBlockOfId, type BlockPosition, type ItemType } from '@nerima-games/mc-kernel'
 import { Result } from 'effect'
+import { EYE_LEVEL_OFFSET } from '../domain/in-memory-player.js'
 import type { AutopilotIntent } from './intent.js'
 import type { AutopilotObservation } from './observation.js'
 
@@ -16,32 +18,79 @@ export const oppositeHeading = (heading: Heading): Heading => ((heading + 2) % 4
 /** Lava pools lie within a body's height of this level, so a staircase goes no deeper. */
 export const DIG_FLOOR_Y = 8
 
-const PICKAXES = ['iron_pickaxe', 'stone_pickaxe', 'wooden_pickaxe', 'diamond_pickaxe'] as const
+/** The fastest first. The better two are kept for the ore only they can mine once they are this worn. */
+const PICKAXES = [
+  { item: 'diamond_pickaxe', reserve: 40 },
+  { item: 'iron_pickaxe', reserve: 40 },
+  { item: 'stone_pickaxe', reserve: 0 },
+  { item: 'wooden_pickaxe', reserve: 0 },
+] as const
+/** What a gap is closed with. */
+const FILL: ReadonlyArray<ItemType> = ['deepslate', 'dirt', 'cobblestone']
+
+/** A column of blocks, or a square of columns counted off the same way. */
+export type Column = Readonly<{ x: BlockAxis; z: BlockAxis }>
 
 export type StairStep =
   | Readonly<{ _tag: 'Act'; intent: AutopilotIntent }>
   /** The step cannot be taken this way; try another heading. */
   | Readonly<{ _tag: 'Refused' }>
 
+const blockAt = (observation: AutopilotObservation, x: number, y: number, z: number) =>
+  observation.blocks.find((found) => found.position.x === x && found.position.y === y && found.position.z === z)?.block
+
 const typeAt = (observation: AutopilotObservation, x: number, y: number, z: number): string | undefined => {
-  const block = observation.blocks.find((found) => found.position.x === x && found.position.y === y && found.position.z === z)
-  return block === undefined ? undefined : Result.getOrUndefined(blockTypeOfId(block.block))
+  const block = blockAt(observation, x, y, z)
+  return block === undefined ? undefined : Result.getOrUndefined(blockTypeOfId(block))
+}
+
+/** Plants and the like are in sight but hold nobody up. */
+const holdsUp = (observation: AutopilotObservation, x: number, y: number, z: number): boolean => {
+  const block = blockAt(observation, x, y, z)
+  return block !== undefined && Result.getOrThrow(resolvedBlockOfId(block))?.properties.collisionShape !== 'none'
 }
 
 const isFluid = (type: string | undefined): boolean => type === 'water' || type === 'lava'
 
-/** Take the pickaxe in hand before cutting, so that the block drops and the cut is quick. */
-const cut = (observation: AutopilotObservation, selected: ItemType | undefined, x: number, y: number, z: number): StairStep => {
-  const slots = observation.storage.inventory.slots
-  const tool = PICKAXES.find((item) => slots.some((slot) => slot?.item === item))
-  if (tool !== undefined && selected !== tool) return { _tag: 'Act', intent: { _tag: 'Select', location: { _tag: 'Inventory', slotIndex: slots.findIndex((slot) => slot?.item === tool) } } }
+/** Opening a cell beside a fluid would let it in. */
+const isWet = (observation: AutopilotObservation, cells: ReadonlyArray<readonly [number, number, number]>): boolean =>
+  cells.some(([cx, cy, cz]) => [[0, 0, 0], [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, 0, 1], [0, 0, -1]].some(([ox, oy, oz]) => isFluid(typeAt(observation, cx + ox!, cy + oy!, cz + oz!))))
+
+/** Blocks a slot's tool still cuts; one whose wear is not tracked never runs out. */
+const usesLeft = (observation: AutopilotObservation, slotIndex: number): number =>
+  observation.storage.inventoryDurability[slotIndex]?.current ?? Number.POSITIVE_INFINITY
+
+const usablePickaxes = (observation: AutopilotObservation) => PICKAXES.flatMap(({ item, reserve }) =>
+  observation.storage.inventory.slots.flatMap((slot, slotIndex) => slot?.item === item && usesLeft(observation, slotIndex) > reserve ? [{ item, slotIndex, uses: usesLeft(observation, slotIndex) - reserve }] : []))
+
+/** With this few blocks left to cut, a new pickaxe is made while the old one still can. */
+const WORN_USES = 10
+
+/** Whether the pickaxes in hand are nearly used up. */
+export const pickaxesWorn = (observation: AutopilotObservation): boolean => usablePickaxes(observation).reduce((sum, { uses }) => sum + uses, 0) <= WORN_USES
+
+const select = (slotIndex: number): StairStep => ({ _tag: 'Act', intent: { _tag: 'Select', location: { _tag: 'Inventory', slotIndex } } })
+
+/** Take a pickaxe in hand before cutting, so that the block drops and the cut is quick. With `keep`, any pickaxe already in hand will do. */
+const cut = (observation: AutopilotObservation, selected: ItemType | undefined, keep: boolean, x: number, y: number, z: number): StairStep => {
+  const pickaxes = usablePickaxes(observation)
+  const best = pickaxes[0]
+  if (best !== undefined && selected !== best.item && !(keep && pickaxes.some(({ item }) => item === selected))) return select(best.slotIndex)
   return { _tag: 'Act', intent: { _tag: 'Break', target: blockPosition(BlockAxis(x), BlockAxis(y), BlockAxis(z)) } }
 }
 
 const walk = (x: number, y: number, z: number): StairStep => ({ _tag: 'Act', intent: { _tag: 'Walk', destination: position(PositionAxis(x + 0.5), PositionAxis(y), PositionAxis(z + 0.5)) } })
 
+/** Put a block of whatever is at hand into an open cell, or refuse for want of one. */
+export const fillStep = (observation: AutopilotObservation, selected: ItemType | undefined, target: BlockPosition): StairStep => {
+  const slots = observation.storage.inventory.slots
+  const item = FILL.find((candidate) => slots.some((slot) => slot?.item === candidate))
+  if (item === undefined) return { _tag: 'Refused' }
+  return selected === item ? { _tag: 'Act', intent: { _tag: 'Place', target } } : select(slots.findIndex((slot) => slot?.item === item))
+}
+
 /** Cut the next column from the head down and step into it, one level lower or higher. */
-export const stairStep = (observation: AutopilotObservation, direction: 'down' | 'up', heading: Heading, selected: ItemType | undefined): StairStep => {
+export const stairStep = (observation: AutopilotObservation, direction: 'down' | 'up', heading: Heading, selected: ItemType | undefined, keep = false): StairStep => {
   const feet = observation.pose.feetPosition
   const x = Math.floor(feet.x), y = Math.floor(feet.y), z = Math.floor(feet.z)
   const [dx, dz] = HEADINGS[heading]
@@ -49,15 +98,95 @@ export const stairStep = (observation: AutopilotObservation, direction: 'down' |
   const clear: ReadonlyArray<readonly [number, number, number]> = direction === 'down'
     ? [[nx, y + 1, nz], [nx, y, nz], [nx, y - 1, nz]]
     : [[x, y + 2, z], [nx, y + 2, nz], [nx, y + 1, nz]]
-  // Opening a cell beside a fluid would let it in.
-  const wet = clear.some(([cx, cy, cz]) => [[0, 0, 0], [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, 0, 1], [0, 0, -1]].some(([ox, oy, oz]) => isFluid(typeAt(observation, cx + ox!, cy + oy!, cz + oz!))))
-  if (wet) return { _tag: 'Refused' }
+  if (isWet(observation, clear)) return { _tag: 'Refused' }
   for (const [cx, cy, cz] of clear) {
     const type = typeAt(observation, cx, cy, cz)
     if (type === 'bedrock') return { _tag: 'Refused' }
-    if (type !== undefined) return cut(observation, selected, cx, cy, cz)
+    if (type !== undefined) return cut(observation, selected, keep, cx, cy, cz)
   }
+  // With the ground underfoot in sight, a floor that is not is missing: the step would lead into a cave.
+  if (direction === 'down' && (isFluid(typeAt(observation, nx, y - 2, nz)) || (holdsUp(observation, x, y - 1, z) && !holdsUp(observation, nx, y - 2, nz)))) return { _tag: 'Refused' }
   // Going up needs something to step onto, which the wall above it hides until that is cut.
-  if (direction === 'up' && typeAt(observation, nx, y, nz) === undefined) return { _tag: 'Refused' }
+  if (direction === 'up' && !holdsUp(observation, nx, y, nz)) return { _tag: 'Refused' }
   return walk(nx, direction === 'down' ? y - 1 : y + 1, nz)
+}
+
+/** Cut the next column at this level and step into it, laying a floor where there is none to be seen. */
+export const tunnelStep = (observation: AutopilotObservation, heading: Heading, selected: ItemType | undefined): StairStep => {
+  const feet = observation.pose.feetPosition
+  const y = Math.floor(feet.y)
+  const [dx, dz] = HEADINGS[heading]
+  const nx = Math.floor(feet.x) + dx, nz = Math.floor(feet.z) + dz
+  const clear = [[nx, y + 1, nz], [nx, y, nz]] as const
+  if (isWet(observation, clear)) return { _tag: 'Refused' }
+  const under = typeAt(observation, nx, y - 1, nz)
+  if (isFluid(under) || clear.some(([cx, cy, cz]) => typeAt(observation, cx, cy, cz) === 'bedrock')) return { _tag: 'Refused' }
+  const blocked = clear.find(([cx, cy, cz]) => typeAt(observation, cx, cy, cz) !== undefined)
+  if (blocked !== undefined) return cut(observation, selected, false, ...blocked)
+  const floor = blockPosition(BlockAxis(nx), BlockAxis(y - 1), BlockAxis(nz))
+  return !holdsUp(observation, nx, y - 1, nz) ? fillStep(observation, selected, floor) : walk(nx, y, nz)
+}
+
+/** How far past the two ends a way round is looked for. */
+const DETOUR = 8
+
+/**
+ * The heading of the first step from one column to another over columns that are
+ * not blocked, straight along each axis where that is open. Undefined when there
+ * is no way within the searched box.
+ */
+export const headingTowards = (from: Column, to: Column, blocked: (column: Column) => boolean): Heading | undefined => {
+  const minX = Math.min(from.x, to.x) - DETOUR, minZ = Math.min(from.z, to.z) - DETOUR
+  const width = Math.abs(from.x - to.x) + DETOUR * 2 + 1, depth = Math.abs(from.z - to.z) + DETOUR * 2 + 1
+  const indexOf = (x: number, z: number) => (x - minX) * depth + (z - minZ)
+  // Searched from the far end, so the first heading that reaches `from` is the step to take.
+  const seen = new Uint8Array(width * depth)
+  seen[indexOf(to.x, to.z)] = 1
+  let front: ReadonlyArray<Column> = [to]
+  while (front.length > 0) {
+    const next: Array<Column> = []
+    for (const column of front) {
+      for (let heading = 0; heading < HEADINGS.length; heading += 1) {
+        const [dx, dz] = HEADINGS[heading]!
+        const x = column.x - dx, z = column.z - dz
+        if (x === from.x && z === from.z) return heading as Heading
+        if (x < minX || z < minZ || x >= minX + width || z >= minZ + depth || seen[indexOf(x, z)] === 1) continue
+        const beside: Column = { x: BlockAxis(x), z: BlockAxis(z) }
+        if (blocked(beside)) continue
+        seen[indexOf(x, z)] = 1
+        next.push(beside)
+      }
+    }
+    front = next
+  }
+  return undefined
+}
+
+/** Every square of this side holds one lava pool, whose middle keeps this far from the edge and which is at least three wide each way from it. */
+const POOL_CELL = 64
+const POOL_INSET = 6
+/** A pool cannot lie between two lines this far apart without touching either. */
+export const TUNNEL_SPACING = 7
+const LINES = Math.ceil((POOL_CELL - POOL_INSET * 2) / TUNNEL_SPACING)
+
+export const poolCellOf = ({ x, z }: Column): Column => ({ x: BlockAxis(Math.floor(x / POOL_CELL)), z: BlockAxis(Math.floor(z / POOL_CELL)) })
+
+/** The ends of the parallel lines through one pool square, in the order of a single walk from the corner nearest to `from`. */
+export const tunnelEnds = (cell: Column, from: Column): ReadonlyArray<Column> => {
+  const near = POOL_INSET + 3, far = POOL_CELL - POOL_INSET - 4
+  const reversed = from.x - cell.x * POOL_CELL > POOL_CELL / 2
+  const mirrored = from.z - cell.z * POOL_CELL > POOL_CELL / 2
+  return Array.from({ length: LINES }, (_, line) => {
+    const z = BlockAxis(cell.z * POOL_CELL + near + (mirrored ? LINES - 1 - line : line) * TUNNEL_SPACING)
+    const along = (line % 2 === 0) === reversed ? [far, near] : [near, far]
+    return along.map((x) => ({ x: BlockAxis(cell.x * POOL_CELL + x), z }))
+  }).flat()
+}
+
+/** The open cell a block in sight is seen through: the one on the face the line from the eyes enters by. */
+export const cellBefore = (feet: AutopilotObservation['pose']['feetPosition'], block: BlockPosition): BlockPosition => {
+  const dx = block.x + 0.5 - feet.x, dy = block.y + 0.5 - (feet.y + EYE_LEVEL_OFFSET), dz = block.z + 0.5 - feet.z
+  const widest = Math.max(Math.abs(dx), Math.abs(dy), Math.abs(dz))
+  if (Math.abs(dy) === widest) return blockPosition(block.x, BlockAxis(block.y - Math.sign(dy)), block.z)
+  return Math.abs(dx) === widest ? blockPosition(BlockAxis(block.x - Math.sign(dx)), block.y, block.z) : blockPosition(block.x, block.y, BlockAxis(block.z - Math.sign(dz)))
 }
