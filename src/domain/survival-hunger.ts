@@ -527,7 +527,7 @@ export function makeReplicatedSurvivalHungerRuntime(
         }),
       respawn: Effect.andThen(clearPending, transact((vitals) => {
         const candidate = respawnVitals(vitals)
-        return Effect.succeed({ vitals: candidate, result: undefined })
+        return Effect.succeed({ status: emptyStatusEffectState(), vitals: candidate, result: undefined })
       })),
       reset: Effect.gen(function* () {
         yield* clearPending

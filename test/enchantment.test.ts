@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@effect/vitest'
-import { durabilityForItem } from '@nerima-games/mc-sim'
+import { durabilityForItem, enchantmentTableRuleFor, type EnchantmentTableRuleId } from '@nerima-games/mc-sim'
 import {
   ExperienceAmountSchema,
   RandomSeed,
@@ -496,6 +496,96 @@ describe('enchantment table offers and transaction', () => {
     expect(offers.success.map((offer) => offer?.lapisCost)).toEqual([1, 2, 3])
     expect(offers.success.every((offer) => offer !== undefined)).toBe(true)
     expect(enchantmentTableResultItemOf('book')).toBe('enchanted_book')
+  })
+
+  describe('with a filter on the enchantments the table may offer', () => {
+    const allowed = new Set<string>(['protection', 'unbreaking', 'sharpness', 'efficiency'])
+    const allows = (id: string): boolean => allowed.has(id)
+    const shelves = Schema.decodeUnknownSync(EnchantmentTableShelfCountSchema)(15)
+
+    it('never offers a rejected enchantment for any of 1000 seeds', () => {
+      const offered = new Set<string>()
+      for (const item of ['diamond_sword', 'diamond_pickaxe', 'iron_helmet', 'book'] as const) {
+        for (let seed = 0; seed < 1_000; seed += 1) {
+          const plain = expectSuccess(generateEnchantmentTableOffersForItem(item, RandomSeed(seed), shelves))
+          const filtered = expectSuccess(generateEnchantmentTableOffersForItem(item, RandomSeed(seed), shelves, allows))
+          expect(filtered.map((offer) => [offer?.levelCost, offer?.lapisCost]))
+            .toEqual(plain.map((offer) => [offer?.levelCost, offer?.lapisCost]))
+          for (const offer of filtered) {
+            for (const { id, level } of offer?.enchantments ?? []) {
+              const rule = enchantmentTableRuleFor(id as EnchantmentTableRuleId)
+              const minimum = rule.minCost.base + rule.minCost.perLevelAboveFirst * (level - 1)
+              const maximum = rule.maxCost.base + rule.maxCost.perLevelAboveFirst * (level - 1)
+              expect(offer!.levelCost).toBeGreaterThanOrEqual(minimum)
+              expect(offer!.levelCost).toBeLessThanOrEqual(maximum)
+              offered.add(id)
+            }
+            const ids = offer?.enchantments.map(({ id }) => id) ?? []
+            expect(new Set(ids).size).toBe(ids.length)
+          }
+        }
+      }
+      expect([...offered].sort()).toEqual([...allowed].sort())
+    })
+
+    it('keeps an offer whose enchantments are all accepted', () => {
+      const seed = RandomSeed(1234)
+      expect(generateEnchantmentTableOffersForItem('diamond_sword', seed, shelves, () => true))
+        .toEqual(generateEnchantmentTableOffersForItem('diamond_sword', seed, shelves))
+    })
+
+    it('leaves an offer empty when the filter rejects every candidate', () => {
+      const offers = expectSuccess(generateEnchantmentTableOffersForItem('diamond_sword', RandomSeed(1234), shelves, () => false))
+      expect(offers.map((offer) => offer?.enchantments)).toEqual([[], [], []])
+    })
+
+    it('passes the item to the filter and keeps items without offers unchanged', () => {
+      const items = new Set<string>()
+      expectSuccess(generateEnchantmentTableOffersForItem('book', RandomSeed(1), shelves, (_id, item) => {
+        items.add(item)
+        return true
+      }))
+      expect([...items]).toEqual(['book'])
+      expect(generateEnchantmentTableOffersForItem('stone', RandomSeed(1), shelves, () => false))
+        .toEqual(generateEnchantmentTableOffersForItem('stone', RandomSeed(1), shelves))
+    })
+
+    it('reselects compatible enchantments only', () => {
+      for (let seed = 0; seed < 1_000; seed += 1) {
+        const offers = expectSuccess(generateEnchantmentTableOffersForItem(
+          'diamond_sword', RandomSeed(seed), shelves, (id) => id !== 'unbreaking',
+        ))
+        for (const offer of offers) {
+          const ids = (offer?.enchantments ?? []).map(({ id }) => id as (typeof ENCHANTMENT_IDS)[number])
+          expect(ids.some((id, index) => ids.slice(index + 1).some((next) => enchantmentsConflict(id, next)))).toBe(false)
+        }
+      }
+    })
+
+    it('applies a filtered offer only when the same filter is supplied', () => {
+      const seed = Array.from({ length: 1_000 }, (_, index) => index).find((candidate) => {
+        const plain = expectSuccess(generateEnchantmentTableOffersForItem('diamond_sword', RandomSeed(candidate), shelves))[2]
+        return plain?.enchantments.some(({ id }) => !allows(id))
+      })!
+      const state = { seed, bookshelfCount: 15, playerLevel: 30, lapis: 3, item: enchantedItem('diamond_sword') }
+      const plain = expectSuccess(generateEnchantmentTableOffersForItem('diamond_sword', RandomSeed(seed), shelves))[2]
+      const filtered = expectSuccess(generateEnchantmentTableOffersForItem('diamond_sword', RandomSeed(seed), shelves, allows))[2]
+
+      const applied = applyEnchantmentOffer(state, filtered, allows)
+      expect(applied.ok).toBe(true)
+      expect(applied.state.item?.enchantments.every(({ id }) => allows(id))).toBe(true)
+      expect(applyEnchantmentOffer(state, plain, allows)).toEqual({ ok: false, state, reason: 'invalid_offer' })
+      expect(applyEnchantmentOffer(state, filtered)).toEqual({ ok: false, state, reason: 'invalid_offer' })
+    })
+
+    it('rejects a legacy offer the filter does not accept', () => {
+      const offer = compatibleOffer('diamond_sword')
+      const state = {
+        seed: offer.seed, bookshelfCount: offer.bookshelfCount, playerLevel: 30, lapis: 3, item: enchantedItem('diamond_sword'),
+      }
+      expect(applyEnchantmentOffer(state, offer, () => true).ok).toBe(true)
+      expect(applyEnchantmentOffer(state, offer, () => false)).toEqual({ ok: false, state, reason: 'invalid_offer' })
+    })
   })
 
   it('rejects a forged non-finite random seed at the enchantment-table boundary', () => {
