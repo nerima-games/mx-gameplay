@@ -10,16 +10,15 @@ import { DroppedItemOwnerSnapshotSchema } from '../../src/domain/entities/droppe
 import { GoalStageId } from '../../src/domain/goal-catalog.js'
 import { makeInMemoryWorld } from '../../src/domain/in-memory-world.js'
 import { makeHeadlessRuntime } from '../../src/headless/runtime.js'
-import { GAMEPLAY_DROPPED_ITEMS_OWNER_ID, GAMEPLAY_ENTITIES_OWNER_ID, GAMEPLAY_PLAYER_OWNER_ID, GameplayEntityRosterSchema } from '../../src/stages/gameplay-owner-registrations.js'
-import { PlayerServiceSnapshotSchema } from '@nerima-games/mc-sim'
+import { GAMEPLAY_DROPPED_ITEMS_OWNER_ID, GAMEPLAY_ENTITIES_OWNER_ID, GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID, GameplayEntityRosterSchema } from '../../src/stages/gameplay-owner-registrations.js'
+import { PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema } from '@nerima-games/mc-sim'
 import { position } from '../support/coordinate-fixtures.js'
 import { emptySlots } from '../support/inventory-service-double.js'
 
 const pearls = { start: GoalStageId('ender-pearls'), end: GoalStageId('ender-pearls') }
 
 describe('fighting an enderman', () => {
-  // The drop is a matter of luck, so several seeds are fought for one that leaves a pearl to pick up.
-  it.effect.each([1, 2, 3, 4])('kills one on flat ground unhurt and goes to where it fell (seed %i)', (seed) => Effect.gen(function* () {
+  const fight = (seed: number) => Effect.gen(function* () {
     const blocks = new Map<string, BlockId>()
     const floor = Option.getOrThrow(blockIdOf('netherrack'))
     for (let x = -16; x < 16; x += 1) for (let z = -16; z < 16; z += 1) blocks.set(`${x},63,${z}`, floor)
@@ -45,5 +44,13 @@ describe('fighting an enderman', () => {
     expect(health).toBe(20)
     expect(nearest).toBeLessThan(1)
     expect((yield* runtime.coordinator.snapshot(GAMEPLAY_DROPPED_ITEMS_OWNER_ID, DroppedItemOwnerSnapshotSchema)).state.items).toEqual([])
+    const { slots: held } = (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)).state.inventory
+    return held.reduce((sum, slot) => sum + (slot?.item === 'ender_pearl' ? slot.count : 0), 0)
+  })
+
+  // The drop is a matter of luck, so several are fought for one that leaves a pearl to pick up.
+  it.effect('kills one on flat ground unhurt, goes to where it fell and picks up what it left', () => Effect.gen(function* () {
+    const picked = yield* Effect.forEach([1, 2, 3, 4, 5, 6], fight)
+    expect(picked.reduce((sum, found) => sum + found, 0)).toBeGreaterThan(0)
   }))
 })

@@ -656,9 +656,10 @@ describe('portal and hunt decisions', () => {
     expect(act(placing(rock, { stairs }))).toMatchObject({ _tag: 'Select' })
     const cleared = placing(see(), { stairs })
     expect(act(cleared)).toMatchObject({ _tag: 'Walk', destination: { y: 63 } })
-    expect(cleared.memory.exploration?.room).toBe(64)
-    expect(act(placing(rock, { stairs, room: BlockAxis(68) }))).toMatchObject({ _tag: 'Select' })
-    expect(placing(rock, { stairs, room: BlockAxis(69) }).memory.exploration?.room).toBe(69)
+    expect(cleared.memory.exploration?.room).toEqual(blockPosition(8, 64, 8))
+    const again = (room: ReturnType<typeof blockPosition>) => placing(see(), { stairs, room }).memory.exploration?.room
+    for (const [x, y, z] of [[8, 68, 8], [12, 64, 8], [8, 64, 4]] as const) expect(again(blockPosition(x, y, z))).toEqual(blockPosition(x, y, z))
+    for (const [x, y, z] of [[8, 69, 8], [13, 64, 8], [8, 64, 3]] as const) expect(again(blockPosition(x, y, z))).toEqual(blockPosition(8, 64, 8))
     expect(act(placing(see(), { stairs }, 'cook-meat'))).toMatchObject({ _tag: 'Walk', destination: { y: 64 } })
   })
 
@@ -677,7 +678,7 @@ describe('portal and hunt decisions', () => {
 
   it('leaves the staircase behind with the dimension it was cut in', () => {
     expect(forgetStairs(stage('enter-nether'))).toEqual(stage('enter-nether'))
-    const memory = forgetStairs(layered({ stairs, lowest: BlockAxis(60), highest: BlockAxis(64), room: BlockAxis(60) }))
+    const memory = forgetStairs(layered({ stairs, lowest: BlockAxis(60), highest: BlockAxis(64), room: blockPosition(8, 60, 8), quarry: { id: 'near', at: { x: 1, z: 1 } } }))
     expect(memory.exploration).toEqual(startExploration(see()))
   })
 
@@ -763,6 +764,11 @@ describe('portal and hunt decisions', () => {
     const lost = { _tag: 'TimedOut' } as const
     expect(decideHoleUp()(stage('cook-meat'), at(8.5, []), undefined)._tag).toBe('Finished')
     expect(decideHoleUp()(memory, at(8.5, [...wall, cube(9, 66, 8, 'lava')]), undefined)._tag).toBe('Finished')
+    const other = [cube(8, 64, 9, 'netherrack'), cube(8, 65, 9, 'netherrack')]
+    expect(act(decideHoleUp()(memory, at(8.5, [...wall, cube(9, 66, 8, 'lava'), ...other]), undefined))).toMatchObject({ _tag: 'Break', target: { x: 8, z: 9 } })
+    const barred = decideHoleUp()
+    expect(act(barred(memory, at(8.5, wall), undefined))).toMatchObject({ _tag: 'Break' })
+    expect(barred(memory, at(8.5, wall), lost)._tag).toBe('Finished')
     const stuck = decideHoleUp()
     expect(act(stuck(memory, at(8.5, wall), undefined))).toMatchObject({ _tag: 'Break' })
     expect(act(stuck(memory, at(9.5, floors), lost))).toMatchObject({ _tag: 'Place', target: { x: 8, y: 64 } })
@@ -775,13 +781,37 @@ describe('portal and hunt decisions', () => {
     expect(taken[39]).toBe('Finished')
   })
 
-  it('hunts around the gate it came through', () => {
-    const pose = Schema.decodeUnknownSync(ReplicatedPlayerPoseSchema)({ feetPosition: { x: 200.5, y: 64, z: 200.5, dimension: 'nether' }, yawRadians: 0, pitchRadians: 0 })
-    const seen = lacking('NoVisibleMob', see({ pose, blocks: [cube(202, 64, 200, 'nether_portal')] }), layered({}, 'ender-pearls'))
-    expect(seen.memory.exploration?.places).toMatchObject({ 'nether:nether_portal': { x: 202, y: 64, z: 200 } })
-    const target = act(seen)
-    if (typeof target === 'string' || target._tag !== 'Walk') throw new Error('expected a walk')
-    expect(Math.hypot(target.destination.x - 202, target.destination.z - 200)).toBeLessThanOrEqual(64)
-    expect(act(lacking('NoVisibleMob', see({ pose }), layered({}, 'ender-pearls')))).toMatchObject({ _tag: 'Walk' })
+  it('hunts around the gate it came through, and there again once it has been everywhere', () => {
+    const pose = Schema.decodeUnknownSync(ReplicatedPlayerPoseSchema)({ feetPosition: { x: 400.5, y: 64, z: 400.5, dimension: 'nether' }, yawRadians: 0, pitchRadians: 0 })
+    const gate = cube(402, 64, 400, 'nether_portal')
+    const hunt = (changes: Partial<AutopilotExploration> = {}, outer: Partial<AutopilotObservation> = {}) => lacking('NoVisibleMob', see({ pose, blocks: [gate], ...outer }), layered(changes, 'ender-pearls'))
+    const aim = (decision: AutopilotDecision) => {
+      const target = act(decision)
+      if (typeof target === 'string' || target._tag !== 'Walk') throw new Error('expected a walk')
+      return Math.hypot(target.destination.x - 402, target.destination.z - 400)
+    }
+    const seen = hunt()
+    expect(seen.memory.exploration?.places).toMatchObject({ 'nether:nether_portal': { x: 402, y: 64, z: 400 } })
+    expect(aim(seen)).toBeLessThanOrEqual(64)
+    expect(act(hunt({}, { blocks: [] }))).toMatchObject({ _tag: 'Walk' })
+    const seenAt = (x: number) => act(hunt({}, { distant: { blocks: [], entities: [entity('enderman', x, 400.5, 'enderman', 'nether')] } }))
+    expect(seenAt(465)).toMatchObject({ destination: { x: 464.25 } })
+    expect(seenAt(470)).not.toMatchObject({ destination: { x: 469.25 } })
+    const everywhere = Array.from({ length: 144 }, (_, index) => ExplorationKey(`region:nether:${19 + index % 12},${19 + Math.floor(index / 12)}`))
+    const round = hunt({ visited: everywhere })
+    expect(aim(round)).toBeLessThanOrEqual(64)
+    expect(round.memory.exploration?.visited).toEqual([])
+    expect(act(hunt({ banned: Object.fromEntries(everywhere.map((key) => [key, forever])) }))).toBe('SearchExhausted')
+    const marked = (visited: AutopilotExploration['visited'], outer: Partial<AutopilotObservation> = {}) => hunt({ visited }, outer).memory.exploration?.progress.mark
+    expect(marked(everywhere)).toBe(marked([]))
+    expect(marked(everywhere, { pose: poseAt(8.5, 64, 8.5) })).not.toBe(marked([], { pose: poseAt(8.5, 64, 8.5) }))
+  })
+
+  it('goes for what a mob dropped only once it is back at the hunt', () => {
+    const quarry = { id: 'near', at: { x: 11, z: 8.5 } }
+    const hunting = layered({ quarry }, 'ender-pearls')
+    const detour = nextElementMemory(hunting, stage('cook-meat').objective)
+    expect(detour.exploration?.quarry).toBeUndefined()
+    expect(resumeElement(hunting, detour).exploration?.quarry).toEqual(quarry)
   })
 })

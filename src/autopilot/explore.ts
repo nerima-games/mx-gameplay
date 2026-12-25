@@ -3,7 +3,7 @@
  * a search and a failed action into a bounded retry. A memory without
  * `exploration` gets exactly the inner decision.
  */
-import { BlockAxis, PositionAxis, SimulationTick, blockIdOf, blockTypeOfId, position, type BlockPosition } from '@nerima-games/mc-kernel'
+import { BlockAxis, PositionAxis, SimulationTick, blockIdOf, blockPosition, blockTypeOfId, position, type BlockPosition } from '@nerima-games/mc-kernel'
 import { Brand, Option, Result } from 'effect'
 import { DEFAULT_MELEE_REACH } from '../domain/interactions/melee-attack.js'
 import { EYE_LEVEL_OFFSET } from '../domain/in-memory-player.js'
@@ -54,7 +54,7 @@ const FOREVER = SimulationTick(Number.MAX_SAFE_INTEGER)
 
 /** Deep enough for rock on every side of a room, on level ground at least. */
 const ROOM_DEPTH = 6
-/** Rock lies over the next room when it is cut this much lower than the last. */
+/** Rock lies over the next room when it is cut this far from the last. */
 const ROOM_STEP = 5
 const GATE_STAGES: ReadonlyArray<string> = ['portal-frame', 'enter-nether']
 
@@ -104,8 +104,8 @@ export type AutopilotExploration = Readonly<{
   tunnel?: Readonly<{ cells: ReadonlyArray<Column>; from: Column; next: ExplorationCount }>
   /** The mob last struck and where it stood, to pick up what it drops. */
   quarry?: Readonly<{ id: string; at: Point }>
-  /** The level of the last room cut for a portal; it did not do, or the portal would stand. */
-  room?: BlockAxis
+  /** Where the last room was cut for a portal; it did not do, or the portal would stand. */
+  room?: BlockPosition
   /** How many items the furnace was given in one go. */
   batch?: ExplorationCount
 }>
@@ -383,8 +383,12 @@ const searchSurface = (from: Context, seen: AutopilotObservation, wanted: Readon
   }
   const context: Context = { ...from, exploration: above }
   const { exploration } = context
+  // The search below began at the gate, not where the one above did.
+  const nether = feet.dimension === 'nether'
+  const origin: Point = nether ? exploration.places[gateKey('nether')] ?? feet : exploration.origin
+  const radius = nether ? HUNT_RADIUS : SEARCH_RADIUS
   const entity = (seen.distant?.entities ?? [])
-    .filter((found) => wanted.kinds?.includes(found.kind) === true)
+    .filter((found) => wanted.kinds?.includes(found.kind) === true && (!nether || horizontal(origin, found.position) <= radius))
     .sort((a, b) => horizontal(feet, a.position) - horizontal(feet, b.position))[0]
   if (entity !== undefined) return approach(context, entityKey(entity.id), standoff(feet, entity.position, ATTACK_STANDOFF))
   const block = (seen.distant?.blocks ?? [])
@@ -397,10 +401,6 @@ const searchSurface = (from: Context, seen: AutopilotObservation, wanted: Readon
   const middle = (index: number) => (index + 0.5) * REGION_SIZE
   const current = exploration.approach?.key
   let best: Readonly<{ key: ExplorationKey; point: Point; distance: number }> | undefined
-  // The search below began at the gate, not where the one above did.
-  const nether = feet.dimension === 'nether'
-  const origin: Point = nether ? exploration.places[gateKey('nether')] ?? feet : exploration.origin
-  const radius = nether ? HUNT_RADIUS : SEARCH_RADIUS
   const reach = Math.ceil(radius / REGION_SIZE)
   const originX = Math.floor(origin.x / REGION_SIZE), originZ = Math.floor(origin.z / REGION_SIZE)
   for (let rx = originX - reach; rx <= originX + reach; rx += 1) {
@@ -413,7 +413,9 @@ const searchSurface = (from: Context, seen: AutopilotObservation, wanted: Readon
       if (best === undefined || distance < best.distance) best = { key, point, distance }
     }
   }
-  return best === undefined ? exhausted(context) : approach(context, best.key, best.point)
+  if (best !== undefined) return approach(context, best.key, best.point)
+  // What is hunted below comes to places gone through before.
+  return nether && visited.size > 0 ? searchSurface({ ...context, exploration: { ...exploration, visited: [] } }, seen, wanted) : exhausted(context)
 }
 
 const digsStone = (context: Context, seen: AutopilotObservation): AutopilotDecision => {
@@ -442,11 +444,13 @@ const makeRoom = (context: Context): AutopilotDecision => {
 /** Below ground, cut a room with a wall to build a portal against, and where that will not do another one deeper down. */
 const makeSite = (context: Context, seen: AutopilotObservation): AutopilotDecision => {
   const { exploration } = context
+  const { x, z } = columnOf(context.observation)
   const y = Math.floor(context.observation.pose.feetPosition.y)
   const stairs = shaftOf(exploration)
-  if (stairs === undefined || y > (exploration.room === undefined ? stairs.top - ROOM_DEPTH : exploration.room - ROOM_STEP)) return dig(context, ORE_CELLS)
+  const { room } = exploration
+  if (stairs === undefined || (room === undefined ? y > stairs.top - ROOM_DEPTH : Math.max(Math.abs(room.x - x), Math.abs(room.y - y), Math.abs(room.z - z)) < ROOM_STEP)) return dig(context, ORE_CELLS)
   const step = roomStep(seen, stairs.heading, inHand(context))
-  return step._tag === 'Act' ? act(context, context.before, step.intent) : dig({ ...context, exploration: { ...exploration, room: BlockAxis(y) } }, ORE_CELLS)
+  return step._tag === 'Act' ? act(context, context.before, step.intent) : dig({ ...context, exploration: { ...exploration, room: blockPosition(BlockAxis(x), BlockAxis(y), BlockAxis(z)) } }, ORE_CELLS)
 }
 
 const search = (context: Context, seen: AutopilotObservation, reason: GaveUpReason, gaveUp: AutopilotDecision): AutopilotDecision => {
@@ -562,7 +566,9 @@ export const decideExploring = (memory: AutopilotMemory, observation: AutopilotO
   const gathered = Object.entries(most).map(([item, amount]) => `${item}=${amount}`).join()
   // On the surface the level changes with every hop.
   const depth = stairs === undefined ? '' : `${lowest},${highest}`
-  const mark = ExplorationKey(`${gathered}|${visited.length}|${depth}`)
+  // Below, the same regions are gone through again and again, so only what is gathered counts.
+  const ground = feet.dimension === 'nether' ? 0 : visited.length
+  const mark = ExplorationKey(`${gathered}|${ground}|${depth}`)
   const progress = mark === exploration.progress.mark ? exploration.progress : { mark, tick: observation.tick, most }
   const stalled = ExplorationCount(last !== undefined && last.tick === observation.tick ? exploration.stalled + 1 : 0)
   const { stairs: _previous, ...rest } = exploration

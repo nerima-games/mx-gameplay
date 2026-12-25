@@ -69,7 +69,7 @@ export const cookedMeat = (observation: AutopilotObservation): MeatCount => Meat
 
 /** A new objective searches afresh: regions gone through for something else may hold what it wants. */
 const nextExploration = (exploration: AutopilotExploration, sameObjective: boolean): AutopilotExploration => {
-  const { last: _last, approach: _approach, stairs, lowest: _lowest, highest: _highest, tunnel, batch: _batch, ...learnt } = exploration
+  const { last: _last, approach: _approach, stairs, lowest: _lowest, highest: _highest, tunnel, batch: _batch, quarry: _quarry, ...learnt } = exploration
   return { ...learnt, ...(sameObjective && stairs !== undefined ? { stairs } : {}), ...(sameObjective && tunnel !== undefined ? { tunnel } : {}), visited: sameObjective ? learnt.visited : [], stalled: ExplorationCount(0), progress: { mark: ExplorationKey(''), tick: SimulationTick(0) } }
 }
 
@@ -90,7 +90,7 @@ export const keepStairs = (from: AutopilotMemory, to: AutopilotMemory): Autopilo
 /** In another dimension the way back up is no way at all. */
 export const forgetStairs = (memory: AutopilotMemory): AutopilotMemory => {
   if (memory.exploration === undefined) return memory
-  const { stairs: _stairs, lowest: _lowest, highest: _highest, room: _room, ...exploration } = memory.exploration
+  const { stairs: _stairs, lowest: _lowest, highest: _highest, room: _room, quarry: _quarry, ...exploration } = memory.exploration
   return { ...memory, exploration }
 }
 
@@ -101,8 +101,8 @@ export const forgetStairs = (memory: AutopilotMemory): AutopilotMemory => {
 export const resumeElement = (interrupted: AutopilotMemory, detour: AutopilotMemory): AutopilotMemory => {
   const held = interrupted.exploration
   if (held === undefined || detour.exploration === undefined) return { ...detour, objective: interrupted.objective }
-  const { visited, stairs, lowest, tunnel } = held
-  return { ...detour, objective: interrupted.objective, exploration: { ...detour.exploration, visited, ...(stairs === undefined ? {} : { stairs }), ...(lowest === undefined ? {} : { lowest }), ...(tunnel === undefined ? {} : { tunnel }) } }
+  const { visited, stairs, lowest, tunnel, quarry } = held
+  return { ...detour, objective: interrupted.objective, exploration: { ...detour.exploration, visited, ...(stairs === undefined ? {} : { stairs }), ...(lowest === undefined ? {} : { lowest }), ...(tunnel === undefined ? {} : { tunnel }), ...(quarry === undefined ? {} : { quarry }) } }
 }
 
 /**
@@ -287,9 +287,10 @@ export const decideHoleUp = (): Chore => {
     const failed = lastOutcome !== undefined && lastOutcome._tag !== 'Completed'
     const feet = observation.pose.feetPosition
     const x = Math.floor(feet.x), y = Math.floor(feet.y), z = Math.floor(feet.z)
+    const selected = memory.selected?._tag === 'Inventory' ? observation.storage.inventory.slots[memory.selected.slotIndex]?.item : undefined
     const solid = (cx: number, cy: number, cz: number) => observation.blocks.some(({ position: at }) => at.x === cx && at.y === cy && at.z === cz)
     if (hole === undefined) {
-      const heading = HEADINGS.findIndex(([dx, dz]) => solid(x + dx, y, z + dz) && solid(x + dx, y + 1, z + dz))
+      const heading = HEADINGS.findIndex(([dx, dz], index) => solid(x + dx, y, z + dz) && solid(x + dx, y + 1, z + dz) && tunnelStep(observation, index as Heading, selected)._tag === 'Act')
       if (heading < 0) return { _tag: 'Finished', memory }
       hole = { x, z, heading: heading as Heading }
     }
@@ -297,7 +298,6 @@ export const decideHoleUp = (): Chore => {
       actions += 1
       return actions > HOLE_ACTIONS ? { _tag: 'Finished', memory } : continueWith(memory, intent)
     }
-    const selected = memory.selected?._tag === 'Inventory' ? observation.storage.inventory.slots[memory.selected.slotIndex]?.item : undefined
     const [dx, dz] = HEADINGS[hole.heading]
     if (phase === 'in') {
       const depth = (x - hole.x) * dx + (z - hole.z) * dz
