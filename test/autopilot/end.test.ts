@@ -9,6 +9,7 @@ import { runProgressionBot } from '../../apps/progression-bot/main.js'
 import { decideAutopilot, startAutopilot, type AutopilotMemory } from '../../src/autopilot/decide.js'
 import { observeForAutopilot, type AutopilotObservation } from '../../src/autopilot/observation.js'
 import { STRONGHOLD_SEARCH_LIMIT, decideGroupD } from '../../src/autopilot/stages/d.js'
+import { END_ARRIVAL_ORIGIN } from '../../src/domain/end-portal-travel.js'
 import { hostileMobSnapshot, type MobBehaviour } from '../../src/domain/entities/mob-frame.js'
 import { GoalStageId } from '../../src/domain/goal-catalog.js'
 import { makeInMemoryWorld } from '../../src/domain/in-memory-world.js'
@@ -63,10 +64,10 @@ describe('End progression', () => {
   it.effect('defeats the dragon on the End platform and returns through the portal', () => Effect.gen(function* () {
     const obsidian = Option.getOrThrow(blockIdOf('obsidian'))
     const blocks = new Map<string, BlockId>()
-    for (let x = -2; x <= 2; x += 1) for (let z = -2; z <= 2; z += 1) blocks.set(`${x},60,${z}`, obsidian)
+    for (let x = -2; x <= 2; x += 1) for (let z = -2; z <= 2; z += 1) blocks.set(`${x},${END_ARRIVAL_ORIGIN.y},${z}`, obsidian)
     const slots = [...emptySlots()]
     slots[0] = Result.getOrThrow(itemStack('diamond_sword', StackCount(1)))
-    const end = yield* makeInMemoryWorld<MobBehaviour>({ dimension: 'end', world: { blocks, loaded: ['-1,-1', '-1,0', '0,-1', '0,0'] }, inventory: slots, spawnPose: { feetPosition: position(0, 61, 0), yawRadians: 0, pitchRadians: 0 } })
+    const end = yield* makeInMemoryWorld<MobBehaviour>({ dimension: 'end', world: { blocks, loaded: ['-1,-1', '-1,0', '0,-1', '0,0'] }, inventory: slots, spawnPose: { feetPosition: position(0, END_ARRIVAL_ORIGIN.y + 1, 0), yawRadians: 0, pitchRadians: 0 } })
     const overworld = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks: new Map([['0,63,0', obsidian]]), loaded: ['0,0'] } })
     const stores = { forDimension: (dimension: string) => dimension === 'end' ? end.chunkStore : overworld.chunkStore }
     const runtime = yield* makeHeadlessRuntime(end, RandomSeed(1), stores)
@@ -75,10 +76,10 @@ describe('End progression', () => {
     expect(result, JSON.stringify({ result, encounter: yield* runtime.state.enderDragonEncounter.snapshot, player: yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema) })).toMatchObject({ _tag: 'Finished', memory: { end: { dragonDefeated: true } } })
     expect((yield* runtime.state.enderDragonEncounter.snapshot).phase).toBe('dead')
     expect((yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)).state.pose.feetPosition.dimension).toBe('overworld')
-    expect(yield* end.chunkStore.getBlock(blockPosition(BlockAxis(0), BlockAxis(60), BlockAxis(0)))).toMatchObject({ _tag: 'Block', block: END_PORTAL_BLOCK.PORTAL })
+    expect(yield* end.chunkStore.getBlock(blockPosition(BlockAxis(0), END_ARRIVAL_ORIGIN.y, BlockAxis(0)))).toMatchObject({ _tag: 'Block', block: END_PORTAL_BLOCK.PORTAL })
   }))
   it.effect('waits after a dragon leaves during aiming and rejects unseen dragons', () => Effect.gen(function* () {
-    const world = yield* makeInMemoryWorld<MobBehaviour>({ dimension: 'end', spawnPose: { feetPosition: position(0, 61, 0), yawRadians: 0, pitchRadians: 0 } })
+    const world = yield* makeInMemoryWorld<MobBehaviour>({ dimension: 'end', spawnPose: { feetPosition: position(0, END_ARRIVAL_ORIGIN.y + 1, 0), yawRadians: 0, pitchRadians: 0 } })
     const stores = { forDimension: () => world.chunkStore }
     const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
     const intent = { _tag: 'Attack' as const, target: EntityId('ender-dragon') }
