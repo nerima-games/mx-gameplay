@@ -159,6 +159,22 @@ describe('chore decisions', () => {
     expect(paces).toEqual([...Array.from({ length: 40 }, () => 'Continue'), 'GaveUp'])
   })
 
+  it('with a sword strikes the one beside it rather than run, unless a creeper is near', () => {
+    const wounded = { vitals: { ...SPAWN_VITALS, healthPoints: 8 as typeof SPAWN_VITALS.healthPoints } }
+    const sword: Stacks = [['stone_sword', 1]]
+    const meeting = (items: Stacks, ...creepers: ReadonlyArray<number>) => see({ ...wounded, entities: [entity('zombie', 9.5, 8.5), ...creepers.map((x) => entity('creeper', x, 8.5))] }, items)
+    const met = (seen: AutopilotObservation, resting = { flee: false, strike: false }) => interruptOf(seen, layered(), resting)
+    expect(met(meeting(sword))).toBe('strike')
+    expect(met(meeting(sword, 15.5))).toBe('strike')
+    expect(met(meeting(sword, 13))).toBe('flee')
+    expect(met(meeting([]))).toBe('flee')
+    expect(met(meeting(sword), { flee: false, strike: true })).toBe('flee')
+    const flight = (seen: AutopilotObservation, strikes?: () => boolean) => fleeFrom(seen, strikes)(stage('cook-meat'), seen, undefined)._tag
+    expect(flight(meeting(sword))).toBe('Finished')
+    expect(flight(meeting(sword, 13))).toBe('Continue')
+    expect(flight(meeting(sword), () => false)).toBe('Continue')
+  })
+
   it('leaves an enderman further behind than the others, and does not go back to it at once', () => {
     const flight = (...entities: AutopilotObservation['entities']) => { const seen = see({ entities }); return act(fleeFrom(seen)(stage('cook-meat'), seen, undefined)) }
     expect(flight(entity('enderman', 24.5, 8.5))).toMatchObject({ _tag: 'Walk', destination: { x: 0.5 } })
