@@ -130,8 +130,8 @@ export type AutopilotExploration = Readonly<{
   quarry?: Readonly<{ id: EntityId; at: Point }>
   /** Where the last room was cut for a portal; it did not do, or the portal would stand. */
   room?: BlockPosition
-  /** The first throw of an eye, the middle of the portal where a second one crossed it, and whether the way down to it is begun. */
-  stronghold?: Readonly<{ first: Sighting; center?: Column; dug?: true }>
+  /** The first throw of an eye, whether a second one was thrown, the middle of the portal where the two crossed, and whether the way down to it is begun. */
+  stronghold?: Readonly<{ first: Sighting; second?: true; center?: Column; dug?: true }>
   /** How many items the furnace was given in one go. */
   batch?: ExplorationCount
 }>
@@ -517,8 +517,10 @@ const searchSurface = (from: Context, seen: AutopilotObservation, wanted: Readon
 /** Where two eyes flew towards, unless they flew side by side or apart. */
 export const crossingOf = (first: Sighting, second: Sighting): Column | undefined => {
   const sine = first.bearing.x * second.bearing.z - first.bearing.z * second.bearing.x
-  const along = ((second.origin.x - first.origin.x) * second.bearing.z - (second.origin.z - first.origin.z) * second.bearing.x) / sine
-  if (Math.abs(sine) < LEAST_CROSSING || along <= 0) return undefined
+  const dx = second.origin.x - first.origin.x, dz = second.origin.z - first.origin.z
+  const along = (dx * second.bearing.z - dz * second.bearing.x) / sine
+  const alongSecond = (dx * first.bearing.z - dz * first.bearing.x) / sine
+  if (Math.abs(sine) < LEAST_CROSSING || along <= 0 || alongSecond <= 0) return undefined
   return { x: Math.round(first.origin.x + first.bearing.x * along), z: Math.round(first.origin.z + first.bearing.z * along) }
 }
 
@@ -560,12 +562,11 @@ const seekStronghold = (from: Context, onward: AutopilotIntent): AutopilotDecisi
   const { bearing, ...thrown } = before.end!
   const latest: Sighting = { bearing: bearing!, origin: thrown.origin! }
   const first = found?.first ?? latest
-  const second = first.origin.x !== latest.origin.x || first.origin.z !== latest.origin.z
-  const center = found?.center ?? (second ? crossingOf(first, latest) : undefined)
+  const center = found?.center ?? (found?.second === true ? crossingOf(first, latest) : undefined)
   const stronghold = { ...found, first, ...(center === undefined ? {} : { center }) }
   const context: Context = { ...out.context, exploration: { ...out.context.exploration, stronghold } }
   if (center !== undefined) return enterStronghold(context, stronghold, center)
-  if (second) return act(context, before, onward)
+  if (found?.second === true) return act(context, before, onward)
   const feet = observation.pose.feetPosition
   const { origin } = first
   if (Math.abs((feet.x - origin.x) * first.bearing.z - (feet.z - origin.z) * first.bearing.x) < ASIDE_OFFSET) {
@@ -577,7 +578,7 @@ const seekStronghold = (from: Context, onward: AutopilotIntent): AutopilotDecisi
     }
   }
   // Without a bearing the stage rules throw the next eye.
-  return act(context, { ...before, end: thrown }, { _tag: 'Wait', ticks: NonNegativeTickCount(1) })
+  return act({ ...context, exploration: { ...context.exploration, stronghold: { ...stronghold, second: true } } }, { ...before, end: thrown }, { _tag: 'Wait', ticks: NonNegativeTickCount(1) })
 }
 
 const digsStone = (context: Context, seen: AutopilotObservation): AutopilotDecision => {
