@@ -11,9 +11,9 @@ import { drainMeleeAttackResults, requestDroppedItemPickup, requestTargetedPrima
 
 const idle = { movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, sprint: false }
 
-/** An enderman stands still while looked in the eyes; from between these distances it is in reach of a blow. */
-const STARE_NEAR = 2.2
-const STARE_FAR = 2.6
+/** An enderman stands still while looked in the eyes; it is hit from between these distances, nearer only when another stands in the way. */
+const STANCES = [{ near: 2.2, far: 2.6 }, { near: 1.4, far: 1.8 }, { near: 0.6, far: 1 }] as const
+type Stance = (typeof STANCES)[number]
 const STARE_APPROACH_TICKS = 60
 /** Blows closer together than this do less. */
 const RECOVERY_TICKS = 20
@@ -41,18 +41,18 @@ const stepAhead = (stores: ChunkStoreRegistryApi, feet: Readonly<{ x: number; y:
 })
 
 /** One tick of looking an enderman in the eyes while moving to where it can be hit: whether it can be by now. Undefined once it is gone. */
-const stareAt = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, id: EntityId) => Effect.gen(function* () {
+const stareAt = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, id: EntityId, { near, far }: Stance) => Effect.gen(function* () {
   const { feetPosition: feet } = (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)).state.pose
   const target = (yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)).state.entities.find((entity) => entity.id === id && entity.dimension === feet.dimension)
   if (target === undefined) return undefined
   const dx = target.feetPosition.x - feet.x, dz = target.feetPosition.z - feet.z
   const dy = target.feetPosition.y + ENDERMAN_DIMENSIONS.eyeHeight - feet.y - EYE_LEVEL_OFFSET
   const distance = Math.hypot(dx, dz)
-  if (distance >= STARE_NEAR && distance <= STARE_FAR) {
+  if (distance >= near && distance <= far) {
     yield* runtime.tick({ ...idle, viewpoint: { yawRadians: Math.atan2(-dx, -dz), pitchRadians: Math.atan2(dy, distance) } })
     return true
   }
-  const way = distance > STARE_FAR ? 1 : -1
+  const way = distance > far ? 1 : -1
   const length = distance || 1
   const ahead = yield* stepAhead(stores, feet, way * dx / length, way * dz / length)
   yield* runtime.tick({
@@ -66,9 +66,9 @@ const stareAt = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, id: En
 })
 
 /** Close in on an enderman without ever looking away from its eyes. */
-const closeIn = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, id: EntityId) => Effect.gen(function* () {
+const closeIn = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, id: EntityId, stance: Stance) => Effect.gen(function* () {
   for (let tick = 0; tick < STARE_APPROACH_TICKS; tick += 1) {
-    const ready = yield* stareAt(runtime, stores, id)
+    const ready = yield* stareAt(runtime, stores, id, stance)
     if (ready === undefined) return 'Unavailable' as const
     if (ready) return undefined
   }
@@ -103,29 +103,32 @@ export const attackHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegis
   if (Result.isFailure(roster)) return { _tag: 'Failed', reason: 'Unavailable', cause: roster.failure }
   const found = roster.success.state.entities.find((entity) => entity.id === intent.target && entity.dimension === player.success.state.pose.feetPosition.dimension)
   if (found === undefined) return { _tag: 'Failed', reason: 'Unavailable' }
-  let feet = player.success.state.pose.feetPosition
-  let target = found
   const staring = found.kind === 'enderman'
-  if (staring) {
-    const closed = yield* Effect.result(closeIn(runtime, stores, intent.target))
-    if (Result.isFailure(closed)) return { _tag: 'Failed', reason: 'Blocked', cause: closed.failure }
-    if (closed.success !== undefined) return { _tag: 'Failed', reason: closed.success }
-    const [moved, met] = [
-      yield* Effect.result(runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)),
-      yield* Effect.result(runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)),
-    ]
-    if (Result.isFailure(moved) || Result.isFailure(met)) return { _tag: 'Failed', reason: 'Unavailable' }
-    feet = moved.success.state.pose.feetPosition
-    target = met.success.state.entities.find((entity) => entity.id === intent.target) ?? found
-  }
-  const dx = target.feetPosition.x - feet.x, dy = target.feetPosition.y + entityDimensionsOf(target.kind).height / 2 - feet.y - EYE_LEVEL_OFFSET, dz = target.feetPosition.z - feet.z
-  const aimed = yield* Effect.result(runtime.tick({ ...idle, viewpoint: { yawRadians: Math.atan2(-dx, -dz), pitchRadians: Math.atan2(dy, Math.hypot(dx, dz)) } }))
-  if (Result.isFailure(aimed)) return { _tag: 'Failed', reason: 'Blocked', cause: aimed.failure }
-  const store = stores.forDimension(feet.dimension)
+  const store = stores.forDimension(player.success.state.pose.feetPosition.dimension)
   const context = { coordinator: runtime.coordinator, playerOwnerId: GAMEPLAY_PLAYER_OWNER_ID, entitiesOwnerId: GAMEPLAY_ENTITIES_OWNER_ID }
-  const resolution = yield* Effect.result(resolveTargetedPrimaryAttack(store, context))
-  if (Result.isFailure(resolution)) return { _tag: 'Failed', reason: 'Unavailable', cause: resolution.failure }
-  if (resolution.success._tag !== 'Melee' || resolution.success.target.id !== intent.target) return { _tag: 'Failed', reason: 'OutOfReach' }
+  /** Turn to the middle of the target: whether a blow would land on it from here. */
+  const aim = Effect.gen(function* () {
+    const { feetPosition: feet } = (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)).state.pose
+    const target = (yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)).state.entities.find((entity) => entity.id === intent.target) ?? found
+    const dx = target.feetPosition.x - feet.x, dy = target.feetPosition.y + entityDimensionsOf(target.kind).height / 2 - feet.y - EYE_LEVEL_OFFSET, dz = target.feetPosition.z - feet.z
+    yield* runtime.tick({ ...idle, viewpoint: { yawRadians: Math.atan2(-dx, -dz), pitchRadians: Math.atan2(dy, Math.hypot(dx, dz)) } })
+    const resolution = yield* resolveTargetedPrimaryAttack(store, context)
+    return resolution._tag === 'Melee' && resolution.target.id === intent.target
+  })
+  let stance: Stance = STANCES[0]
+  let aimed = false
+  for (const next of staring ? STANCES : STANCES.slice(0, 1)) {
+    stance = next
+    const closed = staring ? yield* Effect.result(closeIn(runtime, stores, intent.target, stance)) : Result.succeed(undefined)
+    if (Result.isFailure(closed)) return { _tag: 'Failed', reason: 'Blocked', cause: closed.failure }
+    if (closed.success === 'Unavailable') return { _tag: 'Failed', reason: 'Unavailable' }
+    if (closed.success === 'OutOfReach') continue
+    const hit = yield* Effect.result(aim)
+    if (Result.isFailure(hit)) return { _tag: 'Failed', reason: 'Blocked', cause: hit.failure }
+    aimed = hit.success
+    if (aimed) break
+  }
+  if (!aimed) return { _tag: 'Failed', reason: 'OutOfReach' }
   const storage = yield* Effect.result(runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema))
   if (Result.isFailure(storage)) return { _tag: 'Failed', reason: 'Unavailable', cause: storage.failure }
   const held = selected?._tag === 'Inventory' ? storage.success.state.inventory.slots[selected.slotIndex] : undefined
@@ -142,7 +145,7 @@ export const attackHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegis
   if (!results.some((result) => result.requestId === requestId && result.success)) return { _tag: 'Failed', reason: 'Blocked', cause: results }
   let gone = !staring
   for (let tick = 0; tick < RECOVERY_TICKS; tick += 1) {
-    const waited = yield* Effect.result(gone ? Effect.as(runtime.tick(idle), undefined) : stareAt(runtime, stores, intent.target))
+    const waited = yield* Effect.result(gone ? Effect.as(runtime.tick(idle), undefined) : stareAt(runtime, stores, intent.target, stance))
     if (Result.isFailure(waited)) return { _tag: 'Failed', reason: 'Blocked', cause: waited.failure }
     gone ||= waited.success === undefined
   }
