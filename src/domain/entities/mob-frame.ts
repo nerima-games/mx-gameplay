@@ -2093,6 +2093,11 @@ export type FailedMobPathSearch = Readonly<{
 
 export type FailedMobPathSearches = ReadonlyMap<EntityId, FailedMobPathSearch>
 
+const standsOnUnloadedCell = (world: MobMovementWorldAdapter, feetPosition: Position): boolean => {
+  const cell = mobMovementCell(feetPosition)
+  return cell !== undefined && Result.getOrElse(Result.map(world.cellAt(cell), ({ _tag }) => _tag === 'Unloaded'), () => false)
+}
+
 export const planMobMovementRoster = (
   roster: MobRoster,
   target: Position | undefined,
@@ -2110,6 +2115,8 @@ export const planMobMovementRoster = (
   const faults: MobMovementRosterFault[] = []
   for (const entity of roster.entities) {
     if (entity.dimension !== undefined && entity.dimension !== dimension) continue
+    // Its search could only fail, and it would still take one of the tick's few searches.
+    if (standsOnUnloadedCell(world, entity.feetPosition)) continue
     const snapshot = isHostileMobSnapshot(entity.behaviour) ? entity.behaviour : undefined
     if (entity.kind === ENDERMAN_KIND && (
       endermanGaze.target === undefined ||
@@ -2152,7 +2159,6 @@ export const planMobMovementRoster = (
         faults.push({ _tag: 'MobMovementRosterFailure', reason: 'world-query-failed', entityId: entity.id, worldFailure: sample.failure })
         continue
       }
-      if (sample.success._tag === 'Unloaded') continue
       mode = sample.success._tag === 'Loaded' && sample.success.properties.fluid === 'water' ? 'swimmer' : 'ground'
     }
     let movement = previous === undefined || (mode !== undefined && previous.profile.kind !== mode)

@@ -164,6 +164,19 @@ vi.mock('../src/domain/entities/mob-movement-world.js', async (importOriginal) =
   }
 })
 
+const spawnAreaSpy = vi.hoisted(() => vi.fn<(area: unknown) => void>())
+
+vi.mock('../src/domain/entities/mob-frame.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/domain/entities/mob-frame.js')>()
+  return {
+    ...actual,
+    planSpawnAttemptsOnRoster: (...args: Parameters<typeof actual.planSpawnAttemptsOnRoster>) => {
+      spawnAreaSpy(args[3])
+      return actual.planSpawnAttemptsOnRoster(...args)
+    },
+  }
+})
+
 const worldId = Schema.decodeUnknownSync(WorldIdSchema)('entities-stage-owner-tests')
 
 const creeperAt = (x: number, y = 0): MobEntity => ({
@@ -821,6 +834,13 @@ describe('entities stage owner-backed MobSimulation', () => {
     expect(after.state.entities[0]?.behaviour).toMatchObject({ behaviour: {
       movementGoal: position(PositionAxis(0), PositionAxis(64), PositionAxis(0)),
     } })
+  })
+  it('counts the passive cap around the player, in the player\'s dimension', async () => {
+    const feetPosition = position(PositionAxis(20), PositionAxis(64), PositionAxis(-7))
+    const harness = await Effect.runPromise(makeHarness({ entity: null,
+      playerPose: { feetPosition, yawRadians: 0, pitchRadians: 0 } }))
+    await harness.run(makeDeltaTimeSecs(0.05))
+    expect(spawnAreaSpy).toHaveBeenLastCalledWith({ centre: feetPosition, dimension: 'overworld' })
   })
   it('does not commit following when the selected item snapshot has a stale revision', async () => {
     const harness = await Effect.runPromise(makeHarness())

@@ -7,3 +7,5 @@ Fix six mob behaviours: farm animals and bees are no longer despawned for being 
 - The stage counts only animals within 128 blocks of the player, in the same dimension, against the passive cap. `planSpawnAttemptsOnRoster` takes an optional `PassiveCensusArea` for this.
 - New exports: `PERSISTENT_MOB_KINDS`, `ENDERMAN_STARE_TELEPORT_DISTANCE_BLOCKS`.
 - `EndermanSenses` gains an optional `staredAtClose`, the teleport reason gains `'stared'`, and `MobFrameSenses.undeadDaylight` entries gain an optional `bright`.
+
+A mob standing in an unloaded chunk no longer moves or takes path searches.
