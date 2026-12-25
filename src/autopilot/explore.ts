@@ -85,8 +85,6 @@ const PORTAL_FLOOR_Y = STRONGHOLD_FLOOR_Y + 1
 const PORTAL_CLEARANCE = 7
 /** Between the walls and the frames, clear of the lava on the other two sides. */
 const PORTAL_APPROACH = 4
-/** From on top of a frame in the middle of a side all twelve are in sight. */
-const FRAME_OFFSET = 2
 const ENTRY_DISTANCE = 2
 
 const ANIMALS: ReadonlyArray<string> = ['cow', 'pig', 'chicken', 'sheep']
@@ -706,10 +704,11 @@ const reachable = (context: Context, seen: AutopilotObservation, memory: Inner, 
     if (enderman !== undefined) return reachable(context, seen, memory, { _tag: 'Attack', target: enderman.id })
   }
   if (intent._tag === 'Walk' && feet.dimension === 'overworld' && memory.end?.bearing !== undefined && STRONGHOLD_STAGES.includes(context.before.objective.end)) {
-    if (!seen.blocks.some((block) => typeOf(block).startsWith('end_portal_frame'))) return seekStronghold({ ...context, before: memory }, intent)
+    const frame = seen.blocks.find((block) => typeOf(block).startsWith('end_portal_frame'))
+    if (frame === undefined) return seekStronghold({ ...context, before: memory }, intent)
     const center = context.exploration.stronghold?.center
-    // The lava leaves no way round the frames, but every one of them can be seen from on top.
-    if (center !== undefined) return act(context, memory, { _tag: 'Walk', destination: position(PositionAxis(center.x + 0.5), PositionAxis(feet.y), PositionAxis(center.z + 0.5 + (feet.z >= center.z + 0.5 ? FRAME_OFFSET : -FRAME_OFFSET))) })
+    // The lava leaves no way round the frames, and each hides another from outside, but from between them all twelve are in sight.
+    if (center !== undefined) return act(context, memory, { _tag: 'Walk', destination: position(PositionAxis(center.x + 0.5), PositionAxis(frame.position.y), PositionAxis(center.z + 0.5)) })
   }
   if (intent._tag === 'Attack') {
     const quarry = seen.entities.find((entity) => entity.id === intent.target && QUARRY.includes(entity.kind))
