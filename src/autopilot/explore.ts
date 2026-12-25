@@ -851,7 +851,7 @@ export const decideExploring = (memory: AutopilotMemory, observation: AutopilotO
   const arrivals: Readonly<Record<ExplorationKey, ExplorationCount>> = nether && here !== counted.region ? { ...counted.arrivals, [here]: ExplorationCount(Math.min(times + 1, ARRIVAL_LIMIT)) } : counted.arrivals ?? {}
   // Below, the regions are gone through again and again, and the list of them starts anew each time.
   const kills = killsAfter(counted, lastOutcome)
-  const ground = nether ? Object.values(arrivals).reduce((sum, came) => sum + came, kills) : visited.length
+  const ground = nether ? Object.values(arrivals).reduce<number>((sum, came) => sum + came, kills) : visited.length
   const mark = ExplorationKey(`${gathered}|${ground}|${depth}`)
   const away = left === undefined ? 0 : Math.max(0, observation.tick - left - INTERRUPTION_TICKS)
   const progress = { ...(mark === counted.mark ? { ...counted, tick: SimulationTick(counted.tick + away) } : { mark, tick: observation.tick, most }), ...(nether ? { arrivals, region: here, kills } : {}) }
