@@ -4,6 +4,7 @@ import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { Effect, Result } from 'effect'
 import type { AutopilotIntent, AutopilotOutcome } from '../../src/autopilot/intent.js'
 import { ENDERMAN_DIMENSIONS, entityDimensionsOf } from '../../src/domain/entities/entity-dimensions.js'
+import { ENDERMAN_TELEPORT_MIN_BLOCKS } from '../../src/domain/mob/enderman-teleport.js'
 import { EYE_LEVEL_OFFSET } from '../../src/domain/in-memory-player.js'
 import type { HeadlessRuntime } from '../../src/headless/runtime.js'
 import { GAMEPLAY_ENTITIES_OWNER_ID, GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID, GameplayEntityRosterSchema } from '../../src/stages/gameplay-owner-registrations.js'
@@ -18,6 +19,8 @@ type Stance = (typeof STANCES)[number]
 const STARE_APPROACH_TICKS = 60
 /** Blows closer together than this do less. */
 const RECOVERY_TICKS = 20
+/** A blow often makes an enderman jump away. It stops again once it is looked at from within 16 blocks, so it is watched and walked up to for this long. */
+const CHASE_TICKS = 300
 /** What an enderman drops lies out of reach from where it was hit: how near to go for it, and for how long. */
 const PICKUP_DISTANCE = 1
 const PICKUP_TICKS = 20
@@ -173,13 +176,18 @@ export const attackHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegis
   if (!results.some((result) => result.requestId === requestId && result.success)) return { _tag: 'Failed', reason: 'Blocked', cause: results }
   let gone = !staring
   let hurt = yield* struck
-  // The one stared at cannot strike, so another has, and is to be seen to first.
-  for (let tick = 0; tick < RECOVERY_TICKS && !hurt; tick += 1) {
+  let jumped = false
+  let ready = false
+  // Whichever enderman struck is to be seen to first.
+  for (let tick = 0; !hurt && (tick < RECOVERY_TICKS || (jumped && !ready && !gone && tick < CHASE_TICKS)); tick += 1) {
     const standing = yield* Effect.result(runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema))
     if (Result.isFailure(standing)) return { _tag: 'Failed', reason: 'Unavailable', cause: standing.failure }
-    fell = standing.success.state.entities.find((entity) => entity.id === intent.target)?.feetPosition ?? fell
+    const place = standing.success.state.entities.find((entity) => entity.id === intent.target)?.feetPosition ?? fell
+    jumped ||= Math.hypot(place.x - fell.x, place.z - fell.z) >= ENDERMAN_TELEPORT_MIN_BLOCKS
+    fell = place
     const waited = yield* Effect.result(gone ? Effect.as(runtime.tick(idle), undefined) : stareAt(runtime, stores, intent.target, stance))
     if (Result.isFailure(waited)) return { _tag: 'Failed', reason: 'Blocked', cause: waited.failure }
+    ready = waited.success === true
     gone ||= waited.success === undefined
     hurt = yield* struck
   }
@@ -191,5 +199,5 @@ export const attackHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegis
   yield* requestDroppedItemPickup(runtime.state, { actor: EntityId('autopilot'), tick: SimulationTick(frame.tick), position: frame.pose.feetPosition })
   const pickup = yield* Effect.result(runtime.tick(idle))
   if (Result.isFailure(pickup)) return { _tag: 'Failed', reason: 'Blocked', cause: pickup.failure }
-  return { _tag: 'Completed' }
+  return staring && gone ? { _tag: 'Completed', killed: true } : { _tag: 'Completed' }
 })
