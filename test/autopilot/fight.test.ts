@@ -73,8 +73,9 @@ describe('fighting an enderman', () => {
     return { stores, runtime: yield* makeHeadlessRuntime(world, RandomSeed(1), stores) }
   })
 
+  // Angry ones jump about at random and may both be gone from sight after one walk, so the wall is no further than that.
   it.effect('gets away from two angry ones into a wall, and comes out once they have calmed down', () => Effect.gen(function* () {
-    const { runtime, stores } = yield* field([0.5, 64, 0.5], [{ x: 2.9, z: 0.5, angryUntil: 600 }, { x: 8.5, z: 3.5, angryUntil: 600 }])
+    const { runtime, stores } = yield* field([-5.5, 64, 0.5], [{ x: -3.1, z: 0.5, angryUntil: 600 }, { x: 2.5, z: 3.5, angryUntil: 600 }])
     let health = 20
     let deepest = 0
     const result = yield* runProgressionBot(runtime, stores, pearls, RandomSeed(1), (seen) => {
