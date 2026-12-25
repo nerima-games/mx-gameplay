@@ -525,7 +525,7 @@ export const crossingOf = (first: Sighting, second: Sighting): Column | undefine
   const along = (dx * second.bearing.z - dz * second.bearing.x) / sine
   const alongSecond = (dx * first.bearing.z - dz * first.bearing.x) / sine
   if (Math.abs(sine) < LEAST_CROSSING || along <= 0 || alongSecond <= 0) return undefined
-  return { x: Math.round(first.origin.x + first.bearing.x * along), z: Math.round(first.origin.z + first.bearing.z * along) }
+  return { x: BlockAxis(Math.round(first.origin.x + first.bearing.x * along)), z: BlockAxis(Math.round(first.origin.z + first.bearing.z * along)) }
 }
 
 /** Go down beside the portal room and in through its wall, from one of the two sides without lava. */
@@ -536,7 +536,7 @@ const enterStronghold = (context: Context, stronghold: NonNullable<AutopilotExpl
   const y = Math.floor(feet.y)
   const near = here.z >= center.z ? 1 : -1
   if (stronghold.dug === true) {
-    if (y <= PORTAL_FLOOR_Y) return advance(context, 'reach', { x: center.x, z: center.z + near * PORTAL_APPROACH }) ?? exhausted(context)
+    if (y <= PORTAL_FLOOR_Y) return advance(context, 'reach', { x: center.x, z: BlockAxis(center.z + near * PORTAL_APPROACH) }) ?? exhausted(context)
     const stairs = exploration.stairs!
     const inward = headingOf(here, center)
     // One step nearer for each one down; what a detour has used up is made good by going the other way.
