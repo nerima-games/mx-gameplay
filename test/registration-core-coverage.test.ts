@@ -84,6 +84,7 @@ import { world } from './support/chunk-store-double'
 import { blockPosition as fixtureBlockPosition } from './support/coordinate-fixtures'
 import {
   GAMEPLAY_PLAYER_STORAGE_OWNER_ID,
+  GAMEPLAY_STATUS_EFFECTS_OWNER_ID,
   GAMEPLAY_VITALS_OWNER_ID,
 } from '../src/stages/gameplay-owner-registrations'
 
@@ -491,6 +492,35 @@ describe('registration-core public paths omitted from focused coverage', () => {
         current: durabilityBefore.current - 1,
         max: durabilityBefore.max,
       })
+    }),
+  )
+
+  it.effect('starts a respawned player without the poison or the queued effects they died with', () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness(world([]), true)
+      const commit = harness.commit
+      if (commit === undefined) throw new Error('commit services were not registered')
+      const state = yield* makeGameplayFrameStateForOwner({
+        coordinator: commit.coordinator,
+        vitalsOwnerId: GAMEPLAY_VITALS_OWNER_ID,
+        statusEffectsOwnerId: GAMEPLAY_STATUS_EFFECTS_OWNER_ID,
+      })
+      const interactions = interactionsWithCommit({ ...harness, state }, commit)
+      const status = () => commit.coordinator.snapshot(GAMEPLAY_STATUS_EFFECTS_OWNER_ID, StatusEffectStateSchema)
+
+      yield* requestStatusEffect(state, { type: 'poison', durationSecs: 45 })
+      yield* runInteractions(interactions, 0)
+      expect((yield* status()).state.effects.map(({ type }) => type)).toEqual(['poison'])
+      yield* state.survivalHunger.damage({ amount: 100, cause: 'fall' })
+      yield* requestStatusEffect(state, { type: 'poison', durationSecs: 45 })
+
+      yield* state.survivalHunger.respawn
+
+      expect((yield* status()).state).toEqual(emptyStatusEffectState())
+      expect(yield* Ref.get(state.pendingStatusEffects)).toEqual([])
+      for (let tick = 0; tick < 100; tick += 1) yield* runInteractions(interactions, 0.05)
+      expect((yield* state.survivalHunger.snapshot).vitals.healthPoints).toBe(20)
+      expect((yield* status()).state).toEqual(emptyStatusEffectState())
     }),
   )
 

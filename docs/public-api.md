@@ -842,7 +842,9 @@ gameplay stage の各経路は、採掘と収穫、アイテム使用の overflo
 
 | export | 種別 | 備考 |
 | --- | --- | --- |
-| `generateEnchantmentTableOffersForItem` / `enchantmentTableResultItemOf` | 内部(可視) | 渡された本棚数での item 固有の offer 生成と出力 item の対応を mc-sim に委譲する。Interactions stage はこの adapter を使わず、`EnchantmentTableService` で offers を生成し適用する |
+| `generateEnchantmentTableOffersForItem` / `enchantmentTableResultItemOf` | 内部(可視) | 渡された本棚数での item 固有の offer 生成と出力 item の対応を mc-sim に委譲する。任意の第 4 引数 `allows`（`EnchantmentTableFilter`）を渡すと、許可しない付呪を含む offer は levelCost と lapisCost を保ったまま許可された候補だけで選び直す。候補が無ければ `enchantments` は空になる。Interactions stage はこの adapter を使わず、`EnchantmentTableService` で offers を生成し適用する |
+| `EnchantmentTableFilter` | 公開 | `(enchantment, item) => boolean`。付呪台が出してよい付呪を host が決める。未付呪の本では `item` に `'book'` が渡る |
+| `applyEnchantmentOffer` | 公開 | offer を同じ seed と本棚数で再計算して照合し、通れば適用後の状態を返す。`allows` を付けて作った offer には、同じ `allows` を第 3 引数で渡す。渡さなければ `invalid_offer` になる |
 
 ### domain/interactions/advance-furnace.ts
 

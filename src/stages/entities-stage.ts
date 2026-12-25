@@ -26,7 +26,6 @@ import {
 import { applyAnimalFollowing, applyCourtshipGoals, completeAnimalBreeding, planAnimalCourtship } from '../domain/mob/animal-breeding.js'
 import { GOAL_CATALOG, updateGoalProgress } from '../domain/goal-catalog.js'
 import { SHEEP_GRAZING_ODDS } from '../domain/mob/animal-interaction.js'
-import type { FrameRollFailure } from '../domain/frame-rolls.js'
 import { absorbStatusEffectDamage, applyStatusEffectToValidatedState, emptyStatusEffectState, persistentStatusEffectApplicationFromValidatedFields, statusEffectModifiers, validateStatusEffectApplication, ValidatedStatusEffectStateSchema, type ValidatedStatusEffectState } from '../domain/status-effect.js'
 import { Brand, Equal, Option, Result, Schema } from 'effect'
 import { BlockLength, BlocksPerSecond, COLLISION_SHAPE_AABBS, voxelRaycast } from '@nerima-games/mc-physics'
@@ -42,6 +41,7 @@ import {
   DimensionRevisionSchema,
   CHUNK_SIZE_XZ,
   FixedDurationSecs,
+  ItemDamage,
   NonNegativeTickCount,
   PositionAxis,
   ProjectileIdSchema,
@@ -123,7 +123,6 @@ import {
   pullExperienceOrbTowardPlayerForPositions,
 } from '../domain/entities/xp-orb-position.js'
 import {
-  durabilityWearWithEnchantments,
   enchantmentLevel,
   mendOneItemFromValidatedExperience,
   thornsRetaliationChance,
@@ -184,6 +183,7 @@ import {
   type HostileAttackPreparation,
 } from '../domain/mob/hostile-combat.js'
 import { prepareArmorHit, type ArmorHitResolution } from '../domain/combat/armor.js'
+import { damageArmorWithUnbreaking, damageEquipmentWithUnbreaking, type EquipmentWear } from '../domain/combat/equipment-wear.js'
 import { disturb } from '../domain/falling-block.js'
 import { explosionRadius, TNT_EXPLOSION_POWER, type Explosion } from '../domain/mob/explosion.js'
 import { explosionExposure } from '../domain/mob/blast-exposure.js'
@@ -235,49 +235,6 @@ const unsupportedMobSimulation = (
   _tag: 'Unsupported',
   action: 'MobSimulation',
   reason,
-})
-
-const damageEquipmentWithUnbreaking = (
-  storage: PlayerStorage,
-  slot: keyof PlayerStorage['equipment']['slots'],
-  requestedWear: number,
-  seed: number,
-  itemKind: 'tool' | 'armor',
-): Result.Result<Readonly<{ storage: PlayerStorage; seed: number }>, FrameRollFailure> => Result.gen(function* () {
-  const equipped = storage.equipment.slots[slot]
-  // Thorns snapshots the triggering piece before ordinary armor wear can break it.
-  if (equipped === null) return { storage, seed }
-  const enchantments: EnchantmentSource = equipped.components?.enchantments ?? {}
-  const unbreaking = enchantmentLevel(enchantments, 'unbreaking')
-  const rolls = unbreaking > 0 ? yield* drawRolls(seed, requestedWear) : undefined
-  const wear = durabilityWearWithEnchantments(
-    requestedWear,
-    enchantments,
-    rolls?.rolls ?? [],
-    itemKind,
-  )
-  return {
-    storage: wear === 0
-      ? storage
-      : damageAt(storage, { _tag: 'Equipment', slot }, wear).storage,
-    seed: rolls?.seed ?? seed,
-  }
-})
-
-const damageArmorWithUnbreaking = (
-  storage: PlayerStorage,
-  slots: ReadonlyArray<'head' | 'chest' | 'legs' | 'feet'>,
-  requestedWear: number,
-  seed: number,
-): Result.Result<Readonly<{ storage: PlayerStorage; seed: number }>, FrameRollFailure> => Result.gen(function* () {
-  let nextStorage = storage
-  let nextSeed = seed
-  for (const slot of slots) {
-    const result = yield* damageEquipmentWithUnbreaking(nextStorage, slot, requestedWear, nextSeed, 'armor')
-    nextStorage = result.storage
-    nextSeed = result.seed
-  }
-  return { storage: nextStorage, seed: nextSeed }
 })
 
 const entityWorldFaultTarget = (
@@ -459,6 +416,7 @@ const undeadDaylightFacts = (
 const BlocksPerSecondSchema = Schema.Finite.pipe(Schema.brand('BlocksPerSecond'))
 const BlocksPerSecondSquaredSchema = Schema.Finite.pipe(Schema.brand('BlocksPerSecondSquared'))
 const PROJECTILE_MAX_AXIS_CELL_SPAN = 16
+const THORNS_ARMOR_WEAR = ItemDamage(2)
 const PROJECTILE_FIXED_STEP_SECONDS = 1 / 20
 const PROJECTILE_AGE_TOLERANCE_SECONDS = 1e-9
 const BLAZE_FIREBALL_PROFILE: ProjectileProfile = {
@@ -1417,9 +1375,11 @@ const resolveMobProjectileImpactsOnce = (
         const cause = yield* Effect.fromResult(DamageCause.result(armor.damage.cause))
         vitals = applyVitalsDamage(vitals, { amount, cause })
       }
-      for (const slot of armor.wornSlots) {
-        storage = damageAt(storage, { _tag: 'Equipment', slot }, armor.durabilityWear).storage
-      }
+      const worn: EquipmentWear = yield* Effect.fromResult(
+        damageArmorWithUnbreaking({ storage, seed: nextRewardSeed }, armor),
+      )
+      storage = worn.storage
+      nextRewardSeed = worn.seed
       playerDamages.push({
         _tag: 'HostileContact',
         source: impact.source,
@@ -1870,7 +1830,7 @@ const runTntSimulation = (
           vitals = applyVitalsDamage(vitals, { amount, cause })
         }
         const wear = yield* Effect.fromResult(
-          damageArmorWithUnbreaking(storage, armor.wornSlots, armor.durabilityWear, nextRollSeed),
+          damageArmorWithUnbreaking({ storage, seed: nextRollSeed }, armor),
         )
         storage = wear.storage
         nextRollSeed = wear.seed
@@ -2623,10 +2583,9 @@ const runMobSimulation = (
 
           if (prepared.shield.durabilityDamage > 0) {
             const wear = yield* Effect.fromResult(damageEquipmentWithUnbreaking(
-              eventStorage,
+              { storage: eventStorage, seed: eventSeed },
               'offhand',
-              prepared.shield.durabilityDamage,
-              eventSeed,
+              yield* Effect.fromResult(ItemDamage.result(prepared.shield.durabilityDamage)),
               'tool',
             ))
             eventSeed = wear.seed
@@ -2670,7 +2629,7 @@ const runMobSimulation = (
             eventVitals = applyVitalsDamage(eventVitals, { amount, cause })
           }
           const wear = yield* Effect.fromResult(
-            damageArmorWithUnbreaking(eventStorage, armor.wornSlots, armor.durabilityWear, eventSeed),
+            damageArmorWithUnbreaking({ storage: eventStorage, seed: eventSeed }, armor),
           )
           eventStorage = wear.storage
           eventSeed = wear.seed
@@ -2690,7 +2649,7 @@ const runMobSimulation = (
             }
             for (const slot of triggeredSlots) {
               const wearResult = yield* Effect.fromResult(
-                damageEquipmentWithUnbreaking(eventStorage, slot, 2, eventSeed, 'armor'),
+                damageEquipmentWithUnbreaking({ storage: eventStorage, seed: eventSeed }, slot, THORNS_ARMOR_WEAR, 'armor'),
               )
               eventStorage = wearResult.storage
               eventSeed = wearResult.seed
@@ -3589,6 +3548,30 @@ type ThrownItemStep = Readonly<{
   event?: DroppedItemMotionEvent
 }>
 
+const EMBEDDED_EXIT_CLEARANCE_BLOCKS = 0.001
+
+/** Finds the closest loaded, collision-free point beside or above the boxes holding `from`, never below them. */
+const nearestOpenExit = (
+  adapter: ProjectileWorldAdapter,
+  from: Position,
+  boxes: ReadonlyArray<ProjectileBlockSurface['bounds']>,
+): Position | undefined => boxes.flatMap((box) => [
+  { x: from.x, y: from.y, z: box.minZ - EMBEDDED_EXIT_CLEARANCE_BLOCKS, distance: from.z - box.minZ },
+  { x: from.x, y: from.y, z: box.maxZ + EMBEDDED_EXIT_CLEARANCE_BLOCKS, distance: box.maxZ - from.z },
+  { x: box.minX - EMBEDDED_EXIT_CLEARANCE_BLOCKS, y: from.y, z: from.z, distance: from.x - box.minX },
+  { x: box.maxX + EMBEDDED_EXIT_CLEARANCE_BLOCKS, y: from.y, z: from.z, distance: box.maxX - from.x },
+  { x: from.x, y: box.maxY + EMBEDDED_EXIT_CLEARANCE_BLOCKS, z: from.z, distance: box.maxY - from.y },
+]).map(({ x, y, z, distance }) => ({
+  at: position(PositionAxis(x), PositionAxis(y), PositionAxis(z)),
+  distance,
+})).sort((left, right) => left.distance - right.distance).find(({ at }) => {
+  adapter.resetUnloadedCells()
+  const blocking = adapter.world.blockBounds(at, at)
+  return adapter.unloadedEntryFraction() === undefined && adapter.queryFailure() === undefined &&
+    !blocking.some((box) => at.x >= box.minX && at.x <= box.maxX &&
+      at.y >= box.minY && at.y <= box.maxY && at.z >= box.minZ && at.z <= box.maxZ)
+})?.at
+
 const stepThrownItem = (
   context: GameplayStageContext,
   drop: DroppedItemOwnerSnapshot['items'][number],
@@ -3676,8 +3659,14 @@ const stepThrownItem = (
       ((hit.normal.x === 0 && hit.normal.y === 0 && hit.normal.z === 0) ||
         (candidate.normal.x === hit.normal.x && candidate.normal.y === hit.normal.y && candidate.normal.z === hit.normal.z)))
     if (face === undefined) {
-      const resting = velocity.x === 0 && velocity.y === 0 && velocity.z === 0
-      return { record: resting ? drop : { ...drop, velocity: { x: 0, y: 0, z: 0 } } }
+      const exit = nearestOpenExit(adapter, hit.point, touching.map(({ bounds }) => bounds))
+      const exitFailure = adapter.queryFailure()
+      if (exitFailure !== undefined) {
+        yield* recordGameplayEntityWorldDataFault(context.state, 'DroppedItemMotion', exitFailure, drop.id)
+        return { record: drop }
+      }
+      if (exit === undefined && velocity.x === 0 && velocity.y === 0 && velocity.z === 0) return { record: drop }
+      return { record: { ...drop, feetPosition: exit ?? drop.feetPosition, velocity: { x: 0, y: 0, z: 0 } } }
     }
     const normal = face.normal
     nextVelocity = {

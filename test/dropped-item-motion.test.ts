@@ -646,13 +646,89 @@ describe('held-item throwing through entity frame processing', () => {
     }),
   )
 
-  it.effect('rests an item inside a block and lets it fall again once the block is gone', () =>
+  const STONE = Option.getOrThrow(blockIdOf('stone'))
+  const buried = thrownRecord('embedded-motion', position(8.5, 64.5, 8.5), { x: 6, y: 0, z: 0 })
+  const around = (x: number, y: number, z: number) => [
+    blockPosition(x, y, z), blockPosition(x - 1, y, z), blockPosition(x + 1, y, z),
+    blockPosition(x, y, z - 1), blockPosition(x, y, z + 1), blockPosition(x, y + 1, z), blockPosition(x, y - 1, z),
+  ]
+  const stoneAt = (positions: ReadonlyArray<BlockPosition>) => world(positions.map((at) => [at, STONE] as const))
+  const groundCells = Array.from({ length: 25 }, (_, index) => blockPosition(6 + index % 5, 63, 6 + Math.floor(index / 5)))
+
+  it.effect('moves an item out of a block placed on it and records no failure', () =>
     Effect.gen(function* () {
-      const drop = thrownRecord('embedded-motion', position(8.5, 64.5, 8.5), { x: 6, y: 0, z: 0 })
       const slice = yield* makeSlice({
-        drops: { items: [drop] },
-        blocks: world([[blockPosition(8, 64, 8), Option.getOrThrow(blockIdOf('stone'))]]),
+        drops: { items: [buried] },
+        blocks: stoneAt([...groundCells, blockPosition(8, 64, 8)]),
       })
+      yield* slice.step()
+      const freed = (yield* slice.snapshot()).state.items[0]
+      expect(freed?.feetPosition).toEqual(position(8.5, 64.5, 7.999))
+      expect(freed?.velocity).toEqual({ x: 0, y: 0, z: 0 })
+      expect(freed?.behaviour).toEqual(buried.behaviour)
+      for (let tick = 1; tick < 200; tick += 1) yield* slice.step()
+      const rested = (yield* slice.snapshot()).state.items
+      expect(rested).toHaveLength(1)
+      expect(rested[0]?.feetPosition.y).toBeCloseTo(64, 1)
+      expect(yield* Ref.get(slice.state.operationFailures)).toEqual([])
+    }),
+  )
+
+  it.effect('leaves the block through the nearest open face', () =>
+    Effect.gen(function* () {
+      const nearTop = { ...buried, feetPosition: position(8.5, 64.9, 8.5) }
+      const slice = yield* makeSlice({ drops: { items: [nearTop] }, blocks: stoneAt([blockPosition(8, 64, 8)]) })
+      yield* slice.step()
+      expect((yield* slice.snapshot()).state.items[0]?.feetPosition).toEqual(position(8.5, 65.001, 8.5))
+    }),
+  )
+
+  it.effect('holds a fully enclosed item still without a failure or a repeated commit', () =>
+    Effect.gen(function* () {
+      const slice = yield* makeSlice({ drops: { items: [buried] }, blocks: stoneAt(around(8, 64, 8)) })
+      yield* slice.step()
+      const held = yield* slice.snapshot()
+      expect(held.state.items).toEqual([{ ...buried, velocity: { x: 0, y: 0, z: 0 } }])
+      for (let tick = 1; tick < 200; tick += 1) yield* slice.step()
+      expect((yield* slice.snapshot()).revision).toBe(held.revision)
+      expect(yield* Ref.get(slice.state.operationFailures)).toEqual([])
+    }),
+  )
+
+  it.effect('does not push an embedded item into an unloaded cell', () =>
+    Effect.gen(function* () {
+      const edge = { ...buried, feetPosition: position(8.5, 64.5, 0.5) }
+      const slice = yield* makeSlice({
+        drops: { items: [edge] },
+        blocks: stoneAt(around(8, 64, 0).filter(({ z }) => z >= 0)),
+      })
+      yield* slice.step()
+      expect((yield* slice.snapshot()).state.items[0]?.feetPosition).toEqual(edge.feetPosition)
+      expect(yield* Ref.get(slice.state.operationFailures)).toEqual([])
+    }),
+  )
+
+  it.effect('pauses an embedded item and reports the corrupt neighbouring cell once', () =>
+    Effect.gen(function* () {
+      const slice = yield* makeSlice({
+        drops: { items: [buried] },
+        blocks: stoneAt([blockPosition(8, 64, 8)]),
+      })
+      yield* injectRawBlockId(slice.store, blockPosition(8, 64, 7), BlockId(60_000))
+      yield* slice.step()
+      yield* slice.step()
+      expect((yield* slice.snapshot()).state.items).toEqual([buried])
+      expect((yield* Ref.get(slice.state.entityStageFaults)).pending).toEqual([expect.objectContaining({
+        _tag: 'EntityWorldDataFault', source: 'DroppedItemMotion',
+      })])
+      expect(yield* Ref.get(slice.state.operationFailures)).toEqual([])
+    }),
+  )
+
+  it.effect('rests a fully enclosed item and lets it fall again once the block is gone', () =>
+    Effect.gen(function* () {
+      const drop = buried
+      const slice = yield* makeSlice({ drops: { items: [drop] }, blocks: stoneAt(around(8, 64, 8)) })
       yield* slice.step()
       const resting = yield* slice.snapshot()
       expect(resting.state.items).toEqual([{ ...drop, velocity: { x: 0, y: 0, z: 0 } }])

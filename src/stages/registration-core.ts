@@ -354,6 +354,7 @@ import type { EntityWorldCellPosition, EntityWorldQueryFailure } from '../domain
 import type { MobStateRepairFailure } from '../domain/mob/mob-ecosystem.js'
 import type { Damage, DamageApplicationFailure } from '../domain/death-cause.js'
 import { prepareArmorHit } from '../domain/combat/armor.js'
+import { damageArmorWithUnbreaking } from '../domain/combat/equipment-wear.js'
 import {
   resolveHostileContacts,
   resolvePlayerBlastDamage,
@@ -677,6 +678,7 @@ export const resolveArmoredPlayerDamages = (
 type PreparedFirePlayerDamage = Readonly<{
   readonly damages: ReadonlyArray<PlayerDamageEvent>
   readonly changes: ReadonlyArray<ReplicatedOwnerCandidate>
+  readonly seed: number
 }>
 
 type FirePlayerDamagePreparationFailure =
@@ -695,6 +697,7 @@ const prepareFirePlayerDamage = (
   expectedRevision: WorldWriteBatch['expectedWorldRevision'],
   damages: ReadonlyArray<PlayerDamageEvent>,
   damageMultiplier: number,
+  seed: number,
 ): Effect.Effect<Result.Result<PreparedFirePlayerDamage, FirePlayerDamagePreparationFailure>> => Effect.gen(function* () {
   const observed = yield* Effect.result(coordinator.snapshot(ownerId, PlayerStorageSnapshotSchema))
   if (Result.isFailure(observed)) {
@@ -709,6 +712,7 @@ const prepareFirePlayerDamage = (
   }
 
   let storage = observed.success.state
+  let nextSeed = seed
   const resolvedDamages: PlayerDamageEvent[] = []
   for (const event of damages) {
     // Fire produces fixed positive damage, callers skip a zero damage multiplier, and the owner
@@ -716,14 +720,17 @@ const prepareFirePlayerDamage = (
     const resolved = Result.getOrThrow(prepareArmorHit(storage.equipment, event.damage, damageMultiplier))
     resolvedDamages.push({ ...event, damage: resolved.damage })
 
-    for (const slot of resolved.wornSlots) {
-      const damaged = damagePlayerStorageAt(storage, { _tag: 'Equipment', slot }, resolved.durabilityWear)
-      storage = damaged.storage
-    }
+    // Armour wear is a non-negative integer, and the frame seed is the literal default or an earlier roll result.
+    const worn = Result.getOrThrow(
+      damageArmorWithUnbreaking({ storage, seed: nextSeed }, resolved),
+    )
+    storage = worn.storage
+    nextSeed = worn.seed
   }
 
   return Result.succeed({
     damages: resolvedDamages,
+    seed: nextSeed,
     changes: Equal.equals(observed.success.state, storage)
       ? []
       : [{ ownerId, state: storage }],
@@ -2492,7 +2499,7 @@ export type GameplayStageOperationFailure = Readonly<{
     | Readonly<{
         _tag: 'DroppedItemMotionFailure'
         reason: Extract<import('@nerima-games/mc-sim').Projectile, { state: 'despawned' }>['reason']
-          | 'InitialContactFaceUnavailable' | 'SegmentBudgetExceeded'
+          | 'SegmentBudgetExceeded'
       }>
     | WorldCommitCoordinatorError
     | WorldCommitPlanConflict
@@ -2794,11 +2801,16 @@ const makeGameplayFrameStateWithOptions = (
     ? makeEnderDragonEncounterRuntime
     : makeReplicatedEnderDragonEncounterRuntime(options.coordinator))
   const playerStatusEffectModifiers = yield* Ref.make(statusEffectModifiers(emptyStatusEffectState()))
-  const survivalHunger = options === undefined
+  const pendingStatusEffects = yield* Ref.make<ReadonlyArray<ValidatedStatusEffectApplication>>([])
+  const survivalHungerRuntime = options === undefined
     ? yield* makeSurvivalHungerRuntime()
     : options.statusEffectsOwnerId === undefined
       ? yield* makeReplicatedSurvivalHungerRuntime(options.coordinator, options.vitalsOwnerId)
       : yield* Effect.orDie(makeReplicatedSurvivalHungerRuntime(options.coordinator, options.vitalsOwnerId, 'normal', options.statusEffectsOwnerId, playerStatusEffectModifiers))
+  const survivalHunger: SurvivalHungerRuntimeApi = {
+    ...survivalHungerRuntime,
+    respawn: Effect.tap(survivalHungerRuntime.respawn, () => Ref.set(pendingStatusEffects, [])),
+  }
   const operationFailures = yield* Ref.make<ReadonlyArray<GameplayStageOperationFailure>>([])
   const entityStageFaults = yield* Ref.make<Readonly<{
     pending: ReadonlyArray<EntityStageFault>
@@ -2828,7 +2840,6 @@ const makeGameplayFrameStateWithOptions = (
   const lastExperienceOrbPickupTick = yield* Ref.make<SimulationTick | null>(null)
   const unsupportedOperations = yield* Ref.make<ReadonlyArray<GameplayUnsupportedOperation>>([])
   const pendingVillagerTrades = yield* Ref.make<ReadonlyArray<VillagerTradeRequest>>([])
-  const pendingStatusEffects = yield* Ref.make<ReadonlyArray<ValidatedStatusEffectApplication>>([])
   const consumedItems = yield* Ref.make<ReadonlyArray<PlaceableItemType>>([])
   const usedItems = yield* Ref.make<ReadonlyArray<IgnitionItemType>>([])
   const blockUseResults = yield* Ref.make<ReadonlyArray<BlockUseResult>>([])
@@ -4895,6 +4906,7 @@ const stepFireTick = (
       ? Result.succeed({
         damages: statusModifiers.damageTakenMultiplier === 0 ? [] : playerDamages,
         changes: [],
+        seed: casualtyExperience.seed,
       } satisfies PreparedFirePlayerDamage)
       : yield* prepareFirePlayerDamage(
         context.coordinator,
@@ -4902,6 +4914,7 @@ const stepFireTick = (
         expectedRevision,
         playerDamages,
         statusModifiers.damageTakenMultiplier,
+        casualtyExperience.seed,
       )
     if (Result.isFailure(fireDamageResult)) {
       yield* recordGameplayStageFailure(state, {
@@ -5018,7 +5031,7 @@ const stepFireTick = (
         a.position.x - b.position.x || a.position.y - b.position.y || a.position.z - b.position.z),
       burningActors: step.state.burningActors ?? [],
     })
-    yield* Ref.set(state.rollSeed, casualtyExperience.seed)
+    yield* Ref.set(state.rollSeed, fireDamage.seed)
     if (casualtyDrops.drops.length > 0) {
       yield* Ref.update(state.mobDrops, (pending) => [...pending, ...casualtyDrops.drops])
     }
