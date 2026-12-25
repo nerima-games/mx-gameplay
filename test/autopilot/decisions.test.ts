@@ -5,8 +5,8 @@ import { Effect, Option, Result, Schema } from 'effect'
 import { attackerInReach, cookedMeat, afloat, decideEat, decideFetchWater, decideFlee, decideEyes, decideHoleUp, decideLeaveNether, decideTakeCover, joinedBy, leaveQuarry, decidePack, decideReturnTo, decideSparePickaxe, decideSpareSwords, decideStockMeat, decideStockNetherMeat, decideStrike, forgetStairs, keepStairs, nextElementMemory, resumeElement, resumePhases, decideRetreat, turnStairs, wantsSparePickaxe } from '../../src/autopilot/chores.js'
 import { startAutopilot, type AutopilotDecision, type AutopilotMemory } from '../../src/autopilot/decide.js'
 import { cellBefore, gatherStep, HEADINGS, headingTowards, poolCellOf, roomStep, stairStep, tunnelEnds, tunnelStep, type Column, type Heading } from '../../src/autopilot/dig.js'
-import { crossingOf, decideExploring, ExplorationCount, ExplorationDistance, ExplorationKey, shunEndermen, startExploration, type AutopilotExploration } from '../../src/autopilot/explore.js'
-import type { AutopilotIntent } from '../../src/autopilot/intent.js'
+import { countKill, crossingOf, decideExploring, ExplorationCount, ExplorationDistance, ExplorationKey, shunEndermen, startExploration, type AutopilotExploration } from '../../src/autopilot/explore.js'
+import type { AutopilotIntent, AutopilotOutcome } from '../../src/autopilot/intent.js'
 import { observeDistant, type AutopilotObservation } from '../../src/autopilot/observation.js'
 import type { MobBehaviour } from '../../src/domain/entities/mob-frame.js'
 import { GoalStageId } from '../../src/domain/goal-catalog.js'
@@ -230,6 +230,38 @@ describe('chore decisions', () => {
     expect(pace([8.5])).toEqual({ tick: 6100, reason: 'SearchExhausted' })
     // New ground every 5,000 ticks keeps the search going.
     expect(pace(Array.from({ length: 400 }, (_, step) => 8.5 + 16 * Math.floor(step / 100)))).toBeUndefined()
+  })
+
+  it('takes the first forty endermen killed below for headway, whatever they dropped', () => {
+    const killed: AutopilotOutcome = { _tag: 'Completed', killed: true }
+    const search = (memory: AutopilotMemory, tick: number, outcome: AutopilotOutcome | undefined, dimension: string) => {
+      const pose = Schema.decodeUnknownSync(ReplicatedPlayerPoseSchema)({ feetPosition: { x: 8.5, y: 64, z: 8.5, dimension }, yawRadians: 0, pitchRadians: 0 })
+      return decideExploring(memory, see({ tick: SimulationTick(tick), pose }), outcome, (inner) => ({ _tag: 'Continue', memory: inner, intent: { _tag: 'Wait', ticks: NonNegativeTickCount(1000) } }))
+    }
+    const hunt = (outcome: AutopilotOutcome, dimension = 'nether') => {
+      let memory = layered({}, 'ender-pearls')
+      for (let step = 0; step < 400; step += 1) {
+        const tick = 100 + step * 1000
+        const decision = search(memory, tick, step > 0 && step % 5 === 0 ? outcome : undefined, dimension)
+        if (decision._tag !== 'Continue') return { tick, reason: act(decision) }
+        memory = decision.memory
+      }
+      return undefined
+    }
+    expect(hunt({ _tag: 'Completed' })).toEqual({ tick: 6100, reason: 'SearchExhausted' })
+    expect(hunt(killed, 'overworld')).toEqual({ tick: 6100, reason: 'SearchExhausted' })
+    // The fortieth falls at tick 200,100, and those after it do not count.
+    expect(hunt(killed)).toEqual({ tick: 206_100, reason: 'SearchExhausted' })
+    // A kill counts even when the next thing to happen is an interruption.
+    const interrupted = search(layered({}, 'ender-pearls'), 100, undefined, 'nether').memory
+    const after = (outcome: AutopilotOutcome) => {
+      const counted = countKill(interrupted, outcome)
+      const resumed = resumePhases(counted, nextElementMemory(resumeElement(counted, nextElementMemory(counted, stage('cook-meat').objective)), counted.objective), false)
+      return act(search(search(resumed, 200, undefined, 'nether').memory, 6100, undefined, 'nether'))
+    }
+    expect(after(killed)).toMatchObject({ _tag: 'Wait' })
+    expect(after({ _tag: 'Completed' })).toBe('SearchExhausted')
+    expect(countKill(stage('cook-meat'), killed)).toEqual(stage('cook-meat'))
   })
 
   it('strikes the attacker beside it once, with the best sword it has', () => {
