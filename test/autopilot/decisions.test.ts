@@ -1054,7 +1054,7 @@ describe('stronghold decisions', () => {
     const lost = (best: number, misses: number, escaped?: true) => ({ approach: { key, tried: { [key]: { best: ExplorationDistance(best), misses: ExplorationCount(misses), ...(escaped === undefined ? {} : { escaped }) } } } })
     const run = (changes: Partial<AutopilotExploration>) => next(seeking(first, changes), see({}, [['cobblestone', 4], EYES]))
     const begun = run(lost(0, 2))
-    expect(begun.memory.exploration?.approach?.tried[key]).toMatchObject({ best: expect.closeTo(100, 0), misses: 0, escaped: true })
+    expect(begun.memory.exploration?.approach?.tried[key]).toEqual({ best: 0, misses: 0, escaped: true })
     expect(begun.memory.exploration?.last?.key).toMatch(/^reach:/)
     expect(run(lost(110, 0, true)).memory.exploration?.last?.key).toMatch(/^reach:/)
     expect(run(lost(120, 0, true)).memory.exploration?.last?.key).toBe(key)
@@ -1126,14 +1126,13 @@ describe('stronghold decisions', () => {
     expect(act(next(memory(barred), see({ pose })))).toBe('SearchExhausted')
   })
 
-  it('sees to the frames from on top of one, and leaves the lava beside them alone', () => {
+  it('sees to the frames from between them, and leaves the lava beside them alone', () => {
     const frame = cube(8, 6, 10, 'end_portal_frame_filled')
-    const top = (z: number, stronghold: NonNullable<AutopilotExploration['stronghold']> = known) => act(next(seeking(first, { stronghold }), see({ pose: poseAt(8.5, 6, z), blocks: [frame] })))
-    expect(top(12.5)).toMatchObject({ _tag: 'Walk', destination: { x: 8.5, z: 10.5 } })
-    expect(top(4.5)).toMatchObject({ _tag: 'Walk', destination: { x: 8.5, z: 6.5 } })
-    expect(top(12.5, { first })).toEqual(onward)
+    const from = (y: number, stronghold: NonNullable<AutopilotExploration['stronghold']> = known) => act(next(seeking(first, { stronghold }), see({ pose: poseAt(8.5, y, 12.5), blocks: [frame] })))
+    for (const y of [6, 7]) expect(from(y)).toMatchObject({ _tag: 'Walk', destination: { x: 8.5, y: 6, z: 8.5 } })
+    expect(from(6, { first })).toEqual(onward)
     const stairs = { top: BlockAxis(26), heading: 3 as Heading, refused: ExplorationCount(0) }
     const room = see({ pose: poseAt(8.5, 6, 12.5), blocks: [frame, cube(11, 6, 11, 'lava')] }, [['cobblestone', 4]])
-    expect(act(next(seeking(first, { stronghold: known, stairs }), room))).toMatchObject({ _tag: 'Walk', destination: { z: 10.5 } })
+    expect(act(next(seeking(first, { stronghold: known, stairs }), room))).toMatchObject({ _tag: 'Walk', destination: { z: 8.5 } })
   })
 })
