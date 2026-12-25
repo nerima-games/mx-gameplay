@@ -78,6 +78,7 @@ describe('group B decisions at observation boundaries', () => {
     expect(decideGroupB(memory('shelter-or-bed'), flock)).toMatchObject({ _tag: 'Continue', intent: { _tag: 'Select', location: { slotIndex: 1 } } })
     expect(decideGroupB({ ...memory('shelter-or-bed'), selected: { _tag: 'Inventory', slotIndex: 1 } }, flock)).toMatchObject({ _tag: 'Continue', intent: { _tag: 'Attack', target: 'near' } })
     expect(decideGroupB({ ...memory('shelter-or-bed'), selected: { _tag: 'Inventory', slotIndex: 2 } }, flock)).toMatchObject({ _tag: 'Continue', intent: { _tag: 'Attack', target: 'near' } })
+    expect(decideGroupB(memory('shelter-or-bed'), { ...flock, entities: [sheep('far', 2.5, 0.5)] })).toMatchObject({ _tag: 'Continue', intent: { _tag: 'Walk', destination: { x: 2.5, y: 64, z: 1.25 } } })
 
     expect(decideAutopilot(startAutopilot({ start: GoalStageId('torch'), end: GoalStageId('torch') }, RandomSeed(1)), observation(['torch']), undefined)).toMatchObject({ _tag: 'Finished' })
     expect(decideAutopilot(startAutopilot({ start: GoalStageId('planks'), end: GoalStageId('torch') }, RandomSeed(1)), observation(['torch']), undefined)).toMatchObject({ _tag: 'GaveUp', reason: 'UnsupportedObjective' })

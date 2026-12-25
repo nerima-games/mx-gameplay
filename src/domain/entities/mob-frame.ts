@@ -252,6 +252,7 @@ import type {
 import type { BlockPosition } from '@nerima-games/mc-kernel'
 import { entityWorldBlockDataAt, type EntityWorldQueryFailure } from './entity-world-cell.js'
 import { drawRolls, nextRoll, type FrameRollFailure } from '../frame-rolls.js'
+import type { KnockbackDirection } from '../interactions/knockback.js'
 import { carveExplosionCrater } from '../interactions/explosion-crater.js'
 import type { BlockPositionKey, ExplosionExposure } from '@nerima-games/mc-kernel'
 import { CREEPER_FUSE_SECS, DORMANT_FUSE, stepCreeperFuse, type CreeperFuse, type CreeperSenses } from '../mob/creeper-fuse.js'
@@ -315,6 +316,7 @@ import {
   initialMobMovementState,
   mobCanStandAt,
   movementFeetPosition,
+  pushMobMovement,
   mobMovementCell,
   mobMovementReadTracker,
   movementStateForGoal,
@@ -2012,6 +2014,19 @@ const movementHasMomentum = (movement: MobMovementState | undefined): boolean =>
     movement.body.vz !== 0
   )
 
+/** Flying and swimming kinds that have no behaviour here, so their movement profile says they walk. */
+const FLOATING_KINDS_WITHOUT_BEHAVIOUR: ReadonlySet<string> = new Set([
+  'allay', 'ender_dragon', 'parrot', 'phantom', 'vex', 'wither',
+  'axolotl', 'cod', 'dolphin', 'elder_guardian', 'glow_squid', 'guardian', 'pufferfish', 'salmon', 'tadpole', 'tropical_fish',
+])
+
+/** The interrupted fall of a mob that has no goal to walk to. */
+const unfinishedFallOf = (kind: EntityKind, snapshot: HostileMobSnapshot | undefined): MobMovementState | undefined => {
+  const movement = snapshot?.movement
+  if (movement === undefined || !movementHasMomentum(movement) || FLOATING_KINDS_WITHOUT_BEHAVIOUR.has(kind)) return undefined
+  return movement.profile.kind === 'swimmer' || movement.profile.kind === 'flyer' ? undefined : movement
+}
+
 const movementGoalFor = (
   entity: MobEntity,
   ecosystem: EcosystemMobState,
@@ -2033,9 +2048,10 @@ export const hasMobMovementCandidates = (
 ): boolean => roster.entities.some((entity) => {
   if (entity.dimension !== undefined && entity.dimension !== dimension) return false
   const ecosystemResult = ecosystemStateForMovement(entity)
-  if (Result.isFailure(ecosystemResult) || ecosystemResult.success === undefined) return false
+  if (Result.isFailure(ecosystemResult)) return false
   const ecosystem = ecosystemResult.success
   const snapshot = isHostileMobSnapshot(entity.behaviour) ? entity.behaviour : undefined
+  if (ecosystem === undefined) return unfinishedFallOf(entity.kind, snapshot) !== undefined
   const previous = snapshot?.movement ?? ecosystem.movement
   return movementGoalDiffers(entity, movementGoalFor(entity, ecosystem, target)) || movementHasMomentum(previous)
 })
@@ -2066,6 +2082,93 @@ const standingGoalFor = (
   return goal
 }
 
+/** `movement` with the body of an animal of this age, or `movement` itself when the size already fits. */
+const movementAtGrownSize = (
+  entity: MobEntity,
+  ecosystem: EcosystemMobState,
+  movement: MobMovementState,
+): MobMovementState => {
+  if (ecosystem.animal === undefined) return movement
+  const dimensions = entityMovementDimensionsOf(entity.kind)
+  const scale = ecosystem.animal.growthTicks > 0 ? 0.5 : 1
+  const width = BlockLength(dimensions.width * scale)
+  const height = BlockLength(dimensions.height * scale)
+  if (movement.profile.width === width && movement.profile.height === height) return movement
+  return {
+    ...movement,
+    profile: { ...movement.profile, width, height },
+    body: { ...movement.body, y: CentreY(entity.feetPosition.y + height / 2) },
+    path: [],
+    pathIndex: NonNegativeTickCount(0),
+    stuckTicks: NonNegativeTickCount(0),
+  }
+}
+
+const mobWithMovement = (
+  entity: MobEntity,
+  ecosystem: EcosystemMobState,
+  movement: MobMovementState,
+  feetPosition: Position,
+): MobEntity => {
+  const behaviour: MobBehaviour = isHostileMobSnapshot(entity.behaviour)
+    ? { ...entity.behaviour, movement }
+    : isFuse(entity.behaviour)
+      ? hostileMobSnapshot(entity.behaviour, { movement })
+      : { ...ecosystem, movement }
+  return { ...entity, feetPosition, behaviour }
+}
+
+/** One hit's push: which mob, which way, and how far when nothing is in the way. */
+export type MobKnockback = Readonly<{
+  id: EntityId
+  direction: KnockbackDirection
+  distance: BlockLength
+}>
+
+/**
+ * Push each struck mob along its knockback, up to the first solid block. The mob's
+ * stored movement goes with it, so its next step starts from where it was pushed.
+ * A mob whose surroundings cannot be read stays where it is.
+ */
+export const planMobKnockbackRoster = (
+  roster: MobRoster,
+  knockbacks: ReadonlyArray<MobKnockback>,
+  world: MobMovementWorldAdapter,
+): MobRoster => {
+  if (knockbacks.length === 0) return roster
+  const entities = roster.entities.map((entity) => knockbacks.reduce(
+    (pushed, knockback) => knockback.id === entity.id ? pushedMob(pushed, knockback, world) : pushed,
+    entity,
+  ))
+  return retainMobMetadata({ ...roster, entities }, roster)
+}
+
+const pushedMob = (entity: MobEntity, knockback: MobKnockback, world: MobMovementWorldAdapter): MobEntity => {
+  // A shulker is fixed to its block.
+  if (entity.kind === SHULKER_KIND) return entity
+  const ecosystemResult = ecosystemStateForMovement(entity)
+  if (Result.isFailure(ecosystemResult)) return entity
+  const ecosystem = ecosystemResult.success
+  const stored = isHostileMobSnapshot(entity.behaviour) && entity.behaviour.movement !== undefined
+    ? entity.behaviour.movement
+    : ecosystem?.movement
+  const current = stored ?? initialMobMovementState(entity.id, entity.kind, entity.feetPosition, entity.feetPosition)
+  if (current === undefined) return entity
+  world.resetQueryFailure()
+  const moved = pushMobMovement(
+    ecosystem === undefined ? current : movementAtGrownSize(entity, ecosystem, current),
+    knockback.direction,
+    knockback.distance,
+    world,
+    entity.kind === 'drowned',
+  )
+  if (moved === undefined) return entity
+  const feet = movementFeetPosition(moved)
+  if (ecosystem !== undefined) return mobWithMovement(entity, ecosystem, moved, feet)
+  const snapshot = entity.behaviour === undefined ? hostileMobSnapshot(undefined) : entity.behaviour
+  return { ...entity, feetPosition: feet, behaviour: isHostileMobSnapshot(snapshot) ? { ...snapshot, movement: moved } : snapshot }
+}
+
 /** A path search that failed, with everything its result depended on. */
 export type FailedMobPathSearch = Readonly<{
   movement: MobMovementState
@@ -2089,16 +2192,19 @@ export const planMobMovementRoster = (
   failedSearches: FailedMobPathSearches
 }>, never> => {
   const entries: Array<Readonly<{ entity: MobEntity; movement: MobMovementState; snapshot?: HostileMobSnapshot; ecosystem: EcosystemMobState }>> = []
+  const falls: Array<Readonly<{ entity: MobEntity; snapshot: HostileMobSnapshot; movement: MobMovementState }>> = []
   const faults: MobMovementRosterFault[] = []
   for (const entity of roster.entities) {
     if (entity.dimension !== undefined && entity.dimension !== dimension) continue
     const snapshot = isHostileMobSnapshot(entity.behaviour) ? entity.behaviour : undefined
-    if (entity.kind === ENDERMAN_KIND && (
+    const standsStill = entity.kind === ENDERMAN_KIND && (
       endermanGaze.target === undefined ||
       (snapshot?.endermanAnger?.stareTicks === 5 && simulationTick >= snapshot.endermanAnger.expiresAt) ||
       (endermanGaze.looking.has(entity.id) && target !== undefined && distanceBetween(entity.feetPosition, target) <= 16) ||
-      snapshot?.endermanAnger?.target !== endermanGaze.target)) continue
-    const ecosystemResult = ecosystemStateForMovement(entity)
+      snapshot?.endermanAnger?.target !== endermanGaze.target)
+    const ecosystemResult: ReturnType<typeof ecosystemStateForMovement> = standsStill
+      ? Result.succeed(undefined)
+      : ecosystemStateForMovement(entity)
     if (Result.isFailure(ecosystemResult)) {
       faults.push({
         _tag: 'MobMovementRosterFailure',
@@ -2110,7 +2216,11 @@ export const planMobMovementRoster = (
       continue
     }
     const ecosystem = ecosystemResult.success
-    if (ecosystem === undefined) continue
+    if (ecosystem === undefined) {
+      const movement = unfinishedFallOf(entity.kind, snapshot)
+      if (snapshot !== undefined && movement !== undefined) falls.push({ entity, snapshot, movement })
+      continue
+    }
     const previous = snapshot?.movement ?? ecosystem.movement
     const wanted = movementGoalFor(entity, ecosystem, target)
     if (!movementGoalDiffers(entity, wanted) && !movementHasMomentum(previous)) continue
@@ -2140,17 +2250,7 @@ export const planMobMovementRoster = (
     let movement = previous === undefined || (mode !== undefined && previous.profile.kind !== mode)
       ? initialMobMovementState(entity.id, entity.kind, entity.feetPosition, goal, mode)
       : movementStateForGoal(previous, goal)
-    if (movement !== undefined && ecosystem.animal !== undefined) {
-      const dimensions = entityMovementDimensionsOf(entity.kind)
-      const scale = ecosystem.animal.growthTicks > 0 ? 0.5 : 1
-      const width = BlockLength(dimensions.width * scale)
-      const height = BlockLength(dimensions.height * scale)
-      if (movement.profile.width !== width || movement.profile.height !== height) {
-        movement = { ...movement, profile: { ...movement.profile, width, height },
-          body: { ...movement.body, y: CentreY(entity.feetPosition.y + height / 2) },
-          path: [], pathIndex: NonNegativeTickCount(0), stuckTicks: NonNegativeTickCount(0) }
-      }
-    }
+    if (movement !== undefined) movement = movementAtGrownSize(entity, ecosystem, movement)
     if (movement === undefined) {
       faults.push(previous === undefined
         ? { _tag: 'MobMovementRosterFailure', reason: 'invalid-state', entityId: entity.id }
@@ -2158,6 +2258,34 @@ export const planMobMovementRoster = (
       continue
     }
     entries.push({ entity, movement, ...(snapshot === undefined ? {} : { snapshot }), ecosystem })
+  }
+  const fallStep = (entityId: EntityId, movement: MobMovementState): MobMovementState | undefined => {
+    const fallen = stepMobWithoutPath(movement, world)
+    if (Result.isFailure(fallen)) {
+      faults.push({ _tag: 'MobMovementRosterFailure', reason: 'step-failed', entityId,
+        failure: { _tag: 'MobMovementPhysicsFailure', index: NonNegativeTickCount(0), reason: 'step-body-failed' } })
+      return undefined
+    }
+    const worldFailure = world.queryFailure()
+    if (worldFailure !== undefined) {
+      faults.push({ _tag: 'MobMovementRosterFailure', reason: 'world-query-failed', entityId, worldFailure })
+      return undefined
+    }
+    return fallen.success
+  }
+  const dropped = new Map<MobEntity, MobEntity>()
+  for (const { entity, snapshot, movement } of falls) {
+    world.resetQueryFailure()
+    const next = fallStep(entity.id, movement)
+    if (next === undefined) continue
+    const overlapsUnloaded = world.bodyOverlapsUnloadedCell(next)
+    if (Result.isFailure(overlapsUnloaded)) {
+      faults.push({ _tag: 'MobMovementRosterFailure', reason: 'world-query-failed', entityId: entity.id,
+        worldFailure: overlapsUnloaded.failure })
+      continue
+    }
+    if (overlapsUnloaded.success) continue
+    dropped.set(entity, { ...entity, feetPosition: movementFeetPosition(next), behaviour: { ...snapshot, movement: next } })
   }
   const updated = new Map<MobEntity, Readonly<{
     entry: (typeof entries)[number]
@@ -2263,22 +2391,13 @@ export const planMobMovementRoster = (
       if (replayed === undefined && tracker !== undefined) {
         failedSearches.set(entry.entity.id, { movement: entry.movement, footprint: tracker.footprint(), step: simResult })
       }
-      const fallen = stepMobWithoutPath(entry.movement, world)
-      if (Result.isFailure(fallen)) {
-        faults.push({ _tag: 'MobMovementRosterFailure', reason: 'step-failed', entityId: entry.entity.id,
-          failure: { _tag: 'MobMovementPhysicsFailure', index: NonNegativeTickCount(0), reason: 'step-body-failed' } })
-        continue
-      }
-      const fallFailure = world.queryFailure()
-      if (fallFailure !== undefined) {
-        faults.push({ _tag: 'MobMovementRosterFailure', reason: 'world-query-failed', entityId: entry.entity.id, worldFailure: fallFailure })
-        continue
-      }
-      if (fallen.success === entry.movement) {
+      const fallen = fallStep(entry.entity.id, entry.movement)
+      if (fallen === undefined) continue
+      if (fallen === entry.movement) {
         updated.set(entry.entity, { entry, movement: entry.movement, feet: entry.entity.feetPosition })
         continue
       }
-      next = fallen.success
+      next = fallen
     } else {
       next = outcome.state
     }
@@ -2302,19 +2421,8 @@ export const planMobMovementRoster = (
 
   const entities = roster.entities.map((entity) => {
     const next = updated.get(entity)
-    if (next === undefined) return entity
-    const { snapshot, ecosystem } = next.entry
-    const { movement, feet } = next
-    const behaviour: MobBehaviour = snapshot !== undefined
-      ? { ...snapshot, movement }
-      : isFuse(entity.behaviour)
-        ? hostileMobSnapshot(entity.behaviour, { movement })
-        : { ...ecosystem, movement }
-    return {
-      ...entity,
-      feetPosition: feet,
-      behaviour,
-    }
+    if (next === undefined) return dropped.get(entity) ?? entity
+    return mobWithMovement(entity, next.entry.ecosystem, next.movement, next.feet)
   })
   return Result.succeed({ roster: retainMobMetadata({ ...roster, entities }, roster), faults, failedSearches })
 }
@@ -2355,6 +2463,13 @@ export const resolveEndermanTeleportProbes = (
     return resolved.faults
   })
 
+/** The stored body still stands where the mob left, so its next step would take the mob back there. */
+const withoutStoredMovement = (behaviour: MobBehaviour): MobBehaviour => {
+  if (!isHostileMobSnapshot(behaviour)) return behaviour
+  const { movement: _, ...rest } = behaviour
+  return rest
+}
+
 /** Resolve teleport probes against the world, then return a roster candidate. */
 export const planEndermanTeleportRoster = (
   roster: MobRoster,
@@ -2376,7 +2491,7 @@ export const planEndermanTeleportRoster = (
           transition: changed({
             feetPosition: destination,
             healthPoints: entity.healthPoints,
-            behaviour: entity.behaviour,
+            behaviour: withoutStoredMovement(entity.behaviour),
           }),
           emit: undefined,
         }

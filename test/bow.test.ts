@@ -65,7 +65,6 @@ import {
 } from '../src/stages/gameplay-owner-registrations'
 import type { GameplayStageCommitServices } from '../src/stages/registration-core'
 import {
-  drainBowKnockbacks,
   drainBowShotResults,
   gameplayStages,
   makeGameplayFrameStateForOwner,
@@ -89,7 +88,9 @@ import { makeEntityManagerDouble } from './support/entity-manager-double'
 import { makePlayerServiceDouble } from './support/player-service-double'
 import { makeInventoryDouble } from './support/inventory-service-double'
 import { makeGameplayCommitServices } from './support/transactional-stage-doubles'
-import { runFrame } from './support/frame-runner'
+import { FRAME_DELTA, runFrame } from './support/frame-runner'
+import { FrameServicesLayer } from './support/frame-services'
+import { GAMEPLAY_STAGE_IDS } from '../src/stages/stage-ids'
 import { Ref } from 'effect'
 
 const knockbackDirection = (...args: Parameters<typeof knockbackDirectionResult>) =>
@@ -1092,6 +1093,14 @@ const ownerStorage = (commit: GameplayStageCommitServices) =>
     ({ state }) => state,
   )
 
+/** `gameplay:entities` consumes the queued pushes, so a test that reads the queue stops before it. */
+const runInteractions = (stages: ReturnType<typeof gameplayStages>) =>
+  Effect.gen(function* () {
+    const interactions = stages.find(({ id }) => id === GAMEPLAY_STAGE_IDS.interactions)
+    if (interactions === undefined) throw new Error('the interactions stage is not registered')
+    yield* interactions.run(FRAME_DELTA).pipe(Effect.provide(FrameServicesLayer))
+  })
+
 /** A mob standing dead ahead of `EYE`, at the centre of the crosshair. */
 const AHEAD: EntityRoster<MobBehaviour> = {
   entities: [
@@ -1149,10 +1158,10 @@ inventory: { mode: 'creative', slotIndex: 0 },
         { origin: EYE, dirX: 0, dirY: 0, dirZ: 1, chargeSecs: BOW_MIN_CHARGE_SECS / 2 , inventory: { mode: 'creative', slotIndex: 0 }},
       ])
 
-      yield* runFrame(stages)
+      yield* runInteractions(stages)
 
       expect((yield* ownerRoster(commit)).entities[0]?.healthPoints).toBe(20)
-      expect(yield* Ref.get(state.bowKnockbacks)).toStrictEqual([])
+      expect(yield* Ref.get(state.pendingMobKnockbacks)).toStrictEqual([])
     }),
   )
 
@@ -1211,7 +1220,7 @@ inventory: { mode: 'creative', slotIndex: 0 },
     }),
   )
 
-  it.effect('the shove is computed and parked, because nothing here can deliver it', () =>
+  it.effect('the shove points away from where the server says the player stands', () =>
     Effect.gen(function* () {
       const { state, stages } = yield* scene(AHEAD, undefined, {
         playerPose: {
@@ -1224,9 +1233,9 @@ inventory: { mode: 'creative', slotIndex: 0 },
         { origin: EYE, dirX: 0, dirY: 0, dirZ: 1, chargeSecs: BOW_FULL_CHARGE_SECS , inventory: { mode: 'creative', slotIndex: 0 }},
       ])
 
-      yield* runFrame(stages)
+      yield* runInteractions(stages)
 
-      const shoves = yield* Ref.get(state.bowKnockbacks)
+      const shoves = yield* Ref.get(state.pendingMobKnockbacks)
       expect(shoves).toHaveLength(1)
       expect(shoves[0]?.id).toBe('target')
       // This legacy request starts at the fixture origin, but the server pose
@@ -1240,19 +1249,18 @@ inventory: { mode: 'creative', slotIndex: 0 },
     }),
   )
 
-  it.effect('drains each parked bow knockback exactly once', () =>
+  it.effect('a plain bow pushes its target as far as a plain melee hit', () =>
     Effect.gen(function* () {
       const { state, stages } = yield* scene(AHEAD)
       yield* Ref.set(state.pendingBowShots, [
         { origin: EYE, dirX: 0, dirY: 0, dirZ: 1, chargeSecs: BOW_FULL_CHARGE_SECS, inventory: { mode: 'creative', slotIndex: 0 } },
       ])
 
-      yield* runFrame(stages)
+      yield* runInteractions(stages)
 
-      expect(yield* drainBowKnockbacks(state)).toStrictEqual([
-        { id: 'target', direction: { _tag: 'Away', x: 0, z: 1 } },
+      expect(yield* Ref.get(state.pendingMobKnockbacks)).toStrictEqual([
+        { id: 'target', direction: { _tag: 'Away', x: 0, z: 1 }, distance: 0.35 },
       ])
-      expect(yield* drainBowKnockbacks(state)).toStrictEqual([])
     }),
   )
 
@@ -1264,10 +1272,10 @@ inventory: { mode: 'creative', slotIndex: 0 },
         { origin: EYE, dirX: 0, dirY: 1, dirZ: 0, chargeSecs: BOW_FULL_CHARGE_SECS , inventory: { mode: 'creative', slotIndex: 0 }},
       ])
 
-      yield* runFrame(stages)
+      yield* runInteractions(stages)
 
       expect((yield* ownerRoster(commit)).entities[0]?.healthPoints).toBe(20)
-      expect(yield* Ref.get(state.bowKnockbacks)).toStrictEqual([])
+      expect(yield* Ref.get(state.pendingMobKnockbacks)).toStrictEqual([])
     }),
   )
 
@@ -1312,10 +1320,10 @@ inventory: { mode: 'creative', slotIndex: 0 },
     Effect.gen(function* () {
       const { state, commit, stages } = yield* scene(AHEAD)
 
-      yield* runFrame(stages)
+      yield* runInteractions(stages)
 
       expect((yield* ownerRoster(commit)).entities[0]?.healthPoints).toBe(20)
-      expect(yield* Ref.get(state.bowKnockbacks)).toStrictEqual([])
+      expect(yield* Ref.get(state.pendingMobKnockbacks)).toStrictEqual([])
     }),
   )
 
@@ -1384,19 +1392,19 @@ inventory: { mode: 'creative', slotIndex: 0 },
         },
       ])
 
-      yield* runFrame(stages)
+      yield* runInteractions(stages)
 
       const roster = yield* ownerRoster(commit)
       const storage = yield* ownerStorage(commit)
       const fire = yield* Ref.get(state.fireLifecycle)
-      const knockbacks = yield* drainBowKnockbacks(state)
+      const knockbacks = yield* Ref.get(state.pendingMobKnockbacks)
       expect(roster.entities[0]?.healthPoints).toBe(2)
       expect(storage.inventory.slots[0]).toStrictEqual(enchantedBow)
       expect(storage.inventory.slots[1]).toMatchObject({ item: 'arrow', count: 1 })
       expect(storage.inventoryDurability[0]).toStrictEqual({ current: 384, max: 384 })
       expect(yield* Ref.get(state.rollSeed)).not.toBe(3)
       expect(knockbacks).toHaveLength(2)
-      expect(knockbacks.map(({ strength }) => strength)).toStrictEqual([6, 6])
+      expect(knockbacks.map(({ distance }) => distance)).toStrictEqual([1.225, 1.225])
       expect(fire.burningActors).toMatchObject([{
         id: 'target',
         kind: 'entity',

@@ -135,6 +135,7 @@ import {
   planMobDamageRoster,
   planMobExplosionRoster,
   hasMobMovementCandidates,
+  planMobKnockbackRoster,
   planMobMovementRoster,
   clearEndermanAnger,
   planMobRosterSweep,
@@ -1941,7 +1942,10 @@ const runMobSimulation = (
   dt: DeltaTimeSecs,
 ): Effect.Effect<undefined, unknown> => Effect.gen(function* () {
   const { state, store, commit } = context
-  if (context.options.mobSimulation === false) return
+  if (context.options.mobSimulation === false) {
+    yield* Ref.set(state.pendingMobKnockbacks, [])
+    return
+  }
   if (commit === undefined) {
     yield* unsupportedMobSimulation(state, 'WorldCommitCoordinatorUnavailable')
     return
@@ -2113,8 +2117,10 @@ const runMobSimulation = (
     }
   }
   tickRoster = { ...tickRoster, entities: tickRoster.entities.filter(({ id }) => !faultedEntities.has(id)) }
+  const knockbacks = yield* Ref.get(state.pendingMobKnockbacks)
   const hasMovableMob = hasMobMovementCandidates(tickRoster, dimension, playerPosition) ||
-    endermanLooking.size > 0
+    endermanLooking.size > 0 ||
+    tickRoster.entities.some(({ id }) => knockbacks.some((knockback) => knockback.id === id))
   const movementCoords = mobMovementChunkCoords(tickRoster, playerPosition)
   const hasUndeadForDaylight = hasUndeadDaylightCandidates(tickRoster, dimension)
   let movementWindow: import('../domain/chunk-window.js').ChunkWindow | undefined = undefined
@@ -2212,7 +2218,9 @@ const runMobSimulation = (
         faults: [] as ReadonlyArray<MobMovementRosterFault>,
         failedSearches: new Map() as FailedMobPathSearches,
       }
-    : Result.getOrThrow(planMobMovementRoster(courtshipRoster, playerPosition, movementWorld, stageTick, dimension,
+    : Result.getOrThrow(planMobMovementRoster(
+      planMobKnockbackRoster(courtshipRoster, knockbacks, movementWorld),
+      playerPosition, movementWorld, stageTick, dimension,
       { target: endermanTarget, looking: endermanLooking, visible: endermanVisible }, failedPathSearches))
   // No rollback if the commit below fails: every record is re-checked against the world before use.
   yield* Ref.set(state.failedPathSearches, movement.failedSearches)
@@ -2947,6 +2955,7 @@ const runMobSimulation = (
     }
     yield* commit.coordinator.commit(request)
   }
+  yield* Ref.update(state.pendingMobKnockbacks, (pending) => pending.slice(knockbacks.length))
   yield* Ref.set(state.rollSeed, nextRollSeed)
   yield* Ref.set(state.animalCourtship, { tick: stageTick, pairs: breedingUnavailable
     ? [...courtship.ongoing, ...courtship.completed.map((pair) => ({ ...pair, ticks: NonNegativeTickCount(59) }))]
