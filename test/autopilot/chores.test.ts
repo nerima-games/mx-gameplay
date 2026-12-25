@@ -2,10 +2,10 @@ import { describe, expect, it } from '@effect/vitest'
 import { BlockAxis, blockIdOf, BlockIdSchema, InterpolationFraction, RandomSeed, StackCount } from '@nerima-games/mc-kernel'
 import { itemStack, PlayerStorageSnapshotSchema, ReplicatedPlayerPoseSchema, timeOfDay } from '@nerima-games/mc-sim'
 import { Effect, Option, Result, Schema } from 'effect'
-import { interruptOf, runFullRun } from '../../apps/progression-bot/full-run.js'
+import { interruptOf, RUN_ELEMENTS, runFullRun } from '../../apps/progression-bot/full-run.js'
 import { makeBotSession, runProgressionBot } from '../../apps/progression-bot/main.js'
-import { decideStockMeat, nextElementMemory, resumeElement } from '../../src/autopilot/chores.js'
-import { startAutopilot } from '../../src/autopilot/decide.js'
+import { decideSparePickaxe, decideStockMeat, keepStairs, nextElementMemory, resumeElement } from '../../src/autopilot/chores.js'
+import { startAutopilot, type AutopilotMemory } from '../../src/autopilot/decide.js'
 import { ExplorationCount, ExplorationKey, startExploration } from '../../src/autopilot/explore.js'
 import type { AutopilotObservation } from '../../src/autopilot/observation.js'
 import type { MobBehaviour } from '../../src/domain/entities/mob-frame.js'
@@ -127,4 +127,38 @@ describe('chores', () => {
     expect((yield* runtime.observe).pose.feetPosition.y).toBeGreaterThanOrEqual(64)
     expect((yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints).toBe(20)
   }))
+
+  it.effect('makes another pickaxe down a shaft when the one in use has ten blocks left', () => Effect.gen(function* () {
+    const blocks = new Map<string, typeof BlockIdSchema.Type>()
+    for (let x = 0; x < 16; x += 1) for (let z = 0; z < 16; z += 1) for (let y = 20; y <= 30; y += 1) blocks.set(`${x},${y},${z}`, block('stone'))
+    for (const y of [24, 25]) blocks.delete(`8,${y},8`)
+    const world = yield* makeInMemoryWorld<MobBehaviour>({
+      world: { blocks, loaded: ['0,0'] },
+      inventory: items([['stone_pickaxe', 1], ['cobblestone', 3], ['oak_log', 2]]),
+      spawnPose: { feetPosition: position(8.5, 24, 8.5), yawRadians: 0, pitchRadians: 0 },
+    })
+    const stores = { forDimension: () => world.chunkStore }
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
+    const iron = { start: GoalStageId('iron-pickaxe'), end: GoalStageId('iron-pickaxe') }
+    const frame = yield* runtime.observe
+    const pose = Schema.decodeUnknownSync(ReplicatedPlayerPoseSchema)({ feetPosition: { x: 8.5, y: 24, z: 8.5, dimension: 'overworld' }, yawRadians: 0, pitchRadians: 0 })
+    let memory: AutopilotMemory = { ...startAutopilot(iron, RandomSeed(1)), exploration: { ...startExploration({ pose, tick: frame.tick }), stairs: { top: BlockAxis(64), heading: 0, refused: ExplorationCount(0) } } }
+    const session = makeBotSession()
+    let interrupt: ReturnType<typeof interruptOf>
+    // Cutting on with the pickaxe wears it down until the run asks for a new one.
+    const cut = yield* runProgressionBot(runtime, stores, iron, RandomSeed(1), (seen, current) => (interrupt = interruptOf(seen, current)) !== undefined || seen.tick > 5000, { memory, session, decide: (current) => ({ _tag: 'GaveUp', memory: current, reason: 'NoVisibleOre' }) })
+    expect(cut._tag).toBe('Stopped')
+    expect(interrupt).toBe('tool')
+    memory = keepStairs(cut.memory, nextElementMemory(cut.memory, iron))
+    const made = yield* runProgressionBot(runtime, stores, iron, RandomSeed(1), undefined, { memory, session, decide: decideSparePickaxe })
+    expect(made).toMatchObject({ _tag: 'Finished' })
+    expect(yield* countOf(runtime, 'stone_pickaxe')).toBe(2)
+    expect(interruptOf({ ...(cut as Extract<typeof cut, { _tag: 'Stopped' }>).observation, storage: (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)).state }, made.memory)).toBeUndefined()
+  }))
+
+  it('fetches water after the bucket is made and before going down for lava', () => {
+    const at = (element: string) => RUN_ELEMENTS.findIndex((candidate) => candidate === element)
+    expect(at('bucket')).toBeLessThan(at('fetch-water'))
+    expect(at('fetch-water')).toBeLessThan(at('obsidian'))
+  })
 })

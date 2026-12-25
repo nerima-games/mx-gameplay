@@ -8,6 +8,7 @@ import { VANILLA_FUEL_RULES, VANILLA_SMELTING_RECIPES, craftGrid } from '@nerima
 import type { EntityKind } from '@nerima-games/mc-sim'
 import { Array as Arr, Brand, Option, Result } from 'effect'
 import { startAutopilot, type AutopilotDecision, type AutopilotMemory, type AutopilotObjective } from './decide.js'
+import { pickaxeUses } from './dig.js'
 import { ExplorationCount, ExplorationKey, type AutopilotExploration } from './explore.js'
 import type { AutopilotIntent, AutopilotOutcome } from './intent.js'
 import type { AutopilotObservation } from './observation.js'
@@ -20,9 +21,16 @@ export const MEAT_STOCK = 8
 /** Eating stops here; a fuller bar would waste the meat. */
 export const FED_HUNGER = 18
 const FLEE_DISTANCE = 8
+/** Wood for the fuel, sticks and tables of the tools made underground. */
+const LOG_STOCK = 12
+/** With this few blocks left to cut, a new pickaxe is made while the old one still can. */
+const WORN_USES = 10
 const TICKS_PER_SECOND = 20
 
 const planksGrid = Result.getOrThrow(craftGrid(1, 1, ['oak_log']))
+const tableGrid = Result.getOrThrow(craftGrid(2, 2, ['oak_planks', 'oak_planks', 'oak_planks', 'oak_planks']))
+const sticksGrid = Result.getOrThrow(craftGrid(1, 2, ['oak_planks', 'oak_planks']))
+const stonePickaxeGrid = Result.getOrThrow(craftGrid(3, 3, ['cobblestone', 'cobblestone', 'cobblestone', undefined, 'stick', undefined, undefined, 'stick', undefined]))
 const furnaceGrid = Result.getOrThrow(craftGrid(3, 3, ['cobblestone', 'cobblestone', 'cobblestone', 'cobblestone', undefined, 'cobblestone', 'cobblestone', 'cobblestone', 'cobblestone']))
 
 const burnSecs = (fuel: string) => Number(Option.getOrThrow(Arr.findFirst(VANILLA_FUEL_RULES, (rule) => rule.fuel === fuel)).burnTimeSecs)
@@ -49,6 +57,12 @@ export const nextElementMemory = (memory: AutopilotMemory, objective: AutopilotO
   ...(memory.end === undefined ? {} : { end: memory.end }),
 })
 
+/** Down a hole, the next element starts from its bottom: the staircase is still the way out, whatever the element is for. */
+export const keepStairs = (from: AutopilotMemory, to: AutopilotMemory): AutopilotMemory => {
+  const { stairs, lowest } = from.exploration ?? {}
+  return to.exploration === undefined || stairs === undefined ? to : { ...to, exploration: { ...to.exploration, stairs, ...(lowest === undefined ? {} : { lowest }) } }
+}
+
 /**
  * An interruption is a detour: the element goes on under its own objective, with
  * the staircase it was using and the ground it had covered.
@@ -69,6 +83,58 @@ const holding = (memory: AutopilotMemory, observation: AutopilotObservation, ite
   return selected === item ? undefined : continueWith(memory, { _tag: 'Select', location: { _tag: 'Inventory', slotIndex: slots.findIndex((slot) => slot?.item === item) } })
 }
 
+const nearestSeen = (observation: AutopilotObservation, type: string): AutopilotObservation['blocks'][number] | undefined => {
+  const feet = observation.pose.feetPosition
+  const away = ({ position: at }: AutopilotObservation['blocks'][number]) => Math.hypot(at.x + 0.5 - feet.x, at.z + 0.5 - feet.z)
+  return observation.blocks.filter((block) => Result.getOrThrow(blockTypeOfId(block.block)) === type).sort((a, b) => away(a) - away(b))[0]
+}
+
+/** Put a held station down on a floor block next to the player that has nothing on it. */
+const placeBeside = (memory: AutopilotMemory, observation: AutopilotObservation, item: ItemType): AutopilotDecision => {
+  const feet = observation.pose.feetPosition
+  const support = observation.blocks.find((block) => block.position.y === Math.floor(feet.y) - 1 && (block.position.x !== Math.floor(feet.x) || block.position.z !== Math.floor(feet.z))
+    && !observation.blocks.some((other) => other.position.x === block.position.x && other.position.y === block.position.y + 1 && other.position.z === block.position.z))
+  if (support === undefined) return { _tag: 'GaveUp', memory, reason: 'NoPlacementSpace' }
+  return holding(memory, observation, item) ?? continueWith(memory, { _tag: 'Place', target: blockPosition(support.position.x, BlockAxis(support.position.y + 1), support.position.z) })
+}
+
+const logsToPlanks = (memory: AutopilotMemory, observation: AutopilotObservation): AutopilotDecision =>
+  count(observation, 'oak_log') > 0 ? continueWith(memory, { _tag: 'Craft', grid: planksGrid }) : { _tag: 'GaveUp', memory, reason: 'NoVisibleLog' }
+
+/** Gather what the way down uses up and does not offer: a table and wood. */
+export const decidePack: Chore = (memory, observation) => {
+  if (count(observation, 'crafting_table') === 0) return count(observation, 'oak_planks') >= 4 ? continueWith(memory, { _tag: 'Craft', grid: tableGrid }) : logsToPlanks(memory, observation)
+  if (count(observation, 'oak_log') >= LOG_STOCK) return { _tag: 'Finished', memory }
+  const log = nearestSeen(observation, 'oak_log')
+  return log === undefined ? { _tag: 'GaveUp', memory, reason: 'NoVisibleLog' } : continueWith(memory, { _tag: 'Break', target: log.position })
+}
+
+/** Fill the bucket, since there is no water where the lava is. */
+export const decideFetchWater: Chore = (memory, observation) => {
+  if (count(observation, 'water_bucket') > 0) return { _tag: 'Finished', memory }
+  const water = nearestSeen(observation, 'water')
+  if (water === undefined) return { _tag: 'GaveUp', memory, reason: 'NoVisibleFluid' }
+  return holding(memory, observation, 'bucket') ?? continueWith(memory, { _tag: 'UseBlock', target: water.position })
+}
+
+/** Whether the pickaxes are nearly worn out while there is still what another one takes. */
+export const wantsSparePickaxe = (observation: AutopilotObservation): boolean => {
+  if (pickaxeUses(observation) > WORN_USES || count(observation, 'cobblestone') < 3) return false
+  const wood = count(observation, 'oak_planks') + count(observation, 'oak_log') * 4
+  return wood >= (count(observation, 'stick') < 2 ? 2 : 0) + (count(observation, 'crafting_table') === 0 ? 4 : 0)
+}
+
+/** Make another stone pickaxe on the spot. */
+export const decideSparePickaxe: Chore = (memory, observation) => {
+  if (!wantsSparePickaxe(observation)) return { _tag: 'Finished', memory }
+  const planks = count(observation, 'oak_planks')
+  if (count(observation, 'stick') < 2) return planks >= 2 ? continueWith(memory, { _tag: 'Craft', grid: sticksGrid }) : logsToPlanks(memory, observation)
+  const table = nearestSeen(observation, 'crafting_table')
+  if (table !== undefined) return continueWith(memory, { _tag: 'Craft', grid: stonePickaxeGrid, station: table.position })
+  if (count(observation, 'crafting_table') > 0) return placeBeside(memory, observation, 'crafting_table')
+  return planks >= 4 ? continueWith(memory, { _tag: 'Craft', grid: tableGrid }) : logsToPlanks(memory, observation)
+}
+
 /** Eat cooked meat until well fed. */
 export const decideEat: Chore = (memory, observation) => {
   const meat = COOKED_MEATS.find((item) => count(observation, item) > 0)
@@ -81,12 +147,9 @@ export const decideEat: Chore = (memory, observation) => {
  * time, a whole stack in one go.
  */
 export const decideStockMeat: Chore = (memory, observation) => {
-  const gaveUp = (reason: 'NoVisibleAnimal' | 'NoVisibleLog' | 'NoVisibleStone' | 'NoPlacementSpace'): AutopilotDecision => ({ _tag: 'GaveUp', memory, reason })
+  const gaveUp = (reason: 'NoVisibleAnimal' | 'NoVisibleStone'): AutopilotDecision => ({ _tag: 'GaveUp', memory, reason })
   if (memory.smeltPhase === undefined && cookedMeat(observation) >= MEAT_STOCK) return { _tag: 'Finished', memory }
   const feet = observation.pose.feetPosition
-  const nearestBlock = (type: string) => observation.blocks
-    .filter((block) => Result.getOrThrow(blockTypeOfId(block.block)) === type)
-    .sort((a, b) => Math.hypot(a.position.x + 0.5 - feet.x, a.position.z + 0.5 - feet.z) - Math.hypot(b.position.x + 0.5 - feet.x, b.position.z + 0.5 - feet.z))[0]
   const held = RAW_MEATS.reduce((sum, item) => sum + count(observation, item), 0)
   if (memory.smeltPhase === undefined && cookedMeat(observation) + held < MEAT_STOCK) {
     const animal = observation.entities
@@ -96,16 +159,13 @@ export const decideStockMeat: Chore = (memory, observation) => {
     const weapon = (['iron_sword', 'stone_sword'] as const).find((item) => count(observation, item) > 0)
     return (weapon === undefined ? undefined : holding(memory, observation, weapon)) ?? continueWith(memory, { _tag: 'Attack', target: animal.id })
   }
-  const furnace = nearestBlock('furnace')
+  const furnace = nearestSeen(observation, 'furnace')
   if (furnace === undefined) {
     if (count(observation, 'furnace') === 0) {
-      const table = nearestBlock('crafting_table')
+      const table = nearestSeen(observation, 'crafting_table')
       return table !== undefined && count(observation, 'cobblestone') >= 8 ? continueWith(memory, { _tag: 'Craft', grid: furnaceGrid, station: table.position }) : gaveUp('NoVisibleStone')
     }
-    const support = observation.blocks.find((block) => block.position.y === Math.floor(feet.y) - 1 && (block.position.x !== Math.floor(feet.x) || block.position.z !== Math.floor(feet.z))
-      && !observation.blocks.some((other) => other.position.x === block.position.x && other.position.y === block.position.y + 1 && other.position.z === block.position.z))
-    if (support === undefined) return gaveUp('NoPlacementSpace')
-    return holding(memory, observation, 'furnace') ?? continueWith(memory, { _tag: 'Place', target: blockPosition(support.position.x, BlockAxis(support.position.y + 1), support.position.z) })
+    return placeBeside(memory, observation, 'furnace')
   }
   const station = furnace.position
   const exploration = memory.exploration
@@ -123,19 +183,26 @@ export const decideStockMeat: Chore = (memory, observation) => {
     const coal = Math.floor(secs / burnSecs('coal')) + 1, planks = Math.floor(secs / burnSecs('oak_planks')) + 1
     const fuel = count(observation, 'coal') >= coal ? { item: 'coal', count: coal } as const : count(observation, 'oak_planks') >= planks ? { item: 'oak_planks', count: planks } as const : undefined
     if (fuel !== undefined) return continueWith({ ...memory, smeltPhase: 'wait' }, { _tag: 'Smelt', station, operation: { _tag: 'InsertFuel', item: fuel.item, count: StackCount(fuel.count) } })
-    return count(observation, 'oak_log') > 0 ? continueWith(memory, { _tag: 'Craft', grid: planksGrid }) : gaveUp('NoVisibleLog')
+    return logsToPlanks(memory, observation)
   }
   if (memory.smeltPhase === 'wait') return continueWith({ ...memory, smeltPhase: 'collect' }, { _tag: 'Wait', ticks: NonNegativeTickCount(Math.ceil(secs * TICKS_PER_SECOND) + 1) })
   const { smeltPhase: _done, ...collected } = memory
   return continueWith(collected, { _tag: 'Smelt', station, operation: { _tag: 'CollectOutput' } })
 }
 
-/** Walk directly away from the nearest of the threats given. */
-export const decideFlee = (threats: ReadonlyArray<EntityKind>): Chore => (memory, observation) => {
+/** The nearest of the kinds given in sight within a distance. */
+export const nearestThreat = (observation: AutopilotObservation, threats: ReadonlyArray<EntityKind>, within: number): AutopilotObservation['entities'][number] | undefined => {
   const feet = observation.pose.feetPosition
-  const threat = observation.entities
-    .filter((entity) => threats.includes(entity.kind))
-    .sort((a, b) => Math.hypot(a.position.x - feet.x, a.position.z - feet.z) - Math.hypot(b.position.x - feet.x, b.position.z - feet.z))[0]
+  const away = (entity: AutopilotObservation['entities'][number]) => Math.hypot(entity.position.x - feet.x, entity.position.z - feet.z)
+  return [...observation.entities, ...(observation.distant?.entities ?? [])]
+    .filter((entity) => threats.includes(entity.kind) && away(entity) <= within)
+    .sort((a, b) => away(a) - away(b))[0]
+}
+
+/** Walk directly away from the nearest of the threats given until it is far enough off. */
+export const decideFlee = (threats: ReadonlyArray<EntityKind>, within = FLEE_DISTANCE): Chore => (memory, observation) => {
+  const feet = observation.pose.feetPosition
+  const threat = nearestThreat(observation, threats, within)
   if (threat === undefined) return { _tag: 'Finished', memory }
   const dx = feet.x - threat.position.x, dz = feet.z - threat.position.z
   const length = Math.hypot(dx, dz) || 1

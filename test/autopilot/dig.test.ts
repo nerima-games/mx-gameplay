@@ -1,12 +1,16 @@
 import { describe, expect, it } from '@effect/vitest'
-import { blockIdOf, BlockIdSchema, blockTypeOfId, RandomSeed } from '@nerima-games/mc-kernel'
+import { BlockAxis, blockIdOf, BlockIdSchema, blockTypeOfId, RandomSeed, StackCount } from '@nerima-games/mc-kernel'
 import { itemStack, PlayerStorageSnapshotSchema } from '@nerima-games/mc-sim'
 import { Effect, Option, Result } from 'effect'
 import { executeHeadless, makeExecutorState } from '../../apps/progression-bot/headless-executor.js'
+import { runProgressionBot } from '../../apps/progression-bot/main.js'
+import { startAutopilot, type AutopilotDecision, type AutopilotMemory } from '../../src/autopilot/decide.js'
 import { stairStep, type Heading } from '../../src/autopilot/dig.js'
+import { ExplorationCount, startExploration } from '../../src/autopilot/explore.js'
 import type { AutopilotOutcome } from '../../src/autopilot/intent.js'
 import { observeForAutopilot } from '../../src/autopilot/observation.js'
 import type { MobBehaviour } from '../../src/domain/entities/mob-frame.js'
+import { GoalStageId } from '../../src/domain/goal-catalog.js'
 import { makeInMemoryWorld } from '../../src/domain/in-memory-world.js'
 import { makeHeadlessRuntime } from '../../src/headless/runtime.js'
 import { GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../../src/stages/gameplay-owner-registrations.js'
@@ -73,5 +77,53 @@ describe('staircase', () => {
     expect(stairStep(yield* observe, 'down', 0, 'stone_pickaxe')).toEqual({ _tag: 'Refused' })
     const stone = yield* world.chunkStore.getBlock(blockPosition(5, 63, 8))
     expect(stone._tag === 'Block' && Result.getOrThrow(blockTypeOfId(stone.block))).toBe('stone')
+  }))
+})
+
+/** Deepslate with one round lava pool at (24, 7..9, 9), across the first line to be tunnelled, and a pocket for the player at its start. */
+const pool = (items: ReadonlyArray<readonly [Parameters<typeof itemStack>[0], number]>) => Effect.gen(function* () {
+  const blocks = new Map<string, typeof BlockIdSchema.Type>()
+  for (let x = 0; x < 48; x += 1) for (let z = 0; z < 32; z += 1) for (let y = 4; y <= 13; y += 1) blocks.set(`${x},${y},${z}`, block('deepslate'))
+  for (let y = 7; y <= 9; y += 1) for (let x = 20; x <= 28; x += 1) for (let z = 5; z <= 13; z += 1) {
+    if (Math.hypot(x - 24, z - 9) <= y - 5) blocks.set(`${x},${y},${z}`, block('lava'))
+  }
+  for (const y of [8, 9]) blocks.delete(`14,${y},9`)
+  const world = yield* makeInMemoryWorld<MobBehaviour>({
+    world: { blocks, loaded: ['0,0', '1,0', '2,0', '0,1', '1,1', '2,1'] },
+    inventory: items.map(([item, count]) => Result.getOrThrow(itemStack(item, StackCount(count)))),
+    spawnPose: { feetPosition: position(14.5, 8, 9.5), yawRadians: 0, pitchRadians: 0 },
+  })
+  const stores = { forDimension: () => world.chunkStore }
+  const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
+  const frame = yield* runtime.observe
+  const start = (end: string): AutopilotMemory => ({
+    ...startAutopilot({ start: GoalStageId(end), end: GoalStageId(end) }, RandomSeed(1)),
+    exploration: { ...startExploration({ tick: frame.tick, pose: { feetPosition: frame.pose.feetPosition } as never }), stairs: { top: BlockAxis(60), heading: 0, refused: ExplorationCount(0) } },
+  })
+  const burnt: Array<string> = []
+  /** Run until `done`, noting every decision made while standing in lava or hurt. */
+  const run = (end: string, done: (x: number, tick: number) => boolean, decide?: (memory: AutopilotMemory) => AutopilotDecision) => runProgressionBot(runtime, stores, start(end).objective, RandomSeed(1), (seen) => {
+    const feet = seen.pose.feetPosition
+    const inside = seen.blocks.some((found) => found.block === block('lava') && found.position.x === Math.floor(feet.x) && found.position.z === Math.floor(feet.z) && Math.abs(found.position.y - feet.y) <= 1)
+    if (inside || seen.vitals.healthPoints < 20) burnt.push(`${seen.tick} ${feet.x},${feet.y},${feet.z} ${seen.vitals.healthPoints}`)
+    return done(feet.x, seen.tick)
+  }, { memory: start(end), ...(decide === undefined ? {} : { decide }) })
+  return { runtime, run, burnt }
+})
+
+describe('lava pool', () => {
+  it.effect('tunnels past the pool it breaks into without touching the lava', () => Effect.gen(function* () {
+    const { runtime, run, burnt } = yield* pool([['stone_pickaxe', 1], ['stone_pickaxe', 1], ['cobblestone', 64]])
+    const result = yield* run('iron-pickaxe', (x, tick) => x > 32 || tick > 6000, (memory) => ({ _tag: 'GaveUp', memory, reason: 'NoVisibleOre' }))
+    expect(burnt).toEqual([])
+    expect(result._tag).toBe('Stopped')
+    expect((yield* runtime.observe).pose.feetPosition.x).toBeGreaterThan(32)
+  }))
+
+  it.effect('turns the pool into ten obsidian', () => Effect.gen(function* () {
+    const { run, burnt } = yield* pool([['iron_pickaxe', 1], ['diamond_pickaxe', 1], ['water_bucket', 1], ['cobblestone', 64]])
+    const result = yield* run('obsidian', (_x, tick) => tick > 9000)
+    expect(burnt).toEqual([])
+    expect(result).toMatchObject({ _tag: 'Finished' })
   }))
 })
