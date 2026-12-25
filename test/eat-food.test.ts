@@ -142,7 +142,7 @@ describe('resolveFoodUse', () => {
     }),
   )
 
-  it.effect('translates supported status effects and skips effects the status layer cannot represent', () =>
+  it.effect('translates every status effect and skips teleportation', () =>
     Effect.sync(() => {
       expect(effectsOf(request('pufferfish', {}, 1))).toStrictEqual([
         { type: 'poison', amplifier: 1, durationSecs: 60 },
@@ -154,6 +154,7 @@ describe('resolveFoodUse', () => {
       ])
       expect(effectsOf(request('golden_apple'))).toStrictEqual([
         { type: 'regeneration', amplifier: 1, durationSecs: 5 },
+        { type: 'absorption', amplifier: 0, durationSecs: 120 },
       ])
       expect(effectsOf(request('honey_bottle'))).toStrictEqual([
         { type: 'poison', durationSecs: 0 },
@@ -185,13 +186,11 @@ describe('resolveFoodUse', () => {
         })
 
         const translated = effectsOf(request(expected.item, {}, 0)).find(({ type }) => type === expected.name)
-        if (['hunger', 'nausea', 'poison', 'regeneration'].includes(expected.name)) {
-          expect(translated).toBeDefined()
-          if (translated === undefined) continue
-          expect(translated.amplifier).toBe(expected.level - 1)
-        } else {
-          expect(translated).toBeUndefined()
-        }
+        expect(translated).toStrictEqual({
+          type: expected.name,
+          amplifier: expected.level - 1,
+          durationSecs: expected.durationSecs,
+        })
       }
     }),
   )
