@@ -720,7 +720,7 @@ const prepareFirePlayerDamage = (
 
     // Armour wear is a non-negative integer, and the frame seed is the literal default or an earlier roll result.
     const worn = Result.getOrThrow(
-      damageArmorWithUnbreaking(storage, resolved.wornSlots, resolved.durabilityWear, nextSeed),
+      damageArmorWithUnbreaking({ storage, seed: nextSeed }, resolved),
     )
     storage = worn.storage
     nextSeed = worn.seed

@@ -41,6 +41,7 @@ import {
   DimensionRevisionSchema,
   CHUNK_SIZE_XZ,
   FixedDurationSecs,
+  ItemDamage,
   NonNegativeTickCount,
   PositionAxis,
   ProjectileIdSchema,
@@ -181,7 +182,7 @@ import {
   type HostileAttackPreparation,
 } from '../domain/mob/hostile-combat.js'
 import { prepareArmorHit, type ArmorHitResolution } from '../domain/combat/armor.js'
-import { damageArmorWithUnbreaking, damageEquipmentWithUnbreaking, type EquipmentWearOutcome } from '../domain/combat/equipment-wear.js'
+import { damageArmorWithUnbreaking, damageEquipmentWithUnbreaking, type EquipmentWear } from '../domain/combat/equipment-wear.js'
 import { disturb } from '../domain/falling-block.js'
 import { explosionRadius, TNT_EXPLOSION_POWER, type Explosion } from '../domain/mob/explosion.js'
 import { explosionExposure } from '../domain/mob/blast-exposure.js'
@@ -413,6 +414,7 @@ const undeadDaylightFacts = (
 const BlocksPerSecondSchema = Schema.Finite.pipe(Schema.brand('BlocksPerSecond'))
 const BlocksPerSecondSquaredSchema = Schema.Finite.pipe(Schema.brand('BlocksPerSecondSquared'))
 const PROJECTILE_MAX_AXIS_CELL_SPAN = 16
+const THORNS_ARMOR_WEAR = ItemDamage(2)
 const PROJECTILE_FIXED_STEP_SECONDS = 1 / 20
 const PROJECTILE_AGE_TOLERANCE_SECONDS = 1e-9
 const BLAZE_FIREBALL_PROFILE: ProjectileProfile = {
@@ -1371,8 +1373,8 @@ const resolveMobProjectileImpactsOnce = (
         const cause = yield* Effect.fromResult(DamageCause.result(armor.damage.cause))
         vitals = applyVitalsDamage(vitals, { amount, cause })
       }
-      const worn: EquipmentWearOutcome = yield* Effect.fromResult(
-        damageArmorWithUnbreaking(storage, armor.wornSlots, armor.durabilityWear, nextRewardSeed),
+      const worn: EquipmentWear = yield* Effect.fromResult(
+        damageArmorWithUnbreaking({ storage, seed: nextRewardSeed }, armor),
       )
       storage = worn.storage
       nextRewardSeed = worn.seed
@@ -1790,7 +1792,7 @@ const runTntSimulation = (
           vitals = applyVitalsDamage(vitals, { amount, cause })
         }
         const wear = yield* Effect.fromResult(
-          damageArmorWithUnbreaking(storage, armor.wornSlots, armor.durabilityWear, nextRollSeed),
+          damageArmorWithUnbreaking({ storage, seed: nextRollSeed }, armor),
         )
         storage = wear.storage
         nextRollSeed = wear.seed
@@ -2543,10 +2545,9 @@ const runMobSimulation = (
 
           if (prepared.shield.durabilityDamage > 0) {
             const wear = yield* Effect.fromResult(damageEquipmentWithUnbreaking(
-              eventStorage,
+              { storage: eventStorage, seed: eventSeed },
               'offhand',
-              prepared.shield.durabilityDamage,
-              eventSeed,
+              yield* Effect.fromResult(ItemDamage.result(prepared.shield.durabilityDamage)),
               'tool',
             ))
             eventSeed = wear.seed
@@ -2590,7 +2591,7 @@ const runMobSimulation = (
             eventVitals = applyVitalsDamage(eventVitals, { amount, cause })
           }
           const wear = yield* Effect.fromResult(
-            damageArmorWithUnbreaking(eventStorage, armor.wornSlots, armor.durabilityWear, eventSeed),
+            damageArmorWithUnbreaking({ storage: eventStorage, seed: eventSeed }, armor),
           )
           eventStorage = wear.storage
           eventSeed = wear.seed
@@ -2610,7 +2611,7 @@ const runMobSimulation = (
             }
             for (const slot of triggeredSlots) {
               const wearResult = yield* Effect.fromResult(
-                damageEquipmentWithUnbreaking(eventStorage, slot, 2, eventSeed, 'armor'),
+                damageEquipmentWithUnbreaking({ storage: eventStorage, seed: eventSeed }, slot, THORNS_ARMOR_WEAR, 'armor'),
               )
               eventStorage = wearResult.storage
               eventSeed = wearResult.seed
