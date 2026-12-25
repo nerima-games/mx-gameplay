@@ -470,8 +470,9 @@ const clearWay = (observation: AutopilotObservation, threat: Entity): AutopilotI
 
 /**
  * Get away from the endermen and into a wall until they have calmed down. Where
- * there is no wall, keep walking away. With none of them near, rest in the open
- * out of the way of the other attackers.
+ * there is no wall, keep walking away. One that has jumped out of sight is still
+ * angry; where none has been near at all, rest in the open out of the way of the
+ * other attackers.
  */
 export const decideTakeCover = (): Chore => {
   const holeUp = decideHoleUp(NonNegativeTickCount(ANGER_TICKS))
@@ -479,14 +480,16 @@ export const decideTakeCover = (): Chore => {
   const evade = decideFlee(NETHER_ATTACKERS)
   let actions = 0
   let inside = false
+  let met = false
   return (memory, observation, lastOutcome, sighted = observation) => {
     const away = inside || actions >= COVER_ACTIONS ? undefined : flee(memory, observation, lastOutcome, sighted)
     const barred = lastOutcome !== undefined && lastOutcome._tag !== 'Completed'
     const threat = nearestThreat(sighted, ENDERMEN, COMPANY_DISTANCE)
     const way = away?._tag !== 'Continue' || threat === undefined || barred ? undefined : clearWay(observation, threat)
     actions += 1
+    met ||= threat !== undefined
     if (way !== undefined && nearestThreat(sighted, ENDERMEN, COVER_LEAD) !== undefined) return continueWith(memory, way)
-    if (inside || threat !== undefined) {
+    if (met) {
       const hole = holeUp(memory, observation, inside ? lastOutcome : undefined)
       inside ||= hole._tag === 'Continue'
       if (inside) return hole

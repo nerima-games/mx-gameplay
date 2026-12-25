@@ -1092,7 +1092,11 @@ describe('portal and hunt decisions', () => {
     expect(alone(8, 10)).toBe('Finished')
     expect(alone(18, 20)).toBe('Finished')
     const wall = [cube(7, 64, 8, 'netherrack'), cube(7, 65, 8, 'netherrack')]
-    expect(act(decideTakeCover()(memory, see({ vitals: vitals(8, 20), blocks: wall }, [['cobblestone', 8]]), undefined))).toEqual({ _tag: 'Wait', ticks: 20 })
+    const beside = see({ vitals: vitals(8, 20), blocks: wall }, [['cobblestone', 8]])
+    expect(act(decideTakeCover()(memory, beside, undefined))).toEqual({ _tag: 'Wait', ticks: 20 })
+    const vanished = decideTakeCover()
+    vanished(memory, see({ entities: [entity('enderman', 12.5, 8.5)] }), undefined)
+    expect(act(vanished(memory, beside, undefined))).toMatchObject({ _tag: 'Break' })
     const shot = (kind: string, x: number) => see({ vitals: vitals(8, 20), entities: [entity(kind, x, 8.5)] })
     for (const kind of ['blaze', 'wither_skeleton', 'ghast']) expect(act(decideTakeCover()(memory, shot(kind, 10.5), undefined))).toMatchObject({ _tag: 'Walk', destination: { x: 0.5 } })
     expect(act(decideTakeCover()(memory, shot('zombified_piglin', 10.5), undefined))).toEqual({ _tag: 'Wait', ticks: 20 })
