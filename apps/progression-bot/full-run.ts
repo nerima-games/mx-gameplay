@@ -18,7 +18,7 @@ import { HOSTILE_KINDS } from '../../src/domain/entities/mob-frame.js'
 import { OVERWORLD_ECOSYSTEM_HOSTILE_KINDS } from '../../src/domain/mob/mob-ecosystem.js'
 import { GoalStageId } from '../../src/domain/goal-catalog.js'
 import type { HeadlessRuntime } from '../../src/headless/runtime.js'
-import { inForce } from '../../src/probe.js'
+import { inForce, nightHunt } from '../../src/probe.js'
 import { GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../../src/stages/gameplay-owner-registrations.js'
 import { countBlows } from './blows.js'
 import { makeBotSession, runProgressionBot, type BotSession } from './main.js'
@@ -114,7 +114,7 @@ export const resumeFromFlight = (interrupted: AutopilotMemory, detour: Autopilot
   enderman(met) ? shunEndermen(turnStairs(resumeElement(leaveQuarry(interrupted), detour)), interrupted, met, tick) : turnStairs(resumeElement(interrupted, detour))
 
 const nightFalls = (observation: AutopilotObservation): boolean => {
-  if (observation.pose.feetPosition.dimension !== 'overworld') return false
+  if (nightHunt || observation.pose.feetPosition.dimension !== 'overworld') return false
   return isNight(observation.time) || timeOfDay(observation.time) >= NIGHT_START_FRACTION - SHELTER_LEAD_TICKS / observation.time.dayLengthTicks
 }
 

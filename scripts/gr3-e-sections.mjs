@@ -23,12 +23,18 @@ const sections = [
   // The two that died in run 51761066072, with the rules under trial holding only from just before the first blow.
   { seed: 206, from: 'enter-nether', through: 'ender-pearls', ticks: 60000, salt: 3, skip: 'blaze-rods', kit: BEFORE, rulesFrom: 30490 },
   { seed: 206, from: 'enter-nether', through: 'ender-pearls', ticks: 60000, salt: 5, skip: 'blaze-rods', kit: BEFORE, rulesFrom: 37350 },
+  // The same hunt above ground, by night, for comparison.
+  { seed: 206, from: 'ender-pearls', through: 'ender-pearls', ticks: 20000, salt: 1, skip: '', kit: NETHER, night: true },
+  { seed: 206, from: 'ender-pearls', through: 'ender-pearls', ticks: 20000, salt: 2, skip: '', kit: NETHER, night: true },
+  { seed: 212, from: 'ender-pearls', through: 'ender-pearls', ticks: 20000, salt: 1, skip: '', kit: NETHER, night: true },
+  { seed: 212, from: 'ender-pearls', through: 'ender-pearls', ticks: 20000, salt: 2, skip: '', kit: NETHER, night: true },
+  { seed: 207, from: 'ender-pearls', through: 'ender-pearls', ticks: 20000, salt: 1, skip: '', kit: NETHER, night: true },
 ]
 const directory = process.argv[2] ?? 'traces'
-const nameOf = ({ seed, from, through, salt, rulesFrom }) => `trace-${seed}-${from}-${through}-${salt}${rulesFrom === undefined ? '' : `-from-${rulesFrom}`}`
+const nameOf = ({ seed, from, through, salt, rulesFrom, night }) => `trace-${seed}-${from}-${through}-${salt}${rulesFrom === undefined ? '' : `-from-${rulesFrom}`}${night === true ? '-night' : ''}`
 
 const run = (section) => new Promise((resolve) => {
-  const { seed, from, through, ticks, salt, skip, kit, rulesFrom } = section
+  const { seed, from, through, ticks, salt, skip, kit, rulesFrom, night } = section
   const name = nameOf(section)
   const out = join(directory, name)
   mkdirSync(out, { recursive: true })
@@ -37,7 +43,7 @@ const run = (section) => new Promise((resolve) => {
   let last = ''
   const child = spawn(process.execPath, ['node_modules/tsx/dist/cli.mjs', 'apps/progression-bot/entrypoints/run-seed.ts', '--seed', String(seed), '--through', through, '--max-ticks', String(ticks)], {
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, FROM: from, KIT: kit, SKIP: skip, SALT: String(salt), RULES_FROM: rulesFrom === undefined ? '' : String(rulesFrom), TRACE: join(out, 'trace.txt') },
+    env: { ...process.env, FROM: from, KIT: kit, SKIP: skip, SALT: String(salt), RULES_FROM: rulesFrom === undefined ? '' : String(rulesFrom), NIGHT_HUNT: night === true ? '1' : '', TRACE: join(out, 'trace.txt') },
   })
   child.stdout.on('data', (chunk) => { log.write(chunk); last = (last + chunk).slice(-4000) })
   child.stderr.on('data', (chunk) => { log.write(chunk); last = (last + chunk).slice(-4000) })

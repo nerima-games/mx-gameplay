@@ -9,6 +9,7 @@ import { observeDistant, observeForAutopilot, type AutopilotObservation } from '
 import type { HeadlessRuntime } from '../../src/headless/runtime.js'
 import { GAMEPLAY_ENTITIES_OWNER_ID, GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID, GameplayEntityRosterSchema } from '../../src/stages/gameplay-owner-registrations.js'
 import { executeHeadless, makeExecutorState, type ExecutorState } from './headless-executor.js'
+import { nightHunt } from '../../src/probe.js'
 import { inventoryGoals } from '../../src/stages/goal-observation.js'
 
 /** Probe only: keep the head and the tail of what was decided. */
@@ -79,10 +80,10 @@ export const runProgressionBot = (runtime: HeadlessRuntime, stores: ChunkStoreRe
     memory = decision.memory
     const at = player.state.pose.feetPosition
     const head = `${frame.tick} ${objective.end} ${at.dimension[0]}(${at.x.toFixed(1)},${at.y.toFixed(1)},${at.z.toFixed(1)}) hp${vitals.healthPoints} f${vitals.hungerPoints}${(observation.distant?.entities ?? []).filter((entity) => !['cow', 'pig', 'chicken', 'sheep'].includes(entity.kind) && Math.hypot(entity.position.x - at.x, entity.position.z - at.z) < 16).map((entity) => ` ${entity.kind}@${Math.hypot(entity.position.x - at.x, entity.position.z - at.z).toFixed(0)}`).join('')}`
-    if (at.dimension === 'nether' && frame.tick >= rosterAt) {
+    if ((nightHunt || at.dimension === 'nether') && frame.tick >= rosterAt) {
       rosterAt = frame.tick + 100
       const seen = new Set((observation.distant?.entities ?? []).map(({ id }) => id))
-      trace(`roster ${frame.tick} at ${at.x.toFixed(0)},${at.y.toFixed(0)},${at.z.toFixed(0)}${entities.filter((entity) => entity.position.dimension === 'nether').map((entity) => {
+      trace(`roster ${frame.tick} at ${at.x.toFixed(0)},${at.y.toFixed(0)},${at.z.toFixed(0)}${entities.filter((entity) => entity.position.dimension === at.dimension).map((entity) => {
         const dx = entity.position.x - at.x, dz = entity.position.z - at.z
         return ` ${entity.kind}#${entity.id}:${Math.hypot(dx, dz).toFixed(0)}/${(Math.atan2(dz, dx) * 180 / Math.PI).toFixed(0)}/${(entity.position.y - at.y).toFixed(0)}${seen.has(entity.id) ? '*' : ''}`
       }).join('')}`)

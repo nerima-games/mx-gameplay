@@ -1,6 +1,6 @@
 /** One bot run on generated terrain, reported as JSON Lines. */
 import { parseArgs } from 'node:util'
-import { RandomSeed, StackCount } from '@nerima-games/mc-kernel'
+import { InterpolationFraction, RandomSeed, StackCount } from '@nerima-games/mc-kernel'
 import { ChunkCapacity, generatedDimensionChunkSource, NoiseSeed, type ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { itemStack, PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, type TimeServiceApi } from '@nerima-games/mc-sim'
 import { Effect, Ref, Result } from 'effect'
@@ -15,6 +15,7 @@ import type { AutopilotObservation } from '../../../src/autopilot/observation.js
 import { inventoryGoals } from '../../../src/stages/goal-observation.js'
 import { RUN_ELEMENTS, runFullRun, type RunElement } from '../full-run.js'
 import { writeFileSync } from 'node:fs'
+import { nightHunt } from '../../../src/probe.js'
 import { runProgressionBot, trace, traced } from '../main.js'
 
 const RADIUS = ChunkRadius(3)
@@ -76,6 +77,13 @@ export const reportRun = (
   const rosterOf = Effect.map(runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema), (roster) => roster.state.entities)
   const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
     if ((yield* runtime.observe).tick >= maxTicks) return yield* Effect.die(new RunCut('TickLimit'))
+    if (nightHunt) {
+      const now = yield* time.timeOfDay
+      if (now >= 0.2 && now < 0.8) yield* time.setTimeOfDay(InterpolationFraction(0.8))
+      const { healthPoints, hungerPoints } = (yield* hunger.snapshot).vitals
+      if (healthPoints < 20) yield* hunger.heal(20 - healthPoints)
+      if (hungerPoints < 20) yield* hunger.eat(20 - hungerPoints, 1)
+    }
     const healthBefore = (yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints
     const poseBefore = (yield* runtime.observe).pose.feetPosition
     const rosterBefore = yield* rosterOf

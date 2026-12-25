@@ -30,7 +30,7 @@ const incoming = {
     dimension,
     x: 0,
     y: 64,
-    z: 2,
+    z: -2,
   }),
   kind: 'melee' as const,
   amount: 4,
