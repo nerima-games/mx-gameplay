@@ -1063,7 +1063,10 @@ describe('portal and hunt decisions', () => {
     const resting = decideTakeCover()
     const waits = Array.from({ length: 41 }, () => resting(memory, see({ vitals: vitals(8, 20) }), undefined)._tag)
     expect(waits.filter((tag) => tag === 'Continue')).toHaveLength(40)
-    expect(waits[40]).toBe('Finished')
+    expect(waits[40]).toBe('GaveUp')
+    const chased = decideTakeCover()
+    const chase = Array.from({ length: 41 }, (_, step) => chased(memory, see({ pose: poseAt(8.5 - step * 3, 64, 8.5), vitals: vitals(8, 20), entities: [entity('blaze', 13.5 - step * 3, 8.5)] }), undefined)._tag)
+    expect(chase).toEqual([...Array.from({ length: 40 }, () => 'Continue'), 'GaveUp'])
   })
 
   it('hunts around the gate it came through, and there again once it has been everywhere', () => {

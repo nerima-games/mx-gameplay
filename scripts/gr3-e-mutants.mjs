@@ -37,6 +37,7 @@ const every = [
   ['e5-l', 'src/autopilot/explore.ts', 'const deepest = stairs === undefined ? level :', 'const deepest = false ? level :', [T('decisions')]],
   ['e6-g', 'src/autopilot/explore.ts', 'if (frame === undefined || outside)', 'if (frame === undefined)', [T('decisions'), T('end')]],
   ['e6b-c', 'src/autopilot/explore.ts', ' && enclosed(from.observation))) return { climb }', ')) return { climb }', [T('decisions')]],
+  ['e5-m', 'src/autopilot/chores.ts', "if (away === undefined) return { _tag: 'GaveUp', memory, reason: 'SearchExhausted' }", 'if (away === undefined) return hole', [T('decisions')]],
 ]
 const mutants = every.filter((_, index) => index % shards === shard)
 console.log(`shard ${shard} of ${shards}: ${mutants.length} of ${every.length} mutants`)
