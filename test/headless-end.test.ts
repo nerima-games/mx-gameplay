@@ -1,17 +1,18 @@
-import { BlockAxis, RandomSeed, StackCount, blockIdOf, blockPosition, chunkCoordOfBlock } from '@nerima-games/mc-kernel'
+import { BlockAxis, RandomSeed, StackCount, blockIdOf, blockPosition, chunkCoordOfBlock, type BlockId } from '@nerima-games/mc-kernel'
 import { describe, expect, it } from '@effect/vitest'
 import { Effect, Option, Ref, Result } from 'effect'
 import { itemStack, PlayerServiceSnapshotSchema } from '@nerima-games/mc-sim'
-import { END_PORTAL_BLOCK, END_PORTAL_FRAME_OFFSETS, NoiseSeed, endPortalCenterForStronghold, nearestStrongholdSite } from '@nerima-games/mc-worldgen'
+import { END_PORTAL_BLOCK, END_PORTAL_FRAME_OFFSETS, NoiseSeed, endPortalCenterForStronghold, generatedDimensionChunkSource, nearestStrongholdSite } from '@nerima-games/mc-worldgen'
 import { GAMEPLAY_DROPPED_ITEMS_OWNER_ID, GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../src/stages/gameplay-owner-registrations.js'
 import { DroppedItemOwnerSnapshotSchema } from '../src/domain/entities/dropped-item.js'
 import { PlayerStorageSnapshotSchema } from '@nerima-games/mc-sim'
 import { position } from './support/coordinate-fixtures.js'
 import { emptySlots } from './support/inventory-service-double.js'
-import { makeInMemoryWorld } from '../src/domain/in-memory-world.js'
+import { makeGeneratedWorld, makeInMemoryWorld } from '../src/domain/in-memory-world.js'
 import type { MobBehaviour } from '../src/domain/entities/mob-frame.js'
 import { makeHeadlessRuntime } from '../src/headless/runtime.js'
 import { EYE_LEVEL_OFFSET } from '../src/domain/in-memory-player.js'
+import { END_ARRIVAL_ORIGIN } from '../src/domain/end-portal-travel.js'
 import * as chunkWindow from '../src/domain/chunk-window.js'
 import * as worldgen from '@nerima-games/mc-worldgen'
 import { runtimeBlockStateWorld } from '../src/headless/world.js'
@@ -141,25 +142,25 @@ it.effect('does not complete a portal when a frame chunk is not loaded', () => E
 it.effect('creates the End platform, rejects premature return, and materializes the exit after defeat', () => Effect.gen(function* () {
   const origin = cell(2, 64, 2)
   const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks: new Map([['2,64,2', END_PORTAL_BLOCK.PORTAL], ['0,63,0', Option.getOrThrow(blockIdOf('stone'))]]), loaded: ['0,0'] }, spawnPose: { feetPosition: position(1, 64, 1), yawRadians: 0, pitchRadians: 0 } })
-  const end = yield* makeInMemoryWorld<MobBehaviour>({ dimension: 'end', world: { blocks: new Map([['3,60,3', END_PORTAL_BLOCK.PORTAL], ['0,61,0', Option.getOrThrow(blockIdOf('stone'))]]), loaded: ['0,0'] } })
+  const end = yield* makeInMemoryWorld<MobBehaviour>({ dimension: 'end', world: { blocks: new Map([[`3,${END_ARRIVAL_ORIGIN.y},3`, END_PORTAL_BLOCK.PORTAL], [`0,${END_ARRIVAL_ORIGIN.y + 1},0`, Option.getOrThrow(blockIdOf('stone'))]]), loaded: ['0,0'] } })
   const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: (dimension) => dimension === 'end' ? end.chunkStore : world.chunkStore })
   expect(yield* runtime.end.usePortal(origin)).toEqual({ kind: 'Completed' })
   const player = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)
   expect(player.state.pose.feetPosition.dimension).toBe('end')
-  expect(yield* end.chunkStore.getBlock(cell(0, 60, 0))).toMatchObject({ _tag: 'Block', block: Option.getOrThrow(blockIdOf('obsidian')) })
-  expect(yield* end.chunkStore.getBlock(cell(0, 61, 0))).toMatchObject({ _tag: 'Block', block: 0 })
-  expect(yield* runtime.end.usePortal(cell(3, 60, 3))).toEqual({ kind: 'Failed', reason: 'Blocked' })
+  expect(yield* end.chunkStore.getBlock(cell(0, END_ARRIVAL_ORIGIN.y, 0))).toMatchObject({ _tag: 'Block', block: Option.getOrThrow(blockIdOf('obsidian')) })
+  expect(yield* end.chunkStore.getBlock(cell(0, END_ARRIVAL_ORIGIN.y + 1, 0))).toMatchObject({ _tag: 'Block', block: 0 })
+  expect(yield* runtime.end.usePortal(cell(3, END_ARRIVAL_ORIGIN.y, 3))).toEqual({ kind: 'Failed', reason: 'Blocked' })
   expect(yield* runtime.end.attackDragon(undefined)).toEqual({ kind: 'Failed', reason: 'OutOfReach' })
   yield* runtime.state.enderDragonEncounter.restore({ phase: 'perching', phaseTimerSecs: 0, health: 200, rewardEmitted: false })
   const dragon = (yield* runtime.end.snapshot).dragon!
-  expect(Math.hypot(dragon.position.x, dragon.position.y - 62.62, dragon.position.z)).toBeLessThan(5)
+  expect(Math.hypot(dragon.position.x, dragon.position.y - (END_ARRIVAL_ORIGIN.y + 1 + EYE_LEVEL_OFFSET), dragon.position.z)).toBeLessThan(5)
   yield* runtime.state.enderDragonEncounter.damageByPlayer(200)
   yield* runtime.tick(idle)
-  for (let x = -1; x <= 1; x += 1) for (let z = -1; z <= 1; z += 1) expect(yield* end.chunkStore.getBlock(cell(x, 60, z))).toMatchObject({ _tag: 'Block', block: END_PORTAL_BLOCK.PORTAL })
+  for (let x = -1; x <= 1; x += 1) for (let z = -1; z <= 1; z += 1) expect(yield* end.chunkStore.getBlock(cell(x, END_ARRIVAL_ORIGIN.y, z))).toMatchObject({ _tag: 'Block', block: END_PORTAL_BLOCK.PORTAL })
   const rewards = yield* runtime.coordinator.snapshot(GAMEPLAY_DROPPED_ITEMS_OWNER_ID, DroppedItemOwnerSnapshotSchema)
   expect(rewards.state.items.filter(({ behaviour }) => behaviour.item === 'dragon_egg')).toHaveLength(1)
   expect((yield* runtime.state.survivalHunger.snapshot).vitals.totalExperience).toBe(12000)
-  expect(yield* runtime.end.usePortal(cell(0, 60, 0))).toEqual({ kind: 'Completed' })
+  expect(yield* runtime.end.usePortal(cell(0, END_ARRIVAL_ORIGIN.y, 0))).toEqual({ kind: 'Completed' })
   const arrival = (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)).state.pose.feetPosition
   const window = vi.spyOn(chunkWindow, 'openChunkWindow')
   yield* runtime.tick(idle)
@@ -186,13 +187,13 @@ it.effect('settles eyes according to the deterministic break roll', () => Effect
 }))
 
 it.effect('only damages a dragon in range and in the direction of view', () => Effect.gen(function* () {
-  const world = yield* makeInMemoryWorld<MobBehaviour>({ dimension: 'end', spawnPose: { feetPosition: position(0, 61, 0), yawRadians: 0, pitchRadians: 0 } })
+  const world = yield* makeInMemoryWorld<MobBehaviour>({ dimension: 'end', spawnPose: { feetPosition: position(0, END_ARRIVAL_ORIGIN.y + 1, 0), yawRadians: 0, pitchRadians: 0 } })
   const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
   yield* runtime.state.enderDragonEncounter.restore({ phase: 'perching', phaseTimerSecs: 0, health: 200, rewardEmitted: false })
   expect(yield* runtime.end.attackDragon(undefined)).toEqual({ kind: 'Failed', reason: 'OutOfReach' })
   const player = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)
   const dragon = (yield* runtime.end.snapshot).dragon!
-  const dx = dragon.position.x, dy = dragon.position.y - 62.62, dz = dragon.position.z
+  const dx = dragon.position.x, dy = dragon.position.y - (END_ARRIVAL_ORIGIN.y + 1 + EYE_LEVEL_OFFSET), dz = dragon.position.z
   yield* runtime.coordinator.commit({ expectedRevision: player.revision, expectedDimensions: [], changes: [{ ownerId: GAMEPLAY_PLAYER_OWNER_ID, state: { pose: { ...player.state.pose, yawRadians: Math.atan2(-dx, -dz), pitchRadians: Math.atan2(dy, Math.hypot(dx, dz)) } } }] })
   expect(yield* runtime.end.attackDragon(undefined)).toEqual({ kind: 'Completed' })
   expect((yield* runtime.state.enderDragonEncounter.snapshot).health).toBe(199)
@@ -201,7 +202,7 @@ it.effect('only damages a dragon in range and in the direction of view', () => E
 }))
 
 it.effect('rejects an attack when the dragon is at eye position', () => Effect.gen(function* () {
-  const world = yield* makeInMemoryWorld<MobBehaviour>({ dimension: 'end', spawnPose: { feetPosition: position(4, 64 - EYE_LEVEL_OFFSET, 0), yawRadians: 0, pitchRadians: 0 } })
+  const world = yield* makeInMemoryWorld<MobBehaviour>({ dimension: 'end', spawnPose: { feetPosition: position(4, END_ARRIVAL_ORIGIN.y + 4 - EYE_LEVEL_OFFSET, 0), yawRadians: 0, pitchRadians: 0 } })
   const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
   yield* runtime.state.enderDragonEncounter.restore({ phase: 'perching', phaseTimerSecs: 0, health: 200, rewardEmitted: false })
   const dragon = (yield* runtime.end.snapshot).dragon!
@@ -216,7 +217,7 @@ it.effect('rejects an attack when the dragon is at eye position', () => Effect.g
 }))
 
 it.effect('applies dragon contact damage only within six blocks', () => Effect.gen(function* () {
-  for (const [feet, damaged] of [[position(0, 61, 0), false], [position(8, 72, 0), true]] as const) {
+  for (const [feet, damaged] of [[position(0, END_ARRIVAL_ORIGIN.y + 1, 0), false], [position(8, END_ARRIVAL_ORIGIN.y + 12, 0), true]] as const) {
     const world = yield* makeInMemoryWorld<MobBehaviour>({ dimension: 'end', spawnPose: { feetPosition: feet, yawRadians: 0, pitchRadians: 0 } })
     const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
     yield* runtime.state.enderDragonEncounter.restore({ phase: 'perching', phaseTimerSecs: 3.99, health: 200, rewardEmitted: false })
@@ -228,15 +229,46 @@ it.effect('applies dragon contact damage only within six blocks', () => Effect.g
 }))
 
 it.effect('drops the egg at the dragon position when the finishing hit lands', () => Effect.gen(function* () {
-  const world = yield* makeInMemoryWorld<MobBehaviour>({ dimension: 'end', spawnPose: { feetPosition: position(0, 61, 0), yawRadians: 0, pitchRadians: 0 } })
+  const world = yield* makeInMemoryWorld<MobBehaviour>({ dimension: 'end', spawnPose: { feetPosition: position(0, END_ARRIVAL_ORIGIN.y + 1, 0), yawRadians: 0, pitchRadians: 0 } })
   const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
   yield* runtime.state.enderDragonEncounter.restore({ phase: 'perching', phaseTimerSecs: 1, health: 1, rewardEmitted: false })
   const dragon = (yield* runtime.end.snapshot).dragon!
   const player = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)
   const { x, y, z } = dragon.position
-  yield* runtime.coordinator.commit({ expectedRevision: player.revision, expectedDimensions: [], changes: [{ ownerId: GAMEPLAY_PLAYER_OWNER_ID, state: { pose: { ...player.state.pose, yawRadians: Math.atan2(-x, -z), pitchRadians: Math.atan2(y - 62.62, Math.hypot(x, z)) } } }] })
+  yield* runtime.coordinator.commit({ expectedRevision: player.revision, expectedDimensions: [], changes: [{ ownerId: GAMEPLAY_PLAYER_OWNER_ID, state: { pose: { ...player.state.pose, yawRadians: Math.atan2(-x, -z), pitchRadians: Math.atan2(y - (END_ARRIVAL_ORIGIN.y + 1 + EYE_LEVEL_OFFSET), Math.hypot(x, z)) } } }] })
   expect(yield* runtime.end.attackDragon(undefined)).toEqual({ kind: 'Completed' })
   yield* runtime.tick(idle)
   const drops = yield* runtime.coordinator.snapshot(GAMEPLAY_DROPPED_ITEMS_OWNER_ID, DroppedItemOwnerSnapshotSchema)
   expect(drops.state.items.find(({ behaviour }) => behaviour.item === 'dragon_egg')?.feetPosition).toEqual(dragon.position)
+}))
+
+it.effect('comes back on top of the return column, whatever fills it', () => Effect.gen(function* () {
+  const block = (name: Parameters<typeof blockIdOf>[0]) => Option.getOrThrow(blockIdOf(name))
+  const columns: ReadonlyArray<readonly [ReadonlyArray<readonly [string, BlockId]>, number]> = [
+    [Array.from({ length: 82 }, (_, y) => [`0,${y},0`, block('stone')] as const), 82],
+    [[['0,60,0', block('stone')], ['0,61,0', block('water')], ['0,62,0', block('water')]], 63],
+    [[['0,70,0', block('stone')], ['0,71,0', block('dandelion')]], 71],
+    [[], 64],
+  ]
+  for (const [column, expected] of columns) {
+    const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks: new Map(column), loaded: [] } })
+    const portal = cell(3, END_ARRIVAL_ORIGIN.y, 3)
+    const end = yield* makeInMemoryWorld<MobBehaviour>({ dimension: 'end', world: { blocks: new Map([[`${portal.x},${portal.y},${portal.z}`, END_PORTAL_BLOCK.PORTAL]]), loaded: ['0,0'] }, spawnPose: { feetPosition: position(0, END_ARRIVAL_ORIGIN.y + 1, 0), yawRadians: 0, pitchRadians: 0 } })
+    const runtime = yield* makeHeadlessRuntime(end, RandomSeed(42), { forDimension: (dimension) => dimension === 'end' ? end.chunkStore : world.chunkStore })
+    yield* runtime.state.enderDragonEncounter.damageByPlayer(200)
+    yield* runtime.tick(idle)
+    expect(yield* runtime.end.usePortal(portal)).toEqual({ kind: 'Completed' })
+    expect((yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)).state.pose.feetPosition).toMatchObject({ dimension: 'overworld', x: 0.5, y: expected, z: 0.5 })
+  }
+}))
+
+it.effect('arrives in the open above the ground of generated End terrain', () => Effect.gen(function* () {
+  for (const seed of [206, 42]) {
+    const end = yield* makeGeneratedWorld<MobBehaviour>({ seed, chunkSource: generatedDimensionChunkSource(Result.getOrThrow(NoiseSeed.result(seed)), 'end') })
+    const { spawn, platform } = worldgen.endArrivalDescriptor(END_ARRIVAL_ORIGIN)
+    for (const at of [spawn, ...platform.map(({ at: under }) => cell(under.x, under.y + 1, under.z))]) {
+      yield* end.chunkStore.load(chunkCoordOfBlock(at))
+      for (const rise of [0, 1, 2]) expect(yield* end.chunkStore.getBlock(cell(at.x, at.y + rise, at.z)), `${seed}: ${at.x},${at.y + rise},${at.z}`).toMatchObject({ _tag: 'Block', block: 0 })
+    }
+  }
 }))
