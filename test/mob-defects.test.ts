@@ -234,7 +234,7 @@ describe('J-02 animals left in unloaded chunks', () => {
       const behaviour = zombie!.behaviour
       const window = yield* openChunkWindow(chunkStore, chunks.map(([cx, cz]) => chunkCoord(cx, cz)))
       const planned = Result.getOrThrow(planMobMovementRoster(
-        { ...roster, entities: [{ ...zombie!, behaviour: '_tag' in behaviour && behaviour._tag === 'EcosystemMob'
+        { ...roster, entities: [{ ...zombie!, behaviour: behaviour !== undefined && '_tag' in behaviour && behaviour._tag === 'EcosystemMob'
           ? { ...behaviour, movementGoal }
           : behaviour }, ...rest] },
         undefined, mobMovementWorldFromChunkWindow(window), SimulationTick(tick), 'overworld', observation))

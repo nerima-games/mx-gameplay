@@ -2219,8 +2219,6 @@ export const planMobMovementRoster = (
   const faults: MobMovementRosterFault[] = []
   for (const entity of roster.entities) {
     if (entity.dimension !== undefined && entity.dimension !== dimension) continue
-    // Its search could only fail, and it would still take one of the tick's few searches.
-    if (standsOnUnloadedCell(world, entity.feetPosition)) continue
     const snapshot = isHostileMobSnapshot(entity.behaviour) ? entity.behaviour : undefined
     const standsStill = entity.kind === ENDERMAN_KIND && (
       endermanGaze.target === undefined ||
@@ -2281,6 +2279,8 @@ export const planMobMovementRoster = (
         : { _tag: 'MobMovementRosterFailure', reason: 'invalid-goal', entityId: entity.id })
       continue
     }
+    // Its search could only fail, and it would still take one of the tick's few searches.
+    if (standsOnUnloadedCell(world, entity.feetPosition)) continue
     entries.push({ entity, movement, ...(snapshot === undefined ? {} : { snapshot }), ecosystem })
   }
   const fallStep = (
