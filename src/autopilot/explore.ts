@@ -216,7 +216,7 @@ const takeStairs = (context: Context, direction: 'down' | 'up', { ahead = Explor
   if (onward?._tag === 'Act') {
     const walks = onward.intent._tag === 'Walk'
     const next = { ...stairs, ahead: ExplorationCount(walks ? ahead - 1 : ahead) }
-    return act({ ...context, exploration: { ...context.exploration, stairs: next } }, before, onward.intent, onward.intent._tag === 'Break' ? undefined : ExplorationKey(`stairs:along:${ahead}`))
+    return act({ ...context, exploration: { ...context.exploration, stairs: next } }, before, onward.intent, ExplorationKey(`stairs:along:${ahead}`))
   }
   let heading = stairs.heading
   let refused: number = stairs.refused
@@ -349,7 +349,7 @@ const seal = (context: Context): AutopilotDecision | undefined => {
   if (step._tag === 'Refused') return undefined
   if (step.intent._tag !== 'Place') return act(context, before, step.intent)
   const banned = { ...exploration.banned, [columnKey('tunnel', cell)]: FOREVER, [columnKey('tunnel', lava.position)]: FOREVER }
-  const stairs = exploration.stairs!
+  const { ahead: _ahead, ...stairs } = exploration.stairs!
   const turned = { ...stairs, heading: ((stairs.heading + 1) % HEADINGS.length) as Heading }
   return act({ ...context, exploration: { ...exploration, banned, stairs: turned } }, before, step.intent, key)
 }

@@ -513,7 +513,7 @@ describe('digging decisions', () => {
     expect(run(along, [...ground, cube(8, 65, 9, 'stone')])).toMatchObject({ intent: { _tag: 'Break', target: { x: 8, y: 65, z: 9 } }, stairs: { shifts: 4, ahead: 3 } })
     expect(run({ ...along, ahead: ExplorationCount(0) })).toMatchObject({ intent: { _tag: 'Break', target: { x: 8, y: 63, z: 9 } } })
     // What bars the way ends the stretch, and so does a step that fails.
-    const barred = run(along, [...ground, cube(8, 64, 10, 'lava')])
+    const barred = run(along, [...ground, cube(8, 64, 10, 'water')])
     expect(barred.intent).toMatchObject({ _tag: 'Break', target: { x: 7, y: 63, z: 8 } })
     expect(barred.stairs?.ahead).toBeUndefined()
     const last = { tick: SimulationTick(99), before: deep(), intent: { _tag: 'Walk' as const, destination: at(8.5, 64, 9.5) }, key: ExplorationKey('stairs:along:3') }
@@ -582,7 +582,7 @@ describe('digging decisions', () => {
     // Each further region that cannot be walked to is climbed towards from twice as high.
     const tried = (escapes: number) => Object.fromEntries(Array.from({ length: 6 }, (_, index) => [ExplorationKey(`region:overworld:9,${index}`), { best: ExplorationDistance(1), misses: ExplorationCount(0), ...(index < escapes ? { escaped: true as const } : {}) }]))
     for (const [escapes, top] of [[1, 80], [2, 96], [3, 128], [6, 128]] as const) {
-      expect(stuck(layered({ approach: { key: ExplorationKey('region:overworld:9,0'), tried: tried(escapes) } })).exploration?.stairs?.top).toBe(top)
+      expect(stuck(layered({ approach: { key: ExplorationKey('region:overworld:9,7'), tried: tried(escapes) } })).exploration?.stairs?.top).toBe(top)
     }
     // It is no staircase to go down by or to climb back to a station on.
     const deeper = lacking('NoVisibleOre', see({ blocks: hollow }, pick), out)
