@@ -18,6 +18,16 @@ const mutants = [
   ['e6-c', 'src/autopilot/explore.ts', '  const { observation, before } = from\n  const found = from.exploration.stronghold', '  const { observation, before } = from\n  if (observation.tick >= 0) return act(from, before, onward)\n  const found = from.exploration.stronghold', [T('decisions'), T('end')]],
   ['e6-d', 'src/autopilot/explore.ts', '{ x: center.x + 0.5, z: center.z + 0.5 + side * (y - PORTAL_FLOOR_Y + PORTAL_CLEARANCE) }', '{ x: center.x + 0.5 + side * (y - PORTAL_FLOOR_Y + PORTAL_CLEARANCE), z: center.z + 0.5 }', [T('decisions'), T('end')]],
 ]
+const testsPassing = (tests) => {
+  const run = spawnSync('pnpm', ['exec', 'vitest', 'run', '--testTimeout=60000', ...tests], { encoding: 'utf8', env: { ...process.env, NO_COLOR: '1', FORCE_COLOR: '0' } })
+  const lines = (run.stdout + run.stderr).replace(/\x1b\[[0-9;]*m/g, '').split('\n')
+  const failed = [...new Set(lines.filter((line) => /^\s*FAIL /.test(line)).map((line) => line.trim()))]
+  return { status: run.status, lines, failed }
+}
+const baseline = testsPassing([...new Set(mutants.flatMap(([, , , , tests]) => tests))])
+console.log(`baseline: exit ${baseline.status}`)
+for (const line of baseline.status === 0 ? [] : baseline.lines.slice(-200)) console.log(`  ${line}`)
+const broken = new Set(baseline.failed)
 for (const [id, file, from, to, tests] of mutants) {
   const source = readFileSync(file, 'utf8')
   if (source.split(from).length !== 2) {
@@ -25,9 +35,9 @@ for (const [id, file, from, to, tests] of mutants) {
     continue
   }
   writeFileSync(file, source.replace(from, () => to))
-  const run = spawnSync('pnpm', ['exec', 'vitest', 'run', '--testTimeout=60000', ...tests], { encoding: 'utf8' })
+  const { status, lines, failed } = testsPassing(tests)
   writeFileSync(file, source)
-  const failed = [...new Set((run.stdout + run.stderr).split('\n').filter((line) => /^\s*FAIL /.test(line)).map((line) => line.trim()))]
-  console.log(`mutant ${id}: ${run.status === 0 ? 'SURVIVED' : 'killed'}`)
-  for (const line of failed) console.log(`  ${line}`)
+  const caught = failed.filter((line) => !broken.has(line))
+  console.log(`mutant ${id}: ${caught.length > 0 ? 'killed' : status === 0 ? 'SURVIVED' : 'UNCLEAR'}`)
+  for (const line of caught.length > 0 || status === 0 ? caught : lines.slice(-30)) console.log(`  ${line}`)
 }
