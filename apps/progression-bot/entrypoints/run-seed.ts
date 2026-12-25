@@ -14,7 +14,8 @@ import { GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../../../src/stages/gameplay-o
 import type { AutopilotObservation } from '../../../src/autopilot/observation.js'
 import { inventoryGoals } from '../../../src/stages/goal-observation.js'
 import { RUN_ELEMENTS, runFullRun, type RunElement } from '../full-run.js'
-import { runProgressionBot } from '../main.js'
+import { writeFileSync } from 'node:fs'
+import { runProgressionBot, traced } from '../main.js'
 
 const RADIUS = ChunkRadius(3)
 /** The store's default 256 is smaller than the terrain a full run walks over and edits. */
@@ -124,6 +125,7 @@ const runSeed = (options: RunSeedOptions, write: Write) => Effect.gen(function* 
 
 if (import.meta.main) {
   const options = parseRunSeedArgs(process.argv.slice(2))
-  void Effect.runPromise(runSeed(options, (record) => { process.stdout.write(`${JSON.stringify(record)}\n`) }))
-    .then((outcome) => { process.exitCode = outcome === 'Finished' ? 0 : 1 })
+  const began = performance.now()
+  void Effect.runPromise(runSeed(options, (record) => { process.stdout.write(`${JSON.stringify({ ...record, elapsedMs: Math.round(performance.now() - began) })}\n`) }))
+    .then((outcome) => { writeFileSync('trace.txt', traced().join('\n')); process.exitCode = outcome === 'Finished' ? 0 : 1 })
 }

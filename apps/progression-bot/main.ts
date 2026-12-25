@@ -11,6 +11,11 @@ import { GAMEPLAY_ENTITIES_OWNER_ID, GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_S
 import { executeHeadless, makeExecutorState, type ExecutorState } from './headless-executor.js'
 import { inventoryGoals } from '../../src/stages/goal-observation.js'
 
+/** Probe only: keep the head and the tail of what was decided. */
+const lines: Array<string> = []
+export const trace = (line: string): void => { lines.push(line) }
+export const traced = (): ReadonlyArray<string> => lines
+
 const endStages: ReadonlyArray<string> = ['ender-eyes', 'throw-eye', 'stronghold', 'insert-eye', 'enter-end', 'defeat-dragon', 'return-portal']
 
 /** Far sight is looked over again after moving this far, or after this long. */
@@ -69,7 +74,13 @@ export const runProgressionBot = (runtime: HeadlessRuntime, stores: ChunkStoreRe
     if (lastOutcome?._tag === 'Completed' && lastOutcome.selected !== undefined) memory = { ...memory, selected: lastOutcome.selected }
     const decision = memory.exploration === undefined ? decide(memory, observation, lastOutcome) : decideExploring(memory, observation, lastOutcome, decide)
     memory = decision.memory
-    if (decision._tag !== 'Continue') return decision
+    const at = player.state.pose.feetPosition
+    const head = `${frame.tick} ${objective.end} (${at.x.toFixed(1)},${at.y.toFixed(1)},${at.z.toFixed(1)}) hp${vitals.healthPoints} f${vitals.hungerPoints}`
+    if (decision._tag !== 'Continue') {
+      trace(`${head} ${decision._tag} ${JSON.stringify({ ...decision, memory: { ...decision.memory, exploration: { ...decision.memory.exploration, visited: decision.memory.exploration?.visited.length, last: undefined, banned: Object.keys(decision.memory.exploration?.banned ?? {}).length } } })} held=${storage.state.inventory.slots.flatMap((slot) => slot === undefined ? [] : [`${slot.item}=${slot.count}`]).join()}`)
+      return decision
+    }
     lastOutcome = yield* executeHeadless(runtime, stores, decision.intent, session.executor)
+    trace(`${head} ${JSON.stringify(decision.intent).replaceAll('"', '')} -> ${lastOutcome._tag === 'Failed' ? `Failed ${lastOutcome.reason}` : lastOutcome._tag}`)
   }
 })
