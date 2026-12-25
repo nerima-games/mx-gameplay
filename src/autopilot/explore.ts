@@ -267,8 +267,8 @@ const standoff = (feet: Point, target: Point, distance: number): Point => {
   return { x: target.x - (target.x - feet.x) / length * distance, z: target.z - (target.z - feet.z) / length * distance }
 }
 
-/** Whether a staircase is being turned, or on a stretch along the level: its heading is then its own. */
-const underWay = ({ refused, ahead = ExplorationCount(0) }: NonNullable<AutopilotExploration['stairs']>): boolean => refused > 0 || ahead > 0
+/** Whether a staircase is being turned, or has gone along the level to get further down: its heading is then its own. */
+const underWay = ({ refused, shifts = ExplorationCount(0) }: NonNullable<AutopilotExploration['stairs']>): boolean => refused > 0 || shifts > 0
 
 /** Cut or take one step of a staircase, turning when this heading will not do. */
 const takeStairs = (context: Context, direction: 'down' | 'up', { ahead = ExplorationCount(0), ...stairs }: NonNullable<AutopilotExploration['stairs']>, keep = false): AutopilotDecision => {
