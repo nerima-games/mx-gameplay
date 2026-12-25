@@ -3388,18 +3388,31 @@ const spawnOfKind = (roster: EntityRoster<MobBehaviour>, kind: EntityKind, feetP
     behaviour: initialBehaviourOfKind(kind),
   })
 
+/** Where the passive census is taken: around the player, in the player's dimension. */
+export type PassiveCensusArea = Readonly<{ centre: Position; dimension: Dimension }>
+
+/** Animals that never despawn would otherwise hold their slots from anywhere in the world. */
+const passiveCensusRoster = (roster: EntityRoster<MobBehaviour>, area: PassiveCensusArea): EntityRoster<MobBehaviour> => ({
+  ...roster,
+  entities: roster.entities.filter((entity) =>
+    (entity.dimension === undefined || entity.dimension === area.dimension) &&
+    distanceBetween(entity.feetPosition, area.centre) <= DESPAWN_DISTANCE_BLOCKS),
+})
+
 /** Spawn one mob unless the population it counts against is already full. */
 const spawnWithinCap = (
   roster: EntityRoster<MobBehaviour>,
   kind: EntityKind,
   feetPosition: Position,
   difficulty: HostileDifficulty,
+  area: PassiveCensusArea | undefined,
 ): Result.Result<Readonly<{ roster: EntityRoster<MobBehaviour>; outcome: MobSpawnOutcome }>, EntitySerialExhausted> => {
   const passive = PASSIVE_MOB_KINDS.includes(kind)
   const kinds = passive ? passiveCensusKinds(kind) : HOSTILE_KINDS
+  const census = passive && area !== undefined ? passiveCensusRoster(roster, area) : roster
   let population = 0
   for (const counted of kinds) {
-    population += countOfKind(roster, counted)
+    population += countOfKind(census, counted)
   }
   const populationCap = passive ? MAX_PASSIVE_COUNT : HOSTILE_SPAWN_SETTINGS[difficulty].maxPopulation
   if (population >= populationCap) return Result.succeed({ roster, outcome: { _tag: 'AtCapacity', population } })
@@ -3427,11 +3440,15 @@ export const planSpawnerSpawnsOnRoster = (
   return Result.succeed(roster)
 }
 
-/** Apply validated spawn attempts to a roster snapshot without a stateful service. */
+/**
+ * Apply validated spawn attempts to a roster snapshot without a stateful service.
+ * With `area`, the passive cap counts only the animals within despawn range of it.
+ */
 export const planSpawnAttemptsOnRoster = (
   initial: EntityRoster<MobBehaviour>,
   attempts: ReadonlyArray<MobSpawnAttempt>,
   difficulty: HostileDifficulty = 'normal',
+  area?: PassiveCensusArea,
 ): Result.Result<MobSpawnRosterResolution, EntitySerialExhausted | HostileSpawnInputFailure> => {
   let roster = initial
   const outcomes: Array<MobSpawnOutcome> = []
@@ -3449,7 +3466,7 @@ export const planSpawnAttemptsOnRoster = (
       continue
     }
 
-    const spawned = spawnWithinCap(roster, attempt.kind, attempt.feetPosition, difficulty)
+    const spawned = spawnWithinCap(roster, attempt.kind, attempt.feetPosition, difficulty, area)
     if (Result.isFailure(spawned)) return Result.fail(spawned.failure)
     roster = spawned.success.roster
     outcomes.push(spawned.success.outcome)

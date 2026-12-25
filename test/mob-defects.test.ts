@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@effect/vitest'
-import { DeltaTimeSecs, EntityHealthPoints, EntitySerial, NonNegativeTickCount, RandomSeed, SimulationTick, blockIdOf, type BlockType } from '@nerima-games/mc-kernel'
+import { AIR_BLOCK_ID, DeltaTimeSecs, EntityHealthPoints, EntitySerial, NonNegativeTickCount, RandomSeed, SimulationTick, blockIdOf, type BlockType } from '@nerima-games/mc-kernel'
 import { EntityId, EntityKind } from '@nerima-games/mc-sim'
 import { BlocksPerSecond } from '@nerima-games/mc-physics'
 import { Effect, Option, Result } from 'effect'
@@ -10,6 +10,8 @@ import {
   planMobDamageRoster,
   planMobMovementRoster,
   planMobRosterSweep,
+  MAX_PASSIVE_COUNT,
+  planSpawnAttemptsOnRoster,
   STEADY_ENDERMAN,
   type MobBehaviour,
   type MobEntity,
@@ -17,6 +19,7 @@ import {
 } from '../src/domain/entities/mob-frame.js'
 import { initialMobMovementState, mobMovementWorldFromChunkWindow, stepSpiderWithoutPath, swimmingMobState } from '../src/domain/entities/mob-movement-world.js'
 import { makeInMemoryWorld } from '../src/domain/in-memory-world.js'
+import { SkyLightLevel } from '../src/domain/mob/hostile-spawn.js'
 import { initialEcosystemMobState } from '../src/domain/mob/mob-ecosystem.js'
 import { chunkCoord, position } from './support/coordinate-fixtures.js'
 
@@ -39,6 +42,23 @@ describe('J-02 despawning', () => {
     const swept = sweep(rosterWith(...['zombie', 'bat', 'squid', ...kept].map((kind) => mobAt(kind, kind, 140, 64, 0))))
 
     expect(swept.roster.entities.map(({ kind }) => String(kind))).toStrictEqual(kept)
+  })
+})
+
+describe('J-02 the passive cap', () => {
+  const cows = (x: number, dimension: 'overworld' | 'nether') => rosterWith(...Array.from({ length: MAX_PASSIVE_COUNT },
+    (_, index) => ({ ...mobAt(`cow-${index}`, 'cow', x, 64, 0), dimension })))
+  const offer = (roster: MobRoster) => Result.getOrThrow(planSpawnAttemptsOnRoster(roster, [{
+    kind: EntityKind('cow'), feetPosition: position(30, 64, 0),
+    candidate: {
+      dimension: 'overworld', groundBlock: idOf('stone'), footBlock: AIR_BLOCK_ID, headBlock: AIR_BLOCK_ID,
+      blockLight: 0, skyLight: SkyLightLevel(15), biome: 'PLAINS', timeOfDay: 0.5, distanceToPlayerBlocksXZ: 30,
+    },
+  }], 'normal', { centre: position(0, 64, 0), dimension: 'overworld' })).outcomes[0]!._tag
+
+  it('counts only the animals within 128 blocks in the player\'s dimension', () => {
+    expect([offer(cows(128, 'overworld')), offer(cows(129, 'overworld')), offer(cows(1, 'nether'))])
+      .toStrictEqual(['AtCapacity', 'Spawned', 'Spawned'])
   })
 })
 

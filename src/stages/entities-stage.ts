@@ -2401,7 +2401,8 @@ const runMobSimulation = (
     : searchedAttempts.length === 0
       ? offeredAttempts
       : [...offeredAttempts, ...searchedAttempts]
-  const spawned = planSpawnAttemptsOnRoster(undeadBurning.roster, attempts, difficulty)
+  const spawned = planSpawnAttemptsOnRoster(undeadBurning.roster, attempts, difficulty,
+    { centre: playerPosition, dimension })
   if (Result.isFailure(spawned)) {
     if (!Equal.equals(mobSpawnPlanFailures.get(state), spawned.failure)) {
       yield* recordGameplayStageFailure(state, {
