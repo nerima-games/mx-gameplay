@@ -162,7 +162,7 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
   let rested = 0
   let struckOut = 0
   let retooled = 0
-  let health: number = start.vitals.healthPoints
+  let health: number = (yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints
   /** Where the player last stood on the ground, and whether they are swimming now. */
   let ashore: Readonly<{ x: number; z: number }> = start.pose.feetPosition
   let swimming = false
