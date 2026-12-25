@@ -60,6 +60,7 @@ import { INITIAL_DIMENSION, INITIAL_PLAYER_POSE } from '../domain/in-memory-play
 
 import type { PlayerPose } from '@nerima-games/mc-sim'
 import {
+  VillagerExperienceSchema,
   isValidVillagerTradeState,
   type VillagerTradeState,
 } from '../domain/villager-trade.js'
@@ -382,7 +383,7 @@ export const GameplayVillagerTradeSnapshotSchema: Schema.Codec<VillagerTradeStat
   villagers: Schema.Array(Schema.Struct({
     id: Schema.String,
     profession: Schema.Literals(['farmer', 'toolsmith']),
-    experience: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+    experience: Schema.optionalKey(VillagerExperienceSchema),
     offers: Schema.Array(Schema.Struct({
       id: Schema.String,
       input: Schema.Struct({ item: Schema.Literals(ITEM_TYPES), count: positiveCount }),

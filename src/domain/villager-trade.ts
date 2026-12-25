@@ -1,4 +1,17 @@
 import { isItemType, type ItemType } from '@nerima-games/mc-kernel'
+import { Brand, Schema } from 'effect'
+
+/** Trading experience, a non-negative integer. */
+export type VillagerExperience = number & Brand.Brand<'VillagerExperience'>
+export const VillagerExperienceSchema: Schema.Codec<VillagerExperience, number> = Schema.Int
+  .check(Schema.isGreaterThanOrEqualTo(0))
+  .pipe(Schema.brand('VillagerExperience'))
+
+/** A villager's trading level, 1 to 5. */
+export type VillagerLevel = number & Brand.Brand<'VillagerLevel'>
+const VillagerLevelSchema: Schema.Codec<VillagerLevel, number> = Schema.Int
+  .check(Schema.isBetween({ minimum: 1, maximum: 5 }))
+  .pipe(Schema.brand('VillagerLevel'))
 
 export type VillagerProfession = 'farmer' | 'toolsmith'
 
@@ -15,14 +28,14 @@ export type Villager = {
   readonly profession: VillagerProfession
   readonly offers: ReadonlyArray<VillagerTradeOffer>
   /** Total trading experience. Absent means none yet, as in saves written before it existed. */
-  readonly experience?: number
+  readonly experience?: VillagerExperience
 }
 
 export type VillagerLevelProgress = Readonly<{
-  level: number
+  level: VillagerLevel
   /** Experience gained since this level began. Equals `experienceMax` at the last level. */
-  experience: number
-  experienceMax: number
+  experience: VillagerExperience
+  experienceMax: VillagerExperience
 }>
 
 export type VillagerTradeState = {
@@ -37,18 +50,29 @@ const LEVEL_STARTS = [0, 10, 70, 150, LAST_LEVEL_START] as const
 const EXPERIENCE_WHEN_VILLAGER_BUYS = 2
 const EXPERIENCE_WHEN_VILLAGER_SELLS = 1
 
+const villagerExperience = Schema.decodeUnknownSync(VillagerExperienceSchema)
+const villagerLevel = Schema.decodeUnknownSync(VillagerLevelSchema)
+const isVillagerExperience = Schema.is(VillagerExperienceSchema)
+const NO_EXPERIENCE = villagerExperience(0)
+
 export const villagerLevelProgress = (villager: Villager): VillagerLevelProgress => {
-  const total = Math.min(villager.experience ?? 0, LAST_LEVEL_START)
+  const total = Math.min(villager.experience ?? NO_EXPERIENCE, LAST_LEVEL_START)
   const level = LEVEL_STARTS.filter((start) => total >= start).length
   const levelEnd = LEVEL_STARTS[level] ?? LAST_LEVEL_START
   const levelStart = LEVEL_STARTS.findLast((start) => start < levelEnd)!
-  return { level, experience: total - levelStart, experienceMax: levelEnd - levelStart }
+  return {
+    level: villagerLevel(level),
+    experience: villagerExperience(total - levelStart),
+    experienceMax: villagerExperience(levelEnd - levelStart),
+  }
 }
 
-const experienceAfterTrade = (villager: Villager, offer: VillagerTradeOffer): number => {
-  const total = villager.experience ?? 0
+const experienceAfterTrade = (villager: Villager, offer: VillagerTradeOffer): VillagerExperience => {
+  const total = villager.experience ?? NO_EXPERIENCE
   if (total >= LAST_LEVEL_START) return total
-  return total + (offer.output.item === 'emerald' ? EXPERIENCE_WHEN_VILLAGER_BUYS : EXPERIENCE_WHEN_VILLAGER_SELLS)
+  return villagerExperience(
+    total + (offer.output.item === 'emerald' ? EXPERIENCE_WHEN_VILLAGER_BUYS : EXPERIENCE_WHEN_VILLAGER_SELLS),
+  )
 }
 
 const OFFER_TABLE: Record<VillagerProfession, ReadonlyArray<Omit<VillagerTradeOffer, 'id' | 'uses'>>> = {
@@ -70,9 +94,6 @@ const isVillagerProfession = (value: unknown): value is VillagerProfession =>
 
 const isPositiveCount = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value > 0
-
-const isExperience = (value: unknown): value is number =>
-  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 
 const isTradeStack = (
   value: unknown,
@@ -116,7 +137,7 @@ export const isValidVillagerTradeState = (
         villager['id'].length === 0 ||
       villagerIds.has(villager['id']) ||
       !isVillagerProfession(villager['profession']) ||
-      ('experience' in villager && !isExperience(villager['experience'])) ||
+      ('experience' in villager && !isVillagerExperience(villager['experience'])) ||
       !Array.isArray(villager['offers'])
     ) {
       return false

@@ -22,6 +22,7 @@ import {
   makeVillager,
   VILLAGER_RESTOCK_INTERVAL_SECS,
   useVillagerOffer,
+  VillagerExperienceSchema,
   villagerLevelProgress,
   type VillagerTradeState,
 } from '../src/domain/villager-trade'
@@ -44,6 +45,8 @@ import type { MobBehaviour } from '../src/domain/entities/mob-frame.js'
 import { FrameServicesLayer } from './support/frame-services.js'
 import { makeTransactionalChunkStoreDouble } from './support/transactional-stage-doubles.js'
 import { world } from './support/chunk-store-double.js'
+
+const villagerExperience = Schema.decodeUnknownSync(VillagerExperienceSchema)
 
 const TRADE_STAGE_WORLD = Schema.decodeUnknownSync(WorldIdSchema)('villager-trade-stage-tests')
 
@@ -170,7 +173,7 @@ describe('villager experience', () => {
     [Number.MAX_SAFE_INTEGER, { level: 5, experience: 100, experienceMax: 100 }],
   ])('turns a total of %s into progress within a level', (total, progress) => {
     const villager = makeVillager('farmer-1', 'farmer')
-    expect(villagerLevelProgress(total === undefined ? villager : { ...villager, experience: total })).toStrictEqual(progress)
+    expect(villagerLevelProgress(total === undefined ? villager : { ...villager, experience: villagerExperience(total) })).toStrictEqual(progress)
   })
 
   it('gains 2 when the villager buys, 1 when it sells, and nothing at the last level', () => {
@@ -183,12 +186,12 @@ describe('villager experience', () => {
     expect(bought.villagers[0]?.experience).toBe(2)
     expect(useVillagerOffer(bought, villager.id, selling.id)?.villagers[0]?.experience).toBe(3)
 
-    const veteran = addVillager(emptyVillagerTradeState(), { ...villager, experience: 250 })
+    const veteran = addVillager(emptyVillagerTradeState(), { ...villager, experience: villagerExperience(250) })
     expect(useVillagerOffer(veteran, villager.id, buying.id)?.villagers[0]?.experience).toBe(250)
   })
 
   it('keeps experience through a restock', () => {
-    const villager = { ...makeVillager('farmer-1', 'farmer'), experience: 12 }
+    const villager = { ...makeVillager('farmer-1', 'farmer'), experience: villagerExperience(12) }
     const restocked = advanceVillagerRestock({ villagers: [villager], restockElapsedSecs: 0 }, VILLAGER_RESTOCK_INTERVAL_SECS)
     expect(restocked.villagers[0]?.experience).toBe(12)
   })
@@ -326,7 +329,7 @@ describe('villager trade execution in the interactions stage', () => {
 
   it('commits the experience gained by a trade with the offer use', async () => {
     const harness = await Effect.runPromise(makeTradeStageHarness({
-      trades: { villagers: [{ ...villager, experience: 9 }], restockElapsedSecs: 0 },
+      trades: { villagers: [{ ...villager, experience: villagerExperience(9) }], restockElapsedSecs: 0 },
       storage: storageFilledWith([offer.input.item]),
     }))
     await Effect.runPromise(queueTrade(harness.state, 'trade-experience'))
