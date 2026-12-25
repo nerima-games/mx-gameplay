@@ -229,7 +229,8 @@ describe('J-02 animals left in unloaded chunks', () => {
     let advanced = 0
     for (let tick = 1; tick <= 40; tick += 1) {
       // The goal moves every tick, as a walking player does, so the zombie needs a new path each time.
-      const movementGoal = position(8.5 + (tick % 2), 64, 15.5)
+      // It moves along the way ahead: a sideways move would make the first step of the path sideways too.
+      const movementGoal = position(8.5, 64, 15.5 + (tick % 2))
       const [zombie, ...rest] = roster.entities
       const behaviour = zombie!.behaviour
       const window = yield* openChunkWindow(chunkStore, chunks.map(([cx, cz]) => chunkCoord(cx, cz)))
