@@ -21,6 +21,9 @@ export const MEAT_STOCK = 8
 /** Eating stops here; a fuller bar would waste the meat. */
 export const FED_HUNGER = 18
 const FLEE_DISTANCE = 8
+/** An attacker this near can be struck from where the player stands. */
+const STRIKE_DISTANCE = 2.5
+const SWORDS = ['diamond_sword', 'iron_sword', 'stone_sword', 'wooden_sword'] as const
 /** Wood for the fuel, sticks and tables of the tools made underground. */
 const LOG_STOCK = 12
 /** With this few blocks left to cut, a new pickaxe is made while the old one still can. */
@@ -217,6 +220,27 @@ export const nearestThreat = (observation: AutopilotObservation, threats: Readon
   return [...observation.entities, ...(observation.distant?.entities ?? [])]
     .filter((entity) => threats.includes(entity.kind) && away(entity) <= within)
     .sort((a, b) => away(a) - away(b))[0]
+}
+
+/** The nearest of the kinds given that stands within a blow of the player, on about the same level. */
+export const attackerInReach = (observation: AutopilotObservation, attackers: ReadonlyArray<EntityKind>): AutopilotObservation['entities'][number] | undefined => {
+  const level = observation.entities.filter((entity) => Math.abs(entity.position.y - observation.pose.feetPosition.y) <= STRIKE_DISTANCE)
+  return nearestThreat({ ...observation, entities: level, distant: { blocks: [], entities: [] } }, attackers, STRIKE_DISTANCE)
+}
+
+/** Strike the nearest attacker once, with the best sword in hand; whether to strike again is for the run to say. */
+export const decideStrike = (attackers: ReadonlyArray<EntityKind>): Chore => {
+  let struck = false
+  return (memory, observation, lastOutcome) => {
+    if (struck) return lastOutcome?._tag === 'Completed' ? { _tag: 'Finished', memory } : { _tag: 'GaveUp', memory, reason: 'SearchExhausted' }
+    const attacker = attackerInReach(observation, attackers)
+    if (attacker === undefined) return { _tag: 'Finished', memory }
+    const sword = SWORDS.find((item) => count(observation, item) > 0)
+    const select = sword === undefined ? undefined : holding(memory, observation, sword)
+    if (select !== undefined) return select
+    struck = true
+    return continueWith(memory, { _tag: 'Attack', target: attacker.id })
+  }
 }
 
 /** Walk directly away from the nearest of the threats given until it is far enough off. */

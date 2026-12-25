@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@effect/vitest'
-import { BlockAxis, blockIdOf, BlockIdSchema, InterpolationFraction, RandomSeed, StackCount } from '@nerima-games/mc-kernel'
+import { BlockAxis, blockIdOf, BlockIdSchema, EntityHealthPoints, EntityKind, InterpolationFraction, RandomSeed, StackCount } from '@nerima-games/mc-kernel'
 import { damageAt, itemStack, PlayerStorageSnapshotSchema, ReplicatedPlayerPoseSchema, timeOfDay } from '@nerima-games/mc-sim'
 import { Effect, Option, Result, Schema } from 'effect'
 import { interruptOf, RUN_ELEMENTS, runFullRun } from '../../apps/progression-bot/full-run.js'
@@ -8,11 +8,11 @@ import { decideSparePickaxe, decideStockMeat, keepStairs, nextElementMemory, res
 import { startAutopilot, type AutopilotMemory } from '../../src/autopilot/decide.js'
 import { ExplorationCount, ExplorationKey, startExploration } from '../../src/autopilot/explore.js'
 import type { AutopilotObservation } from '../../src/autopilot/observation.js'
-import type { MobBehaviour } from '../../src/domain/entities/mob-frame.js'
+import { hostileMobSnapshot, type MobBehaviour } from '../../src/domain/entities/mob-frame.js'
 import { GoalStageId } from '../../src/domain/goal-catalog.js'
 import { makeInMemoryWorld } from '../../src/domain/in-memory-world.js'
 import { makeHeadlessRuntime, type HeadlessRuntime } from '../../src/headless/runtime.js'
-import { GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../../src/stages/gameplay-owner-registrations.js'
+import { GAMEPLAY_ENTITIES_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID, GameplayEntityRosterSchema } from '../../src/stages/gameplay-owner-registrations.js'
 import { position } from '../support/coordinate-fixtures.js'
 
 const block = (name: Parameters<typeof blockIdOf>[0]) => Option.getOrThrow(blockIdOf(name))
@@ -157,6 +157,21 @@ describe('chores', () => {
     expect(made).toMatchObject({ _tag: 'Finished' })
     expect(yield* countOf(runtime, 'stone_pickaxe')).toBe(2)
     expect(interruptOf({ ...(cut as Extract<typeof cut, { _tag: 'Stopped' }>).observation, storage: (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)).state }, made.memory)).toBeUndefined()
+  }))
+
+  it.effect('strikes back at a zombie met on the way to a stone pickaxe', () => Effect.gen(function* () {
+    const world = yield* makeInMemoryWorld<MobBehaviour>({
+      world: { blocks: ground('stone'), loaded: ['0,0'] },
+      inventory: items([['wooden_pickaxe', 1], ['stone_sword', 1], ['crafting_table', 1], ['stick', 8]]),
+      spawnPose: { feetPosition: position(8.5, 64, 8.5), yawRadians: 0, pitchRadians: 0 },
+    })
+    const zombie = yield* world.entities.spawn({ kind: EntityKind('zombie'), feetPosition: position(10.5, 64, 8.5), healthPoints: EntityHealthPoints(20), behaviour: hostileMobSnapshot(undefined) })
+    const stores = { forDimension: () => world.chunkStore }
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
+    expect(yield* runFullRun(runtime, stores, RandomSeed(1), { through: GoalStageId('stone-pickaxe') })).toEqual({ _tag: 'Finished' })
+    const roster = yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)
+    expect(roster.state.entities.map((entity) => entity.id)).not.toContain(zombie.id)
+    expect((yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints).toBeGreaterThan(8)
   }))
 
   it('fetches water after the bucket is made and before going down for lava', () => {

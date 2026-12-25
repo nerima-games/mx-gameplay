@@ -2,7 +2,7 @@ import { describe, expect, it } from '@effect/vitest'
 import { blockIdOf, BlockAxis, EntityId, NonNegativeTickCount, RandomSeed, SimulationTick, StackCount, WorldPositionSchema } from '@nerima-games/mc-kernel'
 import { craftGrid, EntityKind, itemStack, PlayerStorageSnapshotSchema, ReplicatedPlayerPoseSchema, SPAWN_VITALS } from '@nerima-games/mc-sim'
 import { Effect, Option, Result, Schema } from 'effect'
-import { cookedMeat, afloat, decideEat, decideFetchWater, decideFlee, decidePack, decideReturnTo, decideSparePickaxe, decideStockMeat, keepStairs, nextElementMemory, resumeElement, wantsSparePickaxe } from '../../src/autopilot/chores.js'
+import { attackerInReach, cookedMeat, afloat, decideEat, decideFetchWater, decideFlee, decidePack, decideReturnTo, decideSparePickaxe, decideStockMeat, decideStrike, keepStairs, nextElementMemory, resumeElement, wantsSparePickaxe } from '../../src/autopilot/chores.js'
 import { startAutopilot, type AutopilotDecision, type AutopilotMemory } from '../../src/autopilot/decide.js'
 import { cellBefore, headingTowards, poolCellOf, stairStep, tunnelEnds, tunnelStep, type Heading } from '../../src/autopilot/dig.js'
 import { decideExploring, ExplorationCount, ExplorationKey, startExploration, type AutopilotExploration } from '../../src/autopilot/explore.js'
@@ -108,6 +108,24 @@ describe('chore decisions', () => {
     expect(flee(stage('cook-meat'), see(), undefined)._tag).toBe('Finished')
     expect(act(flee(stage('cook-meat'), see({ entities: [entity('zombie', 2, 8.5, 'far'), entity('zombie', 9.5, 8.5, 'near')] }), undefined))).toMatchObject({ destination: { x: 0.5, z: 8.5 } })
     expect(act(flee(stage('cook-meat'), see({ entities: [entity('zombie', 8.5, 8.5)] }), undefined))).toMatchObject({ destination: { x: 8.5, z: 8.5 } })
+  })
+
+  it('strikes the attacker beside it once, with the best sword it has', () => {
+    const zombies = [EntityKind('zombie')]
+    const beside = { entities: [entity('zombie', 10.5, 8.5, 'near')] }
+    expect(attackerInReach(see({ entities: [entity('zombie', 12.5, 8.5)] }), zombies)).toBeUndefined()
+    expect(attackerInReach(see({ entities: [entity('creeper', 9.5, 8.5)] }), zombies)).toBeUndefined()
+    expect(attackerInReach(see({ ...beside, pose: poseAt(8.5, 60, 8.5) }), zombies)).toBeUndefined()
+    expect(decideStrike(zombies)(stage('logs'), see(), undefined)._tag).toBe('Finished')
+    const strike = decideStrike(zombies)
+    const armed = see(beside, [['stone_sword', 1], ['iron_sword', 1]])
+    expect(act(strike(stage('logs'), armed, undefined))).toEqual({ _tag: 'Select', location: slot(1) })
+    const held: AutopilotMemory = { ...stage('logs'), selected: slot(1) }
+    expect(act(strike(held, armed, { _tag: 'Completed' }))).toEqual({ _tag: 'Attack', target: 'near' })
+    expect(strike(held, armed, { _tag: 'Completed' })._tag).toBe('Finished')
+    const missed = decideStrike(zombies)
+    expect(act(missed(stage('logs'), see(beside), undefined))).toEqual({ _tag: 'Attack', target: 'near' })
+    expect(missed(stage('logs'), see(beside), { _tag: 'Failed', reason: 'OutOfReach' })._tag).toBe('GaveUp')
   })
 
   it('carries what was learnt into the next element and back from a detour', () => {
