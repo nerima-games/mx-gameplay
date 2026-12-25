@@ -242,6 +242,20 @@ describe('group D stage decisions', () => {
     expect(decideAutopilot(memory('throw-eye', { end: { bearing: { x: PositionAxis(0), z: PositionAxis(1) } } }), base, undefined)).toMatchObject({ _tag: 'Finished' })
   }))
 
+  it.effect('takes the bearing from where the eye was thrown, however far the feet have slid since', () => Effect.gen(function* () {
+    const base = yield* baseObservation
+    const { feetPosition } = base.pose
+    const earlier = { x: PositionAxis(90), z: PositionAxis(-40) }
+    const thrown = decideAutopilot(memory('throw-eye', { selected: { _tag: 'Inventory', slotIndex: 0 }, end: { origin: earlier } }), { ...base, storage: stock([['eye_of_ender', 13]]) }, undefined)
+    expect(thrown).toMatchObject({ intent: { _tag: 'UseItem' }, memory: { end: { origin: { x: feetPosition.x, z: feetPosition.z } } } })
+    const slid = { ...base, pose: { ...base.pose, feetPosition: { ...feetPosition, x: PositionAxis(feetPosition.x + 0.1) } } }
+    const eye = { id: EntityId('eye-1'), kind: EntityKind('eye_of_ender'), position: worldPosition(feetPosition.x, 65, feetPosition.z + 0.24) }
+    const recorded = decideAutopilot(thrown.memory, { ...slid, entities: [eye] }, { _tag: 'Completed' })
+    expect(recorded.memory.end?.bearing?.x).toBeCloseTo(0, 9)
+    expect(recorded.memory.end?.bearing?.z).toBeCloseTo(1, 9)
+    expect(recorded.memory.end?.origin).toEqual({ x: feetPosition.x, z: feetPosition.z })
+  }))
+
   it.effect('selects an eye and throws it only when 13 eyes are ready', () => Effect.gen(function* () {
     const base = yield* baseObservation
     const thirteen = stock([['eye_of_ender', 13]])
