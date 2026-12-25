@@ -38,6 +38,16 @@ const every = [
   ['e6-g', 'src/autopilot/explore.ts', 'if (frame === undefined || outside)', 'if (frame === undefined)', [T('decisions'), T('end')]],
   ['e6b-c', 'src/autopilot/explore.ts', ' && enclosed(from.observation))) return { climb }', ')) return { climb }', [T('decisions')]],
   ['e5-m', 'src/autopilot/chores.ts', "if (away === undefined) return { _tag: 'GaveUp', memory, reason: 'SearchExhausted' }", 'if (away === undefined) return hole', [T('decisions')]],
+  ["e5-n", "apps/progression-bot/walk.ts", "(hurt || tick >= WALK_TICK_LIMIT)", "(tick >= WALK_TICK_LIMIT)", [T('fight')]],
+  ["e5-o", "apps/progression-bot/attack.ts", "tick < RECOVERY_TICKS && !hurt", "tick < RECOVERY_TICKS", [T('fight')]],
+  ["e5-p", "apps/progression-bot/attack.ts", "if (staring && gone && !hurt)", "if (staring && gone)", [T('fight')]],
+  ["e5-q", "apps/progression-bot/attack.ts", "    if (yield* struck) return\n", "", [T('fight')]],
+  ["e5-r", "apps/progression-bot/blows.ts", ">= HEAVY_BLOW - HEALED", ">= HEAVY_BLOW", [T('fight')]],
+  ["e5-s", "src/autopilot/explore.ts", "soonest === undefined ? exhausted(context) :", "soonest === undefined || nether ? exhausted(context) :", [T('decisions')]],
+  ["e5-t", "apps/progression-bot/full-run.ts", "SETBACK_LIMIT = 40", "SETBACK_LIMIT = 41", [T('chores')]],
+  ["e5-u", "src/autopilot/explore.ts", "led === undefined || led.startsWith('block:')", "led === undefined", [T('decisions')]],
+  ["e5-v", "src/autopilot/explore.ts", "SHUN_TICKS = 1200", "SHUN_TICKS = 600", [T('decisions')]],
+  ["e6-h", "src/autopilot/stages/d.ts", "x: entity.position.x - origin.x, z: entity.position.z - origin.z", "x: entity.position.x - feet.x, z: entity.position.z - feet.z", [T('end')]],
 ]
 const mutants = every.filter((_, index) => index % shards === shard)
 console.log(`shard ${shard} of ${shards}: ${mutants.length} of ${every.length} mutants`)

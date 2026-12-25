@@ -10,7 +10,7 @@ import { constructShelter } from '../../scripts/balance/shelter.js'
 import { afloat, attackerInReach, decideEat, decideFetchWater, decideFlee, decidePack, decideReturnTo, decideEyes, decideTakeCover, joinedBy, leaveQuarry, decideLeaveNether, decideSparePickaxe, decideSpareSwords, decideStockMeat, decideStrike, cookedMeat, FED_HUNGER, forgetStairs, keepStairs, nearestThreat, nextElementMemory, resumeElement, resumePhases, wantsSparePickaxe, decideRetreat, turnStairs, type Chore } from '../../src/autopilot/chores.js'
 import { startAutopilot, type AutopilotMemory, type AutopilotObjective } from '../../src/autopilot/decide.js'
 import { HEADINGS, stairStep, type Heading } from '../../src/autopilot/dig.js'
-import { ExplorationDistance, startExploration } from '../../src/autopilot/explore.js'
+import { ExplorationDistance, shunEndermen, startExploration } from '../../src/autopilot/explore.js'
 import type { AutopilotObservation } from '../../src/autopilot/observation.js'
 import { DRAIN_LIMIT_TICKS } from '../../src/autopilot/stages/b.js'
 import { NIGHT_START_FRACTION } from '../../src/domain/day-night.js'
@@ -19,6 +19,7 @@ import { OVERWORLD_ECOSYSTEM_HOSTILE_KINDS } from '../../src/domain/mob/mob-ecos
 import { GoalStageId } from '../../src/domain/goal-catalog.js'
 import type { HeadlessRuntime } from '../../src/headless/runtime.js'
 import { GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../../src/stages/gameplay-owner-registrations.js'
+import { countBlows } from './blows.js'
 import { makeBotSession, runProgressionBot, type BotSession } from './main.js'
 import { CREEPER_DISTANCE } from './walk.js'
 
@@ -63,6 +64,8 @@ const WAIT_TICKS = 200
 const BLOW_DAMAGE = 2
 /** So many interruptions in a row without a tick going by would go on for ever. */
 const IDLE_INTERRUPTS = 8
+/** An element during which cover was taken and heavy blows fell this many times in all is given up. */
+const SETBACK_LIMIT = 40
 /** Far more steps than any shaft or staircase dug near the surface needs. */
 const CLIMB_LIMIT = 200
 
@@ -167,7 +170,8 @@ const climbTo = (surface: number): Chore => {
   }
 }
 
-export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, seed: RandomSeed, options: FullRunOptions): Effect.Effect<FullRunResult, RunError> => Effect.gen(function* () {
+export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi, seed: RandomSeed, options: FullRunOptions): Effect.Effect<FullRunResult, RunError> => Effect.gen(function* () {
+  const { runtime, blows } = yield* countBlows(world)
   const session: BotSession = makeBotSession()
   const start = yield* runtime.observe
   const first = RUN_ELEMENTS[0] as GoalStageId
@@ -247,6 +251,8 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
       : element === 'leave-nether' ? { start: stage('insert-eye'), end: stage('insert-eye') }
       : { start: element, end: element }
     let skipped = false
+    let covers = 0
+    const endured = blows()
     let resumed: Parameters<typeof attempt>[4]
     for (;;) {
       if (element === 'first-night') {
@@ -260,16 +266,18 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
       if (optional && nights > 0) { skipped = true; break }
       const { result, interrupt } = yield* attempt(objective, CHORES[element], true, true, resumed)
       const interrupted = memory
+      if (result._tag !== 'Finished' && covers + blows() - endured >= SETBACK_LIMIT) return { _tag: 'GaveUp', reason: 'driven back over and over', element }
       if (result._tag === 'Stopped') {
         const { tick } = result.observation
         idle = { tick, count: tick === idle.tick ? idle.count + 1 : 0 }
         if (idle.count >= IDLE_INTERRUPTS) return { _tag: 'GaveUp', reason: 'interrupted over and over without a tick going by', element }
         resumed = { memory: interrupted, failed: result.lastOutcome !== undefined && result.lastOutcome._tag !== 'Completed' }
       }
-      if (interrupt === 'cover') {
+      if (interrupt === 'cover' && result._tag === 'Stopped') {
+        covers += 1
         const hidden = yield* attempt(meal, decideTakeCover(), false, false)
         if (hidden.result._tag === 'GaveUp') covered = (yield* runtime.observe).tick + COVER_REST_TICKS
-        memory = resumeElement(leaveQuarry(interrupted), memory)
+        memory = shunEndermen(resumeElement(leaveQuarry(interrupted), memory), interrupted, result.observation, (yield* runtime.observe).tick)
       } else if (interrupt === 'eat') {
         const eaten = yield* attempt(meal, decideEat, false)
         if (eaten.result._tag === 'GaveUp') return { _tag: 'GaveUp', reason: eaten.result.reason, element }
