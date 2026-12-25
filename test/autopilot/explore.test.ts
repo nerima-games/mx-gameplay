@@ -103,6 +103,36 @@ describe('exploring layer', () => {
     expect(second.intent).not.toEqual(first.intent)
   })
 
+  const inNether = (x: number, z: number, tick: number, blocks: ReadonlyArray<AutopilotObservation['blocks'][number]> = []) => observation({
+    tick: SimulationTick(tick),
+    pose: Schema.decodeUnknownSync(ReplicatedPlayerPoseSchema)({ feetPosition: { x, y: 36, z, dimension: 'nether' }, yawRadians: 0, pitchRadians: 0 }),
+    distant: { blocks, entities: [] },
+  })
+  const hunting = (end: string) => ({ ...startAutopilot({ start: GoalStageId(end), end: GoalStageId(end) }, RandomSeed(1)), exploration: startExploration(inNether(8.5, 8.5, 100)) })
+
+  it('looks for blazes once in the middle of every square a fortress can stand in', () => {
+    const middles = new Map<string, readonly [number, number]>()
+    for (let x = -632; x <= 648; x += 256) for (let z = -632; z <= 648; z += 256) if (Math.hypot(x - 8.5, z - 8.5) <= 560) middles.set(`region:nether:${Math.floor(x / 16)},${Math.floor(z / 16)}`, [x, z])
+    let decision = decideExploring(hunting('blaze-rods'), inNether(8.5, 8.5, 100), undefined)
+    const keys: Array<string> = []
+    for (let tick = 1100; decision._tag === 'Continue' && keys.length <= middles.size; tick += 1000) {
+      const next = String(decision.memory.exploration?.approach?.key)
+      keys.push(next)
+      expect([...middles.keys()]).toContain(next)
+      decision = decideExploring(decision.memory, inNether(...middles.get(next)!, tick), completed)
+    }
+    expect(decision).toMatchObject({ _tag: 'GaveUp', reason: 'SearchExhausted' })
+    expect(keys.toSorted()).toEqual([...middles.keys()].toSorted())
+    expect(keys[0]).toBe('region:nether:8,8')
+  })
+
+  it('walks up to a fortress seen far off when after blazes, and to none when after endermen', () => {
+    const wall = [{ position: blockPosition(40, 50, 8), block: block('nether_brick') }]
+    const towards = (end: string) => continued(decideExploring(hunting(end), inNether(8.5, 8.5, 100, wall), undefined)).memory.exploration?.approach?.key
+    expect(towards('blaze-rods')).toBe('block:40,50,8')
+    expect(towards('ender-pearls')).toMatch(/^region:/)
+  })
+
   it('gives up after a long time with nothing gathered, visited or dug', () => {
     const still = (tick: number) => observation({ tick: SimulationTick(tick), blocks: [{ position: blockPosition(9, 64, 8), block: block('furnace') }] })
     const first = continued(decideExploring(cookMeat(), still(100), undefined))

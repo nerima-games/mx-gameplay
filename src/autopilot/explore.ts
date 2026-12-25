@@ -80,6 +80,9 @@ const STRONGHOLD_STAGES: ReadonlyArray<string> = ['stronghold', 'insert-eye', 'e
 
 /** Mobs are looked for this far from the gate, so that the way back stays short. */
 const HUNT_RADIUS = 64
+/** Blazes keep to fortresses. One stands somewhere about the middle of about every third square of 256 blocks, and from the middle its walls are in sight. */
+const FORTRESS_STRIDE = 256 / REGION_SIZE
+const FORTRESS_RADIUS = 560
 const QUARRY: ReadonlyArray<string> = ['blaze', 'enderman']
 
 /** The second eye is thrown from about this far off, half aside and half along the way the first one flew. */
@@ -554,7 +557,9 @@ const searchSurface = (from: Context, seen: AutopilotObservation, wanted: Readon
   // The search below began at the gate, not where the one above did.
   const nether = feet.dimension === 'nether'
   const origin: Point = nether ? exploration.places[gateKey('nether')] ?? feet : exploration.origin
-  const radius = nether ? HUNT_RADIUS : SEARCH_RADIUS
+  const fortress = nether && wanted.kinds?.includes('blaze') === true
+  const radius = fortress ? FORTRESS_RADIUS : nether ? HUNT_RADIUS : SEARCH_RADIUS
+  const passedOver = (index: number) => fortress && (index - FORTRESS_STRIDE / 2) % FORTRESS_STRIDE !== 0
   const entity = (seen.distant?.entities ?? [])
     .filter((found) => wanted.kinds?.includes(found.kind) === true && (!nether || horizontal(origin, found.position) <= radius))
     .sort((a, b) => horizontal(feet, a.position) - horizontal(feet, b.position))[0]
@@ -573,7 +578,9 @@ const searchSurface = (from: Context, seen: AutopilotObservation, wanted: Readon
   const reach = Math.ceil(radius / REGION_SIZE)
   const originX = Math.floor(origin.x / REGION_SIZE), originZ = Math.floor(origin.z / REGION_SIZE)
   for (let rx = originX - reach; rx <= originX + reach; rx += 1) {
+    if (passedOver(rx)) continue
     for (let rz = originZ - reach; rz <= originZ + reach; rz += 1) {
+      if (passedOver(rz)) continue
       const key = regionKey(feet.dimension, rx, rz)
       const point = { x: middle(rx), z: middle(rz) }
       if (visited.has(key) || horizontal(origin, point) > radius) continue
@@ -589,7 +596,7 @@ const searchSurface = (from: Context, seen: AutopilotObservation, wanted: Readon
   }
   if (best !== undefined) return approach(context, best.key, best.point)
   // What is hunted below comes to places gone through before.
-  if (nether && visited.size > 0) return searchSurface({ ...context, exploration: { ...exploration, visited: [] } }, seen, wanted)
+  if (nether && !fortress && visited.size > 0) return searchSurface({ ...context, exploration: { ...exploration, visited: [] } }, seen, wanted)
   // Rather where endermen were than nowhere.
   return soonest === undefined ? exhausted(context) : approach(context, soonest.key, soonest.point)
 }
@@ -729,7 +736,8 @@ const search = (context: Context, seen: AutopilotObservation, reason: GaveUpReas
       const gate = context.exploration.places[gateKey('overworld')]
       if (observation.pose.feetPosition.dimension === 'overworld' && gate !== undefined && end !== 'insert-eye') return enterGate(context, gate)
       // With the eyes made, only the way back is looked for.
-      return searchSurface(context, seen, { kinds: end === 'insert-eye' ? [] : [end === 'ender-pearls' ? 'enderman' : 'blaze'] })
+      if (end === 'insert-eye') return searchSurface(context, seen, { kinds: [] })
+      return searchSurface(context, seen, end === 'ender-pearls' ? { kinds: ['enderman'] } : { blocks: ['nether_brick'], kinds: ['blaze'] })
     }
     case 'NoVisibleGravel': return searchSurface(context, seen, { blocks: ['gravel'] })
     case 'NoVisibleStone': return digsStone(context, seen)
