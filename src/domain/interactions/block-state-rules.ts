@@ -170,7 +170,6 @@ export type BlockStateRuleRequest = Readonly<{
       }>
     | Readonly<{ _tag: 'RefreshStairShapes' }>
     | Readonly<{ _tag: 'PlaceRedstoneComponent'; block: RedstoneComponentType; facing: BlockStateFacing }>
-    | Readonly<{ _tag: 'PlacePlayerFacingBlock'; block: PlayerFacingBlockType; facing: HorizontalBlockStateFacing }>
     | Readonly<{ _tag: 'CycleRepeaterDelay' }>
     | Readonly<{ _tag: 'ToggleComparatorMode' }>
     | Readonly<{ _tag: 'CropRandomTick'; speedLevel?: CropGrowthSpeedLevel; roll: BlockStateRandomRoll }>
@@ -210,17 +209,7 @@ export type RedstoneComponentType = typeof REDSTONE_COMPONENT_TYPES[number]
 export const isRedstoneComponentType = (type: BlockType): type is RedstoneComponentType =>
   (REDSTONE_COMPONENT_TYPES as ReadonlyArray<BlockType>).includes(type)
 
-/** The containers whose front turns toward the player who places them. */
-export const PLAYER_FACING_BLOCK_TYPES = ['furnace', 'chest', 'ender_chest'] as const
-export type PlayerFacingBlockType = typeof PLAYER_FACING_BLOCK_TYPES[number]
-
-export const isPlayerFacingBlockType = (type: BlockType): type is PlayerFacingBlockType =>
-  (PLAYER_FACING_BLOCK_TYPES as ReadonlyArray<BlockType>).includes(type)
-
-type PlaceFacingOperation = Extract<
-  BlockStateRuleRequest['operation'],
-  { _tag: 'PlaceRedstoneComponent' | 'PlacePlayerFacingBlock' }
->
+type PlaceRedstoneComponentOperation = Extract<BlockStateRuleRequest['operation'], { _tag: 'PlaceRedstoneComponent' }>
 type PlaceDoorOperation = Extract<BlockStateRuleRequest['operation'], { _tag: 'PlaceDoor' }>
 type PlaceStairsOperation = Extract<BlockStateRuleRequest['operation'], { _tag: 'PlaceStairs' }>
 type BoneMealOperation = Extract<BlockStateRuleRequest['operation'], { _tag: 'BoneMeal' }>
@@ -431,7 +420,7 @@ const COUNTER_CLOCKWISE_FACING = {
   west: 'south',
 } as const satisfies Readonly<Record<HorizontalBlockStateFacing, HorizontalBlockStateFacing>>
 
-export const oppositeFacing = (facing: HorizontalBlockStateFacing): HorizontalBlockStateFacing => OPPOSITE_FACING[facing]
+const oppositeFacing = (facing: HorizontalBlockStateFacing): HorizontalBlockStateFacing => OPPOSITE_FACING[facing]
 
 const counterClockwiseFacing = (facing: HorizontalBlockStateFacing): HorizontalBlockStateFacing =>
   COUNTER_CLOCKWISE_FACING[facing]
@@ -473,6 +462,15 @@ export const redstonePlacementFacing = (
     default:
       return aim.hitFace
   }
+}
+
+const PLAYER_FACING_BLOCKS: ReadonlyArray<BlockType> = ['furnace', 'chest', 'ender_chest']
+
+/** The state that turns a container's front toward the player placing it. Undefined for every other block. */
+export const playerFacingState = (type: BlockType, look: HorizontalBlockStateFacing): BlockStateValues | undefined => {
+  if (!PLAYER_FACING_BLOCKS.includes(type)) return undefined
+  const defaults = Result.getOrThrow(defaultBlockState(Option.getOrThrow(blockIdOf(type))))
+  return { ...defaults, facing: OPPOSITE_FACING[look] }
 }
 
 const stairCellState = (position: BlockPosition, { cell, type }: TypedBlockStateCell): StairCellState => {
@@ -766,10 +764,10 @@ const placeStairs = (
   }, ...adjacentEdits.edits], position)
 })
 
-const placeFacingBlock = (
+const placeRedstoneComponent = (
   port: BlockStateWorldPort,
   position: BlockPosition,
-  operation: PlaceFacingOperation,
+  operation: PlaceRedstoneComponentOperation,
 ): Effect.Effect<BlockStateRuleOutcome> => Effect.gen(function* () {
   const access = readAccess(position, yield* port.read(position))
   if (access._tag === 'Failed') return access.failure
@@ -911,9 +909,7 @@ export const applyBlockStateRule = (
   if (operation._tag === 'PlaceDoor') return placeDoor(port, request.position, operation)
   if (operation._tag === 'PlaceStairs') return placeStairs(port, request.position, operation)
   if (operation._tag === 'RefreshStairShapes') return refreshStairShapes(port, request.position)
-  if (operation._tag === 'PlaceRedstoneComponent' || operation._tag === 'PlacePlayerFacingBlock') {
-    return placeFacingBlock(port, request.position, operation)
-  }
+  if (operation._tag === 'PlaceRedstoneComponent') return placeRedstoneComponent(port, request.position, operation)
   if (operation._tag === 'CycleRepeaterDelay') return cycleRepeaterDelay(port, request.position)
   if (operation._tag === 'ToggleComparatorMode') return toggleComparatorMode(port, request.position)
   if (operation._tag === 'CropRandomTick') {

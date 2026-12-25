@@ -21,6 +21,7 @@ import {
   DomainEventBus,
   TimeService,
   WorldCommitCoordinator,
+  WorldRevisionConflict,
   makeReplicatedOwnerId,
   makeTimeService,
   itemStack as makeItemStack,
@@ -389,12 +390,48 @@ describe('the registered production composition reaches the C7 state writer', ()
           yield* requestTargetedBlockPlacement(composition.state, composition.store.api, composition.targeting, item)
           yield* runFrames(composition.stages, 1, FRAME_DELTA)
 
-          expect(composition.stateWorld.batches[0]?.edits, `${item} ${facing}`).toMatchObject([
-            { block: blockId(item), state: { ...stateFor(item), facing } },
-          ])
+          const target = fixtureBlockPosition(8 + Math.round(Math.sin(quarterTurns * Math.PI / 2)), 1, 8 + Math.round(Math.cos(quarterTurns * Math.PI / 2)))
+          expect(yield* composition.store.api.getBlockWithState(target), `${item} ${facing}`).toMatchObject(
+            { _tag: 'Block', block: blockId(item), state: { ...stateFor(item), facing } },
+          )
           expect(yield* Ref.get(composition.state.consumedItems)).toStrictEqual([item])
         }
       }
+    }),
+  )
+
+  it.effect('places a container on the next frame after another commit wins the race', () =>
+    Effect.gen(function* () {
+      const slots = [...emptySlots()]
+      slots[0] = Result.getOrThrow(makeItemStack('furnace', 1))
+      let conflicts = 1
+      const composition = yield* makeProductionComposition([
+        [fixtureBlockPosition(8, 1, 8), cell('stone', {})],
+      ], slots, { crops: [] }, {}, {}, (coordinator) => ({
+        ...coordinator,
+        commit: (request) => {
+          if (conflicts === 0 || request.blockWrite === undefined) return coordinator.commit(request)
+          conflicts -= 1
+          return Effect.fail(new WorldRevisionConflict({
+            expected: request.expectedRevision,
+            actual: request.expectedRevision,
+          }))
+        },
+      }), { feetPosition: fixturePosition(10.5, 0, 8.5), yawRadians: Math.PI / 2, pitchRadians: 0 })
+      const target = fixtureBlockPosition(9, 1, 8)
+
+      yield* requestTargetedBlockPlacement(composition.state, composition.store.api, composition.targeting, 'furnace')
+      yield* runFrames(composition.stages, 1, FRAME_DELTA)
+      expect(conflicts).toBe(0)
+      expect(yield* composition.store.api.getBlock(target)).not.toMatchObject({ block: blockId('furnace') })
+      expect(yield* Ref.get(composition.state.consumedItems)).toStrictEqual([])
+
+      yield* runFrames(composition.stages, 1, FRAME_DELTA)
+      expect(yield* composition.store.api.getBlockWithState(target)).toMatchObject({
+        block: blockId('furnace'),
+        state: { facing: 'east' },
+      })
+      expect(yield* Ref.get(composition.state.consumedItems)).toStrictEqual(['furnace'])
     }),
   )
 
@@ -410,7 +447,6 @@ describe('the registered production composition reaches the C7 state writer', ()
       yield* requestBlockPlacement(composition.state, { positionKey: blockPositionKeyOf(target), heldItem: 'furnace' })
       yield* runFrames(composition.stages, 1, FRAME_DELTA)
 
-      expect(composition.stateWorld.batches).toHaveLength(0)
       expect(yield* composition.store.api.getBlock(target)).toMatchObject({ _tag: 'Block', block: blockId('furnace') })
       expect(yield* Ref.get(composition.state.consumedItems)).toStrictEqual(['furnace'])
     }),

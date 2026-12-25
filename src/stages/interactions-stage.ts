@@ -214,9 +214,8 @@ import {
   type BlockStateRuleRequest,
   type BlockStateRuleOutcome,
   type SaplingTreeSpaceResult,
-  isPlayerFacingBlockType,
   isRedstoneComponentType,
-  oppositeFacing,
+  playerFacingState,
   redstonePlacementFacing,
 } from '../domain/interactions/block-state-rules.js'
 import { cropDrops } from '../domain/interactions/crop-drops.js'
@@ -2857,13 +2856,7 @@ const processPlacement = (
                     block: blockType,
                     facing: redstonePlacementFacing(blockType, targeting),
                   }
-                : isPlayerFacingBlockType(blockType) && targeting !== undefined && blockStateWorld !== undefined
-                  ? {
-                      _tag: 'PlacePlayerFacingBlock',
-                      block: blockType,
-                      facing: oppositeFacing(targeting.facing),
-                    }
-                  : undefined
+                : undefined
 
         let committedEdits: ReadonlyArray<Readonly<{ position: BlockPosition; block: BlockId }>> = planned.edits
         let placementOutcome: typeof planned.outcome = planned.outcome
@@ -2902,12 +2895,15 @@ const processPlacement = (
           }
         } else {
           const expectedDimensionRevision = yield* context.coordinator.dimensionRevision(dimension)
+          const facingState = targeting === undefined ? undefined : playerFacingState(blockType, targeting.facing)
           const blockWrite: WorldWriteBatch = {
             world: observed.success.world,
             expectedWorldRevision: observed.success.revision,
             dimension,
             expectedDimensionRevision,
-            edits: planned.edits,
+            edits: facingState === undefined
+              ? planned.edits
+              : planned.edits.map((edit) => ({ ...edit, state: facingState })),
           }
           const committed = yield* Effect.result(context.coordinator.commit({
             expectedRevision: observed.success.revision,

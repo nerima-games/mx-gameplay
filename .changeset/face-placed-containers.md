@@ -4,5 +4,5 @@
 
 Turn the front of a placed furnace, chest or ender chest toward the player.
 
-- A placement without targeting, or in a composition without `GameplayBlockStateWorld`, keeps the default facing.
+- A placement requested without targeting keeps the default facing.
 - Adjacent chests stay two `single` chests.
