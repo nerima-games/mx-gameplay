@@ -79,14 +79,14 @@ export const pickaxesWorn = (observation: AutopilotObservation): boolean => usab
 const select = (slotIndex: number): StairStep => ({ _tag: 'Act', intent: { _tag: 'Select', location: { _tag: 'Inventory', slotIndex } } })
 
 /** Take a pickaxe in hand before cutting, so that the block drops and the cut is quick. With `keep`, any pickaxe already in hand will do. */
-const cut = (observation: AutopilotObservation, selected: ItemType | undefined, keep: boolean, x: number, y: number, z: number): StairStep => {
+export const cut = (observation: AutopilotObservation, selected: ItemType | undefined, keep: boolean, x: number, y: number, z: number): StairStep => {
   const pickaxes = usablePickaxes(observation)
   const best = pickaxes[0]
   if (best !== undefined && selected !== best.item && !(keep && pickaxes.some(({ item }) => item === selected))) return select(best.slotIndex)
   return { _tag: 'Act', intent: { _tag: 'Break', target: blockPosition(BlockAxis(x), BlockAxis(y), BlockAxis(z)) } }
 }
 
-const walk = (x: number, y: number, z: number): StairStep => ({ _tag: 'Act', intent: { _tag: 'Walk', destination: position(PositionAxis(x + 0.5), PositionAxis(y), PositionAxis(z + 0.5)) } })
+export const walk = (x: number, y: number, z: number): StairStep => ({ _tag: 'Act', intent: { _tag: 'Walk', destination: position(PositionAxis(x + 0.5), PositionAxis(y), PositionAxis(z + 0.5)) } })
 
 /** Put a block of whatever is at hand into an open cell, or refuse for want of one. */
 export const fillStep = (observation: AutopilotObservation, selected: ItemType | undefined, target: BlockPosition): StairStep => {
@@ -99,16 +99,17 @@ export const fillStep = (observation: AutopilotObservation, selected: ItemType |
 /**
  * Cut the nearest netherrack out of the walls in reach, to lay floors with.
  * Refused with enough at hand, without a pickaxe, which it would not drop for,
- * and where there is none left that is allowed and clear of any fluid.
+ * and where there is none left that is allowed and clear of any fluid. With
+ * `ground`, the ground about the player is cut as well, all but what they stand on.
  */
-export const gatherStep = (observation: AutopilotObservation, selected: ItemType | undefined, allowed: (cell: BlockPosition) => boolean): StairStep => {
+export const gatherStep = (observation: AutopilotObservation, selected: ItemType | undefined, allowed: (cell: BlockPosition) => boolean, ground = false): StairStep => {
   const held = observation.storage.inventory.slots.reduce((sum, slot) => sum + (slot !== undefined && FILL.includes(slot.item) ? slot.count : 0), 0)
   if (held >= FILL_STOCK || usablePickaxes(observation).length === 0) return { _tag: 'Refused' }
   const feet = observation.pose.feetPosition
   const y = Math.floor(feet.y)
   const away = ({ position: at }: AutopilotObservation['blocks'][number]) => Math.hypot(at.x + 0.5 - feet.x, at.y + 0.5 - feet.y - EYE_LEVEL_OFFSET, at.z + 0.5 - feet.z)
   const wall = observation.blocks
-    .filter(({ block, position: at }) => Result.getOrUndefined(blockTypeOfId(block)) === 'netherrack' && (at.y === y || at.y === y + 1) && withinBlockReach(feet, at) && allowed(at) && !isWet(observation, [[at.x, at.y, at.z]]))
+    .filter(({ block, position: at }) => Result.getOrUndefined(blockTypeOfId(block)) === 'netherrack' && (at.y === y || at.y === y + 1 || ground && at.y === y - 1 && (at.x !== Math.floor(feet.x) || at.z !== Math.floor(feet.z))) && withinBlockReach(feet, at) && allowed(at) && !isWet(observation, [[at.x, at.y, at.z]]))
     .sort((a, b) => away(a) - away(b))[0]?.position
   return wall === undefined ? { _tag: 'Refused' } : cut(observation, selected, true, wall.x, wall.y, wall.z)
 }

@@ -1,0 +1,162 @@
+/**
+ * Taking a nether fortress from its roof, one cell at a time: a pillar up beside
+ * a wall, along the roof to where the corridors cross, each corridor shut off
+ * from above, and a hole down to where the blazes come out. A blaze shoots
+ * nobody this close, so a fight in there costs little.
+ */
+import { BlockAxis, NonNegativeTickCount, blockPosition, blockTypeOfId, type ItemType } from '@nerima-games/mc-kernel'
+import { Brand, Result } from 'effect'
+import { cut, FILL, fillStep, HEADINGS, oppositeHeading, walk, type Column, type Heading, type StairStep } from './dig.js'
+import type { AutopilotObservation } from './observation.js'
+
+/** Corridors are three wide between walls, three high under the roof, and end this far from the crossing. */
+const WALL = 2
+const ROOF_ABOVE_FLOOR = 5
+/** Shut this far out, just past where the blazes come out. */
+const SHUT_AT = 5
+/** Open cells above and below the one filled are too low for a blaze. */
+const SHUT_BELOW_ROOF = 3
+const ACROSS = [-1, 1, 0] as const
+const SHUT_CELLS = HEADINGS.length * ACROSS.length
+/** Clear of what stands about the middle. */
+const HOLE = 2
+/** What a pillar from the lava shore, the four corridors and the way back up take, with some over. */
+export const FORTRESS_STOCK = 40
+const SPAWN_WAIT_TICKS = 20
+
+export type FortressCount = number & Brand.Brand<'FortressCount'>
+export const FortressCount: Brand.Constructor<FortressCount> = Brand.nominal<FortressCount>()
+
+export type Fortress = Readonly<{
+  /** The wall made for. */
+  wall: Column
+  /** The pillar gone up by, and the level it stands on. */
+  foot?: Column
+  ground?: BlockAxis
+  /** The level of the feet on the roof. */
+  roof?: BlockAxis
+  /** The way gone along the roof, and whether that is already back from one end. */
+  heading?: Heading
+  turned?: true
+  middle?: Column
+  /** Cells filled to shut the corridors. */
+  shut: FortressCount
+  inside?: true
+}>
+
+export type FortressStep = Readonly<{ fortress: Fortress; step: StairStep }>
+
+type Cells = ReadonlyMap<string, string>
+const cellKey = (x: number, y: number, z: number): string => `${x},${y},${z}`
+const column = (x: number, z: number): Column => ({ x: BlockAxis(x), z: BlockAxis(z) })
+const wait: StairStep = { _tag: 'Act', intent: { _tag: 'Wait', ticks: NonNegativeTickCount(SPAWN_WAIT_TICKS) } }
+
+const typesOf = (observation: AutopilotObservation): Cells =>
+  new Map(observation.blocks.map(({ position: { x, y, z }, block }) => [cellKey(x, y, z), String(Result.getOrThrow(blockTypeOfId(block)))]))
+
+export const fortressStock = (observation: AutopilotObservation): FortressCount =>
+  FortressCount(observation.storage.inventory.slots.reduce((sum, slot) => sum + (slot !== undefined && FILL.includes(slot.item) ? slot.count : 0), 0))
+
+/** Whether the roof can be stepped onto at this level in a column: brick underfoot, and none above, which there is inside a corridor. */
+const isRoof = (types: Cells, x: number, y: number, z: number): boolean =>
+  types.get(cellKey(x, y - 1, z)) === 'nether_brick' && Array.from({ length: ROOF_ABOVE_FLOOR - 1 }, (_, rise) => rise).every((rise) => types.get(cellKey(x, y + rise, z)) === undefined)
+
+/** Up by one: cut what is overhead, or else jump and lay a block underfoot. */
+const rise = (observation: AutopilotObservation, selected: ItemType | undefined, types: Cells, x: number, y: number, z: number): StairStep =>
+  types.get(cellKey(x, y + 2, z)) === undefined
+    ? fillStep(observation, selected, blockPosition(BlockAxis(x), BlockAxis(y), BlockAxis(z)))
+    : cut(observation, selected, false, x, y + 2, z)
+
+/** The crossing within a step or two of a column of the roof: corridors run off all four ways, and nothing lies between them. */
+const crossingNear = (types: Cells, x: number, y: number, z: number): Column | undefined => {
+  const roofed = (dx: number, dz: number) => types.get(cellKey(x + dx, y - 1, z + dz)) === 'nether_brick'
+  for (let mx = -WALL; mx <= WALL; mx += 1) {
+    for (let mz = -WALL; mz <= WALL; mz += 1) {
+      const out = WALL + 1
+      const arms = HEADINGS.every(([dx, dz]) => [-WALL, WALL].every((side) => roofed(mx + dx * out + dz * side, mz + dz * out + dx * side)))
+      const corners = [-out, out].some((dx) => [-out, out].some((dz) => roofed(mx + dx, mz + dz)))
+      if (arms && !corners) return column(x + mx, z + mz)
+    }
+  }
+  return undefined
+}
+
+/** How far the roof goes on from a column one way. */
+const run = (types: Cells, x: number, y: number, z: number, [dx, dz]: (typeof HEADINGS)[number]): number => {
+  let length = 0
+  while (types.get(cellKey(x + dx * (length + 1), y - 1, z + dz * (length + 1))) === 'nether_brick') length += 1
+  return length
+}
+
+/** Along the middle of the roof to the crossing, turning back once at an end. */
+const alongRoof = (fortress: Fortress, types: Cells, x: number, y: number, z: number): FortressStep => {
+  const [east, south, west, north] = HEADINGS.map((heading) => run(types, x, y, z, heading)) as [number, number, number, number]
+  const wide = east + west > WALL * 2, deep = south + north > WALL * 2
+  let heading: Heading = fortress.heading ?? 0
+  if (wide !== deep && (heading % 2 === 0) !== wide) heading = wide ? (east >= west ? 0 : 2) : south >= north ? 1 : 3
+  const [before, after] = heading % 2 === 0 ? [north, south] : [west, east]
+  const [dx, dz] = HEADINGS[heading]
+  if (before + after === WALL * 2 && before !== after) {
+    const aside = Math.sign(after - before)
+    return { fortress: { ...fortress, heading }, step: walk(x + (dx === 0 ? aside : 0), y, z + (dz === 0 ? aside : 0)) }
+  }
+  if (types.get(cellKey(x + dx, y - 1, z + dz)) === 'nether_brick') return { fortress: { ...fortress, heading }, step: walk(x + dx, y, z + dz) }
+  if (fortress.turned === true) return { fortress, step: { _tag: 'Refused' } }
+  const back = oppositeHeading(heading)
+  return { fortress: { ...fortress, heading: back, turned: true }, step: walk(x + HEADINGS[back][0], y, z + HEADINGS[back][1]) }
+}
+
+/** The next cell of the corridors to be filled, and where on the roof that is done from. */
+const shutting = (middle: Column, shut: number) => {
+  const [dx, dz] = HEADINGS[Math.floor(shut / ACROSS.length)]!
+  const side = ACROSS[shut % ACROSS.length]!
+  const at = (out: number) => column(middle.x + dx * out + dz * side, middle.z + dz * out + dx * side)
+  return { stand: at(SHUT_AT - 1), over: at(SHUT_AT) }
+}
+
+/** One step of getting into a fortress. Once inside, what is left to do there is to wait for the next blaze. */
+export const enterFortress = (observation: AutopilotObservation, fortress: Fortress, selected: ItemType | undefined): FortressStep => {
+  const { feetPosition: feet } = observation.pose
+  const x = Math.floor(feet.x), y = Math.floor(feet.y), z = Math.floor(feet.z)
+  const types = typesOf(observation)
+  if (fortress.roof === undefined || (fortress.inside !== true && y < fortress.roof - 1)) {
+    const { roof: _roof, ...below } = fortress
+    const risen: Fortress = below.foot?.x === x && below.foot.z === z ? below : { ...below, foot: column(x, z), ground: BlockAxis(y) }
+    const heading = HEADINGS.findIndex(([dx, dz]) => isRoof(types, x + dx, y, z + dz))
+    if (heading < 0) return { fortress: risen, step: rise(observation, selected, types, x, y, z) }
+    const [dx, dz] = HEADINGS[heading]!
+    return { fortress: { ...risen, roof: BlockAxis(y), heading: heading as Heading }, step: walk(x + dx, y, z + dz) }
+  }
+  if (fortress.middle === undefined) {
+    const middle = crossingNear(types, x, y, z)
+    return middle === undefined ? alongRoof(fortress, types, x, y, z) : enterFortress(observation, { ...fortress, middle }, selected)
+  }
+  const { middle } = fortress
+  if (fortress.inside === true) {
+    const near = Math.abs(x - middle.x) <= HOLE && Math.abs(z - middle.z) <= HOLE
+    return { fortress, step: near ? wait : walk(middle.x + 1, y, middle.z + 1) }
+  }
+  if (fortress.shut < SHUT_CELLS) {
+    const { stand, over } = shutting(middle, fortress.shut)
+    if (x !== stand.x || z !== stand.z) return { fortress, step: walk(stand.x, y, stand.z) }
+    if (types.get(cellKey(over.x, y - 1, over.z)) !== undefined) return { fortress, step: cut(observation, selected, false, over.x, y - 1, over.z) }
+    return { fortress, step: fillStep(observation, selected, blockPosition(over.x, BlockAxis(y - SHUT_BELOW_ROOF), over.z)) }
+  }
+  if (y < fortress.roof) return { fortress: { ...fortress, inside: true }, step: wait }
+  const hole = column(middle.x + HOLE, middle.z)
+  return { fortress, step: x === hole.x && z === hole.z ? cut(observation, selected, false, x, y - 1, z) : walk(hole.x, y, hole.z) }
+}
+
+/** One step of getting back to the ground outside, the way in. Undefined once there. */
+export const leaveFortress = (observation: AutopilotObservation, fortress: Fortress, selected: ItemType | undefined): FortressStep | undefined => {
+  const { feetPosition: feet } = observation.pose
+  const x = Math.floor(feet.x), y = Math.floor(feet.y), z = Math.floor(feet.z)
+  const { foot, ground, roof, middle } = fortress
+  if (foot === undefined || ground === undefined || y <= ground) return undefined
+  if (fortress.inside === true && roof !== undefined && middle !== undefined && y < roof) {
+    const hole = column(middle.x + HOLE, middle.z)
+    return { fortress, step: x === hole.x && z === hole.z ? rise(observation, selected, typesOf(observation), x, y, z) : walk(hole.x, y, hole.z) }
+  }
+  const { inside: _inside, ...outside } = fortress
+  return { fortress: outside, step: x === foot.x && z === foot.z ? cut(observation, selected, false, x, y - 1, z) : walk(foot.x, y, foot.z) }
+}

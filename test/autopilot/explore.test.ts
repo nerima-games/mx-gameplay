@@ -4,7 +4,7 @@ import { EntityKind, itemStack, PlayerStorageSnapshotSchema, ReplicatedPlayerPos
 import { Effect, Option, Result, Schema } from 'effect'
 import { runProgressionBot } from '../../apps/progression-bot/main.js'
 import { startAutopilot, type AutopilotDecision, type AutopilotMemory } from '../../src/autopilot/decide.js'
-import { decideExploring, startExploration } from '../../src/autopilot/explore.js'
+import { decideExploring, gateKey, startExploration } from '../../src/autopilot/explore.js'
 import { observeDistant, type AutopilotObservation } from '../../src/autopilot/observation.js'
 import type { MobBehaviour } from '../../src/domain/entities/mob-frame.js'
 import { GoalStageId } from '../../src/domain/goal-catalog.js'
@@ -108,7 +108,7 @@ describe('exploring layer', () => {
     pose: Schema.decodeUnknownSync(ReplicatedPlayerPoseSchema)({ feetPosition: { x, y: 36, z, dimension: 'nether' }, yawRadians: 0, pitchRadians: 0 }),
     distant: { blocks, entities: [] },
   })
-  const hunting = (end: string) => ({ ...startAutopilot({ start: GoalStageId(end), end: GoalStageId(end) }, RandomSeed(1)), exploration: startExploration(inNether(8.5, 8.5, 100)) })
+  const hunting = (end: string) => ({ ...startAutopilot({ start: GoalStageId(end), end: GoalStageId(end) }, RandomSeed(1)), exploration: { ...startExploration(inNether(8.5, 8.5, 100)), places: { [gateKey('nether')]: blockPosition(8, 36, 8) } } })
 
   it('looks for blazes once in the middle of every square a fortress can stand in', () => {
     const middles = new Map<string, readonly [number, number]>()
@@ -129,7 +129,7 @@ describe('exploring layer', () => {
   it('walks up to a fortress seen far off when after blazes, and to none when after endermen', () => {
     const wall = [{ position: blockPosition(40, 50, 8), block: block('nether_brick') }]
     const towards = (end: string) => continued(decideExploring(hunting(end), inNether(8.5, 8.5, 100, wall), undefined)).memory.exploration?.approach?.key
-    expect(towards('blaze-rods')).toBe('block:40,50,8')
+    expect(towards('blaze-rods')).toBe('region:fortress:0,0')
     expect(towards('ender-pearls')).toMatch(/^region:/)
   })
 
