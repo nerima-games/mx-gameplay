@@ -534,7 +534,13 @@ export const decideExploring = (memory: AutopilotMemory, observation: AutopilotO
   const sealing = seal(context)
   if (sealing !== undefined) return sealing
   const seen = seenBy(observation, updated)
-  const decision = inner({ ...current, exploration: updated }, seen, undefined, observation)
+  const remembered: AutopilotMemory = { ...current, exploration: updated }
+  let decision = inner(remembered, seen, undefined, observation)
+  if (decision._tag === 'Continue' && decision.intent._tag === 'Select' && last?.intent._tag === 'Select' && last.tick === observation.tick) {
+    // The search took something else in hand for its next step; going back and forth would take no time, and so never end.
+    const satisfied = inner({ ...remembered, selected: decision.intent.location }, seen, undefined, observation)
+    if (satisfied._tag === 'GaveUp') decision = { ...satisfied, memory: remembered }
+  }
   const { exploration: chosen = updated, ...next } = decision.memory
   const after: Context = { ...context, exploration: chosen }
   if (decision._tag === 'Finished') return { _tag: 'Finished', memory: { ...next, exploration: chosen } }
