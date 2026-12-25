@@ -20,7 +20,7 @@ import {
 import { initialMobMovementState, mobMovementWorldFromChunkWindow, stepSpiderWithoutPath, swimmingMobState } from '../src/domain/entities/mob-movement-world.js'
 import { makeInMemoryWorld } from '../src/domain/in-memory-world.js'
 import { SkyLightLevel } from '../src/domain/mob/hostile-spawn.js'
-import { initialEcosystemMobState } from '../src/domain/mob/mob-ecosystem.js'
+import { initialEcosystemMobState, stepEcosystemMob } from '../src/domain/mob/mob-ecosystem.js'
 import { chunkCoord, position } from './support/coordinate-fixtures.js'
 
 const observation = { target: EntityId('test:player'), looking: new Set<EntityId>(), visible: new Set<EntityId>() }
@@ -245,6 +245,21 @@ describe('J-02 animals left in unloaded chunks', () => {
 
     expect(advanced).toBeGreaterThanOrEqual(36)
   }))
+})
+
+describe('a hostile walker with nobody in follow range', () => {
+  const self = position(0, 64, 0)
+  const goalsOf = (kind: string) => [undefined, position(80, 64, 0)].map((target) =>
+    stepEcosystemMob(EntityKind(kind), initialEcosystemMobState(), self, target, 0.05).state.movementGoal)
+
+  it.each(['zombie', 'zombie_villager', 'skeleton', 'wither_skeleton', 'creeper', 'spider', 'witch', 'zombified_piglin',
+    'enderman', 'endermite'])('%s wanders', (kind) => {
+    for (const goal of goalsOf(kind)) expect(goal).not.toStrictEqual(self)
+  })
+
+  it.each(['blaze', 'drowned', 'villager'])('%s stays where it is', (kind) => {
+    expect(goalsOf(kind)).toStrictEqual([self, self])
+  })
 })
 
 const waterWorld = (blocks: Map<string, ReturnType<typeof idOf>>) =>

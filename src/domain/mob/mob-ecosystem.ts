@@ -128,8 +128,9 @@ export type MobMovementPolicy =
   | Readonly<{ _tag: 'RangedSpacing'; minDistance: MobMovementDistance; maxDistance: MobMovementDistance; followRange: MobMovementDistance }>
   | Readonly<{ _tag: 'ProvokedApproach'; attackDistance: MobMovementDistance; followRange: MobMovementDistance }>
 
+const WANDER_RADIUS = mobMovementDistance(4)
 const PASSIVE_MOVEMENT_POLICY: MobMovementPolicy = {
-  _tag: 'FleeOrWander', fleeWithin: mobMovementDistance(8), fleeDistance: mobMovementDistance(8), wanderRadius: mobMovementDistance(4),
+  _tag: 'FleeOrWander', fleeWithin: mobMovementDistance(8), fleeDistance: mobMovementDistance(8), wanderRadius: WANDER_RADIUS,
 }
 const VILLAGER_MOVEMENT_POLICY: MobMovementPolicy = {
   _tag: 'Approach', attackDistance: mobMovementDistance(1.5), followRange: mobMovementDistance(16),
@@ -158,6 +159,12 @@ export const MOB_MOVEMENT_POLICIES: ReadonlyMap<EntityKind, MobMovementPolicy> =
   [ENDERMAN_KIND, { _tag: 'ProvokedApproach', attackDistance: mobMovementDistance(1.5), followRange: mobMovementDistance(64) }],
   [ENDERMITE_KIND, { _tag: 'Approach', attackDistance: mobMovementDistance(1.5), followRange: mobMovementDistance(16) }],
   [VILLAGER_KIND, VILLAGER_MOVEMENT_POLICY],
+])
+
+/** Hostile walkers that roam while nobody is theirs to chase, instead of standing where they spawned. */
+const IDLE_WANDERER_KINDS: ReadonlySet<EntityKind> = new Set([
+  ZOMBIE_KIND, ZOMBIE_VILLAGER_KIND, SKELETON_KIND, WITHER_SKELETON_KIND, CREEPER_KIND, SPIDER_KIND, WITCH_KIND,
+  ZOMBIFIED_PIGLIN_KIND, ENDERMAN_KIND, ENDERMITE_KIND,
 ])
 
 const movementPolicyFor = (kind: EntityKind): MobMovementPolicy | undefined => MOB_MOVEMENT_POLICIES.get(kind)
@@ -373,10 +380,13 @@ const WANDER_HEADINGS = 8
  */
 export const wanderHeadings = (kind: EntityKind, state: EcosystemMobState, self: Position, goal: Position): ReadonlyArray<Position> => {
   const policy = movementPolicyFor(kind)
-  if (policy?._tag !== 'FleeOrWander' || kind === SQUID_KIND || kind === BAT_KIND) return []
+  const radius = policy?._tag === 'FleeOrWander'
+    ? kind === SQUID_KIND || kind === BAT_KIND ? undefined : policy.wanderRadius
+    : IDLE_WANDERER_KINDS.has(kind) ? WANDER_RADIUS : undefined
+  if (radius === undefined) return []
   const phase = motionPhaseTicks(state.motionPhase)
   const headings = Array.from({ length: WANDER_HEADINGS }, (_, turn) =>
-    wanderGoal(kind, self, phase + turn * WANDER_TURN_INTERVAL_TICKS, policy.wanderRadius))
+    wanderGoal(kind, self, phase + turn * WANDER_TURN_INTERVAL_TICKS, radius))
   const current = headings[0]!
   return current.x === goal.x && current.y === goal.y && current.z === goal.z ? headings : []
 }
@@ -391,26 +401,25 @@ export const movementGoalForEcosystemMob = (
   const policy = movementPolicyFor(kind)
   if (policy === undefined) return self
   const distance = target === undefined ? Number.POSITIVE_INFINITY : distanceForMob(kind, self, target)
+  const idleGoal = (): Position => IDLE_WANDERER_KINDS.has(kind) ? wanderGoal(kind, self, phase, WANDER_RADIUS) : self
   switch (policy._tag) {
     case 'FleeOrWander':
       return target !== undefined && distance < policy.fleeWithin
         ? atDistanceAwayFrom(self, target, policy.fleeDistance, phase)
         : wanderGoal(kind, self, phase, policy.wanderRadius)
     case 'Approach':
-      return target !== undefined && distance <= policy.followRange &&
-        (distanceXYZ(self, target) > policy.attackDistance || (kind === SPIDER_KIND && target.y > self.y))
+      if (target === undefined || distance > policy.followRange) return idleGoal()
+      return (distanceXYZ(self, target) > policy.attackDistance || (kind === SPIDER_KIND && target.y > self.y))
         ? target
         : self
     case 'RangedSpacing':
-      if (target === undefined || distance > policy.followRange) return self
+      if (target === undefined || distance > policy.followRange) return idleGoal()
       if (distance < policy.minDistance) return atDistanceAwayFrom(self, target, policy.minDistance, phase)
       return distance > policy.maxDistance ? target : self
     case 'ProvokedApproach':
       if (kind === BEE_KIND && !state.provoked) return wanderGoal(kind, self, phase, 4)
-      return state.provoked && target !== undefined && distance <= policy.followRange &&
-        distanceXYZ(self, target) > policy.attackDistance
-        ? target
-        : self
+      if (!state.provoked || target === undefined || distance > policy.followRange) return idleGoal()
+      return distanceXYZ(self, target) > policy.attackDistance ? target : self
     /* v8 ignore start */
     default: {
       const exhaustive: never = policy

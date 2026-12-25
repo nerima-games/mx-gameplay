@@ -9,3 +9,5 @@ Fix six mob behaviours: farm animals and bees are no longer despawned for being 
 - `EndermanSenses` gains an optional `staredAtClose`, the teleport reason gains `'stared'`, and `MobFrameSenses.undeadDaylight` entries gain an optional `bright`.
 
 A mob standing in an unloaded chunk no longer moves or takes path searches.
+
+Hostile walkers with nobody in follow range now wander like farm animals instead of standing where they spawned. Flying and water mobs are unchanged.
