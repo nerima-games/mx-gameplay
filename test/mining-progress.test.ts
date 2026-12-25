@@ -103,7 +103,7 @@ describe('mining duration', () => {
 
       expect(dirt).toBe(Math.ceil(dirtHardness * 30) / MINING_TICKS_PER_SECOND)
       expect(stone).toBe(Math.ceil(stoneHardness * 100) / MINING_TICKS_PER_SECOND)
-      expect(deepslate).toBe(Math.ceil(deepslateHardness * 30) / MINING_TICKS_PER_SECOND)
+      expect(deepslate).toBe(Math.ceil(deepslateHardness * 100) / MINING_TICKS_PER_SECOND)
       expect(unbreakable).toBe(Number.POSITIVE_INFINITY)
     }),
   )
