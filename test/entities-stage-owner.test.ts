@@ -81,7 +81,9 @@ import {
   requestMobSpawn,
   recordGameplayEntityStageFault,
 } from '../src/stages/registration-core.js'
-import { drainGameplayEntityStageFaults } from '../src/stages/registration.js'
+import { knockbackDirection } from '../src/domain/interactions/knockback.js'
+import { BlockLength } from '@nerima-games/mc-physics'
+import { drainGameplayEntityStageFaults, requestMobKnockback } from '../src/stages/registration.js'
 import { INITIAL_DIMENSION, INITIAL_PLAYER_POSE } from '../src/domain/in-memory-player.js'
 import {
   DroppedItemOwnerSnapshotSchema,
@@ -782,6 +784,29 @@ const spiderAtUnsafeMovementX = (movement?: Schema.Schema.Type<typeof MobMovemen
 })
 
 describe('entities stage owner-backed MobSimulation', () => {
+  it('keeps a requested push until a commit takes it', async () => {
+    const zombie: MobEntity = {
+      ...zombieAt(8, 64),
+      feetPosition: position(PositionAxis(8.5), PositionAxis(64), PositionAxis(8.5)),
+    }
+    const harness = await Effect.runPromise(makeHarness({ entity: zombie, rejectCommit: true }))
+    const knockback = {
+      id: zombie.id,
+      direction: Result.getOrThrow(knockbackDirection(1, 0)),
+      distance: BlockLength(2),
+    }
+    await Effect.runPromise(requestMobKnockback(harness.state, knockback))
+
+    await harness.run(makeDeltaTimeSecs(0.05))
+    expect((await Effect.runPromise(strictRoster(harness.coordinator))).state.entities[0]?.feetPosition.x).toBe(8.5)
+    expect(await Effect.runPromise(Ref.get(harness.state.pendingMobKnockbacks))).toStrictEqual([knockback])
+
+    harness.rejectCommits(false)
+    await harness.run(makeDeltaTimeSecs(0.05))
+    expect((await Effect.runPromise(strictRoster(harness.coordinator))).state.entities[0]?.feetPosition.x).toBeGreaterThan(10)
+    expect(await Effect.runPromise(Ref.get(harness.state.pendingMobKnockbacks))).toStrictEqual([])
+  })
+
   it('leads an animal with wheat in storage slot 0', async () => {
     const cow: MobEntity = {
       id: EntityId('test:following-cow'), kind: COW_KIND,

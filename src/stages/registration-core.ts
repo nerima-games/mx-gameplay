@@ -219,7 +219,6 @@ export {
 } from './gameplay-owner-registrations.js'
 import { GAMEPLAY_STATUS_EFFECTS_OWNER_ID } from './gameplay-owner-registrations.js'
 import { useVillagerOffer } from '../domain/villager-trade.js'
-import type { KnockbackStrength } from '../domain/enchantment.js'
 import {
   PLAYER_MAXIMUM_HEALTH_POINTS,
   POISON_DAMAGE_POINTS,
@@ -309,6 +308,7 @@ import {
   type MobExperienceRoll,
   type MobExperienceEvent,
   type MobFrameRuleFault,
+  type MobKnockback,
   type MobRosterDamageFault,
   MOB_EXPERIENCE_CREDIT_WINDOW_TICKS,
   type MobBehaviour,
@@ -463,7 +463,6 @@ import {
 import { shotBlockedByTerrain, shotTarget, type ShotHit } from '../domain/interactions/bow-shot.js'
 import {
   knockbackDirection,
-  type KnockbackDirection,
   type KnockbackPreparationError,
 } from '../domain/interactions/knockback.js'
 import {
@@ -1345,8 +1344,7 @@ export type GameplayFrameState = {
   readonly bowShotResults: Ref.Ref<ReadonlyArray<BowShotResult>>
   readonly meleeAttackResults: Ref.Ref<ReadonlyArray<GameplayMeleeAttackResult>>
   readonly handledBowShotRequestIds: Ref.Ref<ReadonlySet<BowShotRequestId>>
-  readonly bowKnockbacks: Ref.Ref<ReadonlyArray<BowKnockback>>
-  readonly meleeKnockbacks: Ref.Ref<ReadonlyArray<MeleeKnockback>>
+  readonly pendingMobKnockbacks: Ref.Ref<ReadonlyArray<MobKnockback>>
   readonly enderPearlOutcomes: Ref.Ref<ReadonlyArray<EnderPearlOutcome>>
   readonly playerDamages: Ref.Ref<ReadonlyArray<PlayerDamageEvent>>
   readonly pendingShieldBlocking: Ref.Ref<ReadonlyArray<ShieldBlockingIntent>>
@@ -2299,36 +2297,9 @@ export const EnderPearlThrowRequestSchema: Schema.ConstraintDecoder<EnderPearlTh
 }))
 
 /**
- * Which way one bow hit shoved what it struck.
- *
- * AN OUTBOX WITH NO CONSUMER IN THIS REPOSITORY, and that is deliberate rather
- * than unfinished. `domain/interactions/knockback.ts` §3 records why the impulse
- * itself is not built: mc-sim's `EntityState` has no velocity field to receive
- * one, exactly as it has none for the minecart (docs/responsibility.md §5-5). The
- * DIRECTION is a rule and is decided here; turning it into a shove needs a field
- * that does not exist.
- *
- * Parking it in a Ref rather than dropping it is the choice `consumedItems` made
- * for the same situation. A host that has its own physics can act on it today; the
- * day mc-sim grows a velocity, this Ref is what the impulse is built from and the
- * rule above it does not change.
- */
-export type BowKnockback = {
-  readonly id: EntityId
-  readonly direction: KnockbackDirection
-  readonly strength?: KnockbackStrength
-}
-
-export type MeleeKnockback = Readonly<{
-  id: EntityId
-  direction: KnockbackDirection
-  strength: KnockbackStrength
-}>
-
-/**
  * What one ender pearl throw did to the thrower.
  *
- * AN OUTBOX, and for a sharper reason than `BowKnockback`'s: both halves are about
+ * AN OUTBOX, because both halves are about
  * the PLAYER, and this repository holds no player. The displacement wants
  * mc-sim's `setPlayerPosition` and the damage wants its health service; the
  * `targetPosition` Ref is an INBOX the host writes and reading a teleport back out
@@ -2837,11 +2808,7 @@ const makeGameplayFrameStateWithOptions = (
   const bowShotResults = yield* Ref.make<ReadonlyArray<BowShotResult>>([])
   const meleeAttackResults = yield* Ref.make<ReadonlyArray<GameplayMeleeAttackResult>>([])
   const handledBowShotRequestIds = yield* Ref.make<ReadonlySet<BowShotRequestId>>(new Set())
-  // Both are empty in the ordinary state. An entry means something happened
-  // that this repository computed and cannot itself deliver.
-  // computed and cannot itself deliver. See the two types.
-  const bowKnockbacks = yield* Ref.make<ReadonlyArray<BowKnockback>>([])
-  const meleeKnockbacks = yield* Ref.make<ReadonlyArray<MeleeKnockback>>([])
+  const pendingMobKnockbacks = yield* Ref.make<ReadonlyArray<MobKnockback>>([])
   const enderPearlOutcomes = yield* Ref.make<ReadonlyArray<EnderPearlOutcome>>([])
   const playerDamages = yield* Ref.make<ReadonlyArray<PlayerDamageEvent>>([])
   const pendingShieldBlocking = yield* Ref.make<ReadonlyArray<ShieldBlockingIntent>>([])
@@ -2952,8 +2919,7 @@ const makeGameplayFrameStateWithOptions = (
     bowShotResults,
     meleeAttackResults,
     handledBowShotRequestIds,
-    bowKnockbacks,
-    meleeKnockbacks,
+    pendingMobKnockbacks,
     enderPearlOutcomes,
     playerDamages,
     pendingShieldBlocking,
@@ -3920,14 +3886,12 @@ export const drainBowShotResults = (
   state: GameplayFrameState,
 ): Effect.Effect<ReadonlyArray<BowShotResult>> => Ref.getAndSet(state.bowShotResults, [])
 
-/** Atomically drain queued bow knockbacks exactly once, preserving hit order. */
-export const drainBowKnockbacks = (
+/** Push a mob on the next entity simulation tick, for a hit the host resolved itself. */
+export const requestMobKnockback = (
   state: GameplayFrameState,
-): Effect.Effect<ReadonlyArray<BowKnockback>> => Ref.getAndSet(state.bowKnockbacks, [])
-
-export const drainMeleeKnockbacks = (
-  state: GameplayFrameState,
-): Effect.Effect<ReadonlyArray<MeleeKnockback>> => Ref.getAndSet(state.meleeKnockbacks, [])
+  knockback: MobKnockback,
+): Effect.Effect<void> =>
+  Ref.update(state.pendingMobKnockbacks, (pending) => [...pending, knockback])
 
 /** Atomically drain completed correlated melee attacks exactly once, preserving request order. */
 export const drainMeleeAttackResults = (

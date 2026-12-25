@@ -64,54 +64,17 @@ import { directionComponent, normalizeDirection2 } from '../math/direction.js'
  * entering it. The line that exists is not ownership but REACH.
  *
  * ---------------------------------------------------------------------------
- * 3. WHY THE IMPULSE ITSELF IS NOT WRITTEN
+ * 3. WHO MOVES THE MOB
  * ---------------------------------------------------------------------------
  *
- * Two reasons, and they are `projectMinecartVelocity`'s two (§5-3) with the nouns
- * changed.
+ * `gameplay:entities` does. A hit queues a `MobKnockback` (this direction and a
+ * distance), and `planMobKnockbackRoster` in `../entities/mob-frame.ts` moves the
+ * mob's stored movement body and its feet together, just before the mob's next
+ * step. A host that writes only `feetPosition` has no effect, because the next
+ * step starts from the stored body.
  *
- * THERE IS NOWHERE TO PUT IT. An impulse needs something that accumulates one.
- * mc-sim's `EntityState` has three fields — `feetPosition`, `healthPoints`,
- * `behaviour` (`@nerima-games/mc-sim`) — and none of them is a velocity, the
- * same three-field observation §5-5 makes for the cart. The reference has a
- * dedicated `entityManager.applyKnockback` (`interaction-bow-handler.ts:128`) and
- * this repository's mirror of that service has no such member, because mc-sim has
- * no such member. Writing a displaced `feetPosition` instead is not the same rule:
- * that is a teleport, it has no duration, and deciding how a shove decays over
- * time is integration.
- *
- * THE TWO SPEEDS WOULD BE TRANSCRIPTION AND NOT MEASUREMENT, which
- * docs/responsibility.md §5-4 makes a reason on its own. `combat.config.ts:57-58`
- * carries no derivation for `5` or `4.2`, and unlike `RAIL_CLIMB_SPEED` — whose
- * claim was at least checkable in principle — there is not even a claim to check.
- * Carrying them would add two numbers that read as measured to a repository whose
- * §5-4 exists because it already has that problem.
- *
- * PUNCH GOES WITH THEM, and that is the finding worth recording. The reference
- * scales knockback for the Punch enchantment like this
- * (`interaction-bow-handler.ts:126-128`):
- *
- *     const punchBonus = getPunchKnockbackBonus(opts.hasPunch.level)  // 3 * level
- *     const mult = 1 + punchBonus / 5
- *
- * That `5` is `KNOCKBACK_HORIZONTAL_SPEED`, written as a bare literal. So the
- * "multiplier" is a bonus in SPEED units divided by a speed — it only looks
- * dimensionless, and it cannot be computed without the constant this file
- * declines to carry. Punch therefore belongs to the impulse and not to the
- * direction, and putting it here would have meant importing the speed through the
- * back door. `./draw-bow`'s `powerLevel` is the contrast: Power multiplies a
- * DAMAGE, damage is in health points, and health points are `../death-cause.ts`'s
- * and this repository's.
- *
- * ---------------------------------------------------------------------------
- * 4. WHAT ARRIVES ON THE DAY THE IMPULSE CAN BE WRITTEN
- * ---------------------------------------------------------------------------
- *
- * `knockbackImpulse(direction, punchLevel)` returning `{x, y, z}`, in this file,
- * built from the value below and the two constants — the direction does not
- * change shape. What has to exist first is a velocity field on mc-sim's roster,
- * which is the same missing thing §5-5's first row names for the cart. One row,
- * two rules.
+ * The push is a distance and not a velocity: mc-sim's walker sets its horizontal
+ * velocity again on every tick, so an added speed would not outlive the next step.
  */
 
 /**

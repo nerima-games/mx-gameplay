@@ -27,6 +27,7 @@ import {
   rollCasualtyExperience,
   requestBlockBreak,
   requestBlockStateRule,
+  requestMobKnockback,
   candidateForPlayerStorageItemUse,
   applyStatusEffectInstantEffects,
   EnderPearlOutcomeSchema,
@@ -260,7 +261,6 @@ import {
   lootingLevel,
   meleeDamageWithEnchantments,
   knockbackLevel,
-  type KnockbackStrength,
   punchKnockbackBonus,
   silkTouchEnabled,
   type EnchantmentSource,
@@ -1270,12 +1270,11 @@ const processBowShot = (
       return
     }
     if (hit !== undefined && knockback !== undefined) {
-      const punchStrength = punchKnockbackBonus(bowEnchantments)
-      yield* Ref.update(state.bowKnockbacks, (pending) => [...pending, {
+      yield* requestMobKnockback(state, {
         id: hit.id,
         direction: knockback,
-        ...(punchStrength === 0 ? {} : { strength: punchStrength }),
-      }])
+        distance: knockbackDistance(BASE_KNOCKBACK + punchKnockbackBonus(bowEnchantments)),
+      })
       if (flameDurationTicks(bowEnchantments) > 0 && target !== undefined &&
         Number(target.candidate.healthPoints) > hit.damage.amount) {
         yield* igniteMobAfterCommit(
@@ -1517,11 +1516,11 @@ const processMeleeAttack = (
       preparation.success.target.id,
       preparation.success.targetDamageState,
     ))
-    yield* Ref.update(state.meleeKnockbacks, (pending) => [...pending, {
+    yield* requestMobKnockback(state, {
       id: preparation.success.target.id,
       direction: preparation.success.knockback,
-      strength: meleeKnockbackStrength(heldEnchantments, request.motion?.sprinting === true),
-    }])
+      distance: meleeKnockbackDistance(heldEnchantments, request.motion?.sprinting === true),
+    })
     const fireDuration = fireAspectDurationTicks(heldEnchantments)
     if (fireDuration > 0 && targetEntity !== undefined &&
       Number(targetEntity.healthPoints) > preparation.success.event.amount) {
@@ -1545,12 +1544,14 @@ const processMeleeAttack = (
 // Vanilla knockback in units of 3 per 0.5 blocks/tick: 0.4 for any hit, 0.5 for each
 // Knockback level and 0.5 for a sprinting hit (https://minecraft.wiki/w/Knockback_(mechanic)).
 const MELEE_KNOCKBACK_PER_LEVEL = 3
-const BASE_MELEE_KNOCKBACK = 2.4
+const BASE_KNOCKBACK = 2.4
+const BASE_KNOCKBACK_BLOCKS = 0.35
 
-const meleeKnockbackStrength = (enchantments: EnchantmentSource, sprinting: boolean): KnockbackStrength =>
-  Brand.nominal<KnockbackStrength>()(
-    BASE_MELEE_KNOCKBACK + MELEE_KNOCKBACK_PER_LEVEL * (knockbackLevel(enchantments) + (sprinting ? 1 : 0)),
-  )
+const knockbackDistance = (strength: number): BlockLength =>
+  BlockLength(strength / BASE_KNOCKBACK * BASE_KNOCKBACK_BLOCKS)
+
+const meleeKnockbackDistance = (enchantments: EnchantmentSource, sprinting: boolean): BlockLength =>
+  knockbackDistance(BASE_KNOCKBACK + MELEE_KNOCKBACK_PER_LEVEL * (knockbackLevel(enchantments) + (sprinting ? 1 : 0)))
 
 const blockCentre = (position: BlockPosition): DroppedItemSpawn['at'] => ({
   x: PositionAxis(position.x + 0.5),
