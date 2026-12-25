@@ -2,4 +2,4 @@
 '@nerima-games/mx-gameplay': minor
 ---
 
-Update `@nerima-games/mc-kernel` to 0.23.0 and `@nerima-games/mc-sim` to 0.21.0. A shield can now be equipped in the off hand, has 336 durability and no longer stacks. A host must migrate saves that hold stacked shields before it loads them.
+Update `@nerima-games/mc-kernel` to 0.23.0 and `@nerima-games/mc-sim` to 0.21.0. A shield can now be equipped in the off hand, has 336 durability and no longer stacks. Bare hands now mine 27 more blocks slowly and collect nothing from them, among them deepslate, sandstone, furnaces and metal blocks, because vanilla requires a pickaxe there. Fortune now applies to iron and gold ore. A host must migrate saves that hold stacked shields before it loads them.
