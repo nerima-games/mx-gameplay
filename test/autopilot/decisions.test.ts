@@ -5,7 +5,7 @@ import { Effect, Option, Result, Schema } from 'effect'
 import { attackerInReach, cookedMeat, afloat, decideEat, decideFetchWater, decideFlee, decideEyes, decideHoleUp, decideLeaveNether, decideTakeCover, joinedBy, leaveQuarry, decidePack, decideReturnTo, decideSparePickaxe, decideSpareSwords, decideStockMeat, decideStrike, forgetStairs, keepStairs, nextElementMemory, resumeElement, resumePhases, decideRetreat, turnStairs, wantsSparePickaxe } from '../../src/autopilot/chores.js'
 import { startAutopilot, type AutopilotDecision, type AutopilotMemory } from '../../src/autopilot/decide.js'
 import { cellBefore, HEADINGS, headingTowards, poolCellOf, roomStep, stairStep, tunnelEnds, tunnelStep, type Column, type Heading } from '../../src/autopilot/dig.js'
-import { crossingOf, decideExploring, ExplorationCount, ExplorationDistance, ExplorationKey, startExploration, type AutopilotExploration } from '../../src/autopilot/explore.js'
+import { crossingOf, decideExploring, ExplorationCount, ExplorationDistance, ExplorationKey, shunEndermen, startExploration, type AutopilotExploration } from '../../src/autopilot/explore.js'
 import type { AutopilotIntent } from '../../src/autopilot/intent.js'
 import { observeDistant, type AutopilotObservation } from '../../src/autopilot/observation.js'
 import type { MobBehaviour } from '../../src/domain/entities/mob-frame.js'
@@ -1002,6 +1002,27 @@ describe('portal and hunt decisions', () => {
     expect(looking(46)).not.toMatchObject({ destination: { x: 29.25 } })
   })
 
+  it('stays away for a while from the endermen fled from and from where the way led', () => {
+    const hunting = (changes: Partial<AutopilotExploration> = {}) => layered(changes, 'ender-pearls')
+    const region = (rx: number, rz: number) => ExplorationKey(`region:overworld:${rx},${rz}`)
+    const near = entity('enderman', 20, 8.5, 'near'), far = entity('enderman', 30, -20, 'far')
+    const met = see({ entities: [near, entity('blaze', 40, 40)], distant: { blocks: [], entities: [near, far] } })
+    const led = hunting({ approach: { key: region(0, 1), tried: {} } })
+    const shunned = shunEndermen(hunting({ banned: { [region(1, 0)]: SimulationTick(9000) } }), led, met, SimulationTick(300))
+    expect(shunned.exploration?.banned).toEqual({ [region(0, 1)]: 1500, [region(1, 0)]: 9000, [region(1, -2)]: 1500, 'entity:near': 1500, 'entity:far': 1500 })
+    const towards = (tick: number, memory: AutopilotMemory) => act(lacking('NoVisibleMob', see({ tick: SimulationTick(tick), distant: { blocks: [], entities: [near] } }), memory))
+    const back = towards(300, hunting())
+    expect(back).toMatchObject({ _tag: 'Walk', destination: { z: 8.5 } })
+    expect(towards(300, shunned)).toMatchObject({ _tag: 'Walk' })
+    expect(towards(300, shunned)).not.toEqual(back)
+    expect(towards(1500, shunned)).toEqual(back)
+    const kept = shunEndermen(hunting(), hunting({ approach: { key: ExplorationKey('block:3,33,3'), tried: {} } }), met, SimulationTick(300))
+    expect(kept.exploration?.banned).not.toHaveProperty(['block:3,33,3'])
+    expect(shunEndermen(hunting(), hunting(), met, SimulationTick(300))).toEqual(kept)
+    expect(shunEndermen(hunting(), led, see({ entities: [entity('blaze', 40, 40)] }), SimulationTick(300))).toEqual(hunting())
+    expect(shunEndermen(stage('ender-pearls'), led, met, SimulationTick(300))).toEqual(stage('ender-pearls'))
+  })
+
   it('breaks a fight off once another joins, or once it is hurt, however well fed it is', () => {
     const near = entity('enderman', 11, 8.5, 'near'), other = (x: number) => entity('enderman', x, 8.5, 'other')
     const memory = layered({ quarry: { id: EntityId('near'), at: { x: 11, z: 8.5 } } }, 'ender-pearls')
@@ -1093,6 +1114,14 @@ describe('portal and hunt decisions', () => {
     const marked = (visited: AutopilotExploration['visited'], outer: Partial<AutopilotObservation> = {}) => hunt({ visited }, outer).memory.exploration?.progress.mark
     expect(marked(everywhere)).toBe(marked([]))
     expect(marked(everywhere, { pose: poseAt(8.5, 64, 8.5) })).not.toBe(marked([], { pose: poseAt(8.5, 64, 8.5) }))
+  })
+
+  it('goes back first to the region shunned longest ago when every other is shut', () => {
+    const pose = Schema.decodeUnknownSync(ReplicatedPlayerPoseSchema)({ feetPosition: { x: 400.5, y: 64, z: 400.5, dimension: 'nether' }, yawRadians: 0, pitchRadians: 0 })
+    const everywhere = Array.from({ length: 144 }, (_, index) => ExplorationKey(`region:nether:${19 + index % 12},${19 + Math.floor(index / 12)}`))
+    const banned = { ...Object.fromEntries(everywhere.map((key) => [key, SimulationTick(Number.MAX_SAFE_INTEGER)])), [ExplorationKey('region:nether:23,25')]: SimulationTick(900), [ExplorationKey('region:nether:26,25')]: SimulationTick(700), [ExplorationKey('region:nether:27,25')]: SimulationTick(800) }
+    const hunt = lacking('NoVisibleMob', see({ pose, blocks: [cube(402, 64, 400, 'nether_portal')] }), layered({ banned }, 'ender-pearls'))
+    expect(act(hunt)).toMatchObject({ _tag: 'Walk', destination: { x: 424, z: 408 } })
   })
 
   it('goes for what a mob dropped only once it is back at the hunt', () => {
