@@ -1,9 +1,12 @@
-import { BlockAxis, blockPosition, blockTypeOfId, EntityId, resolvedBlockOfId, SimulationTick } from '@nerima-games/mc-kernel'
+import { BlockAxis, blockPosition, blockTypeOfId, EntityId, resolvedBlockOfId, SimulationTick, WorldPositionSchema, type Position } from '@nerima-games/mc-kernel'
 import { PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, type StorageLocation } from '@nerima-games/mc-sim'
 import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
-import { Effect, Result } from 'effect'
+import { Effect, Result, Schema } from 'effect'
 import type { AutopilotIntent, AutopilotOutcome } from '../../src/autopilot/intent.js'
+import { observeDistant } from '../../src/autopilot/observation.js'
 import { ENDERMAN_DIMENSIONS, entityDimensionsOf } from '../../src/domain/entities/entity-dimensions.js'
+import { meleeAttackCooldownForItem } from '../../src/domain/interactions/melee-attack.js'
+import { DAMAGE_IMMUNITY_TICKS } from '../../src/domain/mob/hostile-combat.js'
 import { ENDERMAN_TELEPORT_MIN_BLOCKS } from '../../src/domain/mob/enderman-teleport.js'
 import { EYE_LEVEL_OFFSET } from '../../src/domain/in-memory-player.js'
 import type { HeadlessRuntime } from '../../src/headless/runtime.js'
@@ -11,16 +14,24 @@ import { GAMEPLAY_ENTITIES_OWNER_ID, GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_S
 import { drainMeleeAttackResults, requestDroppedItemPickup, requestTargetedPrimaryAttack, resolveTargetedPrimaryAttack } from '../../src/stages/registration-core.js'
 import { watchForBlows } from './blows.js'
 
+const worldPosition = Schema.decodeUnknownSync(WorldPositionSchema)
 const idle = { movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, sprint: false }
 
 /** An enderman stands still while looked in the eyes; it is hit from between these distances, nearer only when another stands in the way. */
 const STANCES = [{ near: 2.2, far: 2.6 }, { near: 1.4, far: 1.8 }, { near: 0.6, far: 1 }] as const
 type Stance = (typeof STANCES)[number]
+/** The nearest to where the player stands first, or it would back off and close in again for every blow struck in a crowd. */
+const stancesFrom = (distance: number): ReadonlyArray<Stance> => {
+  const off = ({ near, far }: Stance) => Math.max(near - distance, distance - far, 0)
+  return STANCES.toSorted((a, b) => off(a) - off(b))
+}
 const STARE_APPROACH_TICKS = 60
-/** Blows closer together than this do less. */
+/** Whatever is held, blows this far apart do their all. */
 const RECOVERY_TICKS = 20
 /** A blow often makes an enderman jump away. It stops again once it is looked at from within 16 blocks, so it is watched and walked up to for this long. */
 const CHASE_TICKS = 300
+/** One that jumps out of sight is looked for from where it was last seen for no longer than this. */
+const SEARCH_TICKS = 60
 /** What an enderman drops lies out of reach from where it was hit: how near to go for it, and for how long. */
 const PICKUP_DISTANCE = 1
 const PICKUP_TICKS = 20
@@ -49,17 +60,67 @@ const stepAhead = (stores: ChunkStoreRegistryApi, feet: Readonly<{ x: number; y:
   return 'none'
 })
 
-/** One tick of looking an enderman in the eyes while moving to where it can be hit: whether it can be by now. Undefined once it is gone. */
-const stareAt = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, id: EntityId, { near, far }: Stance) => Effect.gen(function* () {
+type Feet = Parameters<typeof stepAhead>[1]
+
+/** Whether there is any way left to go to a place, and ground to go on. */
+const wayTo = (stores: ChunkStoreRegistryApi, feet: Feet, place: Readonly<{ x: number; z: number }>) => Effect.gen(function* () {
+  const dx = place.x - feet.x, dz = place.z - feet.z
+  const distance = Math.hypot(dx, dz)
+  const ahead = distance <= PICKUP_DISTANCE ? 'none' : yield* stepAhead(stores, feet, dx / distance, dz / distance)
+  return { yawRadians: Math.atan2(-dx, -dz), open: ahead !== 'none', up: ahead === 'up' }
+})
+
+/** One tick towards a place with the eyes on the ground, or of standing still where the way ends: whether there was any. */
+const stepTowards = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, feet: Feet, place: Readonly<{ x: number; z: number }>) => Effect.gen(function* () {
+  const { yawRadians, open, up } = yield* wayTo(stores, feet, place)
+  yield* runtime.tick({ ...idle, movement: { forward: open ? 1 : 0, strafe: 0 }, jump: up && (yield* runtime.observe).grounded, viewpoint: { yawRadians, pitchRadians: PICKUP_PITCH } })
+  return open
+})
+
+/** `Gone` when it vanished before the player's eyes, which only its death does; one that is out of them is `Unseen`, whatever became of it. */
+type Sight = 'Seen' | 'Unseen' | 'Gone'
+
+/** Follow a mob by sight alone: where it was last seen, and whether its legs or its head are seen now. It was in sight when it was chosen, at `from`. */
+const watchTarget = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, id: EntityId, from: Position) => {
+  let place = from
+  let sight: Sight = 'Seen'
+  const look = Effect.gen(function* () {
+    const { pose } = (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)).state
+    const { dimension } = pose.feetPosition
+    const entity = (yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)).state.entities.find((candidate) => candidate.id === id && candidate.dimension === dimension)
+    if (entity === undefined) {
+      if (sight === 'Seen') sight = 'Gone'
+      return sight
+    }
+    const { x, y, z } = entity.feetPosition
+    const { entities: seen } = yield* observeDistant({
+      pose,
+      entities: [y, y + entityDimensionsOf(entity.kind).height - 1].map((level) => ({ id, kind: entity.kind, position: worldPosition({ x, y: level, z, dimension }) })),
+      getBlock: stores.forDimension(dimension).getBlock,
+      blocks: [],
+    })
+    if (seen.length > 0) place = entity.feetPosition
+    sight = seen.length > 0 ? 'Seen' : 'Unseen'
+    return sight
+  })
+  return { look, place: () => place }
+}
+
+/** `Ready` once the target can be hit; `Stuck` with nowhere to go on to, where waiting brings it no nearer: one stared at stands still. */
+type Closing = 'Ready' | 'Closing' | 'Stuck'
+
+/** One tick of moving to where an enderman can be hit, with the eyes on its own, or on the ground while it is out of sight. */
+const stareAt = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, place: Position, seen: boolean, { near, far }: Stance) => Effect.gen(function* (): Effect.fn.Return<Closing, Effect.Error<ReturnType<typeof stepTowards>>> {
   const { feetPosition: feet } = (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)).state.pose
-  const target = (yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)).state.entities.find((entity) => entity.id === id && entity.dimension === feet.dimension)
-  if (target === undefined) return undefined
-  const dx = target.feetPosition.x - feet.x, dz = target.feetPosition.z - feet.z
-  const dy = target.feetPosition.y + ENDERMAN_DIMENSIONS.eyeHeight - feet.y - EYE_LEVEL_OFFSET
+  if (!seen) {
+    return (yield* stepTowards(runtime, stores, feet, place)) ? 'Closing' : 'Stuck'
+  }
+  const dx = place.x - feet.x, dz = place.z - feet.z
+  const dy = place.y + ENDERMAN_DIMENSIONS.eyeHeight - feet.y - EYE_LEVEL_OFFSET
   const distance = Math.hypot(dx, dz)
   if (distance >= near && distance <= far) {
     yield* runtime.tick({ ...idle, viewpoint: { yawRadians: Math.atan2(-dx, -dz), pitchRadians: Math.atan2(dy, distance) } })
-    return true
+    return 'Ready'
   }
   const way = distance > far ? 1 : -1
   const length = distance || 1
@@ -71,19 +132,19 @@ const stareAt = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, id: En
     viewpoint: { yawRadians: Math.atan2(-dx, -dz), pitchRadians: Math.atan2(dy, distance) },
   })
   // With no room to back away, too near will have to do.
-  return way < 0 && ahead === 'none'
+  return ahead !== 'none' ? 'Closing' : way < 0 ? 'Ready' : 'Stuck'
 })
 
 /** Close in on an enderman without ever looking away from its eyes. */
-const closeIn = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, id: EntityId, stance: Stance) => Effect.gen(function* () {
+const closeIn = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, target: ReturnType<typeof watchTarget>, stance: Stance) => Effect.gen(function* () {
   const healthPoints = Effect.map(runtime.state.survivalHunger.snapshot, ({ vitals }) => vitals.healthPoints)
   const unhurt = yield* healthPoints
   for (let tick = 0; tick < STARE_APPROACH_TICKS; tick += 1) {
     // The one stared at cannot strike, so another has.
     if ((yield* healthPoints) < unhurt) return 'Struck' as const
-    const ready = yield* stareAt(runtime, stores, id, stance)
-    if (ready === undefined) return 'Unavailable' as const
-    if (ready) return undefined
+    const sight = yield* target.look
+    if (sight === 'Gone') return 'Unavailable' as const
+    if ((yield* stareAt(runtime, stores, target.place(), sight === 'Seen', stance)) === 'Ready') return undefined
   }
   return 'OutOfReach' as const
 })
@@ -92,12 +153,8 @@ const closeIn = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, id: En
 const goTo = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, place: Readonly<{ x: number; z: number }>, struck: Effect.Effect<boolean>) => Effect.gen(function* () {
   for (let tick = 0; tick < PICKUP_TICKS; tick += 1) {
     const { feetPosition: feet } = (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)).state.pose
-    const dx = place.x - feet.x, dz = place.z - feet.z
-    const distance = Math.hypot(dx, dz)
-    if (distance <= PICKUP_DISTANCE) return
-    const ahead = yield* stepAhead(stores, feet, dx / distance, dz / distance)
-    if (ahead === 'none') return
-    yield* runtime.tick({ ...idle, movement: { forward: 1, strafe: 0 }, jump: ahead === 'up' && (yield* runtime.observe).grounded, viewpoint: { yawRadians: Math.atan2(-dx, -dz), pitchRadians: PICKUP_PITCH } })
+    if (!(yield* wayTo(stores, feet, place)).open) return
+    yield* stepTowards(runtime, stores, feet, place)
     if (yield* struck) return
   }
 })
@@ -133,23 +190,24 @@ export const attackHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegis
   const staring = found.kind === 'enderman'
   const store = stores.forDimension(player.success.state.pose.feetPosition.dimension)
   const context = { coordinator: runtime.coordinator, playerOwnerId: GAMEPLAY_PLAYER_OWNER_ID, entitiesOwnerId: GAMEPLAY_ENTITIES_OWNER_ID }
-  let fell = found.feetPosition
+  const target = watchTarget(runtime, stores, intent.target, found.feetPosition)
   /** Turn to the middle of the target: whether a blow would land on it from here. */
   const aim = Effect.gen(function* () {
     const { feetPosition: feet } = (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)).state.pose
-    const target = (yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)).state.entities.find((entity) => entity.id === intent.target) ?? found
-    fell = target.feetPosition
-    const dx = target.feetPosition.x - feet.x, dy = target.feetPosition.y + entityDimensionsOf(target.kind).height / 2 - feet.y - EYE_LEVEL_OFFSET, dz = target.feetPosition.z - feet.z
+    yield* target.look
+    const place = target.place()
+    const dx = place.x - feet.x, dy = place.y + entityDimensionsOf(found.kind).height / 2 - feet.y - EYE_LEVEL_OFFSET, dz = place.z - feet.z
     yield* runtime.tick({ ...idle, viewpoint: { yawRadians: Math.atan2(-dx, -dz), pitchRadians: Math.atan2(dy, Math.hypot(dx, dz)) } })
     const resolution = yield* resolveTargetedPrimaryAttack(store, context)
     return resolution._tag === 'Melee' && resolution.target.id === intent.target
   })
   const struck = yield* watchForBlows(runtime)
+  const { feetPosition: from } = player.success.state.pose
   let stance: Stance = STANCES[0]
   let aimed = false
-  for (const next of staring ? STANCES : STANCES.slice(0, 1)) {
+  for (const next of staring ? stancesFrom(Math.hypot(found.feetPosition.x - from.x, found.feetPosition.z - from.z)) : STANCES.slice(0, 1)) {
     stance = next
-    const closed = staring ? yield* Effect.result(closeIn(runtime, stores, intent.target, stance)) : Result.succeed(undefined)
+    const closed = staring ? yield* Effect.result(closeIn(runtime, stores, target, stance)) : Result.succeed(undefined)
     if (Result.isFailure(closed)) return { _tag: 'Failed', reason: 'Blocked', cause: closed.failure }
     if (closed.success === 'Unavailable') return { _tag: 'Failed', reason: 'Unavailable' }
     if (closed.success === 'Struck') return { _tag: 'Failed', reason: 'OutOfReach' }
@@ -174,25 +232,30 @@ export const attackHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegis
   if (Result.isFailure(attackTick)) return { _tag: 'Failed', reason: 'Blocked', cause: attackTick.failure }
   const results = yield* drainMeleeAttackResults(runtime.state)
   if (!results.some((result) => result.requestId === requestId && result.success)) return { _tag: 'Failed', reason: 'Blocked', cause: results }
+  /** Whether the next blow would do its all by now, and land. */
+  const recovered = (ticks: number) => ticks >= DAMAGE_IMMUNITY_TICKS && Result.getOrThrow(meleeAttackCooldownForItem(held?.item, ticks)).charge >= 1
   let gone = !staring
   let hurt = yield* struck
   let jumped = false
-  let ready = false
+  let closing: Closing = 'Closing'
+  let unseen = 0
   // Whichever enderman struck is to be seen to first.
-  for (let tick = 0; !hurt && (tick < RECOVERY_TICKS || (jumped && !ready && !gone && tick < CHASE_TICKS)); tick += 1) {
-    const standing = yield* Effect.result(runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema))
-    if (Result.isFailure(standing)) return { _tag: 'Failed', reason: 'Unavailable', cause: standing.failure }
-    const place = standing.success.state.entities.find((entity) => entity.id === intent.target)?.feetPosition ?? fell
-    jumped ||= Math.hypot(place.x - fell.x, place.z - fell.z) >= ENDERMAN_TELEPORT_MIN_BLOCKS
-    fell = place
-    const waited = yield* Effect.result(gone ? Effect.as(runtime.tick(idle), undefined) : stareAt(runtime, stores, intent.target, stance))
+  for (let tick = 0; !hurt && ((tick < RECOVERY_TICKS && (gone || !recovered(tick))) || (jumped && closing === 'Closing' && !gone && unseen < SEARCH_TICKS && tick < CHASE_TICKS)); tick += 1) {
+    const before = target.place()
+    const sight = yield* Effect.result(target.look)
+    if (Result.isFailure(sight)) return { _tag: 'Failed', reason: 'Unavailable', cause: sight.failure }
+    const place = target.place()
+    unseen = sight.success === 'Unseen' ? unseen + 1 : 0
+    jumped ||= unseen > 0 || Math.hypot(place.x - before.x, place.z - before.z) >= ENDERMAN_TELEPORT_MIN_BLOCKS
+    const over = gone
+    gone ||= sight.success === 'Gone'
+    const waited = yield* Effect.result(over ? Effect.as(runtime.tick(idle), 'Closing' as const) : gone ? Effect.succeed('Closing' as const) : stareAt(runtime, stores, place, unseen === 0, stance))
     if (Result.isFailure(waited)) return { _tag: 'Failed', reason: 'Blocked', cause: waited.failure }
-    ready = waited.success === true
-    gone ||= waited.success === undefined
+    closing = waited.success
     hurt = yield* struck
   }
   if (staring && gone && !hurt) {
-    const collected = yield* Effect.result(goTo(runtime, stores, fell, struck))
+    const collected = yield* Effect.result(goTo(runtime, stores, target.place(), struck))
     if (Result.isFailure(collected)) return { _tag: 'Failed', reason: 'Blocked', cause: collected.failure }
   }
   const frame = yield* runtime.observe
