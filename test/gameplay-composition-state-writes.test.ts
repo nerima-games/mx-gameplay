@@ -53,6 +53,8 @@ import {
   requestBlockUse,
   drainBlockPlacementResults,
   drainBlockUseResults,
+  drainItemUseResults,
+  requestBoneMeal,
   setPlayerDead,
   requestTargetedBlockPlacement,
   requestTargetedBlockUse,
@@ -948,6 +950,89 @@ describe('the registered production composition reaches the C7 state writer', ()
 
       const mushrooms = [...composition.stateWorld.cells.values()].filter(({ block }) => block === blockId('brown_mushroom'))
       expect(mushrooms).toHaveLength(2)
+    }),
+  )
+
+  it.effect('keeps a mushroom from spreading into light, and records light it cannot read', () =>
+    Effect.gen(function* () {
+      const reason = new LightQueueUnderflowError({ index: 4 })
+      const floor = Array.from({ length: 256 }, (_, index) =>
+        [fixtureBlockPosition(index % 16, 63, Math.floor(index / 16)), cell('dirt', stateFor('dirt'))] as const)
+      const run = (getLight: ChunkStoreApi['getLight']) => Effect.gen(function* () {
+        const composition = yield* makeProductionComposition(
+          [...floor, [fixtureBlockPosition(8, 64, 8), cell('brown_mushroom', stateFor('brown_mushroom'))]],
+          emptySlots(), { crops: [] }, {}, { getLight },
+        )
+        yield* Ref.set(composition.state.rollSeed, 1)
+        yield* runFrames(composition.stages, 1, DeltaTimeSecs(1))
+        expect(composition.stateWorld.batches).toHaveLength(0)
+        return yield* drainGameplayEntityStageFaults(composition.state)
+      })
+      expect(yield* run(() => Effect.succeed({ _tag: 'Light', sky: 15, block: 0 }))).toStrictEqual([])
+      expect(yield* run(() => Effect.fail(reason))).toMatchObject([
+        { _tag: 'WorldDataFailure', source: 'SaplingGrowth', operation: 'ReadLight', reason },
+      ])
+    }),
+  )
+
+  it.effect('reports a plant whose growth the world refuses', () =>
+    Effect.gen(function* () {
+      const cactus = fixtureBlockPosition(4, 64, 4)
+      const composition = yield* makeProductionComposition(
+        [[fixtureBlockPosition(4, 63, 4), cell('sand', stateFor('sand'))], [cactus, cell('cactus', { age: 15 })]],
+        emptySlots(),
+        { crops: [] },
+        { write: () => Effect.succeed({ _tag: 'Unsupported', operation: 'writeState' }) },
+      )
+      yield* Ref.set(composition.state.rollSeed, 1)
+      yield* runFrames(composition.stages, 1, DeltaTimeSecs(2))
+
+      expect(yield* Ref.get(composition.state.blockStateRuleResults)).toStrictEqual([{
+        requestId: 'plant-growth:4:64:4:0',
+        outcome: { _tag: 'Unsupported', operation: 'writeState', position: cactus },
+      }])
+    }),
+  )
+
+  it.effect('keeps the bone meal when it does not change the sapling, and says why', () =>
+    Effect.gen(function* () {
+      const position = fixtureBlockPosition(4, 64, 4)
+      const boneMeal = [Result.getOrThrow(makeItemStack('bone_meal', 1)), ...emptySlots().slice(1)]
+      for (const { slots, port, outcome } of [
+        { slots: boneMeal, port: {}, outcome: { _tag: 'noGrowth', at: position, block: 'sapling' } },
+        { slots: emptySlots(), port: {}, outcome: { _tag: 'noGrowth', at: position, block: 'sapling' } },
+        {
+          slots: boneMeal,
+          port: { read: () => Effect.succeed({ _tag: 'Unavailable' as const, reason: 'ChunkNotLoaded' as const }) },
+          outcome: { _tag: 'stateUnavailable', at: position, reason: 'ChunkNotLoaded' },
+        },
+        {
+          slots: boneMeal,
+          port: { read: () => Effect.succeed({ _tag: 'Unsupported' as const, operation: 'readState' as const }) },
+          outcome: { _tag: 'stateUnsupported', at: position, block: 'sapling', operation: 'readState' },
+        },
+        {
+          slots: boneMeal,
+          port: {
+            read: () => Effect.succeed({ _tag: 'Found' as const, cell: cell('sapling', stateFor('sapling')) }),
+            write: () => Effect.succeed({ _tag: 'Unsupported' as const, operation: 'writeState' as const }),
+          },
+          outcome: { _tag: 'stateUnsupported', at: position, block: 'sapling', operation: 'writeState' },
+        },
+      ]) {
+        const composition = yield* makeProductionComposition([
+          [position, cell('sapling', { stage: 1 })],
+          [fixtureBlockPosition(4, 65, 4), cell('stone', stateFor('stone'))],
+        ], slots, { crops: [] }, port)
+        yield* Ref.set(composition.state.rollSeed, 1)
+        yield* requestBoneMeal(composition.state, 'sapling', position)
+        yield* runFrames(composition.stages, 1, DeltaTimeSecs(0))
+
+        expect(yield* drainItemUseResults(composition.state)).toStrictEqual([{
+          action: 'ApplyBoneMeal', requestId: 'sapling', heldItem: 'bone_meal', success: false, consumedCount: 0, outcome,
+        }])
+        expect(composition.stateWorld.batches).toHaveLength(0)
+      }
     }),
   )
 
