@@ -485,6 +485,7 @@ describe('digging decisions', () => {
     const ground = [[9, 8], [8, 9], [7, 8], [8, 7]].map(([x, z]) => cube(x!, 63, z!, 'stone'))
     const run = (stairs: Partial<NonNullable<AutopilotExploration['stairs']>>, blocks = [...ground, ...wet]) => lacking('NoVisibleOre', see({ blocks }, pick), deep({ stairs: { top: BlockAxis(70), heading: 1, refused: ExplorationCount(0), ...stairs } }))
     expect(run({})).toMatchObject({ intent: { _tag: 'Walk', destination: { x: 8.5, z: 9.5 } }, memory: { exploration: { stairs: { heading: 1, refused: 0, shifts: 1 } } } })
+    expect(run({ heading: 0, refused: ExplorationCount(3) })).toMatchObject({ intent: { _tag: 'Walk', destination: { x: 8.5, z: 9.5 } } })
     expect(act(run({ shifts: ExplorationCount(16) }))).toBe('SearchExhausted')
     const walled = run({}, [...ground, ...wet, cube(8, 65, 9, 'stone'), cube(8, 64, 9, 'stone')])
     expect(walled).toMatchObject({ intent: { _tag: 'Break' }, memory: { exploration: { stairs: { refused: 4, shifts: 0 } } } })

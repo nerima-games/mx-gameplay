@@ -225,7 +225,7 @@ const takeStairs = (context: Context, direction: 'down' | 'up', stairs: NonNulla
   // Bedrock lies under the whole world, so there is no way past it to look for; and in the open a hollow is already behind.
   const turns = stairs.escape === true || observation.blocks.some((block) => typeOf(block) === 'bedrock') ? [] : [0, 1, 3, 2]
   for (const turn of turns) {
-    const along = ((stairs.heading + turn) % HEADINGS.length) as Heading
+    const along = ((heading + turn) % HEADINGS.length) as Heading
     const step = tunnelStep(observation, along, selected)
     if (step._tag === 'Refused' || shifts >= SHIFT_LIMIT) continue
     const walks = step.intent._tag === 'Walk'
