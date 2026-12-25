@@ -8,7 +8,7 @@ import {
   type ChunkCoord,
   type Position,
 } from '@nerima-games/mc-kernel'
-import { BlockLength, BlocksPerSecond, BlocksPerSecondSquared, COLLISION_SHAPE_AABBS, HalfHeight, stepBody } from '@nerima-games/mc-physics'
+import { BlockLength, BlocksPerSecond, BlocksPerSecondSquared, COLLISION_SHAPE_AABBS, GRAVITY_Y, HalfHeight, stepBody } from '@nerima-games/mc-physics'
 import { DeltaTimeSecs, NonNegativeTickCount } from '@nerima-games/mc-kernel'
 import {
   MobMovementStateSchema,
@@ -226,6 +226,96 @@ export const stepMobWithoutPath = (
   return Result.succeed(isGrounded === state.isGrounded && Equal.equals(body, state.body) ? state : { ...state, body, isGrounded })
 }
 
+const WATER_SPEED_FACTOR = 0.5
+const SWIM_RISE_BLOCKS_PER_SECOND = 2
+const SURFACE_TOLERANCE_BLOCKS = 0.2
+const MOVEMENT_DELTA_SECS = 0.05
+/** Falls deeper than this are cliffs to a spider walking without a path; mc-sim's paths use the same limit. */
+const PATHLESS_SAFE_DROP_BLOCKS = 3
+
+const isWaterAt = (world: MobMovementWorldAdapter, x: number, y: number, z: number): boolean => {
+  const sample = world.cellAt({ x: BlockAxis(x), y: BlockAxis(y), z: BlockAxis(z) })
+  return Result.isSuccess(sample) && sample.success._tag === 'Loaded' && sample.success.properties.fluid === 'water'
+}
+
+/**
+ * What water does to a walker before its physics step: it is slowed, and in water
+ * two or more blocks deep it rises to the surface cell and stands on it, so that
+ * it can jump out. A velocity faster than swimming is a jump and is left alone.
+ */
+export const swimmingMobState = (state: MobMovementState, world: MobMovementWorldAdapter): MobMovementState => {
+  const x = Math.floor(state.body.x)
+  const z = Math.floor(state.body.z)
+  const feet = state.body.y - state.profile.height / 2
+  const y = Math.floor(feet + 1e-9)
+  if (!isWaterAt(world, x, y, z)) return state
+  const slowed = { ...state, movementSpeed: (state.movementSpeed ?? 2.5) * WATER_SPEED_FACTOR }
+  const submerged = isWaterAt(world, x, y + 1, z)
+  if ((!submerged && !isWaterAt(world, x, y - 1, z)) || state.body.vy > SWIM_RISE_BLOCKS_PER_SECOND) return slowed
+  const rise = submerged
+    ? SWIM_RISE_BLOCKS_PER_SECOND
+    : Math.max(-SWIM_RISE_BLOCKS_PER_SECOND, (y - feet) / MOVEMENT_DELTA_SECS)
+  return {
+    ...slowed,
+    body: { ...state.body, vy: BlocksPerSecond(rise - GRAVITY_Y * MOVEMENT_DELTA_SECS) },
+    isGrounded: !submerged && feet - y <= SURFACE_TOLERANCE_BLOCKS,
+  }
+}
+
+/** Whether there is ground within a survivable drop of `(x, y, z)` and nothing harmful on the way. */
+const safeFooting = (world: MobMovementWorldAdapter, x: number, y: number, z: number): 'safe' | 'harmful' | 'drop' => {
+  for (let depth = 0; depth <= PATHLESS_SAFE_DROP_BLOCKS + 1; depth += 1) {
+    const cell = { x: BlockAxis(x), y: BlockAxis(y - depth), z: BlockAxis(z) }
+    if (world.hazardAt(cell) !== null) return 'harmful'
+    if (depth > 0 && world.hasSupport(cell)) return 'safe'
+  }
+  return 'drop'
+}
+
+/**
+ * One tick for a spider that has no path to its goal: it heads straight for it
+ * and climbs whatever blocks it horizontally, as Java's spider does. mc-sim's
+ * search cannot take a body this wide over a ledge, so the last block of a wall
+ * is otherwise unreachable.
+ */
+export const stepSpiderWithoutPath = (
+  state: MobMovementState,
+  world: MobMovementWorldAdapter,
+): Result.Result<MobMovementState, Readonly<{ _tag: 'PathlessPhysicsFailure' }>> => {
+  const dx = state.goal.x + 0.5 - state.body.x
+  const dz = state.goal.z + 0.5 - state.body.z
+  const distance = Math.hypot(dx, dz)
+  if (distance <= state.profile.width / 2) return stepMobWithoutPath(state, world)
+  const speed = state.movementSpeed ?? 2.5
+  const vx = BlocksPerSecond(dx / distance * speed)
+  const vz = BlocksPerSecond(dz / distance * speed)
+  const options = {
+    ...world.physics,
+    halfWidth: BlockLength(state.profile.width / 2),
+    halfHeight: HalfHeight(state.profile.height / 2),
+    stepHeight: BlockLength(1),
+  }
+  const walked = stepBody({ ...state.body, vx, vz }, DeltaTimeSecs(MOVEMENT_DELTA_SECS), options)
+  if (Result.isFailure(walked)) return Result.fail({ _tag: 'PathlessPhysicsFailure' })
+  const advanced = Math.hypot(walked.success.body.x - state.body.x, walked.success.body.z - state.body.z)
+  if (advanced < speed * MOVEMENT_DELTA_SECS / 2) {
+    // Straight up: a body touching a wall and pushed into it does not move at all.
+    const climbed = stepBody({ ...state.body, vx: BlocksPerSecond(0), vz: BlocksPerSecond(0), vy: BlocksPerSecond(speed) },
+      DeltaTimeSecs(MOVEMENT_DELTA_SECS), options)
+    if (Result.isFailure(climbed)) return Result.fail({ _tag: 'PathlessPhysicsFailure' })
+    return Result.succeed({ ...state, body: climbed.success.body, isGrounded: climbed.success.isGrounded })
+  }
+  const { body, isGrounded } = walked.success
+  const y = Math.floor(body.y - state.profile.height / 2 + 1e-9)
+  const centre = safeFooting(world, Math.floor(body.x), y, Math.floor(body.z))
+  const front = safeFooting(world,
+    Math.floor(body.x + dx / distance * state.profile.width / 2), y,
+    Math.floor(body.z + dz / distance * state.profile.width / 2))
+  return centre === 'harmful' || front === 'harmful' || (centre !== 'safe' && front !== 'safe')
+    ? stepMobWithoutPath(state, world)
+    : Result.succeed({ ...state, body, isGrounded })
+}
+
 /** Whether a walker of this size can end a path at `cell`, by mc-sim's rule. */
 export const mobCanStandAt = (
   world: MobMovementWorldAdapter,
@@ -289,9 +379,12 @@ export const mobMayEnterMovementCell = (cell: MobMovementWorldCell): boolean => 
 const cellIsSupport = (cell: MobMovementWorldCell): boolean =>
   cell._tag === 'Loaded' && cell.properties.collisionShape !== 'none'
 
-const hazardInCell = (cell: MobMovementWorldCell): 'water' | 'lava' | 'cactus' | 'fire' | null => {
+const isWaterCell = (cell: MobMovementWorldCell | undefined): boolean =>
+  cell?._tag === 'Loaded' && cell.properties.fluid === 'water'
+
+const hazardInCell = (cell: MobMovementWorldCell): 'lava' | 'cactus' | 'fire' | null => {
   if (cell._tag !== 'Loaded') return null
-  if (cell.properties.fluid === 'water' || cell.properties.fluid === 'lava') return cell.properties.fluid
+  if (cell.properties.fluid === 'lava') return 'lava'
   if (cell.block?.type === 'cactus') return 'cactus'
   if (cell.block?.type === 'fire') return 'fire'
   return null
@@ -403,9 +496,12 @@ export const mobMovementWorldFromChunkWindow = (
       const worldCell = movementCellAt(cell)
       return worldCell === undefined ? false : mobMayEnterMovementCell(worldCell)
     },
+    // Water under water holds a swimmer up, so the surface cell of deep water is a place to stand.
     hasSupport: (cell) => {
       const worldCell = movementCellAt(cell)
-      return worldCell === undefined ? false : cellIsSupport(worldCell)
+      if (worldCell === undefined) return false
+      if (cellIsSupport(worldCell)) return true
+      return isWaterCell(worldCell) && isWaterCell(movementCellAt({ ...cell, y: BlockAxis(cell.y + 1) }))
     },
     hazardAt: (cell) => {
       const worldCell = movementCellAt(cell)

@@ -1,0 +1,167 @@
+import { describe, expect, it } from '@effect/vitest'
+import { DeltaTimeSecs, EntityHealthPoints, EntitySerial, NonNegativeTickCount, RandomSeed, SimulationTick, blockIdOf, type BlockType } from '@nerima-games/mc-kernel'
+import { EntityId, EntityKind } from '@nerima-games/mc-sim'
+import { Effect, Option, Result } from 'effect'
+import { openChunkWindow } from '../src/domain/chunk-window.js'
+import {
+  hostileMobSnapshot,
+  planMobDamageRoster,
+  planMobMovementRoster,
+  planMobRosterSweep,
+  STEADY_ENDERMAN,
+  type MobBehaviour,
+  type MobEntity,
+  type MobRoster,
+} from '../src/domain/entities/mob-frame.js'
+import { mobMovementWorldFromChunkWindow } from '../src/domain/entities/mob-movement-world.js'
+import { makeInMemoryWorld } from '../src/domain/in-memory-world.js'
+import { initialEcosystemMobState } from '../src/domain/mob/mob-ecosystem.js'
+import { chunkCoord, position } from './support/coordinate-fixtures.js'
+
+const observation = { target: EntityId('test:player'), looking: new Set<EntityId>(), visible: new Set<EntityId>() }
+
+const mobAt = (id: string, kind: string, x: number, y: number, z: number, behaviour: MobBehaviour = initialEcosystemMobState()): MobEntity => ({
+  id: EntityId(id), kind: EntityKind(kind), feetPosition: position(x, y, z),
+  healthPoints: EntityHealthPoints(20), dimension: 'overworld', behaviour,
+})
+
+const rosterWith = (...entities: ReadonlyArray<MobEntity>): MobRoster => ({ entities, nextSerial: EntitySerial(entities.length) })
+
+const sweep = (roster: MobRoster) => planMobRosterSweep(roster, {
+  target: position(0, 64, 0), simulationTick: SimulationTick(1), endermanGaze: observation, dt: DeltaTimeSecs(0.05),
+}, RandomSeed(1))
+
+describe('J-02 despawning', () => {
+  it('keeps the animals that never despawn and still removes a far hostile mob', () => {
+    const kept = ['cow', 'pig', 'sheep', 'chicken', 'bee']
+    const swept = sweep(rosterWith(...['zombie', 'bat', 'squid', ...kept].map((kind) => mobAt(kind, kind, 140, 64, 0))))
+
+    expect(swept.roster.entities.map(({ kind }) => String(kind))).toStrictEqual(kept)
+  })
+})
+
+const hit = (roster: MobRoster, id: string, amount: number, cause: 'mob' | 'projectile' | 'generic', killCredit?: 'player') =>
+  planMobDamageRoster(roster, [{ id: EntityId(id), damage: { amount, cause }, ...(killCredit === undefined ? {} : { killCredit, lastHitTick: SimulationTick(1) }) }],
+    SimulationTick(1)).roster
+
+const provokedOf = (roster: MobRoster) => roster.entities.map((entity) =>
+  entity.behaviour?._tag === 'EcosystemMob' && entity.behaviour.provoked)
+
+describe('J-07 zombified piglins', () => {
+  const herd = () => rosterWith(
+    mobAt('struck', 'zombified_piglin', 0, 64, 0),
+    mobAt('near', 'zombified_piglin', 16, 64, 0),
+    mobAt('far', 'zombified_piglin', 17, 64, 0),
+    mobAt('cow', 'cow', 1, 64, 0),
+  )
+
+  it('turns the struck piglin and those within 16 blocks on the player', () => {
+    expect(provokedOf(hit(herd(), 'struck', 4, 'mob', 'player'))).toStrictEqual([true, true, false, false])
+  })
+
+  it('stays calm when the player did not deal the damage', () => {
+    expect(provokedOf(hit(herd(), 'struck', 4, 'generic'))).toStrictEqual([false, false, false, false])
+  })
+})
+
+describe('J-04 spiders', () => {
+  it('remembers a blow from the player', () => {
+    expect(provokedOf(hit(rosterWith(mobAt('spider', 'spider', 0, 64, 0)), 'spider', 1, 'mob', 'player'))).toStrictEqual([true])
+  })
+})
+
+describe('J-08 shulker shell', () => {
+  const shulker = (shell: 'Open' | 'Closed') => rosterWith(mobAt('shulker', 'shulker', 0, 64, 0,
+    hostileMobSnapshot(undefined, { shulker: { shell: { _tag: shell }, cooldownTicks: NonNegativeTickCount(0), damaged: false } })))
+  const lost = (shell: 'Open' | 'Closed', cause: 'mob' | 'projectile') =>
+    20 - Number(hit(shulker(shell), 'shulker', 9, cause, 'player').entities[0]!.healthPoints)
+
+  it.each(['mob', 'projectile'] as const)('armors a closed shell against %s damage', (cause) => {
+    expect(lost('Open', cause)).toBe(9)
+    // Java's armor formula at 20 points: 9 * (1 - (20 - 4 * 9 / 8) / 25).
+    expect(lost('Closed', cause)).toBeCloseTo(3.42, 5)
+  })
+})
+
+describe('J-06 an enderman stared at', () => {
+  const stared = (distance: number) => {
+    const roster = rosterWith(mobAt('enderman', 'enderman', distance, 64, 0, hostileMobSnapshot(STEADY_ENDERMAN, {
+      ecosystem: { ...initialEcosystemMobState(), provoked: true },
+      endermanAnger: { target: observation.target, stareTicks: 5, expiresAt: SimulationTick(1000) },
+    })))
+    return planMobRosterSweep(roster, {
+      target: position(0, 64, 0), simulationTick: SimulationTick(1), dt: DeltaTimeSecs(0.05),
+      endermanGaze: { target: observation.target, looking: new Set([EntityId('enderman')]), visible: new Set([EntityId('enderman')]) },
+    }, RandomSeed(1)).teleports.length
+  }
+
+  it('teleports away only when the watcher is within 4 blocks', () => {
+    expect([stared(3.9), stared(4)]).toStrictEqual([1, 0])
+  })
+})
+
+const idOf = (type: BlockType) => Option.getOrThrow(blockIdOf(type))
+
+type Range = readonly [number, number]
+const fill = (blocks: Map<string, ReturnType<typeof idOf>>, [minX, maxX]: Range, [minY, maxY]: Range, [minZ, maxZ]: Range, type: BlockType) => {
+  for (let x = minX; x <= maxX; x += 1) {
+    for (let y = minY; y <= maxY; y += 1) {
+      for (let z = minZ; z <= maxZ; z += 1) blocks.set(`${x},${y},${z}`, idOf(type))
+    }
+  }
+}
+
+/** Plans one walker towards a fixed goal and returns every position it took. */
+const walk = (blocks: Map<string, ReturnType<typeof idOf>>, mob: MobEntity, goal: ReturnType<typeof position>, ticks: number) =>
+  Effect.gen(function* () {
+    const chunks = [[0, -1], [0, 0], [0, 1]] as const
+    const { chunkStore } = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: chunks.map(([cx, cz]) => `${cx},${cz}`) } })
+    let roster = rosterWith({ ...mob, behaviour: { ...initialEcosystemMobState(), movementGoal: goal } })
+    const path = [mob.feetPosition]
+    for (let tick = 1; tick <= ticks; tick += 1) {
+      const window = yield* openChunkWindow(chunkStore, chunks.map(([cx, cz]) => chunkCoord(cx, cz)))
+      const planned = Result.getOrThrow(planMobMovementRoster(roster, undefined,
+        mobMovementWorldFromChunkWindow(window), SimulationTick(tick), 'overworld', observation))
+      expect(planned.faults).toEqual([])
+      roster = planned.roster
+      path.push(roster.entities[0]!.feetPosition)
+    }
+    return path
+  })
+
+describe('J-04 spider climbing', () => {
+  it.effect('climbs a wall of four blocks', () => Effect.gen(function* () {
+    const blocks = new Map<string, ReturnType<typeof idOf>>()
+    fill(blocks, [0, 15], [63, 63], [-6, 18], 'stone')
+    fill(blocks, [6, 10], [64, 67], [6, 10], 'stone')
+    const path = yield* walk(blocks, mobAt('spider', 'spider', 8.5, 64, 1.5), position(8.5, 68, 8.5), 200)
+
+    expect(Math.max(...path.map(({ y }) => y))).toBeGreaterThan(67.5)
+  }))
+})
+
+/** A way five blocks wide between walls, with a pit from z 4 to 7 holding `fluid`. */
+const channel = (fluid: BlockType, depth: 1 | 2) => {
+  const blocks = new Map<string, ReturnType<typeof idOf>>()
+  fill(blocks, [5, 11], [60, 63], [-6, 18], 'stone')
+  fill(blocks, [5, 5], [64, 69], [-6, 18], 'stone')
+  fill(blocks, [11, 11], [64, 69], [-6, 18], 'stone')
+  fill(blocks, [6, 10], [64 - depth, 63], [4, 7], fluid)
+  return blocks
+}
+
+describe('J-11 water', () => {
+  const zombie = () => mobAt('zombie', 'zombie', 8.5, 64, -3.5)
+
+  it.effect.each([1, 2] as const)('lets a zombie cross water %i deep', (depth) => Effect.gen(function* () {
+    const path = yield* walk(channel('water', depth), zombie(), position(8.5, 64, 15.5), 600)
+
+    expect(path.at(-1)!.z).toBeGreaterThan(14)
+  }))
+
+  it.effect('still refuses lava', () => Effect.gen(function* () {
+    const path = yield* walk(channel('lava', 1), zombie(), position(8.5, 64, 15.5), 300)
+
+    expect(Math.max(...path.map(({ z }) => z))).toBeLessThan(4)
+  }))
+})
