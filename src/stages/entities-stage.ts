@@ -202,6 +202,7 @@ import type {
   EntityWorldDataFaultSource,
   EntityStageFault,
   GameplayStageContext,
+  HeldInventorySlotIndex,
   StageRegistration,
 } from './registration-core.js'
 
@@ -3046,17 +3047,22 @@ type PlannedMendingRepair = Readonly<{
   experienceRemaining: ExperienceOrbValue | MendingExperiencePoints
 }>
 
+const INVENTORY_MENDING_SLOT_PREFIX = 'inventory:'
+
 const mendingCandidatesForStorage = (
   storage: PlayerStorage,
+  heldSlot: HeldInventorySlotIndex | undefined,
 ): ReadonlyArray<Parameters<typeof mendOneItemFromValidatedExperience>[0][number]> => {
   const candidates: Array<Parameters<typeof mendOneItemFromValidatedExperience>[0][number]> = []
-  const mainHand = storage.inventory.slots[0]
-  if (mainHand !== undefined) {
-    candidates.push({
-      slot: 'inventory:0',
-      durability: storage.inventoryDurability[0] ?? null,
-      enchantments: mainHand.components?.enchantments ?? {},
-    })
+  if (heldSlot !== undefined) {
+    const mainHand = storage.inventory.slots[heldSlot]
+    if (mainHand !== undefined) {
+      candidates.push({
+        slot: `${INVENTORY_MENDING_SLOT_PREFIX}${heldSlot}`,
+        durability: storage.inventoryDurability[heldSlot] ?? null,
+        enchantments: mainHand.components?.enchantments ?? {},
+      })
+    }
   }
   for (const slot of ['head', 'chest', 'legs', 'feet', 'offhand'] as const) {
     const equipped = storage.equipment.slots[slot]
@@ -3076,9 +3082,9 @@ const storageAfterMendingRepair = (
   selectedSlot: string,
   repairedDurability: NonNullable<Parameters<typeof mendOneItemFromValidatedExperience>[0][number]['durability']>,
 ): PlayerStorage => {
-  if (selectedSlot === 'inventory:0') {
+  if (selectedSlot.startsWith(INVENTORY_MENDING_SLOT_PREFIX)) {
     const inventoryDurability = [...storage.inventoryDurability]
-    inventoryDurability[0] = repairedDurability
+    inventoryDurability[Number(selectedSlot.slice(INVENTORY_MENDING_SLOT_PREFIX.length))] = repairedDurability
     return { ...storage, inventoryDurability }
   }
   const equipmentSlot = selectedSlot.slice('equipment:'.length)
@@ -3098,11 +3104,12 @@ const storageAfterMendingRepair = (
 
 const planMendingRepair = (
   storage: PlayerStorage,
+  candidates: ReturnType<typeof mendingCandidatesForStorage>,
   orbExperience: ExperienceOrbValue,
   roll: InterpolationFractionValue,
 ): PlannedMendingRepair => {
   const repair = mendOneItemFromValidatedExperience(
-    mendingCandidatesForStorage(storage),
+    candidates,
     orbExperience,
     roll,
   )
@@ -3874,7 +3881,10 @@ export const makeEntitiesStage = (context: GameplayStageContext): StageRegistrat
             let experienceRemaining: ExperienceOrbValue | MendingExperiencePoints = planned.experience
             let repairedStorage: PlayerStorage | undefined
             let rollSeed: number | undefined
-            const candidates = mendingCandidatesForStorage(storageSnapshot.state)
+            const candidates = mendingCandidatesForStorage(
+              storageSnapshot.state,
+              yield* Ref.get(state.selectedHotbarSlot),
+            )
             const eligibleMending = candidates.some(({ durability, enchantments }) =>
               durability !== null &&
               durability.max > durability.current &&
@@ -3886,7 +3896,7 @@ export const makeEntitiesStage = (context: GameplayStageContext): StageRegistrat
               const rolls = Result.getOrThrow(drawRolls(currentSeed, 1))
               const roll = InterpolationFraction(Result.getOrThrow(rollAt(rolls, 0)))
               operation = 'CandidateBuild'
-              const repair = planMendingRepair(storageSnapshot.state, planned.experience, roll)
+              const repair = planMendingRepair(storageSnapshot.state, candidates, planned.experience, roll)
               experienceRemaining = repair.experienceRemaining
               repairedStorage = repair.storage
               rollSeed = rolls.seed

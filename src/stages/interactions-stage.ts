@@ -215,9 +215,11 @@ import {
   type BlockStateRuleOutcome,
   type SaplingTreeSpaceResult,
   isRedstoneComponentType,
+  playerFacingState,
   redstonePlacementFacing,
 } from '../domain/interactions/block-state-rules.js'
 import { cropDrops } from '../domain/interactions/crop-drops.js'
+import { useVillagerOffer } from '../domain/villager-trade.js'
 import {
   resolveFoodUse,
   type InvalidFoodItemId,
@@ -2894,12 +2896,15 @@ const processPlacement = (
           }
         } else {
           const expectedDimensionRevision = yield* context.coordinator.dimensionRevision(dimension)
+          const facingState = targeting === undefined ? undefined : playerFacingState(blockType, targeting.facing)
           const blockWrite: WorldWriteBatch = {
             world: observed.success.world,
             expectedWorldRevision: observed.success.revision,
             dimension,
             expectedDimensionRevision,
-            edits: planned.edits,
+            edits: facingState === undefined
+              ? planned.edits
+              : planned.edits.map((edit) => ({ ...edit, state: facingState })),
           }
           const committed = yield* Effect.result(context.coordinator.commit({
             expectedRevision: observed.success.revision,
@@ -4361,7 +4366,8 @@ export const makeInteractionsStage = (context: GameplayStageContext): StageRegis
             yield* reject('UnknownOffer')
             continue
           }
-          if (offer.uses >= offer.maxUses) {
+          const candidateTrades = useVillagerOffer(tradesSnapshot.success.state, request.villagerId, request.offerId)
+          if (candidateTrades === undefined) {
             yield* reject('OutOfStock')
             continue
           }
@@ -4387,21 +4393,6 @@ export const makeInteractionsStage = (context: GameplayStageContext): StageRegis
             storageSnapshot.success.state,
             added.inventory,
           ))
-          const candidateTrades = Schema.decodeUnknownSync(GameplayVillagerTradeSnapshotSchema)({
-            ...tradesSnapshot.success.state,
-            villagers: tradesSnapshot.success.state.villagers.map((entry) =>
-              entry.id !== request.villagerId
-                ? entry
-                : {
-                    ...entry,
-                    offers: entry.offers.map((candidateOffer) =>
-                      candidateOffer.id === request.offerId
-                        ? { ...candidateOffer, uses: candidateOffer.uses + 1 }
-                        : candidateOffer,
-                    ),
-                  },
-            ),
-          })
           const committed = yield* Effect.result(commit.coordinator.commit({
             expectedRevision: storageSnapshot.success.revision,
             expectedDimensions: [],

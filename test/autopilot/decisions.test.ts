@@ -814,7 +814,10 @@ describe('portal and hunt decisions', () => {
     expect(act(run(8.5, [10, 60, 8]))).toMatchObject({ _tag: 'Walk', destination: { x: 7.5, y: 63 } })
     expect(act(run(5.5, [10, 60, 8]))).toMatchObject({ _tag: 'Walk', destination: { x: 6.5, y: 63 } })
     expect(act(run(8.5, [10, 60, 8], { stairs: { ...stairs, heading: 1, refused: ExplorationCount(1) } }))).toMatchObject({ _tag: 'Walk', destination: { x: 8.5, y: 63, z: 9.5 } })
-    expect(act(run(8.5, [10, 60, 8], { stairs: { ...stairs, heading: 1, ahead: ExplorationCount(1) } }, [cube(8, 63, 9, 'stone')]))).toMatchObject({ _tag: 'Walk', destination: { x: 8.5, y: 64, z: 9.5 } })
+    // At the end of a stretch along the level it goes on the same way, instead of back along it.
+    const along = { ...stairs, heading: 1 as const, shifts: ExplorationCount(1) }
+    expect(act(run(8.5, [10, 60, 8], { stairs: { ...along, ahead: ExplorationCount(1) } }, [cube(8, 63, 9, 'stone')]))).toMatchObject({ _tag: 'Walk', destination: { x: 8.5, y: 64, z: 9.5 } })
+    expect(act(run(8.5, [10, 60, 8], { stairs: along }))).toMatchObject({ _tag: 'Walk', destination: { x: 8.5, y: 63, z: 9.5 } })
     expect(run(0.5, [10, 60, 8]).memory.exploration?.last?.key).toBe('block:10,60,8')
     // Going down slantwise, one axis after the other, it stays on the stairs.
     expect(run(0.5, [5, 61, 13]).memory.exploration?.last?.key).toBe('block:5,61,13')
@@ -1157,7 +1160,7 @@ describe('stronghold decisions', () => {
     expect(down(29.5)).toMatchObject({ destination: { y: 19, z: 28.5 } })
     expect(down(24.5)).toMatchObject({ destination: { y: 19, z: 25.5 } })
     expect(down(29.5, { refused: ExplorationCount(1) })).toMatchObject({ destination: { x: 9.5, y: 19, z: 29.5 } })
-    expect(down(29.5, { heading: 1, ahead: ExplorationCount(1) })).toMatchObject({ destination: { x: 8.5, y: 19, z: 30.5 } })
+    expect(down(29.5, { heading: 1, shifts: ExplorationCount(1) })).toMatchObject({ destination: { x: 8.5, y: 19, z: 30.5 } })
   })
 
   it('goes level through the wall at the bottom, and gives up where that is barred', () => {

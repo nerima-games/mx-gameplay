@@ -24,7 +24,7 @@ const validObservation = (value: unknown, kind: 'number' | 'boolean', partial = 
   }
   return ['unobserved', 'unmeasurable', 'death', 'exploration-failed'].includes(value['status']) && typeof value['reason'] === 'string' && value['reason'].length > 0
 }
-const validTrial = (value: unknown): value is Trial => {
+export const validTrial = (value: unknown): value is Trial => {
   if (!record(value) || !record(value['goals']) || !Number.isSafeInteger(value['seed']) || typeof value['trialId'] !== 'string' || typeof value['complete'] !== 'boolean' || typeof value['shelterOrigin'] !== 'string' || typeof value['exposedOrigin'] !== 'string' || !Array.isArray(value['operations'])) return false
   return timedGoals.every((goal) => validObservation((value['goals'] as Record<string, unknown>)[goal], 'number')) && validObservation(value['nightEndTick'], 'number') && validObservation(value['damageBeforeDusk'], 'number', true) && validObservation(value['shelterDeath'], 'boolean') && validObservation(value['exposedDeath'], 'boolean')
 }

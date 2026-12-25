@@ -10,7 +10,7 @@ import { measurePolicySeed } from './policy-run.js'
 
 const usage = `Usage:
   g3.ts run --out <directory> --seed-start <n> --seeds <n> [--jobs <n>]   (jobs defaults to CPUSLOT_N; rerun to resume)
-  g3.ts aggregate --out <directory> --run-id <mx-gameplay CI run id of the measured commit>
+  g3.ts aggregate --out <directory> --run-id <mx-gameplay CI run id of the measured commit> [--bots-out <directory of the 20 playthroughs>]
 A saved timeout or failed run is a result and is never measured again; use a new --out to measure again.`
 
 const exec = promisify(execFile)
@@ -90,7 +90,7 @@ const run = async (script: string, root: string, argv: ReadonlyArray<string>): P
     allowPositionals: true,
     options: {
       out: { type: 'string' }, 'seed-start': { type: 'string' }, seeds: { type: 'string' }, jobs: { type: 'string' },
-      'run-id': { type: 'string' }, policy: { type: 'string' }, seed: { type: 'string' },
+      'run-id': { type: 'string' }, 'bots-out': { type: 'string' }, policy: { type: 'string' }, seed: { type: 'string' },
     },
   })
   const out = resolve(required('--out', values.out))
@@ -99,7 +99,7 @@ const run = async (script: string, root: string, argv: ReadonlyArray<string>): P
     return 0
   }
   if (positionals[0] === 'aggregate') {
-    const { outputDigest } = await aggregateCampaign(out, integer('--run-id', values['run-id']), await readCommit(root))
+    const { outputDigest } = await aggregateCampaign(out, integer('--run-id', values['run-id']), await readCommit(root), values['bots-out'] === undefined ? undefined : resolve(values['bots-out']))
     process.stdout.write(`outputDigest ${outputDigest}\n`)
     return 0
   }

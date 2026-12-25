@@ -3,10 +3,10 @@ import { appendFile, mkdir, readFile, rename, writeFile } from 'node:fs/promises
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { gunzip, gzip } from 'node:zlib'
-import { aggregatePolicyShards, type PolicyShard } from './shards.js'
+import { aggregatePolicyShards, validTrial, type PolicyShard } from './shards.js'
 import { progressionStatus } from './progression-status.js'
 import { summarizeGoal } from './statistics.js'
-import type { OperationRecord } from './progression.js'
+import type { Observation, OperationRecord, Trial } from './progression.js'
 
 export type Policy = PolicyShard['policy']
 export type TrialEntry = PolicyShard['trials'][number]
@@ -55,6 +55,65 @@ export type CampaignMetadata = CampaignIdentity & Readonly<{
   createdAt: string
 }>
 
+/** Written once, before the first playthrough. */
+export type PlaythroughPlan = Readonly<{
+  schemaVersion: 1
+  /** 20 distinct seeds, chosen before any result is seen and never replaced. */
+  seeds: ReadonlyArray<number>
+  maxTicks: number
+  code: CodeIdentity
+  executor: string
+  command: string
+  environment: Readonly<Record<string, string | number>>
+  createdAt: string
+}>
+
+export type PlaythroughOutcome = 'Finished' | 'GaveUp' | 'Died' | 'TickLimit' | 'Timeout' | 'Failed'
+
+export type NightBranchSummary = Readonly<{
+  origin: string
+  forkTick: number
+  death: Observation<boolean>
+  shelter?: Readonly<{ position: Readonly<{ x: number; y: number; z: number }>; closedAtEnd: boolean; brokenAt?: number }>
+  nightEnd?: Observation<number>
+  hostileDamages: number
+  durationMs: number
+}>
+
+export type PlaythroughResult = Readonly<{
+  /** `complete` is true only for a `Finished` playthrough. */
+  trial: Trial
+  playthrough: Readonly<{
+    outcome: PlaythroughOutcome
+    /** Present unless the outcome is `Finished`. */
+    failure?: Readonly<{ element: string; reason: string; detail?: string }>
+    forkOrigin: string
+    tick: number
+    health: number
+    position: Readonly<{ x: number; y: number; z: number; dimension: string }>
+    elements: ReadonlyArray<Readonly<{ element: string; tick: number; unmet?: true }>>
+    stages: ReadonlyArray<Readonly<{ stage: string; tick: number }>>
+    durationMs: number
+  }>
+  branches: Readonly<{ shelter: NightBranchSummary; exposed: NightBranchSummary }>
+}>
+
+/** `trial.operations` is empty; the operations are stored compressed beside this record. */
+export type PlaythroughRecord = PlaythroughResult & Readonly<{
+  schemaVersion: 1
+  seed: number
+  outputSha256: string
+  operationsSha256: string
+  code: CodeIdentity
+}> & RunMetrics
+
+export type PlaythroughOperations = Readonly<{
+  playthrough: ReadonlyArray<OperationRecord>
+  shelter: ReadonlyArray<OperationRecord>
+  exposed: ReadonlyArray<OperationRecord>
+}>
+
+const PLAYTHROUGH_COUNT = 20
 const policies: ReadonlyArray<Policy> = ['shelter', 'exposed']
 const compress = promisify(gzip)
 const decompress = promisify(gunzip)
@@ -63,6 +122,8 @@ const record = (value: unknown): value is Record<string, unknown> => typeof valu
 
 const recordPath = (directory: string, { policy, seed }: Job): string => join(directory, 'seeds', policy, `${seed}.json`)
 const operationsPath = (directory: string, { policy, seed }: Job): string => join(directory, 'seeds', policy, `${seed}.operations.json.gz`)
+const playthroughPath = (directory: string, seed: number): string => join(directory, 'runs', `${seed}.json`)
+const playthroughOperationsPath = (directory: string, seed: number): string => join(directory, 'runs', `${seed}.operations.json.gz`)
 
 const writeAtomically = async (path: string, content: string | Uint8Array): Promise<void> => {
   await mkdir(dirname(path), { recursive: true })
@@ -85,6 +146,21 @@ const codeKeys: ReadonlyArray<keyof CodeIdentity> = ['commit', 'version', 'lockf
 const differences = <K extends keyof CampaignIdentity>(keys: ReadonlyArray<K>, a: Pick<CampaignIdentity, K>, b: Pick<CampaignIdentity, K>): ReadonlyArray<K> =>
   keys.filter((key) => JSON.stringify(a[key]) !== JSON.stringify(b[key]))
 
+const assertSameCode = (expected: CodeIdentity, actual: CodeIdentity, expectedFile: string, subject: string): void => {
+  const changed = differences(codeKeys, expected, actual)
+  if (changed.length > 0) throw new Error(`${subject}: ${changed.join(', ')} differ from ${expectedFile}`)
+}
+
+// Callers may pass a wider object; only the identity belongs in a record.
+const codeOf = ({ commit, version, lockfileSha256, dependencies, nodeVersion, platform, arch, cpus }: CodeIdentity): CodeIdentity =>
+  ({ commit, version, lockfileSha256, dependencies, nodeVersion, platform, arch, cpus })
+
+const readCompressed = async (path: string, expectedSha256: string, subject: string): Promise<string> => {
+  const content = (await decompress(await readFile(path))).toString('utf8')
+  if (sha256(content) !== expectedSha256) throw new Error(`operations hash mismatch: ${subject}`)
+  return content
+}
+
 export const readCampaign = async (directory: string): Promise<CampaignMetadata | undefined> => {
   const text = await readOptional(join(directory, 'campaign.json'))
   return text === undefined ? undefined : JSON.parse(text)
@@ -93,24 +169,20 @@ export const readCampaign = async (directory: string): Promise<CampaignMetadata 
 export const assertCampaignCode = async (directory: string, code: CodeIdentity, subject: string): Promise<void> => {
   const campaign = await readCampaign(directory)
   if (campaign === undefined) throw new Error('no campaign.json in the output directory')
-  const changed = differences(codeKeys, campaign, code)
-  if (changed.length > 0) throw new Error(`${subject}: ${changed.join(', ')} differ from campaign.json`)
+  assertSameCode(campaign, code, 'campaign.json', subject)
 }
 
 /** The record is written last, so its presence means the run is saved in full. */
 export const saveRun = async (directory: string, policy: Policy, entry: TrialEntry, identity: CodeIdentity, metrics: RunMetrics): Promise<void> => {
   const job = { policy, seed: entry.seed }
   await assertCampaignCode(directory, identity, `not saving ${policy} seed ${entry.seed}`)
-  // Callers may pass a wider object; only the identity belongs in the record.
-  const { commit, version, lockfileSha256, dependencies, nodeVersion, platform, arch, cpus } = identity
-  const code: CodeIdentity = { commit, version, lockfileSha256, dependencies, nodeVersion, platform, arch, cpus }
   const operations = JSON.stringify(entry.observation.operations)
   const trial: TrialEntry = { ...entry, observation: { ...entry.observation, operations: [] } }
   await writeAtomically(operationsPath(directory, job), await compress(operations))
   const saved: RunRecord = {
     schemaVersion: 1, ...job, trial,
     outputSha256: sha256(JSON.stringify(trial)), operationsSha256: sha256(operations),
-    code,
+    code: codeOf(identity),
     ...metrics,
   }
   await writeAtomically(recordPath(directory, job), `${JSON.stringify(saved)}\n`)
@@ -127,11 +199,8 @@ export const readRun = async (directory: string, job: Job): Promise<RunRecord | 
   return value
 }
 
-export const readOperations = async (directory: string, saved: RunRecord): Promise<ReadonlyArray<OperationRecord>> => {
-  const operations = (await decompress(await readFile(operationsPath(directory, saved)))).toString('utf8')
-  if (sha256(operations) !== saved.operationsSha256) throw new Error(`operations hash mismatch: ${saved.policy} seed ${saved.seed}`)
-  return JSON.parse(operations)
-}
+export const readOperations = async (directory: string, saved: RunRecord): Promise<ReadonlyArray<OperationRecord>> =>
+  JSON.parse(await readCompressed(operationsPath(directory, saved), saved.operationsSha256, `${saved.policy} seed ${saved.seed}`))
 
 // One record at a time: a full campaign has more records than a process may hold open.
 const inOrder = <A, B>(items: ReadonlyArray<A>, map: (item: A) => Promise<B>): Promise<B[]> =>
@@ -139,6 +208,70 @@ const inOrder = <A, B>(items: ReadonlyArray<A>, map: (item: A) => Promise<B>): P
     done.push(await map(item))
     return done
   }), Promise.resolve([]))
+
+const readPlaythroughPlan = async (directory: string): Promise<PlaythroughPlan> => {
+  const text = await readOptional(join(directory, 'playthroughs.json'))
+  if (text === undefined) throw new Error('no playthroughs.json in the playthrough directory')
+  const plan: PlaythroughPlan = JSON.parse(text)
+  if (plan.schemaVersion !== 1 || !Array.isArray(plan.seeds) || plan.seeds.length !== PLAYTHROUGH_COUNT || new Set(plan.seeds).size !== PLAYTHROUGH_COUNT || !plan.seeds.every((seed) => Number.isSafeInteger(seed) && seed >= 0)) {
+    throw new Error(`playthroughs.json must have schemaVersion 1 and ${PLAYTHROUGH_COUNT} distinct seeds`)
+  }
+  return plan
+}
+
+// Durations are left out, so measuring a seed again gives the same hash.
+const playthroughSha256 = ({ trial, playthrough, branches }: PlaythroughResult): string =>
+  sha256(JSON.stringify({ trial, playthrough, branches }, (key, value: unknown) => key === 'durationMs' ? undefined : value))
+
+/** The record is written last, so its presence means the playthrough is saved in full. */
+export const savePlaythrough = async (directory: string, result: PlaythroughResult, operations: PlaythroughOperations, identity: CodeIdentity, metrics: RunMetrics): Promise<void> => {
+  const { seed } = result.trial
+  const plan = await readPlaythroughPlan(directory)
+  if (!plan.seeds.includes(seed)) throw new Error(`not saving playthrough seed ${seed}: it is not in playthroughs.json`)
+  assertSameCode(plan.code, identity, 'playthroughs.json', `not saving playthrough seed ${seed}`)
+  const content = JSON.stringify(operations)
+  const { playthrough, branches } = result
+  const saved: PlaythroughResult = { trial: { ...result.trial, operations: [] }, playthrough, branches }
+  await writeAtomically(playthroughOperationsPath(directory, seed), await compress(content))
+  const value: PlaythroughRecord = {
+    schemaVersion: 1, seed, ...saved,
+    outputSha256: playthroughSha256(saved), operationsSha256: sha256(content),
+    code: codeOf(identity),
+    ...metrics,
+  }
+  await writeAtomically(playthroughPath(directory, seed), `${JSON.stringify(value)}\n`)
+}
+
+const playthroughDefect = (value: PlaythroughRecord, seed: number): string | undefined => {
+  if (value.schemaVersion !== 1 || value.seed !== seed) return 'wrong schemaVersion or seed'
+  if (!validTrial(value.trial) || value.trial.seed !== seed || value.trial.trialId !== `bot-${seed}`) return 'invalid trial'
+  if (value.outputSha256 !== playthroughSha256(value)) return 'output hash mismatch'
+  if (value.trial.complete !== (value.playthrough.outcome === 'Finished')) return 'complete does not match the outcome'
+  if (value.trial.shelterOrigin !== value.playthrough.forkOrigin || value.trial.exposedOrigin !== value.playthrough.forkOrigin) return 'night branches do not start from the playthrough'
+  return undefined
+}
+
+/** Reads the 20 planned playthroughs in plan order. Throws unless all are saved, intact and measured from `code`. */
+export const readPlaythroughs = async (directory: string, code: CodeIdentity): Promise<ReadonlyArray<PlaythroughRecord>> => {
+  const plan = await readPlaythroughPlan(directory)
+  assertSameCode(code, plan.code, 'campaign.json', 'playthroughs.json was written for other code')
+  const missing: number[] = []
+  const loaded = await inOrder(plan.seeds, async (seed) => {
+    const text = await readOptional(playthroughPath(directory, seed))
+    if (text === undefined) {
+      missing.push(seed)
+      return []
+    }
+    const value: PlaythroughRecord = JSON.parse(text)
+    const defect = playthroughDefect(value, seed)
+    if (defect !== undefined) throw new Error(`corrupt playthrough record: seed ${seed}: ${defect}`)
+    assertSameCode(code, value.code, 'campaign.json', `playthrough seed ${seed} was measured with other code`)
+    await readCompressed(playthroughOperationsPath(directory, seed), value.operationsSha256, `playthrough seed ${seed}`)
+    return [value]
+  })
+  if (missing.length > 0) throw new Error(`${missing.length} playthroughs are not saved yet, first: seed ${missing[0]}`)
+  return loaded.flat()
+}
 
 const campaignJobs = (start: number, end: number): ReadonlyArray<Job> => {
   if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start >= end) throw new RangeError('invalid seed range')
@@ -215,8 +348,11 @@ const distribution = (values: ReadonlyArray<number>): Readonly<{ median: number 
 
 type RunSummary = Omit<RunRecord, 'trial'> & Readonly<{ status: TrialEntry['status']; failureReason?: string }>
 
-/** Writes `summary.json` and `status-v1.json` from a campaign with every run saved. */
-export const aggregateCampaign = async (directory: string, runId: number, aggregatorCommit: string): Promise<Readonly<{ outputDigest: string }>> => {
+/**
+ * Writes `summary.json` and `status-v1.json` from a campaign with every run saved.
+ * Without `playthroughDirectory` there are no playthroughs, and no goal can pass.
+ */
+export const aggregateCampaign = async (directory: string, runId: number, aggregatorCommit: string, playthroughDirectory?: string): Promise<Readonly<{ outputDigest: string }>> => {
   if (!Number.isSafeInteger(runId) || runId < 1) throw new RangeError('run id must be a positive integer')
   const campaign = await readCampaign(directory)
   if (campaign === undefined) throw new Error('no campaign.json in the output directory')
@@ -243,13 +379,17 @@ export const aggregateCampaign = async (directory: string, runId: number, aggreg
   if (first !== undefined) throw new Error(`${missing.length} runs are not saved yet, first: ${first.policy} seed ${first.seed}`)
 
   const shards: ReadonlyArray<PolicyShard> = policies.map((policy) => ({ schemaVersion: 1, policy, start, end, complete: true, trials: entries[policy] }))
-  // The 20 playthroughs are not produced yet, so goals that need them stay unmeasurable.
-  const aggregation = aggregatePolicyShards(start, end, shards, [])
+  const playthroughs = playthroughDirectory === undefined ? [] : await readPlaythroughs(playthroughDirectory, campaign)
+  const aggregation = aggregatePolicyShards(start, end, shards, playthroughs.map(({ trial }) => trial))
   if (!aggregation.ok) throw new Error(aggregation.error)
 
-  const outputDigest = sha256(runs.map((run) => `${run.policy} ${run.seed} ${run.outputSha256} ${run.operationsSha256}\n`).join(''))
-  const startedAt = runs.map((run) => run.startedAt).reduce((a, b) => a < b ? a : b)
-  const finishedAt = runs.map((run) => run.finishedAt).reduce((a, b) => a > b ? a : b)
+  const outputDigest = sha256([
+    ...runs.map((run) => `${run.policy} ${run.seed} ${run.outputSha256} ${run.operationsSha256}\n`),
+    ...playthroughs.map((run) => `playthrough ${run.seed} ${run.outputSha256} ${run.operationsSha256}\n`),
+  ].join(''))
+  const measured: ReadonlyArray<RunMetrics> = [...runs, ...playthroughs]
+  const startedAt = measured.map((run) => run.startedAt).reduce((a, b) => a < b ? a : b)
+  const finishedAt = measured.map((run) => run.finishedAt).reduce((a, b) => a > b ? a : b)
   const summary = {
     schemaVersion: 1,
     campaign,
@@ -261,6 +401,7 @@ export const aggregateCampaign = async (directory: string, runId: number, aggreg
     durationMs: distribution(runs.map((run) => run.durationMs)),
     maxRssBytes: distribution(runs.map((run) => run.maxRssBytes)),
     runs,
+    playthroughs,
   }
   const status = progressionStatus(aggregation.results, { runId, commit, version, startedAt, finishedAt, evidencePath: 'summary.json' })
   await writeAtomically(join(directory, 'summary.json'), `${JSON.stringify(summary)}\n`)

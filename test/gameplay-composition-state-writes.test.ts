@@ -21,6 +21,7 @@ import {
   DomainEventBus,
   TimeService,
   WorldCommitCoordinator,
+  WorldRevisionConflict,
   makeReplicatedOwnerId,
   makeTimeService,
   itemStack as makeItemStack,
@@ -46,6 +47,7 @@ import {
 } from '../src/stages/gameplay-owner-registrations.js'
 import {
   drainGameplayEntityStageFaults,
+  requestBlockPlacement,
   requestBlockPlacementCommand,
   requestBlockUse,
   drainBlockUseResults,
@@ -168,6 +170,7 @@ const makeProductionComposition = (
   portOverrides: Partial<Pick<BlockStateWorldPort, 'read' | 'write'>> = {},
   storeOverrides: Partial<Pick<ChunkStoreApi, 'getBlock' | 'getLight' | 'peek'>> = {},
   coordinatorOverride?: (coordinator: WorldCommitCoordinatorApi) => WorldCommitCoordinatorApi,
+  playerPose: typeof AIMING_POSE = AIMING_POSE,
 ) => Effect.gen(function* () {
   const initialBlocks = world(initial.map(([position, value]) => [position, value.block] as const))
   const store = yield* makeTransactionalChunkStoreDouble(initialBlocks, ['0,0'])
@@ -176,7 +179,7 @@ const makeProductionComposition = (
   const inventory = yield* makeInventoryDouble(slots)
   const time = yield* makeTimeService()
   const commit = yield* makeGameplayCommitServices(storeApi, inventory.api, {
-    playerPose: AIMING_POSE,
+    playerPose,
     crops,
   })
   const coordinator = coordinatorOverride?.(commit.coordinator) ?? commit.coordinator
@@ -362,6 +365,90 @@ describe('the registered production composition reaches the C7 state writer', ()
       expect(composition.stateWorld.batches[0]?.edits).toMatchObject([
         { block: blockId('repeater'), state: { facing: 'north', delay: 1 } },
       ])
+    }),
+  )
+
+  it.effect('turns the front of a placed container toward the player and spends the item', () =>
+    Effect.gen(function* () {
+      for (const [quarterTurns, facing] of [[0, 'south'], [1, 'east'], [2, 'north'], [3, 'west']] as const) {
+        for (const item of ['furnace', 'chest', 'ender_chest'] as const) {
+          const slots = [...emptySlots()]
+          slots[0] = Result.getOrThrow(makeItemStack(item, 1))
+          const support = fixtureBlockPosition(8, 1, 8)
+          const composition = yield* makeProductionComposition([
+            [support, cell('stone', {})],
+          ], slots, { crops: [] }, {}, {}, undefined, {
+            feetPosition: fixturePosition(
+              8.5 + 2 * Math.sin(quarterTurns * Math.PI / 2),
+              0,
+              8.5 + 2 * Math.cos(quarterTurns * Math.PI / 2),
+            ),
+            yawRadians: quarterTurns * Math.PI / 2,
+            pitchRadians: 0,
+          })
+
+          yield* requestTargetedBlockPlacement(composition.state, composition.store.api, composition.targeting, item)
+          yield* runFrames(composition.stages, 1, FRAME_DELTA)
+
+          const target = fixtureBlockPosition(8 + Math.round(Math.sin(quarterTurns * Math.PI / 2)), 1, 8 + Math.round(Math.cos(quarterTurns * Math.PI / 2)))
+          expect(yield* composition.store.api.getBlockWithState(target), `${item} ${facing}`).toMatchObject(
+            { _tag: 'Block', block: blockId(item), state: { ...stateFor(item), facing } },
+          )
+          expect(yield* Ref.get(composition.state.consumedItems)).toStrictEqual([item])
+        }
+      }
+    }),
+  )
+
+  it.effect('places a container on the next frame after another commit wins the race', () =>
+    Effect.gen(function* () {
+      const slots = [...emptySlots()]
+      slots[0] = Result.getOrThrow(makeItemStack('furnace', 1))
+      let conflicts = 1
+      const composition = yield* makeProductionComposition([
+        [fixtureBlockPosition(8, 1, 8), cell('stone', {})],
+      ], slots, { crops: [] }, {}, {}, (coordinator) => ({
+        ...coordinator,
+        commit: (request) => {
+          if (conflicts === 0 || request.blockWrite === undefined) return coordinator.commit(request)
+          conflicts -= 1
+          return Effect.fail(new WorldRevisionConflict({
+            expected: request.expectedRevision,
+            actual: request.expectedRevision,
+          }))
+        },
+      }), { feetPosition: fixturePosition(10.5, 0, 8.5), yawRadians: Math.PI / 2, pitchRadians: 0 })
+      const target = fixtureBlockPosition(9, 1, 8)
+
+      yield* requestTargetedBlockPlacement(composition.state, composition.store.api, composition.targeting, 'furnace')
+      yield* runFrames(composition.stages, 1, FRAME_DELTA)
+      expect(conflicts).toBe(0)
+      expect(yield* composition.store.api.getBlock(target)).not.toMatchObject({ block: blockId('furnace') })
+      expect(yield* Ref.get(composition.state.consumedItems)).toStrictEqual([])
+
+      yield* runFrames(composition.stages, 1, FRAME_DELTA)
+      expect(yield* composition.store.api.getBlockWithState(target)).toMatchObject({
+        block: blockId('furnace'),
+        state: { facing: 'east' },
+      })
+      expect(yield* Ref.get(composition.state.consumedItems)).toStrictEqual(['furnace'])
+    }),
+  )
+
+  it.effect('still places a container that was requested without an aim', () =>
+    Effect.gen(function* () {
+      const target = fixtureBlockPosition(4, 1, 4)
+      const slots = [...emptySlots()]
+      slots[0] = Result.getOrThrow(makeItemStack('furnace', 1))
+      const composition = yield* makeProductionComposition([
+        [fixtureBlockPosition(4, 0, 4), cell('stone', {})],
+      ], slots)
+
+      yield* requestBlockPlacement(composition.state, { positionKey: blockPositionKeyOf(target), heldItem: 'furnace' })
+      yield* runFrames(composition.stages, 1, FRAME_DELTA)
+
+      expect(yield* composition.store.api.getBlock(target)).toMatchObject({ _tag: 'Block', block: blockId('furnace') })
+      expect(yield* Ref.get(composition.state.consumedItems)).toStrictEqual(['furnace'])
     }),
   )
 
