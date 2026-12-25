@@ -2822,9 +2822,11 @@ export const planMobDamageRoster = (
   }
 
   // A struck zombified piglin turns its neighbours on the player too, even when the blow kills it.
-  const alarmed = propagatedPiglinProvocation(roster.entities, new Set(
-    [...byEntity].filter(([, batch]) => batch.latestHit?.killCredit === 'player').map(([id]) => id),
-  ))
+  const blamed = new Set([...byEntity].filter(([, batch]) => batch.latestHit?.killCredit === 'player').map(([id]) => id))
+  // Positions in different dimensions are unrelated, however close their numbers are.
+  const blamedDimensions = new Set(roster.entities.filter(({ id }) => blamed.has(id)).map(({ dimension }) => dimension))
+  const alarmed = propagatedPiglinProvocation(
+    roster.entities.filter(({ dimension }) => blamedDimensions.has(dimension)), blamed)
 
   const swept = sweepRoster(roster, (entity) => {
     if (entity.kind === DROPPED_ITEM_KIND && isDroppedItemBehaviour(entity.behaviour)) return IGNORED
