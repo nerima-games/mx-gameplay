@@ -237,6 +237,24 @@ describe('chores', () => {
     expect(yield* runFullRun(runtime, stores, RandomSeed(1), { through: GoalStageId('stone-pickaxe') })).toEqual({ _tag: 'GaveUp', reason: 'interrupted over and over without a tick going by', element: 'stone-pickaxe' })
   }))
 
+  it.effect.each([[39, 'interrupted over and over without a tick going by'], [40, 'driven back over and over']] as const)('after %i heavy blows ends the run as %s', ([heavyBlows, reason]) => Effect.gen(function* () {
+    const world = yield* makeInMemoryWorld<MobBehaviour>({
+      world: { blocks: ground('stone'), loaded: ['0,0'] },
+      inventory: items([['bed', 1]]),
+      spawnPose: { feetPosition: position(8.5, 64, 8.5), yawRadians: 0, pitchRadians: 0 },
+    })
+    const stores = { forDimension: () => world.chunkStore }
+    const real = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
+    let ticks = 0
+    const tick: HeadlessRuntime['tick'] = (input) => Effect.tap(real.tick(input), () => Effect.sync(() => { ticks += 1 }))
+    // Struck in every other tick and healed in between, until an evening comes that does not end.
+    const snapshot = Effect.map(real.state.survivalHunger.snapshot, (hunger) => ({ ...hunger, vitals: { ...hunger.vitals, healthPoints: ticks % 2 === 1 && ticks < heavyBlows * 2 ? 13 : 20 } }) as typeof hunger)
+    const survivalHunger: typeof real.state.survivalHunger = Object.create(real.state.survivalHunger, { snapshot: { value: snapshot, enumerable: true } })
+    const observe = Effect.map(real.observe, (frame) => ticks < 80 ? frame : { ...frame, time: { ...frame.time, ticks: frame.time.dayLengthTicks * 1.71 } as typeof frame.time })
+    const runtime: HeadlessRuntime = Object.create(real, { tick: { value: tick, enumerable: true }, observe: { value: observe, enumerable: true }, state: { value: { ...real.state, survivalHunger }, enumerable: true } })
+    expect(yield* runFullRun(runtime, stores, RandomSeed(1), { through: GoalStageId('stone-pickaxe') })).toEqual({ _tag: 'GaveUp', reason, element: 'stone-pickaxe' })
+  }))
+
   it('fetches water after the bucket is made and before going down for lava', () => {
     const at = (element: string) => RUN_ELEMENTS.findIndex((candidate) => candidate === element)
     expect(at('bucket')).toBeLessThan(at('fetch-water'))
