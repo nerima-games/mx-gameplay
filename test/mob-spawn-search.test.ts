@@ -1167,10 +1167,20 @@ describe('the search’s randomness', () => {
   it.effect.each(['hostile', 'passive'] as const)('offers a %s candidate first from every side and at every distance', (mode) =>
     Effect.gen(function* () {
       const searches = 400
+      const { api } = yield* makeChunkStoreDouble(FLOORED_WORLD, RESIDENT_CHUNKS)
+      const chunks = new Map<string, ReadonlyChunkWithBlockStates | undefined>()
+      const store: typeof api = {
+        ...api,
+        peek: (coord) => Effect.gen(function* () {
+          const key = `${coord.cx},${coord.cz}`
+          if (!chunks.has(key)) chunks.set(key, yield* api.peek(coord))
+          return chunks.get(key)
+        }),
+      }
       const sides = new Map<string, number>()
       const distances = new Map<number, number>()
       for (let seed = 1; seed <= searches; seed += 1) {
-        const { found } = yield* searchIn(FLOORED_WORLD, RESIDENT_CHUNKS, new Map(), seed, MIDNIGHT, mode)
+        const found = yield* searchSpawnCandidates(store, PLAYER, MIDNIGHT, RandomSeed(seed), 'overworld', mode)
         const { feetPosition } = found.attempts[0]!
         const dx = feetPosition.x - PLAYER.x, dz = feetPosition.z - PLAYER.z
         const side = Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? 'east' : 'west') : dz > 0 ? 'south' : 'north'
