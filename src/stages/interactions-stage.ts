@@ -2436,7 +2436,8 @@ const processSpyglassUse = (
   return storageFailed
 })
 
-// Holding the use button raises an offhand shield; releasing it or dying lowers that shield, never one raised by request.
+// Holding the use button raises an offhand shield, unless the held spyglass takes that press.
+// Releasing it or dying lowers that shield, never one raised by request.
 const processShieldUse = (
   state: GameplayFrameState,
   commit: GameplayStageContext['commit'],
@@ -2459,7 +2460,10 @@ const processShieldUse = (
       })
       continue
     }
-    if (storage.success.state.equipment.slots.offhand?.item !== 'shield') continue
+    const { equipment, inventory } = storage.success.state
+    if (equipment.slots.offhand?.item !== 'shield') continue
+    const selected = yield* Ref.get(state.selectedHotbarSlot)
+    if (selected !== undefined && inventory.slots[selected]?.item === 'spyglass') continue
     const latest = (yield* Ref.get(state.pendingShieldBlocking)).at(-1)
     if (latest?.blocking ?? (yield* Ref.get(state.shieldBlocking)) !== null) continue
     yield* intent(true)

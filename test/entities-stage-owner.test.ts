@@ -213,10 +213,13 @@ const equippedIronHelmetStorage = (): PlayerStorage => {
   }
 }
 
-const storageWithShield = (currentDurability = 336): PlayerStorage => {
+const storageWithShield = (currentDurability = 336, unbreaking = 0): PlayerStorage => {
   const storage = emptyPlayerStorage()
+  const components = Result.getOrThrow(itemComponents('shield', unbreaking === 0 ? {} : {
+    enchantments: Result.getOrThrow(enchantmentsComponent({ 'minecraft:unbreaking': unbreaking })),
+  }))
   const shield = Result.getOrThrow(equipmentItem(
-    Result.getOrThrow(itemStack('shield', StackCount(1))),
+    Result.getOrThrow(itemStack('shield', StackCount(1), { components })),
     Result.getOrThrow(durability(currentDurability, 336)),
   ))
   return {
@@ -4226,6 +4229,44 @@ describe('entities stage owner-backed MobSimulation', () => {
     expect(resistant.offhand).toBeNull()
     expect(resistant.damages).toStrictEqual([])
     expect(resistant.fires).toStrictEqual([])
+  })
+
+  it('wears an Unbreaking shield less when it blocks a projectile', async () => {
+    const seeds = Array.from({ length: 10 }, (_, index) => RandomSeed(index + 1))
+    const totalWear = async (unbreaking: number) => {
+      const wears = await Promise.all(seeds.map(async (seed) => {
+        const harness = await Effect.runPromise(makeHarness({
+          entity: null,
+          playerPose: {
+            ...INITIAL_PLAYER_POSE,
+            feetPosition: position(PositionAxis(0), PositionAxis(64), PositionAxis(0)),
+            yawRadians: -Math.PI / 2 as typeof INITIAL_PLAYER_POSE.yawRadians,
+          },
+          projectileService: true,
+          playerStorage: storageWithShield(336, unbreaking),
+        }))
+        await Effect.runPromise(Ref.set(harness.state.rollSeed, seed))
+        await Effect.runPromise(Ref.set(harness.state.shieldBlocking, {
+          actor: EntityId('mx-gameplay:player-avatar'),
+          raisedAt: SimulationTick(1),
+        }))
+        await Effect.runPromise(Ref.set(harness.state.tickCount, SimulationTick(15)))
+        await seedPendingMobProjectileImpact(harness.coordinator, {
+          point: position(PositionAxis(1), PositionAxis(64), PositionAxis(0)),
+        })
+        await harness.run(makeDeltaTimeSecs(0.05))
+        const after = await Effect.runPromise(
+          harness.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema),
+        )
+        return 336 - after.state.equipment.slots.offhand!.durability!.current
+      }))
+      return wears.reduce((total, wear) => total + wear, 0)
+    }
+
+    expect(await totalWear(0)).toBe(3 * seeds.length)
+    const enchanted = await totalWear(3)
+    expect(enchanted).toBeGreaterThan(0)
+    expect(enchanted).toBeLessThan(3 * seeds.length)
   })
 
   it.each([

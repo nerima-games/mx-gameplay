@@ -258,6 +258,27 @@ describe('held tool stage', () => {
     expect((yield* intents).map(({ blocking }) => blocking)).toStrictEqual([false])
   }))
 
+  it.effect('uses the spyglass and leaves the offhand shield down', () => Effect.gen(function* () {
+    const { state, commit, frame } = yield* spyglassHarness
+    const storage = yield* commit.coordinator.snapshot(commit.playerStorageOwnerId, PlayerStorageSnapshotSchema)
+    const offhand = Result.getOrThrow(equipmentItem(Result.getOrThrow(itemStack('shield', 1))))
+    yield* commit.coordinator.commit({ expectedRevision: storage.revision, expectedDimensions: [], changes: [{
+      ownerId: commit.playerStorageOwnerId,
+      state: { ...storage.state, equipment: { ...storage.state.equipment, slots: { ...storage.state.equipment.slots, offhand } } },
+    }] })
+    yield* Ref.set(state.selectedHotbarSlot, 27)
+    yield* setUseHeld(state, true)
+    yield* frame()
+    expect(yield* getSpyglassUse(state)).toStrictEqual({ active: true })
+    expect(yield* Ref.get(state.pendingShieldBlocking)).toStrictEqual([])
+
+    yield* setUseHeld(state, false)
+    yield* Ref.set(state.selectedHotbarSlot, 29)
+    yield* setUseHeld(state, true)
+    yield* frame()
+    expect((yield* Ref.get(state.pendingShieldBlocking)).map(({ blocking }) => blocking)).toStrictEqual([true])
+  }))
+
   it.effect('reports a storage read failure when use is pressed', () => Effect.gen(function* () {
     const { state, commit } = yield* spyglassHarness
     const store = yield* makeTransactionalChunkStoreDouble(world([]), ['0,0'])
