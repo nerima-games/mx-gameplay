@@ -8,6 +8,7 @@ import { EYE_LEVEL_OFFSET } from '../../src/domain/in-memory-player.js'
 import type { HeadlessRuntime } from '../../src/headless/runtime.js'
 import { GAMEPLAY_ENTITIES_OWNER_ID, GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID, GameplayEntityRosterSchema } from '../../src/stages/gameplay-owner-registrations.js'
 import { drainMeleeAttackResults, requestDroppedItemPickup, requestTargetedPrimaryAttack, resolveTargetedPrimaryAttack } from '../../src/stages/registration-core.js'
+import { watchForBlows } from './blows.js'
 
 const idle = { movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, sprint: false }
 
@@ -84,8 +85,8 @@ const closeIn = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, id: En
   return 'OutOfReach' as const
 })
 
-/** Walk to where an enderman fell, as far as there is ground. */
-const goTo = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, place: Readonly<{ x: number; z: number }>) => Effect.gen(function* () {
+/** Walk to where an enderman fell, as far as there is ground and until a blow falls. */
+const goTo = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, place: Readonly<{ x: number; z: number }>, struck: Effect.Effect<boolean>) => Effect.gen(function* () {
   for (let tick = 0; tick < PICKUP_TICKS; tick += 1) {
     const { feetPosition: feet } = (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)).state.pose
     const dx = place.x - feet.x, dz = place.z - feet.z
@@ -94,6 +95,7 @@ const goTo = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, place: Re
     const ahead = yield* stepAhead(stores, feet, dx / distance, dz / distance)
     if (ahead === 'none') return
     yield* runtime.tick({ ...idle, movement: { forward: 1, strafe: 0 }, jump: ahead === 'up' && (yield* runtime.observe).grounded, viewpoint: { yawRadians: Math.atan2(-dx, -dz), pitchRadians: PICKUP_PITCH } })
+    if (yield* struck) return
   }
 })
 
@@ -139,6 +141,7 @@ export const attackHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegis
     const resolution = yield* resolveTargetedPrimaryAttack(store, context)
     return resolution._tag === 'Melee' && resolution.target.id === intent.target
   })
+  const struck = yield* watchForBlows(runtime)
   let stance: Stance = STANCES[0]
   let aimed = false
   for (const next of staring ? STANCES : STANCES.slice(0, 1)) {
@@ -169,16 +172,19 @@ export const attackHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegis
   const results = yield* drainMeleeAttackResults(runtime.state)
   if (!results.some((result) => result.requestId === requestId && result.success)) return { _tag: 'Failed', reason: 'Blocked', cause: results }
   let gone = !staring
-  for (let tick = 0; tick < RECOVERY_TICKS; tick += 1) {
+  let hurt = yield* struck
+  // The one stared at cannot strike, so another has, and is to be seen to first.
+  for (let tick = 0; tick < RECOVERY_TICKS && !hurt; tick += 1) {
     const standing = yield* Effect.result(runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema))
     if (Result.isFailure(standing)) return { _tag: 'Failed', reason: 'Unavailable', cause: standing.failure }
     fell = standing.success.state.entities.find((entity) => entity.id === intent.target)?.feetPosition ?? fell
     const waited = yield* Effect.result(gone ? Effect.as(runtime.tick(idle), undefined) : stareAt(runtime, stores, intent.target, stance))
     if (Result.isFailure(waited)) return { _tag: 'Failed', reason: 'Blocked', cause: waited.failure }
     gone ||= waited.success === undefined
+    hurt = yield* struck
   }
-  if (staring && gone) {
-    const collected = yield* Effect.result(goTo(runtime, stores, fell))
+  if (staring && gone && !hurt) {
+    const collected = yield* Effect.result(goTo(runtime, stores, fell, struck))
     if (Result.isFailure(collected)) return { _tag: 'Failed', reason: 'Blocked', cause: collected.failure }
   }
   const frame = yield* runtime.observe

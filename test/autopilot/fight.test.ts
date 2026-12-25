@@ -2,6 +2,8 @@ import { describe, expect, it } from '@effect/vitest'
 import { BlockAxis, EntityHealthPoints, RandomSeed, SimulationTick, StackCount, blockIdOf, blockPosition, type BlockId, type ItemType } from '@nerima-games/mc-kernel'
 import { EntityKind, itemStack } from '@nerima-games/mc-sim'
 import { Effect, Option, Result } from 'effect'
+import { attackHeadless } from '../../apps/progression-bot/attack.js'
+import { countBlows } from '../../apps/progression-bot/blows.js'
 import { runProgressionBot } from '../../apps/progression-bot/main.js'
 import { walkHeadless } from '../../apps/progression-bot/walk.js'
 import { decideLeaveNether, decideTakeCover } from '../../src/autopilot/chores.js'
@@ -57,7 +59,7 @@ describe('fighting an enderman', () => {
     expect(picked.reduce((sum, found) => sum + found, 0)).toBeGreaterThan(0)
   }))
 
-  const field = (spawn: readonly [number, number, number], endermen: ReadonlyArray<Readonly<{ x: number; z: number; angryUntil?: number }>>) => Effect.gen(function* () {
+  const field = (spawn: readonly [number, number, number], endermen: ReadonlyArray<Readonly<{ x: number; z: number; angryUntil?: number; healthPoints?: number }>>) => Effect.gen(function* () {
     const blocks = new Map<string, BlockId>()
     const rock = Option.getOrThrow(blockIdOf('netherrack'))
     for (let x = -16; x < 16; x += 1) for (let z = -16; z < 16; z += 1) for (let y = 63; y < (x < -9 ? 69 : 64); y += 1) blocks.set(`${x},${y},${z}`, rock)
@@ -65,12 +67,12 @@ describe('fighting an enderman', () => {
     const items: ReadonlyArray<readonly [ItemType, number]> = [['stone_pickaxe', 1], ['cobblestone', 8], ['cooked_beef', 4]]
     items.forEach(([item, count], index) => { slots[index] = Result.getOrThrow(itemStack(item, StackCount(count))) })
     const world = yield* makeInMemoryWorld<MobBehaviour>({ dimension: 'nether', world: { blocks, loaded: ['0,0', '-1,0', '0,-1', '-1,-1'] }, inventory: slots, spawnPose: { feetPosition: position(...spawn), yawRadians: 0, pitchRadians: 0 } })
-    for (const { x, z, angryUntil } of endermen) {
+    for (const { x, z, angryUntil, healthPoints } of endermen) {
       const anger = angryUntil === undefined ? {} : { endermanAnger: { target: PLAYER_BLAST_ENTITY_ID, stareTicks: 5 as const, expiresAt: SimulationTick(angryUntil) } }
-      yield* world.entities.spawn({ kind: EntityKind('enderman'), feetPosition: position(x, 64, z), healthPoints: EntityHealthPoints(40), behaviour: hostileMobSnapshot(STEADY_ENDERMAN, anger) })
+      yield* world.entities.spawn({ kind: EntityKind('enderman'), feetPosition: position(x, 64, z), healthPoints: EntityHealthPoints(healthPoints ?? 40), behaviour: hostileMobSnapshot(STEADY_ENDERMAN, anger) })
     }
     const stores = { forDimension: () => world.chunkStore }
-    return { stores, runtime: yield* makeHeadlessRuntime(world, RandomSeed(1), stores) }
+    return { stores, world, runtime: yield* makeHeadlessRuntime(world, RandomSeed(1), stores) }
   })
 
   // Angry ones jump about at random and may both be gone from sight after one walk, so the wall is no further than that.
@@ -86,6 +88,45 @@ describe('fighting an enderman', () => {
     expect(result._tag).toBe('Finished')
     expect(deepest).toBeLessThan(-10)
     expect(health).toBeGreaterThanOrEqual(13)
+  }))
+
+  const healthOf = (runtime: Effect.Success<ReturnType<typeof makeHeadlessRuntime>>) => Effect.map(runtime.state.survivalHunger.snapshot, ({ vitals }) => vitals.healthPoints)
+
+  it.effect('counts every heavy blow, even one that falls in a tick that heals', () => Effect.gen(function* () {
+    const { runtime } = yield* field([0.5, 64, 0.5], [])
+    const real = yield* runtime.state.survivalHunger.snapshot
+    const healths = [20, 13, 14, 8, 8, 4, 11, 4]
+    let asked = 0
+    const snapshot = Effect.sync(() => ({ ...real, vitals: { ...real.vitals, healthPoints: healths[asked++] } }) as typeof real)
+    const survivalHunger: typeof runtime.state.survivalHunger = Object.create(runtime.state.survivalHunger, { snapshot: { value: snapshot, enumerable: true } })
+    const counted = yield* countBlows({ ...runtime, state: { ...runtime.state, survivalHunger }, tick: () => Effect.void })
+    const counts = yield* Effect.forEach(healths.slice(1), () => Effect.map(counted.runtime.tick({ movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, sprint: false }), counted.blows))
+    expect(counts).toEqual([1, 1, 2, 2, 2, 2, 3])
+  }))
+
+  it.effect('ends a walk at the first blow of an enderman', () => Effect.gen(function* () {
+    const { runtime, stores } = yield* field([0.5, 64, 14.5], [{ x: 1.5, z: 14.5, angryUntil: 600 }, { x: -0.5, z: 11.5, angryUntil: 600 }, { x: 1.5, z: 8.5, angryUntil: 600 }, { x: -0.5, z: 5.5, angryUntil: 600 }])
+    const outcome = yield* walkHeadless(runtime, stores, { _tag: 'Walk', destination: position(0.5, 64, -14.5) })
+    expect(outcome).toEqual({ _tag: 'TimedOut' })
+    expect(yield* healthOf(runtime)).toBe(13)
+  }))
+
+  it.effect.each([['resting after its own', 6], ['going for the drop', 24]] as const)('stops %s once another enderman strikes', ([, arrival]) => Effect.gen(function* () {
+    const { runtime, stores, world } = yield* field([0.5, 64, 0.5], [{ x: 0.5, z: -1.9, healthPoints: 1 }])
+    const [target] = (yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)).state.entities
+    let ticks = 0
+    let struckAt: number | undefined
+    const tick: typeof runtime.tick = (input) => Effect.gen(function* () {
+      yield* runtime.tick(input)
+      ticks += 1
+      if (struckAt === undefined && (yield* healthOf(runtime)) === 13) struckAt = ticks
+      if (ticks === arrival) yield* world.entities.spawn({ kind: EntityKind('enderman'), feetPosition: position(1.3, 64, 1.3), healthPoints: EntityHealthPoints(40), behaviour: hostileMobSnapshot(STEADY_ENDERMAN, { endermanAnger: { target: PLAYER_BLAST_ENTITY_ID, stareTicks: 5, expiresAt: SimulationTick(600) } }) })
+    })
+    const timed: typeof runtime = Object.create(runtime, { tick: { value: tick, enumerable: true } })
+    expect(yield* attackHeadless(timed, stores, { _tag: 'Attack', target: target!.id }, undefined)).toEqual({ _tag: 'Completed' })
+    expect(struckAt).toBeGreaterThan(arrival)
+    // One more tick picks up what lies near.
+    expect(ticks - struckAt!).toBe(1)
   }))
 
   it.effect('walks through the nether with its eyes down, so that one far ahead stays where it is', () => Effect.gen(function* () {

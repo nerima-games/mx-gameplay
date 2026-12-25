@@ -20,6 +20,8 @@ export const SEARCH_RADIUS = 256
 /** Failures of one action on one target, or walks towards it that came no nearer, before it is left alone. */
 const ATTEMPT_LIMIT = 3
 const BAN_TICKS = 600
+/** Longer than an enderman stays angry. */
+const SHUN_TICKS = 1200
 /** Nothing gathered, visited or dug for this long ends the search. */
 const PROGRESS_LIMIT_TICKS = 6000
 /** Decisions in a row that advance no tick; a tick limit alone never stops those. */
@@ -136,6 +138,20 @@ const cellKey = ({ x, y, z }: Readonly<{ x: number; y: number; z: number }>): st
 const blockKey = (cell: Readonly<{ x: number; y: number; z: number }>): ExplorationKey => ExplorationKey(`block:${cellKey(cell)}`)
 const entityKey = (id: string): ExplorationKey => ExplorationKey(`entity:${id}`)
 const regionKey = (dimension: string, rx: number, rz: number): ExplorationKey => ExplorationKey(`region:${dimension}:${rx},${rz}`)
+
+/** Stay away for a while from the endermen fled from, from where they stood, and from where the way led that met them, unless that is a gate or a station. */
+export const shunEndermen = (memory: AutopilotMemory, interrupted: AutopilotMemory, met: AutopilotObservation, tick: SimulationTick): AutopilotMemory => {
+  const { exploration } = memory
+  const led = interrupted.exploration?.approach?.key
+  const endermen = [...met.entities, ...(met.distant?.entities ?? [])].filter(({ kind }) => kind === 'enderman')
+  if (exploration === undefined || endermen.length === 0) return memory
+  const keys = [
+    ...(led === undefined || led.startsWith('block:') ? [] : [led]),
+    ...endermen.flatMap(({ id, position: at }) => [entityKey(id), regionKey(met.pose.feetPosition.dimension, Math.floor(at.x / REGION_SIZE), Math.floor(at.z / REGION_SIZE))]),
+  ]
+  const until = (key: ExplorationKey) => SimulationTick(Math.max(exploration.banned[key] ?? 0, tick + SHUN_TICKS))
+  return { ...memory, exploration: { ...exploration, banned: { ...exploration.banned, ...Object.fromEntries(keys.map((key) => [key, until(key)])) } } }
+}
 
 /** What the action is done to, so that the same target failing again is recognised. */
 const targetKey = (intent: AutopilotIntent): ExplorationKey | undefined => {
@@ -498,13 +514,19 @@ const searchSurface = (from: Context, seen: AutopilotObservation, wanted: Readon
   const middle = (index: number) => (index + 0.5) * REGION_SIZE
   const current = exploration.approach?.key
   let best: Readonly<{ key: ExplorationKey; point: Point; distance: number }> | undefined
+  let soonest: Readonly<{ key: ExplorationKey; point: Point; until: SimulationTick }> | undefined
   const reach = Math.ceil(radius / REGION_SIZE)
   const originX = Math.floor(origin.x / REGION_SIZE), originZ = Math.floor(origin.z / REGION_SIZE)
   for (let rx = originX - reach; rx <= originX + reach; rx += 1) {
     for (let rz = originZ - reach; rz <= originZ + reach; rz += 1) {
       const key = regionKey(feet.dimension, rx, rz)
       const point = { x: middle(rx), z: middle(rz) }
-      if (visited.has(key) || (exploration.banned[key] ?? 0) > observation.tick || horizontal(origin, point) > radius) continue
+      if (visited.has(key) || horizontal(origin, point) > radius) continue
+      const until = exploration.banned[key]
+      if (until !== undefined && until > observation.tick) {
+        if (nether && until <= observation.tick + SHUN_TICKS && (soonest === undefined || until < soonest.until)) soonest = { key, point, until }
+        continue
+      }
       // Keep to the region being walked to, or the nearest would change at every step.
       const distance = key === current ? -1 : horizontal(feet, point)
       if (best === undefined || distance < best.distance) best = { key, point, distance }
@@ -512,7 +534,9 @@ const searchSurface = (from: Context, seen: AutopilotObservation, wanted: Readon
   }
   if (best !== undefined) return approach(context, best.key, best.point)
   // What is hunted below comes to places gone through before.
-  return nether && visited.size > 0 ? searchSurface({ ...context, exploration: { ...exploration, visited: [] } }, seen, wanted) : exhausted(context)
+  if (nether && visited.size > 0) return searchSurface({ ...context, exploration: { ...exploration, visited: [] } }, seen, wanted)
+  // Rather where endermen were than nowhere.
+  return soonest === undefined ? exhausted(context) : approach(context, soonest.key, soonest.point)
 }
 
 const digsStone = (context: Context, seen: AutopilotObservation): AutopilotDecision => {
