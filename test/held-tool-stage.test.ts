@@ -12,7 +12,7 @@ import { makeEntityManagerDouble } from './support/entity-manager-double.js'
 import { emptySlots, makeInventoryDouble } from './support/inventory-service-double.js'
 import { SPAWN_POSE } from './support/player-service-double.js'
 import { makeGameplayCommitServices, makeTransactionalChunkStoreDouble } from './support/transactional-stage-doubles.js'
-import { itemStack } from '@nerima-games/mc-sim'
+import { equipmentItem, itemStack } from '@nerima-games/mc-sim'
 import { getSpyglassUse, setUseHeld } from '../src/index.js'
 import { setPlayerDead } from '../src/stages/registration.js'
 
@@ -208,19 +208,7 @@ describe('held tool stage', () => {
     const roster = yield* makeEntityManagerDouble<MobBehaviour>()
     const inventory = yield* makeInventoryDouble([...emptySlots()])
     const time = yield* makeTimeService()
-    const equipped = yield* Ref.make(false)
-    // The installed mc-sim catalog cannot equip a shield yet, so the snapshot carries one.
-    const coordinator: WorldCommitCoordinatorApi = { ...commit.coordinator,
-      snapshot: (ownerId, schema) => Effect.gen(function* () {
-        const snapshot = yield* commit.coordinator.snapshot(ownerId, schema)
-        if (ownerId !== commit.playerStorageOwnerId || !(yield* Ref.get(equipped))) return snapshot
-        const current = (yield* commit.coordinator.snapshot(ownerId, PlayerStorageSnapshotSchema)).state
-        const offhand = { ...Result.getOrThrow(itemStack('shield', 1)), durability: { current: 336, max: 336 } }
-        return Object.assign({}, snapshot, { state: { ...current, equipment: { ...current.equipment,
-          slots: { ...current.equipment.slots, offhand } } } })
-      }),
-    }
-    const stage = gameplayStages(state, store.api, roster.api, inventory.api, undefined, time, undefined, {}, { ...commit, coordinator })
+    const stage = gameplayStages(state, store.api, roster.api, inventory.api, undefined, time, undefined, {}, commit)
       .find((entry) => entry.id === GAMEPLAY_STAGE_IDS.interactions)!
     const frame = () => stage.run(DeltaTimeSecs(0)).pipe(Effect.provide(FrameServicesLayer))
     const intents = Ref.getAndSet(state.pendingShieldBlocking, [])
@@ -230,7 +218,12 @@ describe('held tool stage', () => {
     yield* frame()
     expect(yield* intents).toStrictEqual([])
 
-    yield* Ref.set(equipped, true)
+    const storage = yield* commit.coordinator.snapshot(commit.playerStorageOwnerId, PlayerStorageSnapshotSchema)
+    const offhand = Result.getOrThrow(equipmentItem(Result.getOrThrow(itemStack('shield', 1))))
+    yield* commit.coordinator.commit({ expectedRevision: storage.revision, expectedDimensions: [], changes: [{
+      ownerId: commit.playerStorageOwnerId,
+      state: { ...storage.state, equipment: { ...storage.state.equipment, slots: { ...storage.state.equipment.slots, offhand } } },
+    }] })
     const raised = { actor: EntityId('mx-gameplay:player-avatar'), raisedAt: SimulationTick(0) }
     yield* Ref.set(state.shieldBlocking, raised)
     yield* setUseHeld(state, true)
@@ -249,7 +242,7 @@ describe('held tool stage', () => {
     expect((yield* intents).map(({ blocking }) => blocking)).toStrictEqual([true])
     const unreadableVitals = { ...state, survivalHunger: { ...state.survivalHunger,
       snapshot: Effect.fail(new ReplicatedOwnerUnknown({ ownerId: commit.vitalsOwnerId! })) } }
-    const failingStage = gameplayStages(unreadableVitals, store.api, roster.api, inventory.api, undefined, time, undefined, {}, { ...commit, coordinator })
+    const failingStage = gameplayStages(unreadableVitals, store.api, roster.api, inventory.api, undefined, time, undefined, {}, commit)
       .find((entry) => entry.id === GAMEPLAY_STAGE_IDS.interactions)!
     yield* setUseHeld(state, false)
     yield* failingStage.run(DeltaTimeSecs(0)).pipe(Effect.provide(FrameServicesLayer))
