@@ -251,7 +251,8 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
       } else if (interrupt === 'flee') {
         const fled = yield* attempt(meal, decideFlee(HOSTILE_KINDS), false)
         if (fled.result._tag === 'GaveUp') rested = (yield* runtime.observe).tick + FLEE_REST_TICKS
-        memory = resumeElement(interrupted, memory)
+        // What it fled from still waits where the staircase had led.
+        memory = turnStairs(resumeElement(interrupted, memory))
       } else if (interrupt === 'strike') {
         const struck = yield* attempt(objective, decideStrike(ATTACKERS), false, false)
         if (struck.result._tag === 'GaveUp') struckOut = (yield* runtime.observe).tick + STRIKE_REST_TICKS

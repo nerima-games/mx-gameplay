@@ -106,7 +106,8 @@ export const resumePhases = (interrupted: AutopilotMemory, restarted: AutopilotM
 export const turnStairs = (memory: AutopilotMemory): AutopilotMemory => {
   const stairs = memory.exploration?.stairs
   if (memory.exploration === undefined || stairs === undefined) return memory
-  return { ...memory, exploration: { ...memory.exploration, stairs: { ...stairs, heading: ((stairs.heading + 1) % HEADINGS.length) as Heading, refused: ExplorationCount(0) } } }
+  const { ahead: _ahead, ...halted } = stairs
+  return { ...memory, exploration: { ...memory.exploration, stairs: { ...halted, heading: ((stairs.heading + 1) % HEADINGS.length) as Heading, refused: ExplorationCount(0) } } }
 }
 
 const continueWith = (memory: AutopilotMemory, intent: AutopilotIntent): AutopilotDecision => ({ _tag: 'Continue', memory, intent })
