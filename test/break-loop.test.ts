@@ -205,6 +205,15 @@ const storedItemCount = (
   0,
 )
 
+const droppedItemCount = (commit: GameplayStageCommitServices, item: string) =>
+  Effect.map(
+    commit.coordinator.snapshot(GAMEPLAY_DROPPED_ITEMS_OWNER_ID, DroppedItemOwnerSnapshotSchema),
+    ({ state }) => state.items.reduce(
+      (count, { behaviour }) => count + (behaviour.item === item ? behaviour.count : 0),
+      0,
+    ),
+  )
+
 describe('the break loop', () => {
   it.effect('keeps the two-argument rule call compatible with BreakOutcome', () =>
     Effect.gen(function* () {
@@ -855,11 +864,8 @@ describe('the break loop', () => {
       const diamondAfter = owner.state.inventoryDurability[1]
       if (diamondAfter === undefined || diamondAfter === null) throw new Error('the diamond pickaxe disappeared')
       expect(diamondAfter.current).toBe(initialDiamond.current - 2)
-      const dirtCount = owner.state.inventory.slots.reduce(
-        (count, slot) => count + (slot?.item === 'dirt' ? slot.count : 0),
-        0,
-      )
-      expect(dirtCount).toBe(2)
+      expect(storedItemCount(owner.state, 'dirt')).toBe(0)
+      expect(yield* droppedItemCount(commit, 'dirt')).toBe(2)
       expect(local).toEqual(initial)
     }),
   )
@@ -961,8 +967,7 @@ describe('the break loop', () => {
       yield* Ref.set(state.heldTool, NO_TOOL)
       yield* runInteractions(stages as never)
 
-      const storage = yield* commit.coordinator.snapshot(commit.playerStorageOwnerId, PlayerStorageSnapshotSchema)
-      expect(storedItemCount(storage.state, 'cobblestone')).toBe(1)
+      expect(yield* droppedItemCount(commit, 'cobblestone')).toBe(1)
     }),
   )
 
@@ -977,8 +982,7 @@ describe('the break loop', () => {
       lootContext.heldTier = 'none'
       yield* runInteractions(stages as never)
 
-      const storage = yield* commit.coordinator.snapshot(commit.playerStorageOwnerId, PlayerStorageSnapshotSchema)
-      expect(storedItemCount(storage.state, 'cobblestone')).toBe(1)
+      expect(yield* droppedItemCount(commit, 'cobblestone')).toBe(1)
     }),
   )
 
@@ -992,8 +996,7 @@ describe('the break loop', () => {
       yield* Ref.set(state.heldTool, { heldTier: 'wooden' })
       yield* runInteractions(stages as never)
 
-      const storage = yield* commit.coordinator.snapshot(commit.playerStorageOwnerId, PlayerStorageSnapshotSchema)
-      expect(storedItemCount(storage.state, 'cobblestone')).toBe(0)
+      expect(yield* droppedItemCount(commit, 'cobblestone')).toBe(0)
     }),
   )
 
@@ -1008,8 +1011,7 @@ describe('the break loop', () => {
       yield* Ref.set(state.heldTool, NO_TOOL)
       yield* runInteractions(stages as never)
 
-      const storage = yield* commit.coordinator.snapshot(commit.playerStorageOwnerId, PlayerStorageSnapshotSchema)
-      expect(storedItemCount(storage.state, 'cobblestone')).toBe(0)
+      expect(yield* droppedItemCount(commit, 'cobblestone')).toBe(0)
     }),
   )
 
@@ -1024,8 +1026,7 @@ describe('the break loop', () => {
       yield* Ref.set(state.heldTool, { heldTier: 'wooden' })
       yield* runInteractions(stages as never)
 
-      const storage = yield* commit.coordinator.snapshot(commit.playerStorageOwnerId, PlayerStorageSnapshotSchema)
-      expect(storedItemCount(storage.state, 'cobblestone')).toBe(1)
+      expect(yield* droppedItemCount(commit, 'cobblestone')).toBe(1)
     }),
   )
 
@@ -1045,8 +1046,7 @@ describe('the break loop', () => {
       yield* Ref.set(state.heldTool, NO_TOOL)
       yield* runInteractions(stages as never)
 
-      const storage = yield* commit.coordinator.snapshot(commit.playerStorageOwnerId, PlayerStorageSnapshotSchema)
-      expect(storedItemCount(storage.state, 'cobblestone')).toBe(1)
+      expect(yield* droppedItemCount(commit, 'cobblestone')).toBe(1)
       expect(yield* Ref.get(state.pendingBreaks)).toStrictEqual([])
     }),
   )
@@ -1061,7 +1061,7 @@ describe('the break loop', () => {
     }),
   )
 
-  it.effect('and the mined block lands in the inventory', () =>
+  it.effect('and the mined block lies in the middle of the cell it came from', () =>
     Effect.gen(function* () {
       // THE HALF A STORE ASSERTION MISSES. A break that removed the block and
       // dropped nothing looks identical in the world and costs the player the
@@ -1075,8 +1075,13 @@ describe('the break loop', () => {
       yield* runInteractions(stages as never)
 
       const inventory = yield* commit.coordinator.snapshot(commit.playerStorageOwnerId, PlayerStorageSnapshotSchema)
-      const carried = inventory.state.inventory.slots.filter((slot) => slot !== undefined)
-      expect(carried.length).toBeGreaterThan(0)
+      expect(inventory.state.inventory.slots.filter((slot) => slot !== undefined)).toStrictEqual([])
+      const dropped = yield* commit.coordinator.snapshot(GAMEPLAY_DROPPED_ITEMS_OWNER_ID, DroppedItemOwnerSnapshotSchema)
+      expect(dropped.state.items).toMatchObject([{
+        feetPosition: { x: AT.x + 0.5, y: AT.y + 0.5, z: AT.z + 0.5 },
+        dimension: OVERWORLD,
+        behaviour: { _tag: 'DroppedItem', item: 'dirt', count: 1, eligibleFromFrame: 10 },
+      }])
     }),
   )
 
@@ -1283,7 +1288,7 @@ describe('the break loop', () => {
         const drop = decodedDrops.items[0]
         if (drop === undefined) throw new Error('the mined stack was not committed to the dropped-item owner')
         expect(drop.behaviour).toMatchObject({ _tag: 'DroppedItem', item: 'dirt', count: 1 })
-        expect(drop.feetPosition).toMatchObject({ x: AT.x, y: AT.y, z: AT.z })
+        expect(drop.feetPosition).toMatchObject({ x: AT.x + 0.5, y: AT.y + 0.5, z: AT.z + 0.5 })
         expect(await Effect.runPromise(registeredCoordinator.revision)).toBe(2)
         expect(await Effect.runPromise(registeredCoordinator.dimensionRevision(OVERWORLD))).toBe(1)
         expect((await Effect.runPromise(world.entities.snapshot)).entities).toHaveLength(0)
@@ -1420,12 +1425,9 @@ describe('the break loop', () => {
         (count, slot) => count + (slot?.item === 'dirt' ? slot.count : 0),
         0,
       )
-      const cobblestoneCount = finalStorage.state.inventory.slots.reduce(
-        (count, slot) => count + (slot?.item === 'cobblestone' ? slot.count : 0),
-        0,
-      )
       expect(dirtCount).toBe(1)
-      expect(cobblestoneCount).toBe(1)
+      expect(storedItemCount(finalStorage.state, 'cobblestone')).toBe(0)
+      expect(yield* droppedItemCount(commit, 'cobblestone')).toBe(1)
       expect(yield* world.inventory.storageSnapshot).toEqual(localStorageBefore)
       expect(yield* registeredCoordinator.revision).toBe(2)
       expect(yield* registeredCoordinator.dimensionRevision('overworld')).toBe(1)
@@ -1443,8 +1445,7 @@ describe('the break loop', () => {
       yield* requestBlockBreak(state, AT)
       yield* runInteractions(stages as never)
 
-      const storage = yield* commit.coordinator.snapshot(commit.playerStorageOwnerId, PlayerStorageSnapshotSchema)
-      expect(storedItemCount(storage.state, 'redstone_dust')).toBe(1)
+      expect(yield* droppedItemCount(commit, 'redstone_dust')).toBe(1)
     }),
   )
 

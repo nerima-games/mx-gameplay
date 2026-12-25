@@ -156,6 +156,7 @@ import { ExperienceOrbVitalsOwnerSnapshotSchema } from '../src/domain/entities/x
 import { makeVillager, type VillagerTradeState } from '../src/domain/villager-trade.js'
 import { BOW_FULL_CHARGE_SECS, BOW_MIN_CHARGE_SECS } from '../src/domain/interactions/draw-bow.js'
 import { BOW_TARGET_CENTER_Y_OFFSET } from '../src/domain/interactions/bow-shot.js'
+import { MeleeFallDistanceSchema } from '../src/domain/interactions/melee-attack.js'
 import { placeBlock } from '../src/domain/interactions/place-block.js'
 import { cactusSidesObjection } from '../src/domain/interactions/place-cactus-sides.js'
 import { doorUpperBreakCell } from '../src/domain/interactions/place-door-upper.js'
@@ -3014,7 +3015,7 @@ describe('owner-backed mining and villager trade coverage in the interactions st
     expect(await Effect.runPromise(harness.store.blockAt(target))).toBeUndefined()
     expect(storageAfter.state.inventory.slots.every((slot) => slot?.item === 'stone')).toBe(true)
     expect(dropsAfter.state.items).toMatchObject([{
-      feetPosition: { x: 2, y: 64, z: 2 },
+      feetPosition: { x: 2.5, y: 64.5, z: 2.5 },
       dimension: DIMENSION,
       behaviour: { _tag: 'DroppedItem', item: 'dirt', count: 1, eligibleFromFrame: 10 },
     }])
@@ -4230,10 +4231,43 @@ describe('registered combat and teleport requests in the interactions stage', ()
     expect(await Effect.runPromise(drainMeleeKnockbacks(harness.state))).toStrictEqual([{
       id: target.id,
       direction: { _tag: 'Away', x: 0, z: 1 },
-      strength: 6,
+      strength: 8.4,
     }])
     expect(await Effect.runPromise(drainMeleeKnockbacks(harness.state))).toStrictEqual([])
     expect(harness.commitCalls()).toBe(1)
+  })
+
+  it.each([
+    ['a standing hit', false, 2.4],
+    ['a sprinting hit', true, 5.4],
+  ] as const)('shoves the target of %s with a bare hand', async (_name, sprinting, strength) => {
+    const target = combatTarget('coverage-bare-hand-knockback-target')
+    const harness = await Effect.runPromise(makeHarness({
+      entities: { entities: [target], nextSerial: EntitySerial(1) },
+      playerPose: meleePlayerPose,
+    }))
+    await Effect.runPromise(requestMeleeAttack(harness.state, {
+      origin: position(PositionAxis(0), PositionAxis(64), PositionAxis(0)),
+      direction: position(PositionAxis(0), PositionAxis(0), PositionAxis(1)),
+      reach: AttackRangeDistance(3),
+      damage: 1,
+      motion: {
+        onGround: true,
+        fallDistance: Schema.decodeUnknownSync(MeleeFallDistanceSchema)(0),
+        onClimbable: false,
+        inWater: false,
+        sprinting,
+        passenger: false,
+      },
+    }))
+
+    await harness.run()
+
+    expect(await Effect.runPromise(drainMeleeKnockbacks(harness.state))).toStrictEqual([{
+      id: target.id,
+      direction: { _tag: 'Away', x: 0, z: 1 },
+      strength,
+    }])
   })
 
   it('keeps a lethal melee hit pending when its mob drop owner is not registered', async () => {
@@ -6136,6 +6170,10 @@ describe('schema-valid interaction edge paths', () => {
         GAMEPLAY_CROPS_OWNER_ID,
         CropSnapshotSchema,
       ))
+      const droppedItems = harness.coordinator.snapshot(
+        GAMEPLAY_DROPPED_ITEMS_OWNER_ID,
+        DroppedItemOwnerSnapshotSchema,
+      )
       await Effect.runPromise(scenario.enqueue(harness.state))
       const queuedIntent = await Effect.runPromise(Ref.get(harness.state.pendingItemUses))
       const worldBlockBefore = await Effect.runPromise(harness.store.blockAt(scenario.worldPosition))
@@ -6171,10 +6209,18 @@ describe('schema-valid interaction edge paths', () => {
       expect(await Effect.runPromise(Ref.get(harness.state.pendingItemUses)), scenario.name).toStrictEqual([])
       expect(harness.commitCalls(), scenario.name).toBe(2)
       expect(await Effect.runPromise(harness.coordinator.revision), scenario.name).toBe(revisionBefore + 2)
-      expect((await Effect.runPromise(harness.coordinator.snapshot(
+      const storageAfter = await Effect.runPromise(harness.coordinator.snapshot(
         GAMEPLAY_PLAYER_STORAGE_OWNER_ID,
         PlayerStorageSnapshotSchema,
-      ))).state).not.toStrictEqual(storageBefore.state)
+      ))
+      const harvested = (await Effect.runPromise(droppedItems)).state.items.map(({ behaviour }) => behaviour.item)
+      if (scenario.name === 'harvesting') {
+        expect(harvested).toContain('potato')
+        expect(storageAfter.state).toStrictEqual(storageBefore.state)
+      } else {
+        expect(harvested).toStrictEqual([])
+        expect(storageAfter.state).not.toStrictEqual(storageBefore.state)
+      }
       expect((await Effect.runPromise(harness.coordinator.snapshot(
         GAMEPLAY_CROPS_OWNER_ID,
         CropSnapshotSchema,

@@ -7433,7 +7433,13 @@ describe('farming and food item uses through the full interactions stage', () =>
       ])
       const storage = yield* commit.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)
       const crops = yield* commit.coordinator.snapshot(GAMEPLAY_CROPS_OWNER_ID, CropSnapshotSchema)
-      expect(countStoredItem(storage.state, 'potato')).toBe(4)
+      const dropped = yield* commit.coordinator.snapshot(GAMEPLAY_DROPPED_ITEMS_OWNER_ID, DroppedItemOwnerSnapshotSchema)
+      expect(countStoredItem(storage.state, 'potato')).toBe(0)
+      expect(dropped.state.items).toMatchObject([{
+        feetPosition: { x: position.x + 0.5, y: position.y + 0.5, z: position.z + 0.5 },
+        dimension: 'overworld',
+        behaviour: { _tag: 'DroppedItem', item: 'potato', count: 4 },
+      }])
       expect(crops.state.crops).toStrictEqual([])
       expect(yield* store.api.getBlock(position)).toStrictEqual({ _tag: 'Block', block: AIR_BLOCK_ID })
       expect(yield* Ref.get(commitCalls)).toBe(1)
@@ -7517,7 +7523,7 @@ describe('farming and food item uses through the full interactions stage', () =>
       const droppedItemsCandidate = Schema.decodeUnknownSync(DroppedItemOwnerSnapshotSchema)(droppedItemsChange.state)
       expect(droppedItemsCandidate.items).toHaveLength(1)
       expect(droppedItemsCandidate.items[0]).toMatchObject({
-        feetPosition: { x: position.x, y: position.y, z: position.z },
+        feetPosition: { x: position.x + 0.5, y: position.y + 0.5, z: position.z + 0.5 },
         behaviour: { _tag: 'DroppedItem', item: 'potato', count: 4 },
       })
       yield* expectTenTickPickupDelay(droppedItemsCandidate, spawnTick, 1, 'overworld')

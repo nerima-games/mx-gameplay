@@ -15,7 +15,7 @@ describe('log acquisition path', () => {
     const log = Option.getOrThrow(blockIdOf('oak_log'))
     const stone = Option.getOrThrow(blockIdOf('stone'))
     const world = yield* makeInMemoryWorld<MobBehaviour>({
-      world: { blocks: new Map([['2,65,2', log], ['2,65,1', log], ['2,65,0', log], ['2,63,4', stone]]), loaded: ['0,0'] },
+      world: { blocks: new Map([['2,65,2', log], ['2,65,1', log], ['2,65,0', log], ['2,64,2', stone], ['2,64,1', stone], ['2,64,0', stone], ['2,63,4', stone]]), loaded: ['0,0'] },
       spawnPose: { feetPosition: position(2.5, 64, 4.5), yawRadians: 0, pitchRadians: 0 },
     })
     const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
@@ -23,12 +23,15 @@ describe('log acquisition path', () => {
     for (let tick = 0; tick < 360; tick += 1) yield* runtime.tick(input)
     const before = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)
     const drops = yield* runtime.coordinator.snapshot(GAMEPLAY_DROPPED_ITEMS_OWNER_ID, DroppedItemOwnerSnapshotSchema)
-    const pose = (yield* runtime.observe).pose
-    yield* requestDroppedItemPickup(runtime.state, { actor: EntityId('autopilot'), tick: SimulationTick(360), position: pose.feetPosition })
+    for (const { feetPosition } of drops.state.items) {
+      yield* requestDroppedItemPickup(runtime.state, { actor: EntityId('autopilot'), tick: SimulationTick(360), position: feetPosition })
+    }
     yield* runtime.tick({ ...input, mine: false })
     const after = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)
-    expect(before.state.inventory.slots.filter((slot) => slot?.item === 'oak_log').reduce((sum, slot) => sum + (slot?.count ?? 0), 0)).toBe(3)
-    expect(drops.state.items).toHaveLength(0)
-    expect(after.state).toEqual(before.state)
+    const left = yield* runtime.coordinator.snapshot(GAMEPLAY_DROPPED_ITEMS_OWNER_ID, DroppedItemOwnerSnapshotSchema)
+    expect(before.state.inventory.slots.every((slot) => slot === undefined)).toBe(true)
+    expect(drops.state.items.reduce((sum, { behaviour }) => sum + (behaviour.item === 'oak_log' ? behaviour.count : 0), 0)).toBe(3)
+    expect(after.state.inventory.slots.filter((slot) => slot?.item === 'oak_log').reduce((sum, slot) => sum + (slot?.count ?? 0), 0)).toBe(3)
+    expect(left.state.items).toHaveLength(0)
   }))
 })

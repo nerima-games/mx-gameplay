@@ -24,6 +24,7 @@ import {
 import { Effect, Option, Ref, Result, Schema } from 'effect'
 import fc from 'fast-check'
 import { makeInMemoryWorld, cellKey, chunkKey, chunkOf } from '../../src/domain/in-memory-world'
+import { DroppedItemOwnerSnapshotSchema, type DroppedItemOwnerSnapshot } from '../../src/domain/entities/dropped-item'
 import type { MobBehaviour } from '../../src/domain/entities/mob-frame'
 import { ZOMBIE_KIND } from '../../src/domain/mob/hostile-combat'
 import { rollMobDrop, type MobDropRule } from '../../src/domain/mob/mob-drop'
@@ -37,7 +38,7 @@ import {
   requestMeleeAttack,
 } from '../../src/stages/registration'
 import { GAMEPLAY_STAGE_IDS } from '../../src/stages/stage-ids'
-import { GAMEPLAY_VITALS_OWNER_ID } from '../../src/stages/gameplay-owner-registrations'
+import { GAMEPLAY_DROPPED_ITEMS_OWNER_ID, GAMEPLAY_VITALS_OWNER_ID } from '../../src/stages/gameplay-owner-registrations'
 import { makeGameplayCommitServices } from '../support/transactional-stage-doubles'
 import { makeEntityManagerDouble } from '../support/entity-manager-double'
 import { runFrame } from '../support/frame-runner'
@@ -175,17 +176,24 @@ const mineWithEquippedPickaxe = (
       commit.playerStorageOwnerId,
       PlayerStorageSnapshotSchema,
     )
-    return Schema.decodeUnknownSync(PlayerStorageSnapshotSchema)(storageSnapshot.state)
+    const droppedSnapshot = yield* commit.coordinator.snapshot(
+      GAMEPLAY_DROPPED_ITEMS_OWNER_ID,
+      DroppedItemOwnerSnapshotSchema,
+    )
+    return {
+      storage: Schema.decodeUnknownSync(PlayerStorageSnapshotSchema)(storageSnapshot.state),
+      dropped: droppedSnapshot.state,
+    }
   })
 
-const itemCount = (storage: PlayerStorage, item: string): number =>
-  storage.inventory.slots.reduce(
-    (count, slot) => count + (slot?.item === item ? slot.count : 0),
+const itemCount = (dropped: DroppedItemOwnerSnapshot, item: string): number =>
+  dropped.items.reduce(
+    (count, { behaviour }) => count + (behaviour.item === item ? behaviour.count : 0),
     0,
   )
 
 describe('block loot gameplay scenarios', () => {
-  it.effect('mines glass with Silk Touch and commits the block item to player storage', () =>
+  it.effect('mines glass with Silk Touch and leaves the block item in the world', () =>
     Effect.gen(function* () {
       const blockPos = blockPosition(3, 64, 7)
       const glass = Option.getOrThrow(blockIdOf('glass'))
@@ -216,16 +224,11 @@ describe('block loot gameplay scenarios', () => {
         _tag: 'Block',
         block: BlockId(0),
       })
-      const storageSnapshot = yield* commit.coordinator.snapshot(
-        commit.playerStorageOwnerId,
-        PlayerStorageSnapshotSchema,
+      const dropped = yield* commit.coordinator.snapshot(
+        GAMEPLAY_DROPPED_ITEMS_OWNER_ID,
+        DroppedItemOwnerSnapshotSchema,
       )
-      const storage = Schema.decodeUnknownSync(PlayerStorageSnapshotSchema)(storageSnapshot.state)
-      const glassCount = storage.inventory.slots.reduce(
-        (count, slot) => count + (slot?.item === 'glass' ? slot.count : 0),
-        0,
-      )
-      expect(glassCount).toBe(1)
+      expect(itemCount(dropped.state, 'glass')).toBe(1)
     }),
   )
 
@@ -236,29 +239,29 @@ describe('block loot gameplay scenarios', () => {
       // This request omits legacy loot metadata, so the stage must read the
       // enchantment from the item in the captured storage slot.
       const gravel = Option.getOrThrow(blockIdOf('gravel'))
-      const storage = yield* mineWithEquippedPickaxe(
+      const { dropped } = yield* mineWithEquippedPickaxe(
         gravel,
         storageWithEnchantedDiamondPickaxe('fortune', 3),
         undefined,
         { fortuneLevel: EnchantmentLevel(0) },
       )
 
-      expect(itemCount(storage, 'flint')).toBe(1)
-      expect(itemCount(storage, 'gravel')).toBe(0)
+      expect(itemCount(dropped, 'flint')).toBe(1)
+      expect(itemCount(dropped, 'gravel')).toBe(0)
     }),
   )
 
   it.effect('reads Silk Touch from the equipped pickaxe instead of caller loot metadata', () =>
     Effect.gen(function* () {
       const glass = Option.getOrThrow(blockIdOf('glass'))
-      const storage = yield* mineWithEquippedPickaxe(
+      const { dropped } = yield* mineWithEquippedPickaxe(
         glass,
         storageWithEnchantedDiamondPickaxe('silk_touch', 1),
         undefined,
         { silkTouch: false },
       )
 
-      expect(itemCount(storage, 'glass')).toBe(1)
+      expect(itemCount(dropped, 'glass')).toBe(1)
     }),
   )
 
@@ -276,8 +279,8 @@ describe('block loot gameplay scenarios', () => {
       // For tools, Unbreaking III prevents wear for 3/4 of uses
       // (https://minecraft.wiki/w/Unbreaking#Usage). These seeds
       // produce rolls 0.743505... and 0.782636... respectively, straddling 3/4.
-      const lowRollResult = yield* mineWithEquippedPickaxe(stone, lowRollStorage, 95_000)
-      const highRollResult = yield* mineWithEquippedPickaxe(stone, highRollStorage, 100_000)
+      const { storage: lowRollResult } = yield* mineWithEquippedPickaxe(stone, lowRollStorage, 95_000)
+      const { storage: highRollResult } = yield* mineWithEquippedPickaxe(stone, highRollStorage, 100_000)
 
       expect(lowRollResult.inventoryDurability[HELD_PICKAXE.slotIndex]).toStrictEqual(lowInitial)
       expect(highRollResult.inventoryDurability[HELD_PICKAXE.slotIndex]).toStrictEqual({

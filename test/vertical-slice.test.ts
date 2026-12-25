@@ -632,15 +632,11 @@ describe('the slice, through the stage registration', () => {
       }> = []
       for (let tick = 0; tick < 3; tick += 1) {
         yield* runFrame(stages)
-        const owner = yield* commit.coordinator.snapshot(
-          commit.playerStorageOwnerId,
-          PlayerStorageSnapshotSchema,
-        )
-        const ownerStorage = Schema.decodeUnknownSync(PlayerStorageSnapshotSchema)(owner.state)
+        const dropped = yield* readDroppedItemsOwner(commit.coordinator, commit.droppedItemsOwnerId)
         snapshots.push({
           support: yield* store.blockAt(support),
           sand: yield* store.blockAt(sandAt),
-          cobblestoneCount: countPlayerStorageItem(ownerStorage, 'cobblestone'),
+          cobblestoneCount: countDroppedOwnerItem(dropped, 'cobblestone'),
         })
         expect(yield* inventory.api.countOf('cobblestone')).toBe(0)
         expect(yield* Ref.get(state.pendingBreaks)).toStrictEqual([])
@@ -654,18 +650,13 @@ describe('the slice, through the stage registration', () => {
         })),
       )
 
-      // The owner snapshot is authoritative; InventoryService remains a local
-      // input service and receives no mirror write from the mining stage.
-      const miningOwner = yield* commit.coordinator.snapshot(
-        commit.playerStorageOwnerId,
-        PlayerStorageSnapshotSchema,
-      )
+      // The stone lies in the world until the player walks over it.
       expect(
         countPlayerStorageItem(
-          Schema.decodeUnknownSync(PlayerStorageSnapshotSchema)(miningOwner.state),
+          yield* readPlayerStorageOwner(commit.coordinator, commit.playerStorageOwnerId),
           'cobblestone',
         ),
-      ).toBe(1)
+      ).toBe(0)
       expect(yield* inventory.api.countOf('cobblestone')).toBe(0)
       expect(yield* roster.api.count).toBe(0)
       expect(
@@ -789,13 +780,9 @@ describe('the slice, through the stage registration', () => {
       // told that gravel exists — the reference implementation asked
       // `blockTypeToIndex('SAND')` in 229 places across 51 files (plan.md §3.1).
       expect(yield* store.blockAt(support)).toBe(GRAVEL)
-      const owner = yield* commit.coordinator.snapshot(
-        commit.playerStorageOwnerId,
-        PlayerStorageSnapshotSchema,
-      )
       expect(
-        countPlayerStorageItem(
-          Schema.decodeUnknownSync(PlayerStorageSnapshotSchema)(owner.state),
+        countDroppedOwnerItem(
+          yield* readDroppedItemsOwner(commit.coordinator, commit.droppedItemsOwnerId),
           'cobblestone',
         ),
       ).toBe(1)
@@ -1072,13 +1059,9 @@ describe('the slice, through the stage registration', () => {
       yield* requestWoodenPickaxeMine(state, floor)
       yield* runFrame(stages)
       expect(yield* inventory.api.countOf('cobblestone')).toBe(0)
-      const owner = yield* commit.coordinator.snapshot(
-        commit.playerStorageOwnerId,
-        PlayerStorageSnapshotSchema,
-      )
       expect(
-        countPlayerStorageItem(
-          Schema.decodeUnknownSync(PlayerStorageSnapshotSchema)(owner.state),
+        countDroppedOwnerItem(
+          yield* readDroppedItemsOwner(commit.coordinator, commit.droppedItemsOwnerId),
           'cobblestone',
         ),
       ).toBe(1)
@@ -2233,8 +2216,8 @@ describe('the mining site slice: dig, drop, place', () => {
       yield* runFrame(stages)
       expect(yield* inventory.api.countOf('cobblestone')).toBe(0)
       expect(
-        countPlayerStorageItem(
-          yield* readPlayerStorageOwner(commit.coordinator, commit.playerStorageOwnerId),
+        countDroppedOwnerItem(
+          yield* readDroppedItemsOwner(commit.coordinator, commit.droppedItemsOwnerId),
           'cobblestone',
         ),
       ).toBe(1)
@@ -2294,8 +2277,8 @@ describe('the mining site slice: dig, drop, place', () => {
 
       expect(yield* inventory.api.countOf('cobblestone')).toBe(0)
       expect(
-        countPlayerStorageItem(
-          yield* readPlayerStorageOwner(commit.coordinator, commit.playerStorageOwnerId),
+        countDroppedOwnerItem(
+          yield* readDroppedItemsOwner(commit.coordinator, commit.droppedItemsOwnerId),
           'cobblestone',
         ),
       ).toBe(1)
@@ -2311,8 +2294,8 @@ describe('the mining site slice: dig, drop, place', () => {
     }),
   )
 
-  /* The committed mining result reaches the player-storage owner without a local mirror. */
-  it.effect('the loot chain reaches the player-storage owner — the §2.3-1 worked example, end to end', () =>
+  /* The committed mining result reaches the dropped-item owner without a local mirror. */
+  it.effect('the loot chain reaches the dropped-item owner — the §2.3-1 worked example, end to end', () =>
     Effect.gen(function* () {
       const { inventory, roster, state, stages, commit } = yield* miningSlice(
         world([[cell, STONE]]),
@@ -2327,7 +2310,7 @@ describe('the mining site slice: dig, drop, place', () => {
       yield* runFrame(stages)
 
       const ownerStorage = yield* readPlayerStorageOwner(commit.coordinator, commit.playerStorageOwnerId)
-      expect(countPlayerStorageItem(ownerStorage, 'cobblestone')).toBe(1)
+      expect(countPlayerStorageItem(ownerStorage, 'cobblestone')).toBe(0)
       expect(
         Schema.decodeUnknownSync(PlayerStorageSnapshotSchema)(yield* inventory.api.storageSnapshot),
       ).toStrictEqual(localBefore)
@@ -2337,17 +2320,17 @@ describe('the mining site slice: dig, drop, place', () => {
       // inventory; `test/stage-registration.test.ts` pins the whole key list.
       expect(Object.keys(state)).not.toContain('inventory')
 
-      // The owner accepted the whole stack, so no dropped-item owner record exists.
       const droppedStorage = yield* readDroppedItemsOwner(
         commit.coordinator,
         commit.droppedItemsOwnerId,
       )
-      expect(droppedStorage.items).toStrictEqual([])
+      expect(droppedStorage.items.map(({ behaviour }) => [behaviour.item, behaviour.count]))
+        .toStrictEqual([['cobblestone', 1]])
       expect(yield* roster.api.count).toBe(0)
     }),
   )
 
-  it.effect('commits mining, tool wear, and inventory or drop output atomically (fast-check)', () =>
+  it.effect('commits mining, tool wear, and the drop atomically (fast-check)', () =>
     Effect.promise(async () => {
       const verifyScenario = (cascadeHeight: number, inventoryFull: boolean, conflict: boolean) =>
         Effect.gen(function* () {
@@ -2548,9 +2531,8 @@ describe('the mining site slice: dig, drop, place', () => {
             const droppedAdded =
               countDroppedOwnerItem(droppedStorageAfter, 'cobblestone') -
               countDroppedOwnerItem(droppedStorageBefore, 'cobblestone')
-            expect(inventoryAdded + droppedAdded).toBe(1)
-            expect(inventoryAdded).toBe(inventoryFull ? 0 : 1)
-            expect(droppedAdded).toBe(inventoryFull ? 1 : 0)
+            expect(inventoryAdded).toBe(0)
+            expect(droppedAdded).toBe(1)
             expect(yield* Ref.get(state.rollSeed)).toBe(
               drawRolls(rollSeedBefore, BLOCK_LOOT_ROLLS).seed,
             )
@@ -2578,7 +2560,7 @@ describe('the mining site slice: dig, drop, place', () => {
     }),
   )
 
-  /* One block loot stack with count 2 must add both glowstone dust items. */
+  /* One block loot stack with count 2 must drop both glowstone dust items. */
   it.effect('preserves the loot table count for glowstone', () =>
     Effect.gen(function* () {
       const GLOWSTONE: BlockId = BlockId(15)
@@ -2598,8 +2580,8 @@ describe('the mining site slice: dig, drop, place', () => {
 
       expect(yield* inventory.api.countOf('glowstone_dust')).toBe(0)
       expect(
-        countPlayerStorageItem(
-          yield* readPlayerStorageOwner(commit.coordinator, commit.playerStorageOwnerId),
+        countDroppedOwnerItem(
+          yield* readDroppedItemsOwner(commit.coordinator, commit.droppedItemsOwnerId),
           'glowstone_dust',
         ),
       ).toBe(2)
@@ -2610,7 +2592,7 @@ describe('the mining site slice: dig, drop, place', () => {
     }),
   )
 
-  it.effect('stores the full refused stack at the broken block', () =>
+  it.effect('drops the stack in the middle of the broken block', () =>
     Effect.gen(function* () {
       // https://minecraft.wiki/w/Stone https://minecraft.wiki/w/Wooden_Pickaxe
       const { inventory, roster, state, stages, store, commit } = yield* miningSlice(
@@ -2637,7 +2619,7 @@ describe('the mining site slice: dig, drop, place', () => {
         yield* readDroppedItemsOwner(commit.coordinator, commit.droppedItemsOwnerId),
       ).toMatchObject({
         items: [{
-          feetPosition: { ...cell, y: cell.y - 16 / 3600 },
+          feetPosition: { x: cell.x + 0.5, y: cell.y + 0.5 - 16 / 3600, z: cell.z + 0.5 },
           behaviour: { _tag: 'DroppedItem', item: 'cobblestone', count: 1, durability: null },
         }],
       })
@@ -2648,7 +2630,7 @@ describe('the mining site slice: dig, drop, place', () => {
     }),
   )
 
-  it.effect('stores only the part of a mined stack that the inventory refused', () =>
+  it.effect('drops the whole mined stack although the inventory has room for a part of it', () =>
     Effect.gen(function* () {
       const GLOWSTONE: BlockId = BlockId(15)
       // https://minecraft.wiki/w/Glowstone
@@ -2673,13 +2655,13 @@ describe('the mining site slice: dig, drop, place', () => {
           yield* readPlayerStorageOwner(commit.coordinator, commit.playerStorageOwnerId),
           'glowstone_dust',
         ),
-      ).toBe(36 * 64)
+      ).toBe(36 * 64 - 1)
       expect(
         yield* readDroppedItemsOwner(commit.coordinator, commit.droppedItemsOwnerId),
       ).toMatchObject({
         items: [{
-          feetPosition: { ...cell, y: cell.y - 16 / 3600 },
-          behaviour: { _tag: 'DroppedItem', item: 'glowstone_dust', count: 1, durability: null },
+          feetPosition: { x: cell.x + 0.5, y: cell.y + 0.5 - 16 / 3600, z: cell.z + 0.5 },
+          behaviour: { _tag: 'DroppedItem', item: 'glowstone_dust', count: 2, durability: null },
         }],
       })
       expect(
@@ -2689,7 +2671,7 @@ describe('the mining site slice: dig, drop, place', () => {
     }),
   )
 
-  it.effect('commits each refused drop at its own break position in one frame', () =>
+  it.effect('commits each drop at its own break position in one frame', () =>
     Effect.gen(function* () {
       // https://minecraft.wiki/w/Stone https://minecraft.wiki/w/Wooden_Pickaxe
       const { inventory, roster, state, stages, commit } = yield* miningSlice(
@@ -2723,8 +2705,8 @@ describe('the mining site slice: dig, drop, place', () => {
         count: behaviour.count,
         durability: behaviour.durability,
       }))).toStrictEqual([
-        { at: { ...cell, y: cell.y - 16 / 3600 }, item: 'cobblestone', count: 1, durability: null },
-        { at: { ...under, y: under.y - 16 / 3600 }, item: 'cobblestone', count: 1, durability: null },
+        { at: { x: cell.x + 0.5, y: cell.y + 0.5 - 16 / 3600, z: cell.z + 0.5 }, item: 'cobblestone', count: 1, durability: null },
+        { at: { x: under.x + 0.5, y: under.y + 0.5 - 16 / 3600, z: under.z + 0.5 }, item: 'cobblestone', count: 1, durability: null },
       ])
       yield* expectTenTickPickupDelay(dropped, spawnTick, 2, 'overworld')
       expect(
@@ -2734,7 +2716,7 @@ describe('the mining site slice: dig, drop, place', () => {
     }),
   )
 
-  it.effect('picks the refused owner drop up without a local inventory or roster mirror', () =>
+  it.effect('picks the owner drop up without a local inventory or roster mirror', () =>
     Effect.gen(function* () {
       // https://minecraft.wiki/w/Stone https://minecraft.wiki/w/Wooden_Pickaxe
       const { inventory, roster, state, stages, commit } = yield* miningSlice(
@@ -2775,7 +2757,7 @@ describe('the mining site slice: dig, drop, place', () => {
         tick: 0,
         position: fixturePosition(cell.x + 0.5, cell.y, cell.z),
       })
-      // The refused drop is held back for ten ticks; every earlier request leaves it on the ground.
+      // The drop is held back for ten ticks; every earlier request leaves it on the ground.
       const requestPickupFrame = Effect.andThen(requestDroppedItemPickup(state, pickup), runFrame(stages))
       while ((yield* Ref.get(state.tickCount)) < spawnTick + 10) {
         yield* requestPickupFrame
@@ -3618,7 +3600,7 @@ describe('the potato farming slice: host input reaches farming rules', () => {
       const { store, state, stages } = yield* slice(
         world([[soil, FARMLAND]]),
         ['0,0'],
-        oneInventoryItem('potato'),
+        emptySlots().map((_, index) => index === 0 ? itemStack('potato', StackCount(2)) : undefined),
         { vitals: { ...SPAWN_PLAYER_VITALS, hungerPoints: HungerPoints(10) } },
       )
 
