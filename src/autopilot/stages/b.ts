@@ -4,9 +4,11 @@ import { Array as Arr, Option, Result } from 'effect'
 import { betterWeapon, decideGroupA } from './a.js'
 import { cellBefore } from '../dig.js'
 import type { AutopilotDecision, AutopilotMemory } from '../decide.js'
+import { freeFloor } from '../free-floor.js'
 import type { AutopilotObservation } from '../observation.js'
 import { NIGHT_START_FRACTION, DAWN_FRACTION, isNight } from '../../domain/day-night.js'
 import { GoalStageId } from '../../domain/goal-catalog.js'
+import { withinBlockReach } from '../../domain/interactions/block-reach.js'
 
 const planksGrid = Result.getOrThrow(craftGrid(1, 1, ['oak_log']))
 const tableGrid = Result.getOrThrow(craftGrid(2, 2, ['oak_planks', 'oak_planks', 'oak_planks', 'oak_planks']))
@@ -73,7 +75,7 @@ export const decideGroupB = (memory: AutopilotMemory, observation: AutopilotObse
   const placement = (item: string): AutopilotDecision => {
     const selecting = holding(item)
     if (selecting !== undefined) return selecting
-    const support = observation.blocks.filter((block) => block.position.y === Math.floor(feet.y) - 1 && (block.position.x !== Math.floor(feet.x) || block.position.z !== Math.floor(feet.z)) && !observation.blocks.some((other) => other.position.x === block.position.x && other.position.y === block.position.y + 1 && other.position.z === block.position.z)).sort((a, b) => distanceTo(a) - distanceTo(b))[0]
+    const support = [...freeFloor(observation)].sort((a, b) => distanceTo(a) - distanceTo(b))[0]
     if (support === undefined) return { _tag: 'GaveUp', memory, reason: 'NoPlacementSpace' }
     return continueWith({ _tag: 'Place', target: blockPosition(support.position.x, BlockAxis(support.position.y + 1), support.position.z) })
   }
@@ -128,12 +130,12 @@ export const decideGroupB = (memory: AutopilotMemory, observation: AutopilotObse
   }
   /**
    * A cell beside a visible lava source that is not a visible block, outside the player's own column; a hidden solid there would make the pour fail rather than do harm.
-   * When exploring, only the cell the lava is seen through, which is sure to be open.
+   * When exploring, only the cell the lava is seen through, which is sure to be open and can be walked up to. Otherwise only a cell within reach.
    */
   const pourCell = () => {
     const key = (x: number, y: number, z: number) => `${x},${y},${z}`
     const solid = new Set(observation.blocks.map((block) => key(block.position.x, block.position.y, block.position.z)))
-    const cells = observation.blocks.filter((block) => blockType(block) === 'lava').flatMap((lava) => memory.exploration === undefined ? NEIGHBOURS.map(([dx, dz]) => blockPosition(BlockAxis(lava.position.x + dx), lava.position.y, BlockAxis(lava.position.z + dz))) : [cellBefore(feet, lava.position)])
+    const cells = observation.blocks.filter((block) => blockType(block) === 'lava').flatMap((lava) => memory.exploration === undefined ? NEIGHBOURS.map(([dx, dz]) => blockPosition(BlockAxis(lava.position.x + dx), lava.position.y, BlockAxis(lava.position.z + dz))).filter((cell) => withinBlockReach(feet, cell)) : [cellBefore(feet, lava.position)])
       .filter((cell) => !solid.has(key(cell.x, cell.y, cell.z)) && (cell.x !== Math.floor(feet.x) || cell.z !== Math.floor(feet.z)))
     return cells.sort((a, b) => Math.hypot(a.x + 0.5 - feet.x, a.y + 0.5 - feet.y, a.z + 0.5 - feet.z) - Math.hypot(b.x + 0.5 - feet.x, b.y + 0.5 - feet.y, b.z + 0.5 - feet.z))[0]
   }

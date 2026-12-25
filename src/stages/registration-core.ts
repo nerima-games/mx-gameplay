@@ -402,6 +402,7 @@ import {
   type EndPortalTravelEvent,
 } from '../domain/end-portal-travel.js'
 import { breakBlock } from '../domain/interactions/break-block.js'
+import { TNT_BLOCK_ID } from '../domain/interactions/ignite-tnt.js'
 import type { BreakTransactionFailure } from '../domain/interactions/break-block.js'
 import {
   miningProgressFraction,
@@ -474,6 +475,7 @@ import {
   type MeleeTargetInputFailure,
   type MeleeAttackResult as ResolvedMeleeAttackResult,
 } from '../domain/interactions/melee-attack.js'
+import { DEFAULT_BLOCK_REACH, type BlockReach } from '../domain/interactions/block-reach.js'
 import {
   enderPearlDisplacement,
   shouldSpawnEndermite,
@@ -3384,9 +3386,6 @@ const requeueBlockBreak = (
   )
 }
 
-/** Vanilla-style survival reach, measured from the player's eye position. */
-export const DEFAULT_BLOCK_REACH = 5
-
 /** Resolve the block under the crosshair and enqueue its break for the interaction stage. */
 /** WCC owners used for host-facing targeting, read from one shared world revision. */
 export type GameplayTargetingSnapshotContext = Readonly<{
@@ -5314,7 +5313,7 @@ export const resolveTargetedBlock = (
     )
   })
 
-/** Resolve the block under the crosshair and enqueue an item use in its adjacent cell. */
+/** Resolve the block under the crosshair and enqueue an item use on it when it is TNT, else in its adjacent cell. */
 export const requestTargetedItemUse = (
   state: GameplayFrameState,
   store: ChunkStoreApi,
@@ -5329,7 +5328,13 @@ export const requestTargetedItemUse = (
   Effect.gen(function* () {
     const target = yield* resolveTargetedBlock(store, context, maxDistance)
     if (Option.isSome(target)) {
-      yield* requestItemUse(state, requestId, blockPosition(target.value.adjacentPosition.x, target.value.adjacentPosition.y, target.value.adjacentPosition.z), heldItem)
+      const { position: hit, adjacentPosition: beside } = target.value
+      const hitPosition = blockPosition(hit.x, hit.y, hit.z)
+      const reading = yield* store.getBlock(hitPosition)
+      const at = reading._tag === 'Block' && reading.block === TNT_BLOCK_ID
+        ? hitPosition
+        : blockPosition(beside.x, beside.y, beside.z)
+      yield* requestItemUse(state, requestId, at, heldItem)
     }
     return target
   })
@@ -5399,6 +5404,7 @@ export const requestTargetedCropPlanting = (
   context: GameplayTargetingSnapshotContext & Readonly<{ cropOwnerId: ReplicatedOwnerId }>,
   requestId: ItemUseRequestId,
   heldItem: ItemType,
+  maxDistance: BlockReach = DEFAULT_BLOCK_REACH,
 ): Effect.Effect<
   Option.Option<BlockTarget>,
   WorldCommitCoordinatorError | Schema.SchemaError | CameraPoseError | RangeError | BlockTargetInputError
@@ -5407,7 +5413,7 @@ export const requestTargetedCropPlanting = (
     const snapshots = yield* readGameplayTargetingSnapshots(context)
     const pose = snapshots.player.state.pose
     const target = yield* Effect.fromResult(
-      targetBlockFromPlayerPose(pose, DEFAULT_BLOCK_REACH, targetabilityFromStore(store)),
+      targetBlockFromPlayerPose(pose, maxDistance, targetabilityFromStore(store)),
     )
     if (Option.isNone(target)) return target
     const soil = blockPosition(target.value.position.x, target.value.position.y, target.value.position.z)

@@ -433,7 +433,7 @@ describe('browser debug Site contract', () => {
     }),
   )
 
-  it.effect('projects mined dirt from player storage and observes overflow drops', () =>
+  it.effect('drops mined dirt on the ground whether the inventory has room or not', () =>
     Effect.gen(function* () {
       const dirtPosition = blockPosition(BlockAxis(0), BlockAxis(64), BlockAxis(0))
       const dirtWorld: WorldSpec = {
@@ -447,14 +447,9 @@ describe('browser debug Site contract', () => {
       const emptyMount = mountScenario('contract-mine-dirt-empty', dirtWorld)
       emptyMount.setInventory([])
       yield* requestBreak(emptyMount.site, dirtPosition)
-      const emptyFrame = emptyMount.advance()
-      const playerStorage = emptyMount.observePlayerStorage()
-      const dirtCount = playerStorage.inventory.slots.reduce(
-        (count, slot) => count + (slot?.item === 'dirt' ? slot.count : 0),
-        0,
-      )
-      expect(dirtCount, JSON.stringify({ playerStorage: playerStorage.inventory, frame: emptyFrame })).toBe(1)
-      expect(emptyMount.site.inventory.get('dirt')).toBe(1)
+      emptyMount.advance()
+      expect(emptyMount.observePlayerStorage().inventory.slots.some((slot) => slot?.item === 'dirt')).toBe(false)
+      expect(emptyMount.observeDroppedItems()).toMatchObject([{ item: 'dirt', count: 1 }])
       emptyMount.dispose()
 
       const fullMount = mountScenario('contract-mine-dirt-full', dirtWorld)
@@ -471,7 +466,7 @@ describe('browser debug Site contract', () => {
       expect(droppedItems[0]).toMatchObject({
         item: expectedLoot[0]?.item,
         count: expectedLoot[0]?.count,
-        position: { x: 0, y: 64 - 16 / 3600, z: 0 },
+        position: { x: 0.5, y: 64.5 - 16 / 3600, z: 0.5 },
       })
       fullMount.dispose()
     }),

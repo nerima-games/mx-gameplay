@@ -130,6 +130,7 @@ import type {
   ChunkStoreApi,
   LightQueueUnderflowError,
 } from '@nerima-games/mc-worldgen'
+import { BlockLength } from '@nerima-games/mc-physics'
 import { entityWorldBlockDataAt, type EntityWorldQueryFailure } from '../entities/entity-world-cell.js'
 import {
   adjacentBlockPosition,
@@ -140,6 +141,7 @@ import {
   capabilityOfBlockId,
   chunkCoordOfBlock,
   isSupportSensitiveBlockId,
+  propertyOfBlockId,
   type PlaceableItemType,
   type BlockType,
   type Position,
@@ -166,6 +168,7 @@ export const PLAYER_HALF_WIDTH = 0.3
 export const PLAYER_HALF_HEIGHT = 0.9
 
 const STATEFUL_PLACEABLE_BLOCKS: ReadonlySet<BlockType> = new Set([
+  'bed',
   'door',
   'door_open',
   'oak_stairs',
@@ -218,6 +221,12 @@ const OPPOSITE_WALL = {
 /** Half a unit cube. Written down because it appears three times below and means one thing. */
 const BLOCK_HALF = 0.5
 
+/** Would a block in this cell overlap the body? Touching faces do not. */
+export const blockOverlapsBody = (block: BlockPosition, { feetPosition, halfWidth, halfHeight }: PlacementBody): boolean =>
+  Math.abs(block.x + BLOCK_HALF - feetPosition.x) < BLOCK_HALF + halfWidth &&
+  Math.abs(block.y + BLOCK_HALF - (feetPosition.y + halfHeight)) < BLOCK_HALF + halfHeight &&
+  Math.abs(block.z + BLOCK_HALF - feetPosition.z) < BLOCK_HALF + halfWidth
+
 /**
  * Would a block in this cell overlap the player's body?
  *
@@ -234,15 +243,12 @@ const BLOCK_HALF = 0.5
  * message, and `../mob/hostile-spawn`'s light guard records the same shape of
  * decision made the other way for a reason it states.
  */
-export const blockOverlapsPlayer = (block: BlockPosition, playerFeet: Position): boolean => {
-  const playerCentreY = playerFeet.y + PLAYER_HALF_HEIGHT
-
-  return (
-    Math.abs(block.x + BLOCK_HALF - playerFeet.x) < BLOCK_HALF + PLAYER_HALF_WIDTH &&
-    Math.abs(block.y + BLOCK_HALF - playerCentreY) < BLOCK_HALF + PLAYER_HALF_HEIGHT &&
-    Math.abs(block.z + BLOCK_HALF - playerFeet.z) < BLOCK_HALF + PLAYER_HALF_WIDTH
-  )
-}
+export const blockOverlapsPlayer = (block: BlockPosition, playerFeet: Position): boolean =>
+  blockOverlapsBody(block, {
+    feetPosition: playerFeet,
+    halfWidth: BlockLength(PLAYER_HALF_WIDTH),
+    halfHeight: BlockLength(PLAYER_HALF_HEIGHT),
+  })
 
 /**
  * Does this block need something under it to stay put?
@@ -281,6 +287,9 @@ export const blockOverlapsPlayer = (block: BlockPosition, playerFeet: Position):
 export const isSupportSensitiveOfBlock = (block: BlockId): boolean =>
   Result.getOrUndefined(isSupportSensitiveBlockId(block)) !== false
 
+/** The box a mob fills: centred on its feet horizontally, rising from them. */
+export type PlacementBody = Readonly<{ feetPosition: Position; halfWidth: BlockLength; halfHeight: BlockLength }>
+
 /**
  * What the player is trying to put down, and where.
  *
@@ -298,6 +307,10 @@ export type PlaceRequest = {
   readonly position: BlockPosition
   readonly heldItem: PlaceableItemType
   readonly playerFeet?: Position
+  /** The other cell of a door or bed, which must be as clear of bodies as `position`. */
+  readonly alsoFills?: ReadonlyArray<BlockPosition>
+  /** Mobs a solid block must not be placed into. */
+  readonly bodies?: ReadonlyArray<PlacementBody>
   /** The clicked block's side face, when a side was clicked. A torch then hangs on that wall. */
   readonly wallFacing?: HorizontalBlockStateFacing
 }
@@ -338,6 +351,8 @@ export type PlaceOutcome =
   | { readonly _tag: 'Occupied'; readonly existing: BlockId }
   /** The block would be inside the player's own body. */
   | { readonly _tag: 'InsidePlayer' }
+  /** The block would be inside a mob's body. */
+  | { readonly _tag: 'InsideEntity' }
   /** A support-sensitive block with nothing under it to hold it up. */
   | { readonly _tag: 'Unsupported'; readonly support: BlockId }
   /** Out of the resident area. NOT air — the world there is unknown, not empty. */
@@ -414,8 +429,17 @@ export const placementVerdict = (
 
   const block = Option.getOrThrow(blockIdOf(placedBlockType(request)))
 
-  if (request.playerFeet !== undefined && blockOverlapsPlayer(request.position, request.playerFeet)) {
+  const { alsoFills = [], bodies = [], playerFeet } = request
+  const filled = [request.position, ...alsoFills]
+  if (playerFeet !== undefined && filled.some((cell) => blockOverlapsPlayer(cell, playerFeet))) {
     return { _tag: 'InsidePlayer' }
+  }
+
+  if (
+    bodies.some((body) => filled.some((cell) => blockOverlapsBody(cell, body))) &&
+    Result.getOrThrow(propertyOfBlockId(block, 'collisionShape')) !== 'none'
+  ) {
+    return { _tag: 'InsideEntity' }
   }
 
   if (isSupportSensitiveOfBlock(block)) {

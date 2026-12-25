@@ -92,6 +92,7 @@ import {
 } from '@nerima-games/mc-sim'
 import type { ExplosionBlock, ExplosionBlockPosition, ExplosionBlockReader } from '@nerima-games/mc-sim'
 import { craterCells } from '../domain/interactions/explosion-crater.js'
+import { TNT_BLOCK_ID } from '../domain/interactions/ignite-tnt.js'
 import {
   appendDroppedItemSpawns,
   appendPlayerDeathDropSpawns,
@@ -186,6 +187,7 @@ import { prepareArmorHit, type ArmorHitResolution } from '../domain/combat/armor
 import { disturb } from '../domain/falling-block.js'
 import { explosionRadius, TNT_EXPLOSION_POWER, type Explosion } from '../domain/mob/explosion.js'
 import { explosionExposure } from '../domain/mob/blast-exposure.js'
+import { primeCaughtTnt } from '../domain/mob/caught-tnt.js'
 import { CREEPER_IGNITION_RANGE_BLOCKS } from '../domain/mob/creeper-fuse.js'
 import { PRIMED_TNT_KIND } from '../domain/entities/mob-frame.js'
 import { SkyLightLevel, hostileSpawnSearchDue } from '../domain/mob/hostile-spawn.js'
@@ -1644,6 +1646,7 @@ const runTntSimulation = (
   }
   const entityOwnerId = commit.entitiesOwnerId
 
+  // A blast that catches TNT queues its own id again; each repeat has removed at least one TNT block.
   for (const id of primedIds) {
     const current = yield* commit.tntService.snapshot
     const record = current.state.tnts.find((candidate) => candidate.id === id)
@@ -1654,6 +1657,7 @@ const runTntSimulation = (
     let entityRoster: GameplayEntityRoster | undefined
     let playerState: PlayerServiceSnapshot | undefined
     let tntSourcesSnapshot: GameplayTntSourcesSnapshot | undefined
+    let tntCells: ReadonlyArray<BlockPosition> = []
     // The TNT service does not consult this reader until the fuse is due.
     let blocks: ExplosionBlockReader = EMPTY_EXPLOSION_BLOCKS.get.bind(EMPTY_EXPLOSION_BLOCKS)
     let explosionEntities: ReadonlyArray<{ readonly id: import('@nerima-games/mc-kernel').EntityId; readonly feetPosition: Position }> = []
@@ -1713,6 +1717,8 @@ const runTntSimulation = (
         continue
       }
       blocks = explosionBlocks.success
+      tntCells = observed.blocks.flatMap(({ position: cell, reading }) =>
+        reading._tag === 'Block' && reading.block === TNT_BLOCK_ID ? [cell] : [])
       const mobEntities = observed.state.entities
         .filter(({ dimension }) => dimension === record.dimension)
         .map(({ id: entityId, feetPosition }) => ({
@@ -1749,6 +1755,38 @@ const runTntSimulation = (
     const effects = outcome.explosion.entityEffects
     const sources = Option.getOrThrow(Option.fromNullishOr(tntSourcesSnapshot))
     const playerTriggeredTnt = sources.sources.some((source) => source.tntId === id)
+    const destroyed = new Set(outcome.explosion.destroyedBlocks.map(({ x, y, z }) => `${String(x)},${String(y)},${String(z)}`))
+    const caughtCells = tntCells.filter((cell) => destroyed.has(blockPositionKeyOf(cell)))
+    if (caughtCells.length > 0) {
+      const fuses = yield* Effect.fromResult(drawRolls(seed, caughtCells.length))
+      const caught = yield* Effect.fromResult(primeCaughtTnt(current.state.tnts, record.dimension, caughtCells, fuses))
+      yield* commit.coordinator.commit({
+        expectedRevision: outcome.expectedRevision,
+        expectedDimensions: [{ dimension: record.dimension, expectedRevision: outcome.expectedDimensionRevision }],
+        changes: [
+          { ownerId: commit.tntOwnerId, state: { tnts: [...current.state.tnts, ...caught] } },
+          ...(playerTriggeredTnt && commit.tntSourcesOwnerId !== undefined ? [{
+            ownerId: commit.tntSourcesOwnerId,
+            state: {
+              sources: [
+                ...sources.sources,
+                ...caught.map(({ id: tntId }) => ({ tntId, killCredit: 'player-triggered-tnt' as const })),
+              ],
+            },
+          }] : []),
+        ],
+        blockWrite: Schema.decodeUnknownSync(WorldWriteBatchSchema)({
+          world: commit.coordinator.worldId,
+          expectedWorldRevision: outcome.expectedRevision,
+          dimension: record.dimension,
+          expectedDimensionRevision: outcome.expectedDimensionRevision,
+          edits: caughtCells.map((cell) => ({ position: cell, block: AIR_BLOCK_ID })),
+        }),
+      })
+      yield* Ref.set(state.rollSeed, fuses.seed)
+      primedIds.push(id)
+      continue
+    }
     const mobHits = effects.flatMap((effect): ReadonlyArray<MobExplosionHit> => {
       if (!roster.entities.some(({ id: entityId, dimension }) =>
         entityId === effect.id && dimension === record.dimension)) return []
@@ -2770,6 +2808,7 @@ const runMobSimulation = (
 
   const blockEdits = new Map<string, { readonly position: ReturnType<typeof blockPosition>; readonly block: BlockId }>()
   const disturbedKeys: BlockPositionKey[] = []
+  const caughtTntCells: BlockPosition[] = []
   for (const blastEvent of activeBlastEvents) {
     // Only validated, in-dimension creepers reach this sweep; their cell and fixed blast power are valid.
     const power = Result.getOrThrow(BlockBlastResistance.result(blastEvent.explosion.power))
@@ -2801,6 +2840,7 @@ const runMobSimulation = (
       if (blockEdits.has(key)) continue
       blockEdits.set(key, { position: cell, block: AIR_BLOCK_ID })
       disturbedKeys.push(key)
+      if (reading.block === TNT_BLOCK_ID) caughtTntCells.push(cell)
     }
   }
   const grass = Option.getOrThrow(blockIdOf('grass_block'))
@@ -2921,6 +2961,13 @@ const runMobSimulation = (
       ownerId: Option.getOrThrow(Option.fromNullishOr(vitalsOwnerId)),
       state: vitalsCandidate,
     })
+  }
+  if (caughtTntCells.length > 0 && commit.tntOwnerId !== undefined) {
+    const { state: { tnts } } = yield* commit.coordinator.snapshot(commit.tntOwnerId, TntServiceSnapshotSchema)
+    const fuses = yield* Effect.fromResult(drawRolls(nextRollSeed, caughtTntCells.length))
+    const caught = yield* Effect.fromResult(primeCaughtTnt(tnts, dimension, caughtTntCells, fuses))
+    nextRollSeed = fuses.seed
+    changes.push({ ownerId: commit.tntOwnerId, state: { tnts: [...tnts, ...caught] } })
   }
   let blockWrite: WorldWriteBatch | undefined
   if (edits.length > 0) {
@@ -3525,11 +3572,17 @@ type DroppedItemMotionFailure = Extract<import('./registration-core.js').Gamepla
 
 const THROWN_ITEM_PROFILE: ProjectileProfile = {
   ...ARROW_PROFILE,
-  // Vanilla item gravity is 0.04 blocks/tick² at 20 Hz.
-  gravity: Schema.decodeUnknownSync(BlocksPerSecondSquaredSchema)(16),
+  gravity: Schema.decodeUnknownSync(BlocksPerSecondSquaredSchema)(0),
   airDrag: 1,
   waterDrag: 1,
 }
+
+/** Blocks per second squared: vanilla's 0.04 blocks/tick² at 20 Hz. */
+const ITEM_GRAVITY = 16
+/** Blocks per second squared: against the drag of water, an item rises at vanilla's 0.5 blocks per second. */
+const ITEM_BUOYANCY = 2
+/** Where an item floats in the topmost cell of water, a tenth of a block below the surface. */
+const ITEM_FLOAT_HEIGHT = 0.79
 
 type ThrownItemStep = Readonly<{
   record: DroppedItemOwnerSnapshot['items'][number] | undefined
@@ -3550,11 +3603,10 @@ const stepThrownItem = (
     x: BlocksPerSecondSchema, y: BlocksPerSecondSchema, z: BlocksPerSecondSchema,
   }))(drop.velocity)
   const dx = velocity.x * dt
-  const dy = (velocity.y - THROWN_ITEM_PROFILE.gravity * dt) * dt
   const dz = velocity.z * dt
   const segment = [
     { start: drop.feetPosition.x, end: drop.feetPosition.x + dx },
-    { start: drop.feetPosition.y, end: drop.feetPosition.y + dy },
+    { start: drop.feetPosition.y, end: drop.feetPosition.y + (velocity.y - ITEM_GRAVITY * dt) * dt },
     { start: drop.feetPosition.z, end: drop.feetPosition.z + dz },
   ]
   if (!segment.every(({ start, end }) =>
@@ -3570,6 +3622,18 @@ const stepThrownItem = (
     { entities: [], nextSerial: EntitySerial(0) }, drop.feetPosition, dimension, window, coords,
     (surfaces) => { collisionSurfaces = surfaces },
   )
+  const { isInWater } = adapter.world
+  const inWater = isInWater(drop.feetPosition)
+  const feetCellY = Math.floor(drop.feetPosition.y)
+  const underWater = inWater &&
+    isInWater(position(drop.feetPosition.x, PositionAxis(feetCellY + 1), drop.feetPosition.z))
+  const floatY = underWater ? Number.POSITIVE_INFINITY : feetCellY + ITEM_FLOAT_HEIGHT
+  const buoyant = inWater && drop.feetPosition.y <= floatY
+  const moving = {
+    ...velocity,
+    y: BlocksPerSecond(velocity.y + (buoyant ? ITEM_BUOYANCY : -ITEM_GRAVITY) * dt),
+  }
+  const dy = moving.y * dt
   const world: ProjectileWorld = {
     ...adapter.world,
     bounds: {
@@ -3580,7 +3644,7 @@ const stepThrownItem = (
     entities: [],
   }
   const stepped = stepProjectile({
-    state: 'flying', position: drop.feetPosition, velocity, ageSeconds: FixedDurationSecs(0),
+    state: 'flying', position: drop.feetPosition, velocity: moving, ageSeconds: FixedDurationSecs(0),
   }, dt, world, THROWN_ITEM_PROFILE)
   const failure = adapter.queryFailure()
   if (failure !== undefined) {
@@ -3592,14 +3656,11 @@ const stepThrownItem = (
     _tag: 'DroppedItemMotionFailure', reason: stepped.projectile.reason,
   } satisfies DroppedItemMotionFailure)
   let at = stepped.projectile.position
-  let nextVelocity: Readonly<{ x: number; y: number; z: number }> = stepped.projectile.state === 'flying'
-    ? stepped.projectile.velocity
-    : { x: velocity.x, y: velocity.y - THROWN_ITEM_PROFILE.gravity * dt, z: velocity.z }
-  const fluidDrag = world.isInWater(drop.feetPosition) ? 0.8 : 0.98
+  let nextVelocity: Readonly<{ x: number; y: number; z: number }> = moving
+  const fluidDrag = inWater ? 0.8 : 0.98
   let horizontalDrag = fluidDrag
   if (stepped.projectile.state === 'stuck') {
     const { hit } = stepped.projectile
-    const gravityVelocity = velocity.y - THROWN_ITEM_PROFILE.gravity * dt
     const touching = collisionSurfaces.filter(({ bounds: box }) =>
       hit.point.x >= box.minX - 1e-9 && hit.point.x <= box.maxX + 1e-9 &&
       hit.point.y >= box.minY - 1e-9 && hit.point.y <= box.maxY + 1e-9 &&
@@ -3607,20 +3668,21 @@ const stepThrownItem = (
     const face = touching.flatMap(({ bounds: box, blockType }) => [
       { point: hit.point.x, bound: box.minX, toward: velocity.x > 0, normal: { x: -1, y: 0, z: 0 }, blockType },
       { point: hit.point.x, bound: box.maxX, toward: velocity.x < 0, normal: { x: 1, y: 0, z: 0 }, blockType },
-      { point: hit.point.y, bound: box.minY, toward: gravityVelocity > 0, normal: { x: 0, y: -1, z: 0 }, blockType },
-      { point: hit.point.y, bound: box.maxY, toward: gravityVelocity < 0, normal: { x: 0, y: 1, z: 0 }, blockType },
+      { point: hit.point.y, bound: box.minY, toward: moving.y > 0, normal: { x: 0, y: -1, z: 0 }, blockType },
+      { point: hit.point.y, bound: box.maxY, toward: moving.y < 0, normal: { x: 0, y: 1, z: 0 }, blockType },
       { point: hit.point.z, bound: box.minZ, toward: velocity.z > 0, normal: { x: 0, y: 0, z: -1 }, blockType },
       { point: hit.point.z, bound: box.maxZ, toward: velocity.z < 0, normal: { x: 0, y: 0, z: 1 }, blockType },
     ]).find((candidate) => candidate.toward && Math.abs(candidate.point - candidate.bound) < 1e-9 &&
       ((hit.normal.x === 0 && hit.normal.y === 0 && hit.normal.z === 0) ||
         (candidate.normal.x === hit.normal.x && candidate.normal.y === hit.normal.y && candidate.normal.z === hit.normal.z)))
-    if (face === undefined) return yield* Effect.fail({
-      _tag: 'DroppedItemMotionFailure', reason: 'InitialContactFaceUnavailable',
-    } satisfies DroppedItemMotionFailure)
+    if (face === undefined) {
+      const resting = velocity.x === 0 && velocity.y === 0 && velocity.z === 0
+      return { record: resting ? drop : { ...drop, velocity: { x: 0, y: 0, z: 0 } } }
+    }
     const normal = face.normal
     nextVelocity = {
       x: normal.x === 0 ? velocity.x : 0,
-      y: normal.y === 0 ? gravityVelocity : 0,
+      y: normal.y === 0 ? moving.y : 0,
       z: normal.z === 0 ? velocity.z : 0,
     }
     at = position(
@@ -3629,6 +3691,10 @@ const stepThrownItem = (
       PositionAxis(hit.point.z + normal.z * 0.001),
     )
     if (normal.y > 0) horizontalDrag *= face.blockType === 'ice' ? 0.98 : 0.6
+  }
+  if (buoyant && at.y > floatY) {
+    at = position(at.x, PositionAxis(floatY), at.z)
+    nextVelocity = { ...nextVelocity, y: 0 }
   }
   if (at.y < -64) return {
     record: undefined,

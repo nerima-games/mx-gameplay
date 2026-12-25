@@ -10,6 +10,7 @@ import { GAMEPLAY_ENTITIES_OWNER_ID, GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_S
 import { drainGameplayEntityStageFaults, requestBlockMining, requestTargetedBlockPlacement, resolveTargetedBlock } from '../../src/stages/registration-core.js'
 import { countPlayerStorageItem } from './gameplay-harness.js'
 import type { OperationRecord } from './progression.js'
+import { takeMined } from './take-mined.js'
 
 type Cell = Readonly<{ x: number; y: number; z: number }>
 
@@ -182,6 +183,7 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
       while ((yield* readCell(store, x, y, z)) === 'full') {
         if (ticks >= DIG_TICK_LIMIT || abandoned !== undefined) return false
         yield* requestBlockMining(runtime.state, { position: target, dimension, ...(tool === undefined ? {} : { toolLocation: tool }) })
+        yield* takeMined(runtime, target)
         yield* step({ ...idle, viewpoint: { yawRadians: 0, pitchRadians: -Math.PI / 2 } }, 'mine')
         ticks += 1
       }

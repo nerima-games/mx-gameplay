@@ -76,7 +76,6 @@ export {
   type AnimalObservationRadiusEncoded,
   getFishingView,
   getRidingView,
-  DEFAULT_BLOCK_REACH,
   requestTargetedBlockBreak,
   requestBlockPlacement,
   requestBlockPlacementCommand,
