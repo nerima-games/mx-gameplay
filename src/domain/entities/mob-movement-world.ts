@@ -246,17 +246,23 @@ export const pushMobMovement = (
   world: MobMovementWorldAdapter,
   amphibious = false,
 ): MobMovementState | undefined => {
-  const speed = distance / 0.05
+  const { width, height } = state.profile
+  // mc-physics misses a block that one step carries the body past, so no step is longer than half the body.
+  const steps = Math.max(1, Math.ceil(distance / (Math.min(width, height) / 2)))
+  const speed = distance / steps / 0.05
   const velocity = direction._tag === 'Away'
     ? { vx: BlocksPerSecond(direction.x * speed), vy: BlocksPerSecond(0), vz: BlocksPerSecond(direction.z * speed) }
     : { vx: BlocksPerSecond(0), vy: BlocksPerSecond(speed), vz: BlocksPerSecond(0) }
-  const stepped = stepBody({ ...state.body, ...velocity }, DeltaTimeSecs(0.05), {
-    ...world.physics,
-    halfWidth: BlockLength(state.profile.width / 2),
-    halfHeight: HalfHeight(state.profile.height / 2),
-  }, { gravityY: BlocksPerSecondSquared(0) })
-  if (Result.isFailure(stepped)) return undefined
-  const { x, y, z } = stepped.success.body
+  let { x, y, z } = state.body
+  for (let step = 0; step < steps; step += 1) {
+    const stepped = stepBody({ ...state.body, x, y, z, ...velocity }, DeltaTimeSecs(0.05), {
+      ...world.physics,
+      halfWidth: BlockLength(width / 2),
+      halfHeight: HalfHeight(height / 2),
+    }, { gravityY: BlocksPerSecondSquared(0) })
+    if (Result.isFailure(stepped)) return undefined
+    ;({ x, y, z } = stepped.success.body)
+  }
   // Not grounded, so that a mob pushed off an edge falls even when it wants to stay where it is.
   const pushed: MobMovementState = {
     ...state,

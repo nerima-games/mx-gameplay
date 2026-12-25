@@ -130,20 +130,47 @@ describe('planMobKnockbackRoster', () => {
   }))
 
   it.effect.each([
-    ['zombie', 0.3, 0.35],
-    ['cow', 0.45, 0.35],
-    ['spider', 0.7, 0.35],
-    ['zombie', 0.3, 3],
-  ] as const)('stops the body of a %s (half width %d, push %d) at a wall', ([kind, halfWidth, distance]) => Effect.gen(function* () {
+    ['zombie', 0.3, 0.1, 0.35],
+    ['cow', 0.45, 0.1, 0.35],
+    ['spider', 0.7, 0.1, 0.35],
+    ['zombie', 0.3, 0, 0.7875],
+    ['zombie', 0.3, 0.1, 0.7875],
+    ['zombie', 0.3, 0.5, 1.6625],
+    ['zombie', 0.3, 0.1, 1],
+    ['chicken', 0.2, 0.2, 0.7875],
+    ['zombie', 0.3, 0.1, 3],
+  ] as const)('stops the body of a %s (half width %d, %d from the wall, push %d) at a wall', ([kind, halfWidth, gap, distance]) => Effect.gen(function* () {
     const wall: Blocks = Array.from({ length: 48 }, (_, index) => [block(index % 16, 64 + Math.floor(index / 16), 8), STONE])
     const port = yield* portOver([...FLOOR, ...wall])
-    const start = 8 - halfWidth - 0.1
+    const start = 8 - halfWidth - gap
     const pushed = planMobKnockbackRoster(
       rosterOf(mobOf(kind, at(8.5, 64, start), initialEcosystemMobState())), [push(distance)], port,
     )
 
-    expect(feetOf(pushed).z).toBeGreaterThan(start)
-    expect(feetOf(pushed).z).toBeLessThanOrEqual(8 - halfWidth + 1e-6)
+    expect(feetOf(pushed).z).toBeCloseTo(Math.min(start + distance, 8 - halfWidth), 5)
+    expect(feetOf(pushed).x).toBe(8.5)
+  }))
+
+  it.effect('stops a young animal, narrower than its push, at a wall', () => Effect.gen(function* () {
+    const wall: Blocks = Array.from({ length: 48 }, (_, index) => [block(index % 16, 64 + Math.floor(index / 16), 8), STONE])
+    const port = yield* portOver([...FLOOR, ...wall])
+    const chick = mobOf('chicken', at(8.5, 64, 7.85), { ...initialEcosystemMobState(), animal: {
+      growthTicks: NonNegativeTickCount(10), loveTicks: NonNegativeTickCount(0),
+      breedingCooldownTicks: NonNegativeTickCount(0), sheared: false,
+    } })
+
+    expect(feetOf(planMobKnockbackRoster(rosterOf(chick), [push(0.35)], port)).z).toBeCloseTo(7.9, 5)
+  }))
+
+  it.effect('stops a mob that is thrown up at a ceiling', () => Effect.gen(function* () {
+    const ceiling: Blocks = Array.from({ length: 256 }, (_, index) => [block(index % 16, 66, Math.floor(index / 16)), STONE])
+    const port = yield* portOver([...FLOOR, ...ceiling])
+    const pushed = planMobKnockbackRoster(
+      rosterOf(mobOf('chicken', at(8.5, 64, 6.5), initialEcosystemMobState())), [push(2.5, { _tag: 'StraightUp' })], port,
+    )
+
+    expect(feetOf(pushed).y).toBeGreaterThan(65)
+    expect(feetOf(pushed).y).toBeLessThan(66)
   }))
 
   it.effect('lifts a mob hit from straight above or below', () => Effect.gen(function* () {
@@ -214,6 +241,7 @@ describe('planMobKnockbackRoster', () => {
     expect(feetOf(planMobKnockbackRoster(broken, [push(0.35)], port))).toBe(feetOf(broken))
     expect(feetOf(planMobKnockbackRoster(outside, [push(0.35)], port))).toBe(feetOf(outside))
     expect(feetOf(planMobKnockbackRoster(rosterOf(cow), [push(0.35)], unloaded))).toBe(cow.feetPosition)
+    expect(feetOf(planMobKnockbackRoster(rosterOf(cow), [push(0)], port))).toStrictEqual(cow.feetPosition)
     expect(planMobKnockbackRoster(shulker, [], port)).toBe(shulker)
     const unreadable = { ...port, physics: { ...port.physics, stepHeight: BlockLength(-1) } }
     expect(feetOf(planMobKnockbackRoster(rosterOf(cow), [push(0.35)], unreadable))).toBe(cow.feetPosition)
