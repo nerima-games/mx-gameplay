@@ -20,6 +20,7 @@ import {
   type MobMovementWorldPort,
   type MobPathCell,
   type MobPathProfile,
+  DEFAULT_MOB_MOVEMENT_SETTINGS,
 } from '@nerima-games/mc-sim'
 import { Equal, Result, Schema } from 'effect'
 import { entityMovementDimensionsOf } from './entity-dimensions.js'
@@ -234,8 +235,11 @@ const MOVEMENT_DELTA_SECS = 0.05
 const PATHLESS_SAFE_DROP_BLOCKS = 3
 
 const isWaterAt = (world: MobMovementWorldAdapter, x: number, y: number, z: number): boolean => {
-  const sample = world.cellAt({ x: BlockAxis(x), y: BlockAxis(y), z: BlockAxis(z) })
-  return Result.isSuccess(sample) && sample.success._tag === 'Loaded' && sample.success.properties.fluid === 'water'
+  // A stored body can lie outside the block grid; mc-sim's step is what reports that.
+  const cell = Result.all({ x: BlockAxis.result(x), y: BlockAxis.result(y), z: BlockAxis.result(z) })
+  if (Result.isFailure(cell)) return false
+  const sample = world.cellAt(cell.success)
+  return Result.isSuccess(sample) && isWaterCell(sample.success)
 }
 
 /**
@@ -249,7 +253,7 @@ export const swimmingMobState = (state: MobMovementState, world: MobMovementWorl
   const feet = state.body.y - state.profile.height / 2
   const y = Math.floor(feet + 1e-9)
   if (!isWaterAt(world, x, y, z)) return state
-  const slowed = { ...state, movementSpeed: (state.movementSpeed ?? 2.5) * WATER_SPEED_FACTOR }
+  const slowed = { ...state, movementSpeed: (state.movementSpeed ?? DEFAULT_MOB_MOVEMENT_SETTINGS.movementSpeed) * WATER_SPEED_FACTOR }
   const submerged = isWaterAt(world, x, y + 1, z)
   if ((!submerged && !isWaterAt(world, x, y - 1, z)) || state.body.vy > SWIM_RISE_BLOCKS_PER_SECOND) return slowed
   const rise = submerged
@@ -286,7 +290,7 @@ export const stepSpiderWithoutPath = (
   const dz = state.goal.z + 0.5 - state.body.z
   const distance = Math.hypot(dx, dz)
   if (distance <= state.profile.width / 2) return stepMobWithoutPath(state, world)
-  const speed = state.movementSpeed ?? 2.5
+  const speed = state.movementSpeed ?? DEFAULT_MOB_MOVEMENT_SETTINGS.movementSpeed
   const vx = BlocksPerSecond(dx / distance * speed)
   const vz = BlocksPerSecond(dz / distance * speed)
   const options = {
@@ -295,25 +299,29 @@ export const stepSpiderWithoutPath = (
     halfHeight: HalfHeight(state.profile.height / 2),
     stepHeight: BlockLength(1),
   }
-  const walked = stepBody({ ...state.body, vx, vz }, DeltaTimeSecs(MOVEMENT_DELTA_SECS), options)
-  if (Result.isFailure(walked)) return Result.fail({ _tag: 'PathlessPhysicsFailure' })
-  const advanced = Math.hypot(walked.success.body.x - state.body.x, walked.success.body.z - state.body.z)
-  if (advanced < speed * MOVEMENT_DELTA_SECS / 2) {
-    // Straight up: a body touching a wall and pushed into it does not move at all.
-    const climbed = stepBody({ ...state.body, vx: BlocksPerSecond(0), vz: BlocksPerSecond(0), vy: BlocksPerSecond(speed) },
-      DeltaTimeSecs(MOVEMENT_DELTA_SECS), options)
-    if (Result.isFailure(climbed)) return Result.fail({ _tag: 'PathlessPhysicsFailure' })
-    return Result.succeed({ ...state, body: climbed.success.body, isGrounded: climbed.success.isGrounded })
-  }
-  const { body, isGrounded } = walked.success
-  const y = Math.floor(body.y - state.profile.height / 2 + 1e-9)
-  const centre = safeFooting(world, Math.floor(body.x), y, Math.floor(body.z))
-  const front = safeFooting(world,
-    Math.floor(body.x + dx / distance * state.profile.width / 2), y,
-    Math.floor(body.z + dz / distance * state.profile.width / 2))
-  return centre === 'harmful' || front === 'harmful' || (centre !== 'safe' && front !== 'safe')
-    ? stepMobWithoutPath(state, world)
-    : Result.succeed({ ...state, body, isGrounded })
+  const step = (body: MobMovementState['body']) => Result.mapError(
+    stepBody(body, DeltaTimeSecs(MOVEMENT_DELTA_SECS), options),
+    () => ({ _tag: 'PathlessPhysicsFailure' as const }),
+  )
+  return Result.flatMap(step({ ...state.body, vx, vz }), (walked) => {
+    const advanced = Math.hypot(walked.body.x - state.body.x, walked.body.z - state.body.z)
+    if (advanced < speed * MOVEMENT_DELTA_SECS / 2) {
+      // Straight up: a body touching a wall and pushed into it does not move at all.
+      return Result.map(
+        step({ ...state.body, vx: BlocksPerSecond(0), vz: BlocksPerSecond(0), vy: BlocksPerSecond(speed) }),
+        (climbed) => ({ ...state, body: climbed.body, isGrounded: climbed.isGrounded }),
+      )
+    }
+    const { body, isGrounded } = walked
+    const y = Math.floor(body.y - state.profile.height / 2 + 1e-9)
+    const centre = safeFooting(world, Math.floor(body.x), y, Math.floor(body.z))
+    const front = safeFooting(world,
+      Math.floor(body.x + dx / distance * state.profile.width / 2), y,
+      Math.floor(body.z + dz / distance * state.profile.width / 2))
+    return centre === 'harmful' || front === 'harmful' || (centre !== 'safe' && front !== 'safe')
+      ? stepMobWithoutPath(state, world)
+      : Result.succeed({ ...state, body, isGrounded })
+  })
 }
 
 /** Whether a walker of this size can end a path at `cell`, by mc-sim's rule. */

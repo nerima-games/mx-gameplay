@@ -367,8 +367,8 @@ const undeadDaylightFacts = (
       const feetZ = BlockAxis.result(Math.floor(entity.feetPosition.z))
       const headY = BlockAxis.result(Math.floor(entity.feetPosition.y + PLAYER_DIMENSIONS.eyeHeight))
       if (Result.isFailure(feetX) || Result.isFailure(feetY) || Result.isFailure(feetZ) || Result.isFailure(headY)) {
-        // Claiming water stops a burn; for any other mob an unreadable cell says nothing.
-        if (burnsByDay(entity.kind)) facts.set(entity.id, { exposed: false, inWater: true })
+        // Claiming water stops a burn; any other mob senses nothing in an unreadable cell.
+        facts.set(entity.id, { exposed: false, inWater: burnsByDay(entity.kind) })
         continue
       }
       const cellPosition = { x: feetX.success, y: feetY.success, z: feetZ.success }

@@ -1,10 +1,12 @@
 import { describe, expect, it } from '@effect/vitest'
 import { DeltaTimeSecs, EntityHealthPoints, EntitySerial, NonNegativeTickCount, RandomSeed, SimulationTick, blockIdOf, type BlockType } from '@nerima-games/mc-kernel'
 import { EntityId, EntityKind } from '@nerima-games/mc-sim'
+import { BlocksPerSecond } from '@nerima-games/mc-physics'
 import { Effect, Option, Result } from 'effect'
 import { openChunkWindow } from '../src/domain/chunk-window.js'
 import {
   hostileMobSnapshot,
+  planEndermanTeleportRoster,
   planMobDamageRoster,
   planMobMovementRoster,
   planMobRosterSweep,
@@ -13,7 +15,7 @@ import {
   type MobEntity,
   type MobRoster,
 } from '../src/domain/entities/mob-frame.js'
-import { mobMovementWorldFromChunkWindow } from '../src/domain/entities/mob-movement-world.js'
+import { initialMobMovementState, mobMovementWorldFromChunkWindow, stepSpiderWithoutPath, swimmingMobState } from '../src/domain/entities/mob-movement-world.js'
 import { makeInMemoryWorld } from '../src/domain/in-memory-world.js'
 import { initialEcosystemMobState } from '../src/domain/mob/mob-ecosystem.js'
 import { chunkCoord, position } from './support/coordinate-fixtures.js'
@@ -67,6 +69,16 @@ describe('J-07 zombified piglins', () => {
 describe('J-04 spiders', () => {
   it('remembers a blow from the player', () => {
     expect(provokedOf(hit(rosterWith(mobAt('spider', 'spider', 0, 64, 0)), 'spider', 1, 'mob', 'player'))).toStrictEqual([true])
+  })
+})
+
+describe('a second blow on a provoked mob', () => {
+  const provoked = { ...initialEcosystemMobState(), provoked: true }
+
+  it.each([['bare', provoked], ['snapshot', hostileMobSnapshot(provoked)]] as const)('keeps the %s state', (_name, behaviour) => {
+    const [after] = hit(rosterWith(mobAt('spider', 'spider', 0, 64, 0, behaviour)), 'spider', 1, 'mob', 'player').entities
+
+    expect(after!.behaviour).toStrictEqual(behaviour)
   })
 })
 
@@ -163,5 +175,97 @@ describe('J-11 water', () => {
     const path = yield* walk(channel('lava', 1), zombie(), position(8.5, 64, 15.5), 300)
 
     expect(Math.max(...path.map(({ z }) => z))).toBeLessThan(4)
+  }))
+})
+
+const waterWorld = (blocks: Map<string, ReturnType<typeof idOf>>) =>
+  Effect.gen(function* () {
+    const { chunkStore } = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,-1', '0,0', '0,1'] } })
+    const window = yield* openChunkWindow(chunkStore, [chunkCoord(0, -1), chunkCoord(0, 0), chunkCoord(0, 1)])
+    return mobMovementWorldFromChunkWindow(window)
+  })
+
+const bodyAt = (kind: string, y: number, z: number, goalZ: number) => {
+  const state = initialMobMovementState(EntityId(kind), EntityKind(kind), position(8.5, y, z), position(8.5, 64, goalZ))
+  if (state === undefined) throw new Error('the fixture goal is in the block grid')
+  return state
+}
+
+describe('a walker in water', () => {
+  it.effect('leaves a jump alone', () => Effect.gen(function* () {
+    const world = yield* waterWorld(channel('water', 2))
+    const state = bodyAt('zombie', 63, 5.5, 15.5)
+    const jumping = { ...state, body: { ...state.body, vy: BlocksPerSecond(5) } }
+
+    expect(swimmingMobState(jumping, world)).toStrictEqual({ ...jumping, movementSpeed: 1.25 })
+  }))
+
+  it.effect('rises while its head is under', () => Effect.gen(function* () {
+    const world = yield* waterWorld(channel('water', 2))
+    const under = bodyAt('zombie', 62, 5.5, 15.5)
+
+    expect(swimmingMobState(under, world).body.vy).toBeGreaterThan(2)
+  }))
+
+  it.effect('keeps the default speed of a stored state that has none', () => Effect.gen(function* () {
+    const world = yield* waterWorld(channel('water', 1))
+    const { movementSpeed: _speed, ...movement } = bodyAt('zombie', 63, 5.5, 15.5)
+    const roster = rosterWith(mobAt('zombie', 'zombie', 8.5, 63, 5.5,
+      { ...initialEcosystemMobState(), movementGoal: position(8.5, 64, 15.5), movement }))
+    const [after] = Result.getOrThrow(planMobMovementRoster(roster, undefined, world, SimulationTick(1), 'overworld',
+      observation)).roster.entities
+
+    expect(after!.behaviour).toMatchObject({ movement: { movementSpeed: 2, body: { vz: 1 } } })
+  }))
+})
+
+describe('a spider without a path', () => {
+  const advance = (blocks: Map<string, ReturnType<typeof idOf>>, state: ReturnType<typeof bodyAt>) =>
+    Effect.map(waterWorld(blocks), (world) => Result.getOrThrow(stepSpiderWithoutPath(state, world)))
+
+  it.effect('walks on ground but not into lava', () => Effect.gen(function* () {
+    const onStone = yield* advance(channel('stone', 1), bodyAt('spider', 64, 2.5, 15.5))
+    const beforeLava = yield* advance(channel('lava', 1), bodyAt('spider', 64, 3.2, 15.5))
+
+    expect(onStone.body.z).toBeGreaterThan(2.5)
+    expect(beforeLava.body.z).toBe(3.2)
+  }))
+
+  it.effect('reports a body the physics step cannot take', () => Effect.gen(function* () {
+    const world = yield* waterWorld(channel('stone', 1))
+    const state = bodyAt('spider', 64, 2.5, 15.5)
+    const outside = { ...state, body: { ...state.body, x: Number.MAX_SAFE_INTEGER + 1 } }
+
+    expect(Result.isFailure(stepSpiderWithoutPath(outside, world))).toBe(true)
+  }))
+
+  it.effect('stays put once over its goal', () => Effect.gen(function* () {
+    const state = bodyAt('spider', 64, 2.5, 2.5)
+    const { movementSpeed: _speed, ...slowless } = state
+
+    expect((yield* advance(channel('stone', 1), state)).body.z).toBe(2.5)
+    expect((yield* advance(channel('stone', 1), { ...slowless, goal: bodyAt('spider', 64, 2.5, 15.5).goal })).body.z)
+      .toBeGreaterThan(2.5)
+  }))
+})
+
+describe('J-06 an enderman after a teleport', () => {
+  it.effect('drops the body it had, so it is not carried back', () => Effect.gen(function* () {
+    const blocks = new Map<string, ReturnType<typeof idOf>>()
+    fill(blocks, [-48, 47], [63, 63], [-48, 47], 'stone')
+    const chunks = Array.from({ length: 36 }, (_, index) => [index % 6 - 3, Math.floor(index / 6) - 3] as const)
+    const { chunkStore } = yield* makeInMemoryWorld<MobBehaviour>({
+      world: { blocks, loaded: chunks.map(([cx, cz]) => `${cx},${cz}`) },
+    })
+    const roster = rosterWith(mobAt('enderman', 'enderman', 0.5, 64, 0.5,
+      hostileMobSnapshot(STEADY_ENDERMAN, { movement: bodyAt('enderman', 64, 0.5, 4.5) })))
+    const swept = planMobRosterSweep(roster, {
+      target: position(20, 64, 0), simulationTick: SimulationTick(1), dt: DeltaTimeSecs(0.05), endermanGaze: observation,
+      undeadDaylight: new Map([[EntityId('enderman'), { exposed: false, inWater: true }]]),
+    }, RandomSeed(1))
+    const [after] = (yield* planEndermanTeleportRoster(swept.roster, chunkStore, swept.teleports)).roster.entities
+
+    expect(after!.feetPosition).not.toStrictEqual(position(0.5, 64, 0.5))
+    expect(after!.behaviour).not.toHaveProperty('movement')
   }))
 })

@@ -7967,4 +7967,18 @@ describe('mobs that read their surroundings', () => {
 
     expect(Math.hypot(moved!.feetPosition.x - 8.5, moved!.feetPosition.z - 0.5)).toBeGreaterThan(4)
   })
+
+  it('an enderman outside the block grid senses nothing and stays', async () => {
+    const feetPosition = position(PositionAxis(Number.MAX_VALUE), PositionAxis(64), PositionAxis(0))
+    const harness = await Effect.runPromise(makeHarness({
+      entity: {
+        id: EntityId('test:distant-enderman'), kind: ENDERMAN_KIND, dimension: 'overworld', feetPosition,
+        healthPoints: EntityHealthPoints(40), behaviour: STEADY_ENDERMAN,
+      },
+    }))
+    await harness.run(makeDeltaTimeSecs(0.05))
+    const [after] = (await Effect.runPromise(strictRoster(harness.coordinator))).state.entities
+
+    expect(after!.feetPosition).toStrictEqual(feetPosition)
+  })
 })
