@@ -297,6 +297,8 @@ describe('digging decisions', () => {
     expect(step([cube(9, 7, 8, 'lava')])).toEqual({ _tag: 'Refused' })
     expect(step([...floor, ...wallOf(9, 8, 'bedrock')])).toEqual({ _tag: 'Refused' })
     expect(stairStep(see({ blocks: [cube(9, 62, 8, 'lava')] }), 'down', 0, undefined)).toEqual({ _tag: 'Refused' })
+    expect(stairStep(see({ blocks: [cube(8, 63, 8, 'stone')] }), 'down', 0, undefined)).toEqual({ _tag: 'Refused' })
+    expect(stairStep(see({ blocks: [cube(8, 63, 8, 'stone'), cube(9, 62, 8, 'stone')] }), 'down', 0, undefined)).toMatchObject({ intent: { _tag: 'Walk', destination: { x: 9.5, y: 63 } } })
   })
 
   it('keeps the last of an iron or diamond pickaxe for what only it can mine', () => {
