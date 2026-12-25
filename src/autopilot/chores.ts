@@ -21,6 +21,9 @@ export const MEAT_STOCK = 8
 /** Eating stops here; a fuller bar would waste the meat. */
 export const FED_HUNGER = 18
 const FLEE_DISTANCE = ExplorationDistance(8)
+/** Walks away that gain less than this are misses, and so many of them in a row mean the way is barred. */
+const FLEE_HEADWAY = 1
+const FLEE_MISSES = 3
 /** An attacker this near can be struck from where the player stands. */
 const STRIKE_DISTANCE = ExplorationDistance(2.5)
 const SWORDS = ['diamond_sword', 'iron_sword', 'stone_sword', 'wooden_sword'] as const
@@ -44,7 +47,8 @@ const cookSecs = (input: string) => Number(Option.getOrThrow(Arr.findFirst(VANIL
 
 type Entity = AutopilotObservation['entities'][number]
 
-export type Chore = (memory: AutopilotMemory, observation: AutopilotObservation, lastOutcome: AutopilotOutcome | undefined) => AutopilotDecision
+/** `sighted` still has the targets the exploring layer has given up on, which `observation` leaves out. */
+export type Chore = (memory: AutopilotMemory, observation: AutopilotObservation, lastOutcome: AutopilotOutcome | undefined, sighted?: AutopilotObservation) => AutopilotDecision
 
 const count = (observation: AutopilotObservation, item: ItemType): number => observation.storage.inventory.slots.reduce((sum, slot) => sum + (slot?.item === item ? slot.count : 0), 0)
 export type MeatCount = number & Brand.Brand<'MeatCount'>
@@ -82,6 +86,22 @@ export const resumeElement = (interrupted: AutopilotMemory, detour: AutopilotMem
   return { ...detour, objective: interrupted.objective, exploration: { ...detour.exploration, visited, ...(stairs === undefined ? {} : { stairs }), ...(lowest === undefined ? {} : { lowest }), ...(tunnel === undefined ? {} : { tunnel }) } }
 }
 
+/**
+ * Take up what an interruption left half done: a load in the furnace, or poured
+ * water still to be taken back. An action that failed did not begin its phase.
+ */
+export const resumePhases = (interrupted: AutopilotMemory, restarted: AutopilotMemory, failed: boolean): AutopilotMemory => {
+  const { smeltPhase } = (failed ? interrupted.exploration?.last?.before : undefined) ?? interrupted
+  const { pour, exploration } = interrupted
+  const batch = exploration?.batch
+  return {
+    ...restarted,
+    ...(smeltPhase === undefined ? {} : { smeltPhase }),
+    ...(pour === undefined ? {} : { pour }),
+    ...(batch === undefined || restarted.exploration === undefined ? {} : { exploration: { ...restarted.exploration, batch } }),
+  }
+}
+
 /** Take the staircase on another way, away from where it had led. */
 export const turnStairs = (memory: AutopilotMemory): AutopilotMemory => {
   const stairs = memory.exploration?.stairs
@@ -113,15 +133,18 @@ const placeBeside = (memory: AutopilotMemory, observation: AutopilotObservation,
   return holding(memory, observation, item) ?? continueWith(memory, { _tag: 'Place', target: blockPosition(support.position.x, BlockAxis(support.position.y + 1), support.position.z) })
 }
 
+const breakLog = (memory: AutopilotMemory, observation: AutopilotObservation): AutopilotDecision => {
+  const log = nearestSeen(observation, 'oak_log')
+  return log === undefined ? { _tag: 'GaveUp', memory, reason: 'NoVisibleLog' } : continueWith(memory, { _tag: 'Break', target: log.position })
+}
+
 const logsToPlanks = (memory: AutopilotMemory, observation: AutopilotObservation): AutopilotDecision =>
-  count(observation, 'oak_log') > 0 ? continueWith(memory, { _tag: 'Craft', grid: planksGrid }) : { _tag: 'GaveUp', memory, reason: 'NoVisibleLog' }
+  count(observation, 'oak_log') > 0 ? continueWith(memory, { _tag: 'Craft', grid: planksGrid }) : breakLog(memory, observation)
 
 /** Gather what the way down uses up and does not offer: a table and wood. */
 export const decidePack: Chore = (memory, observation) => {
   if (count(observation, 'crafting_table') === 0) return count(observation, 'oak_planks') >= 4 ? continueWith(memory, { _tag: 'Craft', grid: tableGrid }) : logsToPlanks(memory, observation)
-  if (count(observation, 'oak_log') >= LOG_STOCK) return { _tag: 'Finished', memory }
-  const log = nearestSeen(observation, 'oak_log')
-  return log === undefined ? { _tag: 'GaveUp', memory, reason: 'NoVisibleLog' } : continueWith(memory, { _tag: 'Break', target: log.position })
+  return count(observation, 'oak_log') >= LOG_STOCK ? { _tag: 'Finished', memory } : breakLog(memory, observation)
 }
 
 /** Fill the bucket, since there is no water where the lava is. */
@@ -241,7 +264,8 @@ export const attackerInReach = (observation: AutopilotObservation, attackers: Re
 export const decideStrike = (attackers: ReadonlyArray<EntityKind>): Chore => {
   let struck = false
   return (memory, observation, lastOutcome) => {
-    if (struck) return lastOutcome?._tag === 'Completed' ? { _tag: 'Finished', memory } : { _tag: 'GaveUp', memory, reason: 'SearchExhausted' }
+    if (lastOutcome !== undefined && lastOutcome._tag !== 'Completed') return { _tag: 'GaveUp', memory, reason: 'SearchExhausted' }
+    if (struck) return { _tag: 'Finished', memory }
     const attacker = attackerInReach(observation, attackers)
     if (attacker === undefined) return { _tag: 'Finished', memory }
     const sword = SWORDS.find((item) => count(observation, item) > 0)
@@ -264,12 +288,22 @@ export const decideRetreat = (heading: Heading): Chore => {
   }
 }
 
-/** Walk directly away from the nearest of the threats given until it is far enough off. */
-export const decideFlee = (threats: ReadonlyArray<EntityKind>): Chore => (memory, observation) => {
-  const feet = observation.pose.feetPosition
-  const threat = nearestThreat(observation, threats, FLEE_DISTANCE)
-  if (threat === undefined) return { _tag: 'Finished', memory }
-  const dx = feet.x - threat.position.x, dz = feet.z - threat.position.z
-  const length = Math.hypot(dx, dz) || 1
-  return continueWith(memory, { _tag: 'Walk', destination: position(PositionAxis(feet.x + dx / length * FLEE_DISTANCE), PositionAxis(feet.y), PositionAxis(feet.z + dz / length * FLEE_DISTANCE)) })
+/**
+ * Walk directly away from the nearest of the threats given until it is far enough
+ * off, or until walking gets nowhere. One given up on as a target is still a threat.
+ */
+export const decideFlee = (threats: ReadonlyArray<EntityKind>): Chore => {
+  let from: AutopilotObservation['pose']['feetPosition'] | undefined
+  let misses = 0
+  return (memory, observation, _lastOutcome, sighted = observation) => {
+    const feet = sighted.pose.feetPosition
+    const threat = nearestThreat(sighted, threats, FLEE_DISTANCE)
+    if (threat === undefined) return { _tag: 'Finished', memory }
+    misses = from !== undefined && Math.hypot(feet.x - from.x, feet.z - from.z) < FLEE_HEADWAY ? misses + 1 : 0
+    if (misses >= FLEE_MISSES) return { _tag: 'GaveUp', memory, reason: 'SearchExhausted' }
+    from = feet
+    const dx = feet.x - threat.position.x, dz = feet.z - threat.position.z
+    const length = Math.hypot(dx, dz) || 1
+    return continueWith(memory, { _tag: 'Walk', destination: position(PositionAxis(feet.x + dx / length * FLEE_DISTANCE), PositionAxis(feet.y), PositionAxis(feet.z + dz / length * FLEE_DISTANCE)) })
+  }
 }

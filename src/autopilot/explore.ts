@@ -456,7 +456,8 @@ const reachable = (context: Context, seen: AutopilotObservation, memory: Inner, 
   return act(context, memory, intent)
 }
 
-type Decide = (memory: AutopilotMemory, observation: AutopilotObservation, lastOutcome: AutopilotOutcome | undefined) => AutopilotDecision
+/** `sighted` is the observation with the banned targets still in it. */
+type Decide = (memory: AutopilotMemory, observation: AutopilotObservation, lastOutcome: AutopilotOutcome | undefined, sighted: AutopilotObservation) => AutopilotDecision
 
 /**
  * Decide as `inner` does, but search where it gives up and retry where an action
@@ -464,7 +465,7 @@ type Decide = (memory: AutopilotMemory, observation: AutopilotObservation, lastO
  */
 export const decideExploring = (memory: AutopilotMemory, observation: AutopilotObservation, lastOutcome: AutopilotOutcome | undefined, inner: Decide = decideAutopilot): AutopilotDecision => {
   const { exploration, ...kept } = memory
-  if (exploration === undefined) return inner(memory, observation, lastOutcome)
+  if (exploration === undefined) return inner(memory, observation, lastOutcome, observation)
   const last = exploration.last
   const selected = lastOutcome?._tag === 'Completed' ? lastOutcome.selected : undefined
   let current: Inner = selected === undefined ? kept : { ...kept, selected }
@@ -513,7 +514,7 @@ export const decideExploring = (memory: AutopilotMemory, observation: AutopilotO
   const sealing = seal(context)
   if (sealing !== undefined) return sealing
   const seen = seenBy(observation, updated)
-  const decision = inner({ ...current, exploration: updated }, seen, undefined)
+  const decision = inner({ ...current, exploration: updated }, seen, undefined, observation)
   const { exploration: chosen = updated, ...next } = decision.memory
   const after: Context = { ...context, exploration: chosen }
   if (decision._tag === 'Finished') return { _tag: 'Finished', memory: { ...next, exploration: chosen } }

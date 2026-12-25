@@ -31,7 +31,7 @@ export type BotOptions = Readonly<{
   session?: BotSession
 }>
 
-export const runProgressionBot = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, objective: AutopilotObjective, seed: RandomSeed, until?: (observation: AutopilotObservation, memory: AutopilotMemory) => boolean, options: BotOptions = {}): Effect.Effect<Exclude<AutopilotDecision, { readonly _tag: 'Continue' }> | { readonly _tag: 'Stopped'; readonly memory: AutopilotMemory; readonly observation: AutopilotObservation }, WorldCommitCoordinatorError | Schema.SchemaError | Effect.Error<HeadlessRuntime["state"]["survivalHunger"]["snapshot"]>> => Effect.gen(function* () {
+export const runProgressionBot = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, objective: AutopilotObjective, seed: RandomSeed, until?: (observation: AutopilotObservation, memory: AutopilotMemory) => boolean, options: BotOptions = {}): Effect.Effect<Exclude<AutopilotDecision, { readonly _tag: 'Continue' }> | { readonly _tag: 'Stopped'; readonly memory: AutopilotMemory; readonly observation: AutopilotObservation; readonly lastOutcome: AutopilotOutcome | undefined }, WorldCommitCoordinatorError | Schema.SchemaError | Effect.Error<HeadlessRuntime["state"]["survivalHunger"]["snapshot"]>> => Effect.gen(function* () {
   let memory = options.memory ?? startAutopilot(objective, seed)
   let lastOutcome: AutopilotOutcome | undefined
   const session = options.session ?? makeBotSession()
@@ -64,7 +64,7 @@ export const runProgressionBot = (runtime: HeadlessRuntime, stores: ChunkStoreRe
       if (!fresh) session.distant = { dimension, x, z, tick: frame.tick, blocks: distant.blocks }
       observation = { ...near, distant }
     }
-    if (until?.(observation, memory)) return { _tag: 'Stopped', memory, observation }
+    if (until?.(observation, memory)) return { _tag: 'Stopped', memory, observation, lastOutcome }
     // A chore does not take the slot over from the outcome as the stage rules do.
     if (lastOutcome?._tag === 'Completed' && lastOutcome.selected !== undefined) memory = { ...memory, selected: lastOutcome.selected }
     const decision = memory.exploration === undefined ? decide(memory, observation, lastOutcome) : decideExploring(memory, observation, lastOutcome, decide)

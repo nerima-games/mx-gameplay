@@ -7,7 +7,7 @@ import { isNight, PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, time
 import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { Effect } from 'effect'
 import { constructShelter } from '../../scripts/balance/shelter.js'
-import { afloat, attackerInReach, cookedMeat, decideEat, decideFetchWater, decideFlee, decidePack, decideRetreat, decideReturnTo, decideSparePickaxe, decideStockMeat, decideStrike, FED_HUNGER, keepStairs, nearestThreat, nextElementMemory, resumeElement, turnStairs, type Chore, wantsSparePickaxe } from '../../src/autopilot/chores.js'
+import { afloat, attackerInReach, cookedMeat, decideEat, decideFetchWater, decideFlee, decidePack, decideRetreat, decideReturnTo, decideSparePickaxe, decideStockMeat, decideStrike, FED_HUNGER, keepStairs, nearestThreat, nextElementMemory, resumeElement, resumePhases, turnStairs, type Chore, wantsSparePickaxe } from '../../src/autopilot/chores.js'
 import { startAutopilot, type AutopilotMemory, type AutopilotObjective } from '../../src/autopilot/decide.js'
 import { HEADINGS, stairStep, type Heading } from '../../src/autopilot/dig.js'
 import { ExplorationDistance, startExploration } from '../../src/autopilot/explore.js'
@@ -58,6 +58,8 @@ const UNDERGROUND_DEPTH = 10
 const WAIT_TICKS = 200
 /** Losing this much between two decisions, while fed, is a blow. */
 const BLOW_DAMAGE = 2
+/** So many interruptions in a row without a tick going by would go on for ever. */
+const IDLE_INTERRUPTS = 8
 /** Far more steps than any shaft or staircase dug near the surface needs. */
 const CLIMB_LIMIT = 200
 
@@ -166,8 +168,9 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
   /** Where the player last stood on the ground, and whether they are swimming now. */
   let ashore: Readonly<{ x: PositionAxis; z: PositionAxis }> = start.pose.feetPosition
   let swimming = false
-  const attempt = (objective: AutopilotObjective, chore: Chore | undefined, interruptible: boolean, exploring = true) => Effect.gen(function* () {
-    const next = keepStairs(memory, nextElementMemory(memory, objective))
+  const attempt = (objective: AutopilotObjective, chore: Chore | undefined, interruptible: boolean, exploring = true, resumed?: Readonly<{ memory: AutopilotMemory; failed: boolean }>) => Effect.gen(function* () {
+    const restarted = keepStairs(memory, nextElementMemory(memory, objective))
+    const next = resumed === undefined ? restarted : resumePhases(resumed.memory, restarted, resumed.failed)
     const { exploration, ...plain } = next
     let interrupt: Interrupt | undefined
     const result = yield* runProgressionBot(runtime, stores, objective, seed, (observation, current) => {
@@ -189,12 +192,6 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
     // Nothing can be dug in open water, however far the shelter's own search for a column goes.
     if (swimming) yield* attempt({ start: stage('morning'), end: stage('morning') }, decideReturnTo(ashore), false, false)
     const built = yield* constructShelter(runtime, stores.forDimension('overworld'), { finishAfterDusk: true })
-    const top = memory.exploration?.stairs?.top
-    if (built.status !== 'closed' && top !== undefined && (yield* poseOf(runtime)).feetPosition.y < top) {
-      // A staircase has walls and a roof of its own; only the way in is open.
-      const sat = yield* attempt({ start: stage('morning'), end: stage('morning') }, waitForMorning(), false, false)
-      return sat.result._tag === 'Finished' ? undefined : 'the night on the stairs did not end'
-    }
     if (built.status !== 'closed') return built.reason
     options.note?.({ type: 'shelter', tick: (yield* runtime.observe).tick, position: built.position })
     // The shelter picked up its own tool, so what was in hand is no longer known.
@@ -203,8 +200,9 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
     const night = { start: stage('morning'), end: stage('morning') }
     const waited = yield* attempt(night, waitForMorning(), false, false)
     if (waited.result._tag !== 'Finished') return 'the night in the shelter did not end'
-    const climbed = yield* attempt(night, climbTo(built.position.y + 3), false, false)
-    return climbed.result._tag === 'Finished' ? undefined : 'could not climb out of the shelter'
+    // Where the way up is barred, what comes next cuts its own way out of the hollow.
+    yield* attempt(night, climbTo(built.position.y + 3), false, false)
+    return undefined
   })
 
   /** See the night through, in a bed when there is one. */
@@ -218,6 +216,7 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
   })
 
   let nights = 0
+  let idle = { tick: -1, count: 0 }
   for (const [index, element] of RUN_ELEMENTS.entries()) {
     const optional = EVENING.includes(element) && index < RUN_ELEMENTS.indexOf('first-night')
     const objective: AutopilotObjective = element === 'first-night' ? { start: stage('morning'), end: stage('morning') }
@@ -226,6 +225,7 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
       : element === 'fetch-water' ? { start: stage('bucket'), end: stage('bucket') }
       : { start: element, end: element }
     let skipped = false
+    let resumed: Parameters<typeof attempt>[4]
     for (;;) {
       if (element === 'first-night') {
         if (nights === 0) {
@@ -236,8 +236,14 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
         break
       }
       if (optional && nights > 0) { skipped = true; break }
-      const { result, interrupt } = yield* attempt(objective, CHORES[element], true)
+      const { result, interrupt } = yield* attempt(objective, CHORES[element], true, true, resumed)
       const interrupted = memory
+      if (result._tag === 'Stopped') {
+        const { tick } = result.observation
+        idle = { tick, count: tick === idle.tick ? idle.count + 1 : 0 }
+        if (idle.count >= IDLE_INTERRUPTS) return { _tag: 'GaveUp', reason: 'interrupted over and over without a tick going by', element }
+        resumed = { memory: interrupted, failed: result.lastOutcome !== undefined && result.lastOutcome._tag !== 'Completed' }
+      }
       if (interrupt === 'eat') {
         const eaten = yield* attempt(meal, decideEat, false)
         if (eaten.result._tag === 'GaveUp') return { _tag: 'GaveUp', reason: eaten.result.reason, element }
@@ -254,9 +260,8 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
         yield* attempt(objective, decideRetreat(interrupted.exploration!.stairs!.heading), false, false)
         memory = turnStairs(resumeElement(interrupted, memory))
       } else if (interrupt === 'tool') {
-        const made = yield* attempt(objective, decideSparePickaxe, false)
+        yield* attempt(objective, decideSparePickaxe, false)
         retooled = (yield* runtime.observe).tick + TOOL_REST_TICKS
-        if (made.result._tag === 'GaveUp') return { _tag: 'GaveUp', reason: made.result.reason, element }
         memory = resumeElement(interrupted, memory)
       } else if (interrupt === 'night') {
         const failure = yield* passNight()
