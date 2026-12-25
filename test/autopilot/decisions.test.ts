@@ -11,7 +11,7 @@ import { observeDistant, type AutopilotObservation } from '../../src/autopilot/o
 import type { MobBehaviour } from '../../src/domain/entities/mob-frame.js'
 import { GoalStageId } from '../../src/domain/goal-catalog.js'
 import { makeInMemoryWorld } from '../../src/domain/in-memory-world.js'
-import { interruptOf } from '../../apps/progression-bot/full-run.js'
+import { fleeFrom, interruptOf } from '../../apps/progression-bot/full-run.js'
 import { blockPosition } from '../support/coordinate-fixtures.js'
 
 type Item = Parameters<typeof itemStack>[0]
@@ -110,6 +110,13 @@ describe('chore decisions', () => {
     expect(flee(stage('cook-meat'), see(), undefined)._tag).toBe('Finished')
     expect(act(flee(stage('cook-meat'), see({ entities: [entity('zombie', 2, 8.5, 'far'), entity('zombie', 9.5, 8.5, 'near')] }), undefined))).toMatchObject({ destination: { x: 0.5, z: 8.5 } })
     expect(act(flee(stage('cook-meat'), see({ entities: [entity('zombie', 8.5, 8.5)] }), undefined))).toMatchObject({ destination: { x: 8.5, z: 8.5 } })
+  })
+
+  it('runs from a creeper until it no longer follows, and from the others only a little way', () => {
+    const seeing = (kind: string, away: number) => see({ entities: [entity(kind, 8.5 + away, 8.5)] })
+    const from = (kind: string) => (away: number) => fleeFrom(seeing(kind, 6))(stage('cook-meat'), seeing(kind, away), undefined)._tag
+    expect([6, 12, 16.5, 17.5].map(from('creeper'))).toEqual(['Continue', 'Continue', 'Continue', 'Finished'])
+    expect([6, 12].map(from('zombie'))).toEqual(['Continue', 'Finished'])
   })
 
   it('walks away from one it has given up attacking, but not for ever where the way is barred', () => {

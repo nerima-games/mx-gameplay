@@ -20,6 +20,7 @@ import { GoalStageId } from '../../src/domain/goal-catalog.js'
 import type { HeadlessRuntime } from '../../src/headless/runtime.js'
 import { GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../../src/stages/gameplay-owner-registrations.js'
 import { makeBotSession, runProgressionBot, type BotSession } from './main.js'
+import { CREEPER_DISTANCE } from './walk.js'
 
 export type RunElement = GoalStageId | 'first-night' | 'stock-meat' | 'pack' | 'fetch-water' | 'spare-swords' | 'eyes' | 'leave-nether'
 
@@ -43,8 +44,8 @@ const SHELTER_LEAD_TICKS = 1200
 const EAT_HEALTH = 12
 const EAT_HUNGER = 14
 const FLEE_HEALTH = 8
-/** A creeper is kept further off than it can light its fuse from, however healthy the player. */
-const CREEPER_DISTANCE = ExplorationDistance(8)
+/** A creeper follows a player up to 16 blocks off. */
+const SHAKEN_OFF_DISTANCE = ExplorationDistance(17)
 /** A flight that got nowhere is not tried again for this long. */
 const FLEE_REST_TICKS = 100
 /** A blow that could not land is not tried again for this long. */
@@ -88,6 +89,10 @@ const ATTACKERS = [...HOSTILE_KINDS.filter((kind) => kind === 'zombie'), ...OVER
 const threatened = (observation: AutopilotObservation): boolean =>
   (observation.vitals.healthPoints <= FLEE_HEALTH && observation.entities.some((entity) => HOSTILE_KINDS.includes(entity.kind)))
   || nearestThreat(observation, CREEPERS, CREEPER_DISTANCE) !== undefined
+
+/** Creepers are run from until they no longer follow; from the others, a little way is enough. */
+export const fleeFrom = (observation: AutopilotObservation): Chore =>
+  nearestThreat(observation, CREEPERS, CREEPER_DISTANCE) === undefined ? decideFlee(HOSTILE_KINDS) : decideFlee(CREEPERS, SHAKEN_OFF_DISTANCE)
 
 const nightFalls = (observation: AutopilotObservation): boolean => {
   if (observation.pose.feetPosition.dimension !== 'overworld') return false
@@ -266,8 +271,8 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
         const eaten = yield* attempt(meal, decideEat, false)
         if (eaten.result._tag === 'GaveUp') return { _tag: 'GaveUp', reason: eaten.result.reason, element }
         memory = resumeElement(interrupted, memory)
-      } else if (interrupt === 'flee') {
-        const fled = yield* attempt(meal, decideFlee(HOSTILE_KINDS), false)
+      } else if (interrupt === 'flee' && result._tag === 'Stopped') {
+        const fled = yield* attempt(meal, fleeFrom(result.observation), false)
         if (fled.result._tag === 'GaveUp') rested = (yield* runtime.observe).tick + FLEE_REST_TICKS
         // What it fled from still waits where the staircase had led.
         memory = turnStairs(resumeElement(interrupted, memory))

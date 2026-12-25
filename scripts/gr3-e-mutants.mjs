@@ -30,6 +30,8 @@ const every = [
   ['e4-i', 'src/autopilot/dig.ts', 'EDGE_SIGHT = 0.54', 'EDGE_SIGHT = 0.56', [T('decisions')]],
   ['e4-j', 'src/autopilot/observation.ts', 'level - y < GROUND_EPSILON', 'level === y', [T('bot')]],
   ['e5-j', 'src/autopilot/explore.ts', "\n  return takeStairs(context, 'down', underWay(stairs) ?", "\n  return takeStairs(context, 'down', stairs.refused > 0 ?", [T('decisions')]],
+  ['e6b-a', 'apps/progression-bot/full-run.ts', 'decideFlee(CREEPERS, SHAKEN_OFF_DISTANCE)', 'decideFlee(CREEPERS)', [T('decisions')]],
+  ['e6b-b', 'apps/progression-bot/walk.ts', 'company?.includes(id) !== true', 'false', [T('fight')]],
   ['e6-f', 'src/autopilot/explore.ts', "\n    return takeStairs(context, 'down', underWay(stairs) ?", "\n    return takeStairs(context, 'down', stairs.refused > 0 ?", [T('decisions')]],
 ]
 const mutants = every.filter((_, index) => index % shards === shard)
