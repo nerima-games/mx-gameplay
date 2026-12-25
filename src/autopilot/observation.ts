@@ -1,4 +1,4 @@
-import { BlockAxis, BlockIdSchema, BlockPositionSchema, EntityIdSchema, SimulationTickSchema, WorldPositionSchema, blockPosition, blockTypeOfId, resolvedBlockOfId } from '@nerima-games/mc-kernel'
+import { BlockAxis, BlockIdSchema, BlockPositionSchema, EntityIdSchema, PositionAxis, SimulationTickSchema, WorldPositionSchema, blockPosition, blockTypeOfId, resolvedBlockOfId } from '@nerima-games/mc-kernel'
 import { EntitySchema, type EntityKind, PlayerStorageSnapshotSchema, ReplicatedPlayerPoseSchema, TimeStateSchema, VitalsSchema } from '@nerima-games/mc-sim'
 import type { ChunkStoreApi } from '@nerima-games/mc-worldgen'
 import { Effect, Result, Schema } from 'effect'
@@ -39,9 +39,19 @@ type ObservationInput = Omit<AutopilotObservation, 'blocks' | 'entities'> & Read
   getBlock: ChunkStoreApi['getBlock']
 }>
 
+/** Landing can leave the feet this little below the top of the block stood on. */
+const GROUND_EPSILON = 0.001
+
+const onLevel = (pose: AutopilotObservation['pose']): AutopilotObservation['pose'] => {
+  const { y } = pose.feetPosition
+  const level = Math.ceil(y)
+  return level - y < GROUND_EPSILON ? { ...pose, feetPosition: { ...pose.feetPosition, y: PositionAxis(level) } } : pose
+}
+
 /** Restrict world observations to blocks and entities within sight of the player's eyes. */
 export const observeForAutopilot = (input: ObservationInput): Effect.Effect<AutopilotObservation> => Effect.gen(function* () {
-  const { x, y, z, dimension } = input.pose.feetPosition
+  const pose = onLevel(input.pose)
+  const { x, y, z, dimension } = pose.feetPosition
   const eye = { x, y: y + EYE_LEVEL_OFFSET, z }
   const cache = new Map<string, Awaited<Effect.Success<ReturnType<ChunkStoreApi['getBlock']>>>>()
   const read = (px: number, py: number, pz: number) => Effect.gen(function* () {
@@ -82,7 +92,7 @@ export const observeForAutopilot = (input: ObservationInput): Effect.Effect<Auto
   for (const entity of input.entities) {
     if (entity.position.dimension === dimension && (yield* visible(entity.position))) entities.push(entity)
   }
-  return { tick: input.tick, pose: input.pose, storage: input.storage, vitals: input.vitals, time: input.time, goals: input.goals, blocks, entities }
+  return { tick: input.tick, pose, storage: input.storage, vitals: input.vitals, time: input.time, goals: input.goals, blocks, entities }
 })
 
 const DISTANT_RANGE = 40

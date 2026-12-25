@@ -4,8 +4,8 @@ import { craftGrid, EntityKind, itemStack, PlayerStorageSnapshotSchema, Replicat
 import { Effect, Option, Result, Schema } from 'effect'
 import { afloat, attackerInReach, cookedMeat, decideEat, decideFetchWater, decideFlee, decidePack, decideRetreat, decideReturnTo, decideSparePickaxe, decideStockMeat, decideStrike, keepStairs, nextElementMemory, resumeElement, resumePhases, turnStairs, wantsSparePickaxe } from '../../src/autopilot/chores.js'
 import { startAutopilot, type AutopilotDecision, type AutopilotMemory } from '../../src/autopilot/decide.js'
-import { cellBefore, headingTowards, poolCellOf, stairStep, tunnelEnds, tunnelStep, type Column, type Heading } from '../../src/autopilot/dig.js'
-import { decideExploring, ExplorationCount, ExplorationKey, startExploration, type AutopilotExploration } from '../../src/autopilot/explore.js'
+import { cellBefore, HEADINGS, headingTowards, poolCellOf, stairStep, tunnelEnds, tunnelStep, type Column, type Heading } from '../../src/autopilot/dig.js'
+import { decideExploring, ExplorationCount, ExplorationDistance, ExplorationKey, startExploration, type AutopilotExploration } from '../../src/autopilot/explore.js'
 import type { AutopilotIntent } from '../../src/autopilot/intent.js'
 import { observeDistant, type AutopilotObservation } from '../../src/autopilot/observation.js'
 import type { MobBehaviour } from '../../src/domain/entities/mob-frame.js'
@@ -178,6 +178,7 @@ describe('chore decisions', () => {
     expect(taken.map((intent) => typeof intent === 'string' ? intent : intent._tag)).toEqual([...Array.from({ length: 12 }, () => 'Walk'), 'Finished'])
     expect(decideRetreat(0)({ ...memory, selected: slot(0) }, see(), undefined)._tag).toBe('Finished')
     expect(turnStairs(memory).exploration?.stairs).toEqual({ top: 70, heading: 1, refused: 0 })
+    expect(turnStairs(layered({ stairs: { top: BlockAxis(70), heading: 3, refused: ExplorationCount(1), ahead: ExplorationCount(5) } })).exploration?.stairs).toEqual({ top: 70, heading: 0, refused: 0 })
     expect(turnStairs(layered()).exploration?.stairs).toBeUndefined()
     expect(turnStairs(stage('logs'))).toEqual(stage('logs'))
   })
@@ -341,6 +342,10 @@ describe('exploring decisions', () => {
 
   it('makes room by cutting a wall or else stepping aside', () => {
     expect(act(lacking('NoPlacementSpace', see({ blocks: [cube(9, 64, 8, 'stone')] })))).toMatchObject({ _tag: 'Break' })
+    // A wall that would not be cut is left for the next one.
+    const barred = layered({ banned: { [ExplorationKey('block:9,64,8')]: SimulationTick(700) } })
+    expect(act(lacking('NoPlacementSpace', see({ blocks: [cube(9, 64, 8, 'stone'), cube(8, 64, 9, 'stone')] }), barred))).toMatchObject({ _tag: 'Break', target: { x: 8, z: 9 } })
+    expect(act(lacking('NoPlacementSpace', see({ blocks: [cube(9, 64, 8, 'stone')] }), barred))).toMatchObject({ _tag: 'Walk' })
     expect(act(lacking('NoWalkableFloor', see()))).toMatchObject({ _tag: 'Walk' })
     const ledge = layered({ banned: { [ExplorationKey('room:8,8')]: SimulationTick(700) } })
     expect(act(lacking('NoPlacementSpace', see({}, [['cobblestone', 4]]), { ...ledge, selected: slot(0) }))).toMatchObject({ _tag: 'Place', target: { y: 63 } })
@@ -492,6 +497,72 @@ describe('digging decisions', () => {
     expect(act(run({}, [...ground, ...wet, cube(8, 60, 8, 'bedrock')]))).toBe('SearchExhausted')
   })
 
+  it('goes further along the level each time before it looks for a way down again', () => {
+    const wet = [cube(10, 63, 8, 'water'), cube(8, 63, 10, 'water'), cube(6, 63, 8, 'water'), cube(8, 63, 6, 'water')]
+    const ground = [[9, 8], [8, 9], [7, 8], [8, 7]].map(([x, z]) => cube(x!, 63, z!, 'stone'))
+    const run = (stairs: Partial<NonNullable<AutopilotExploration['stairs']>>, blocks: AutopilotObservation['blocks'] = ground) => {
+      const decision = lacking('NoVisibleOre', see({ blocks }, pick), deep({ stairs: { top: BlockAxis(70), heading: 1, refused: ExplorationCount(0), ...stairs } }))
+      return { intent: act(decision), stairs: decision.memory.exploration?.stairs }
+    }
+    for (const [shifts, ahead] of [[0, 0], [3, 3], [15, 8]] as const) {
+      expect(run({ shifts: ExplorationCount(shifts) }, [...ground, ...wet])).toMatchObject({ intent: { _tag: 'Walk' }, stairs: { shifts: shifts + 1, ahead } })
+    }
+    // The floor on the way is left whole.
+    const along = { shifts: ExplorationCount(4), ahead: ExplorationCount(3) }
+    expect(run(along)).toMatchObject({ intent: { _tag: 'Walk', destination: { x: 8.5, y: 64, z: 9.5 } }, stairs: { shifts: 4, ahead: 2 } })
+    expect(run(along, [...ground, cube(8, 65, 9, 'stone')])).toMatchObject({ intent: { _tag: 'Break', target: { x: 8, y: 65, z: 9 } }, stairs: { shifts: 4, ahead: 3 } })
+    expect(run({ ...along, ahead: ExplorationCount(0) })).toMatchObject({ intent: { _tag: 'Break', target: { x: 8, y: 63, z: 9 } } })
+    // What bars the way ends the stretch, and so does a step that fails.
+    const barred = run(along, [...ground, cube(8, 64, 10, 'water')])
+    expect(barred.intent).toMatchObject({ _tag: 'Break', target: { x: 7, y: 63, z: 8 } })
+    expect(barred.stairs?.ahead).toBeUndefined()
+    const last = { tick: SimulationTick(99), before: deep(), intent: { _tag: 'Walk' as const, destination: at(8.5, 64, 9.5) }, key: ExplorationKey('stairs:along:3') }
+    const stopped = decideExploring(deep({ last, stairs: { top: BlockAxis(70), heading: 1, refused: ExplorationCount(0), ...along }, lowest: BlockAxis(8) }), see(), { _tag: 'Failed', reason: 'Blocked' }, (memory) => ({ _tag: 'Finished', memory }))
+    expect(stopped.memory.exploration?.stairs).toEqual({ top: 70, heading: 2, refused: 1, shifts: 4 })
+  })
+
+  it('lays the floor again where it finds a cave under it, and then looks another way', () => {
+    const over = (x: number) => see({ pose: poseAt(x, 64, 8.5), blocks: [cube(8, 63, 8, 'stone')] }, pick)
+    const laid = { intent: { _tag: 'Place', target: { x: 9, y: 63, z: 8 } } }
+    expect(stairStep(over(8.5), 'down', 0, 'cobblestone')).toMatchObject(laid)
+    expect(stairStep(over(8.5), 'down', 0, 'stone_pickaxe')).toMatchObject({ intent: { _tag: 'Select', location: slot(1) } })
+    // From the far half of the cell the player's own floor hides what lies below, so the edge comes first.
+    expect(stairStep(over(8.4), 'down', 0, 'cobblestone')).toMatchObject({ intent: { _tag: 'Walk', destination: { x: 8.85, y: 64, z: 8.5 } } })
+    expect(stairStep(over(8.4), 'down', 2, 'cobblestone')).toMatchObject({ intent: { _tag: 'Place', target: { x: 7 } } })
+    const run = (x: number) => lacking('NoVisibleOre', over(x), { ...deep(), selected: slot(1) })
+    expect(run(8.5)).toMatchObject({ ...laid, memory: { exploration: { stairs: { heading: 1, refused: 1 }, last: { key: 'block:9,62,8' } } } })
+    const nearer = run(8.4)
+    expect(nearer).toMatchObject({ intent: { _tag: 'Walk' }, memory: { exploration: { stairs: { heading: 0, refused: 0 } } } })
+    expect(nearer.memory.exploration?.last?.key).toBeUndefined()
+  })
+
+  it('lays the floor again although the stage rules would rather hold the pickaxe', () => {
+    const over = see({ pose: poseAt(8.5, 64, 8.5), blocks: [cube(8, 63, 8, 'stone')] }, [['wooden_pickaxe', 1], ['cobblestone', 8]])
+    const first = decideExploring(deep({}, 'stone-pickaxe'), over, undefined)
+    expect(first).toMatchObject({ intent: { _tag: 'Select', location: slot(1) } })
+    const second = decideExploring(first.memory, over, { _tag: 'Completed', selected: slot(1) })
+    expect(second).toMatchObject({ intent: { _tag: 'Place', target: { x: 9, y: 63, z: 8 } }, memory: { selected: slot(1) } })
+    // Once time has passed, the rules have their way again.
+    expect(decideExploring(first.memory, { ...over, tick: SimulationTick(over.tick + 1) }, { _tag: 'Completed', selected: slot(1) })).toMatchObject({ intent: { _tag: 'Select', location: slot(0) } })
+    const stone = { ...over, blocks: [...over.blocks, cube(10, 64, 8, 'stone')] }
+    expect(decideExploring(first.memory, stone, { _tag: 'Completed', selected: slot(1) })).toMatchObject({ intent: { _tag: 'Select', location: slot(0) } })
+  })
+
+  it('looks over the edge from the same distance on every side, and west and north of the origin too', () => {
+    for (const [heading, [dx, dz]] of HEADINGS.entries()) {
+      const from = (back: number) => stairStep(see({ pose: poseAt(-7.5 + dx * (0.5 - back), 64, -3.5 + dz * (0.5 - back)), blocks: [cube(-8, 63, -4, 'stone')] }, pick), 'down', heading as Heading, 'cobblestone')
+      expect(from(0.53)).toMatchObject({ intent: { _tag: 'Place', target: { x: -8 + dx, y: 63, z: -4 + dz } } })
+      expect(from(0.55)).toMatchObject({ intent: { _tag: 'Walk', destination: { x: -7.5 + dx * 0.35, y: 64, z: -3.5 + dz * 0.35 } } })
+    }
+  })
+
+  it('may go as many stretches again on each new level', () => {
+    const stairs = { top: BlockAxis(70), heading: 2 as Heading, refused: ExplorationCount(2), shifts: ExplorationCount(9) }
+    const at64 = (lowest: number) => decideExploring(deep({ stairs, lowest: BlockAxis(lowest) }), see(), undefined, (memory) => ({ _tag: 'Finished', memory })).memory.exploration?.stairs
+    expect(at64(65)).toEqual({ top: 70, heading: 2, refused: 0 })
+    expect(at64(64)).toEqual(stairs)
+  })
+
   it('counts refusals anew after each step taken', () => {
     const last = { tick: SimulationTick(99), before: deep(), intent: { _tag: 'UseItem' as const }, key: ExplorationKey('stairs:x') }
     const stairs = { top: BlockAxis(70), heading: 2 as Heading, refused: ExplorationCount(2) }
@@ -550,6 +621,11 @@ describe('digging decisions', () => {
     const again = run(104, out, []).memory
     expect(again.exploration?.stairs).toBeUndefined()
     expect(Object.keys(stuck(again, []).exploration?.banned ?? {})).toHaveLength(1)
+    // Each further region that cannot be walked to is climbed towards from twice as high.
+    const tried = (escapes: number) => Object.fromEntries(Array.from({ length: 6 }, (_, index) => [ExplorationKey(`region:overworld:9,${index}`), { best: ExplorationDistance(1), misses: ExplorationCount(0), ...(index < escapes ? { escaped: true as const } : {}) }]))
+    for (const [escapes, top] of [[1, 80], [2, 96], [3, 128], [6, 128]] as const) {
+      expect(stuck(layered({ approach: { key: ExplorationKey('region:overworld:9,7'), tried: tried(escapes) } })).exploration?.stairs?.top).toBe(top)
+    }
     // It is no staircase to go down by or to climb back to a station on.
     const deeper = lacking('NoVisibleOre', see({ blocks: hollow }, pick), out)
     expect(deeper.memory.exploration?.stairs?.escape).toBeUndefined()
