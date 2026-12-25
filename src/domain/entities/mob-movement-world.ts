@@ -308,7 +308,7 @@ export const stepSpiderWithoutPath = (
     if (advanced < speed * MOVEMENT_DELTA_SECS / 2) {
       // Straight up: a body touching a wall and pushed into it does not move at all.
       return Result.map(
-        step({ ...state.body, vx: BlocksPerSecond(0), vz: BlocksPerSecond(0), vy: BlocksPerSecond(speed) }),
+        step({ ...state.body, vx: BlocksPerSecond(0), vz: BlocksPerSecond(0), vy: BlocksPerSecond(speed - GRAVITY_Y * MOVEMENT_DELTA_SECS) }),
         (climbed) => ({ ...state, body: climbed.body, isGrounded: climbed.isGrounded }),
       )
     }

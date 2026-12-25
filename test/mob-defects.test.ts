@@ -61,6 +61,15 @@ describe('J-07 zombified piglins', () => {
     expect(provokedOf(hit(herd(), 'struck', 4, 'mob', 'player'))).toStrictEqual([true, true, false, false])
   })
 
+  it('does not carry the anger into another dimension', () => {
+    const roster = rosterWith(
+      mobAt('struck', 'zombified_piglin', 0, 64, 0),
+      { ...mobAt('nether', 'zombified_piglin', 1, 64, 0), dimension: 'nether' },
+    )
+
+    expect(provokedOf(hit(roster, 'struck', 4, 'mob', 'player'))).toStrictEqual([true, false])
+  })
+
   it('stays calm when the player did not deal the damage', () => {
     expect(provokedOf(hit(herd(), 'struck', 4, 'generic'))).toStrictEqual([false, false, false, false])
   })
@@ -149,6 +158,16 @@ describe('J-04 spider climbing', () => {
     const path = yield* walk(blocks, mobAt('spider', 'spider', 8.5, 64, 1.5), position(8.5, 68, 8.5), 200)
 
     expect(Math.max(...path.map(({ y }) => y))).toBeGreaterThan(67.5)
+  }))
+})
+
+describe('J-04 and J-11 together', () => {
+  it.effect('lets a spider climb a wall out of water', () => Effect.gen(function* () {
+    const blocks = channel('water', 1)
+    fill(blocks, [6, 10], [64, 66], [8, 8], 'stone')
+    const path = yield* walk(blocks, mobAt('spider', 'spider', 8.5, 63, 5.5), position(8.5, 64, 15.5), 400)
+
+    expect(Math.max(...path.map(({ y }) => y))).toBeGreaterThan(66.5)
   }))
 })
 
