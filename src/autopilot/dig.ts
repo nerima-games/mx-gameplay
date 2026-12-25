@@ -25,6 +25,10 @@ const PICKAXES = [
   { item: 'stone_pickaxe', reserve: 0 },
   { item: 'wooden_pickaxe', reserve: 0 },
 ] as const
+/** What nothing is dug through: the bottom of the world, and the frame of a gate and what stands in it. */
+const UNCUT: ReadonlyArray<string | undefined> = ['bedrock', 'obsidian', 'nether_portal']
+/** Those of the blocks that may be dug away. */
+export const cuttable = (blocks: AutopilotObservation['blocks']): AutopilotObservation['blocks'] => blocks.filter(({ block }) => !UNCUT.includes(Result.getOrUndefined(blockTypeOfId(block))))
 /** What a gap is closed with. */
 const FILL: ReadonlyArray<ItemType> = ['deepslate', 'dirt', 'cobblestone']
 
@@ -101,7 +105,7 @@ export const stairStep = (observation: AutopilotObservation, direction: 'down' |
   if (isWet(observation, clear)) return { _tag: 'Refused' }
   for (const [cx, cy, cz] of clear) {
     const type = typeAt(observation, cx, cy, cz)
-    if (type === 'bedrock') return { _tag: 'Refused' }
+    if (UNCUT.includes(type)) return { _tag: 'Refused' }
     if (type !== undefined) return cut(observation, selected, keep, cx, cy, cz)
   }
   // With the ground underfoot in sight, a floor that is not is missing: the step would lead into a cave.
@@ -120,11 +124,31 @@ export const tunnelStep = (observation: AutopilotObservation, heading: Heading, 
   const clear = [[nx, y + 1, nz], [nx, y, nz]] as const
   if (isWet(observation, clear)) return { _tag: 'Refused' }
   const under = typeAt(observation, nx, y - 1, nz)
-  if (isFluid(under) || clear.some(([cx, cy, cz]) => typeAt(observation, cx, cy, cz) === 'bedrock')) return { _tag: 'Refused' }
+  if (isFluid(under) || clear.some(([cx, cy, cz]) => UNCUT.includes(typeAt(observation, cx, cy, cz)))) return { _tag: 'Refused' }
   const blocked = clear.find(([cx, cy, cz]) => typeAt(observation, cx, cy, cz) !== undefined)
   if (blocked !== undefined) return cut(observation, selected, false, ...blocked)
   const floor = blockPosition(BlockAxis(nx), BlockAxis(y - 1), BlockAxis(nz))
   return !holdsUp(observation, nx, y - 1, nz) ? fillStep(observation, selected, floor) : walk(nx, y, nz)
+}
+
+/**
+ * The next block to cut for a room ahead: four wide, three deep and three high,
+ * and one higher over the middle of the far row. That leaves a wall to build a
+ * portal against. Refused once nothing is left to cut, or beside a fluid.
+ */
+export const roomStep = (observation: AutopilotObservation, heading: Heading, selected: ItemType | undefined): StairStep => {
+  const feet = observation.pose.feetPosition
+  const [dx, dz] = HEADINGS[heading]
+  const inRoom = ({ x, y, z }: BlockPosition): boolean => {
+    const east = x - Math.floor(feet.x), south = z - Math.floor(feet.z), up = y - Math.floor(feet.y)
+    const ahead = east * dx + south * dz
+    const across = dx === 0 ? east : south
+    if (ahead < 0 || ahead > 2 || up < 0) return false
+    return up < 3 ? across >= -1 && across <= 2 : up === 3 && ahead === 2 && (across === 0 || across === 1)
+  }
+  const away = ({ x, y, z }: BlockPosition) => Math.hypot(x + 0.5 - feet.x, y + 0.5 - feet.y - EYE_LEVEL_OFFSET, z + 0.5 - feet.z)
+  const next = cuttable(observation.blocks).filter((block) => inRoom(block.position)).sort((a, b) => away(a.position) - away(b.position))[0]?.position
+  return next === undefined || isWet(observation, [[next.x, next.y, next.z]]) ? { _tag: 'Refused' } : cut(observation, selected, false, next.x, next.y, next.z)
 }
 
 /** How far past the two ends a way round is looked for. */

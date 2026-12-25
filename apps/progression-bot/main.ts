@@ -29,6 +29,8 @@ export type BotOptions = Readonly<{
   memory?: AutopilotMemory
   decide?: typeof decideAutopilot
   session?: BotSession
+  /** Look into the distance even without the exploring layer. */
+  distant?: true
 }>
 
 export const runProgressionBot = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, objective: AutopilotObjective, seed: RandomSeed, until?: (observation: AutopilotObservation, memory: AutopilotMemory) => boolean, options: BotOptions = {}): Effect.Effect<Exclude<AutopilotDecision, { readonly _tag: 'Continue' }> | { readonly _tag: 'Stopped'; readonly memory: AutopilotMemory; readonly observation: AutopilotObservation; readonly lastOutcome: AutopilotOutcome | undefined }, WorldCommitCoordinatorError | Schema.SchemaError | Effect.Error<HeadlessRuntime["state"]["survivalHunger"]["snapshot"]>> => Effect.gen(function* () {
@@ -56,7 +58,7 @@ export const runProgressionBot = (runtime: HeadlessRuntime, stores: ChunkStoreRe
       tick: frame.tick, pose: player.state.pose, storage: storage.state, vitals, time: frame.time, entities, goals: inventoryGoals(storage.state), getBlock,
     })
     let observation: AutopilotObservation = near
-    if (memory.exploration !== undefined) {
+    if (memory.exploration !== undefined || options.distant === true) {
       const { x, z, dimension } = player.state.pose.feetPosition
       const last = session.distant
       const fresh = last !== undefined && last.dimension === dimension && Math.hypot(x - last.x, z - last.z) < DISTANT_MOVE && frame.tick - last.tick < DISTANT_TICKS
