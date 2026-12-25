@@ -1429,16 +1429,11 @@ const processMeleeAttack = (
       preparation.success.target.id,
       preparation.success.targetDamageState,
     ))
-    const knockback = knockbackLevel(heldEnchantments)
-    if (knockback > 0) {
-      // The decoded enchantment table bounds this level before multiplication.
-      const strength = Brand.nominal<KnockbackStrength>()(3 * knockback)
-      yield* Ref.update(state.meleeKnockbacks, (pending) => [...pending, {
-        id: preparation.success.target.id,
-        direction: preparation.success.knockback,
-        strength,
-      }])
-    }
+    yield* Ref.update(state.meleeKnockbacks, (pending) => [...pending, {
+      id: preparation.success.target.id,
+      direction: preparation.success.knockback,
+      strength: meleeKnockbackStrength(heldEnchantments, request.motion?.sprinting === true),
+    }])
     const fireDuration = fireAspectDurationTicks(heldEnchantments)
     if (fireDuration > 0 && targetEntity !== undefined &&
       Number(targetEntity.healthPoints) > preparation.success.event.amount) {
@@ -1458,6 +1453,22 @@ const processMeleeAttack = (
       yield* Ref.update(state.meleeAttackResults, (results) => [...results, result])
     }
   })
+
+// Vanilla knockback in units of 3 per 0.5 blocks/tick: 0.4 for any hit, 0.5 for each
+// Knockback level and 0.5 for a sprinting hit (https://minecraft.wiki/w/Knockback_(mechanic)).
+const MELEE_KNOCKBACK_PER_LEVEL = 3
+const BASE_MELEE_KNOCKBACK = 2.4
+
+const meleeKnockbackStrength = (enchantments: EnchantmentSource, sprinting: boolean): KnockbackStrength =>
+  Brand.nominal<KnockbackStrength>()(
+    BASE_MELEE_KNOCKBACK + MELEE_KNOCKBACK_PER_LEVEL * (knockbackLevel(enchantments) + (sprinting ? 1 : 0)),
+  )
+
+const blockCentre = (position: BlockPosition): DroppedItemSpawn['at'] => ({
+  x: PositionAxis(position.x + 0.5),
+  y: PositionAxis(position.y + 0.5),
+  z: PositionAxis(position.z + 0.5),
+})
 
 const advanceCropLifecycle = (
   state: GameplayStageContext['state'],
@@ -4459,11 +4470,7 @@ export const makeInteractionsStage = (context: GameplayStageContext): StageRegis
             seed: batch.seed,
             drops: loot.map((item) => ({
               ...item,
-              at: {
-                x: PositionAxis(breakPosition.x),
-                y: PositionAxis(breakPosition.y),
-                z: PositionAxis(breakPosition.z),
-              },
+              at: blockCentre(breakPosition),
             })),
           }
         }
@@ -4542,20 +4549,10 @@ export const makeInteractionsStage = (context: GameplayStageContext): StageRegis
               const lootSeed = wearRolls?.seed ?? seed
               const plannedLoot = plannedDropsForBrokenBlock(lootSeed, plan.yielded, lootContext, breakPosition)
               const drops = plannedLoot.drops
-              let candidate: PlayerStorage = candidateStorage
-              const leftovers: Array<DroppedItemSpawn> = []
-              for (const item of drops) {
-                const added = Result.getOrThrow(addInventoryItem(candidate.inventory, item.item, item.count))
-                candidate = Result.getOrThrow(withInventory(candidate, added.inventory))
-                if (added.leftover > 0) {
-                  leftovers.push({ ...item, count: added.leftover })
-                }
-              }
-
               let changes: Array<ReplicatedOwnerCandidate> = [
-                { ownerId: commit.playerStorageOwnerId, state: candidate },
+                { ownerId: commit.playerStorageOwnerId, state: candidateStorage },
               ]
-              if (leftovers.length > 0) {
+              if (drops.length > 0) {
                 const droppedItemsOwnerId = commit.droppedItemsOwnerId
                 if (droppedItemsOwnerId === undefined) {
                   yield* recordGameplayUnsupportedOperation(state, {
@@ -4583,7 +4580,7 @@ export const makeInteractionsStage = (context: GameplayStageContext): StageRegis
                 const eligibleFromFrame = (yield* Ref.get(state.tickCount)) + DROPPED_ITEM_PICKUP_DELAY_TICKS
                 const droppedItems = appendDroppedItemSpawns(
                   droppedSnapshot.state,
-                  leftovers.map((item) => ({ ...item, dimension: miningDimension, eligibleFromFrame })),
+                  drops.map((item) => ({ ...item, dimension: miningDimension, eligibleFromFrame })),
                   plan.request.expectedRevision,
                 )
                 if (Result.isFailure(droppedItems)) {
@@ -5248,89 +5245,67 @@ export const makeInteractionsStage = (context: GameplayStageContext): StageRegis
                   break itemUseAction
                 }
                 const outcome = cropDrops(crop.crop, isMatureCrop(crop), request.roll)
-                let storage = observed.success.state
-                const leftovers: Array<DroppedItemSpawn> = []
-                for (const drop of outcome.drops) {
-                  const added = Result.getOrThrow(addInventoryItem(storage.inventory, drop.item, drop.count))
-                  const updated = Result.getOrThrow(withInventory(storage, added.inventory))
-                  storage = updated
-                  if (added.leftover > 0) {
-                    leftovers.push({
-                      item: drop.item,
-                      count: added.leftover,
-                      at: {
-                        x: PositionAxis(position.x),
-                        y: PositionAxis(position.y),
-                        z: PositionAxis(position.z),
-                      },
-                    })
-                  }
-                }
+                const at = blockCentre(position)
                 const cropChange = cropCandidate(
                   commit.cropOwnerId,
                   cropSnapshot.success.state.crops.filter((entry) => entry !== crop),
                 )
-                let changes: Array<ReplicatedOwnerCandidate> = [
-                  { ownerId: commit.playerStorageOwnerId, state: storage },
-                  cropChange,
-                ]
-                if (leftovers.length > 0) {
-                  const droppedItemsOwnerId = commit.droppedItemsOwnerId
-                  if (droppedItemsOwnerId === undefined) {
-                    yield* recordGameplayUnsupportedOperation(state, {
-                      _tag: 'Unsupported',
-                      action: 'HarvestPotato',
-                      requestId: request.requestId,
-                      reason: 'OwnerRegistrationUnavailable',
-                    })
-                    break itemUseAction
-                  }
-                  const droppedSnapshot = yield* Effect.result(commit.coordinator.snapshot(
-                    droppedItemsOwnerId,
-                    DroppedItemOwnerSnapshotSchema,
-                  ))
-                  if (Result.isFailure(droppedSnapshot)) {
-                    yield* recordGameplayStageFailure(state, {
-                      _tag: 'Failed',
-                      operation: 'OwnerSnapshot',
-                      subject: 'ItemUse',
-                      error: droppedSnapshot.failure,
-                    })
-                    break itemUseAction
-                  }
-                  if (droppedSnapshot.success.revision !== observed.success.revision) {
-                    yield* recordGameplayStageFailure(state, {
-                      _tag: 'Failed',
-                      operation: 'OwnerSnapshot',
-                      subject: 'ItemUse',
-                      error: new WorldRevisionConflict({
-                        expected: observed.success.revision,
-                        actual: droppedSnapshot.success.revision,
-                      }),
-                    })
-                    yield* requeueItemUsesFrom(itemUseIndex)
-                    break itemUseRequests
-                  }
-                  const eligibleFromFrame = (yield* Ref.get(state.tickCount)) + DROPPED_ITEM_PICKUP_DELAY_TICKS
-                  const droppedItems = appendDroppedItemSpawns(
-                    droppedSnapshot.success.state,
-                    leftovers.map((drop) => ({ ...drop, dimension, eligibleFromFrame })),
-                    observed.success.revision,
-                  )
-                  if (Result.isFailure(droppedItems)) {
-                    yield* recordGameplayStageFailure(state, {
-                      _tag: 'Failed',
-                      operation: 'CandidateBuild',
-                      subject: 'ItemUse',
-                      error: droppedItems.failure,
-                    })
-                    break itemUseAction
-                  }
-                  changes = [
-                    ...changes,
-                    { ownerId: droppedItemsOwnerId, state: droppedItems.success },
-                  ]
+                const droppedItemsOwnerId = commit.droppedItemsOwnerId
+                if (droppedItemsOwnerId === undefined) {
+                  yield* recordGameplayUnsupportedOperation(state, {
+                    _tag: 'Unsupported',
+                    action: 'HarvestPotato',
+                    requestId: request.requestId,
+                    reason: 'OwnerRegistrationUnavailable',
+                  })
+                  break itemUseAction
                 }
+                const droppedSnapshot = yield* Effect.result(commit.coordinator.snapshot(
+                  droppedItemsOwnerId,
+                  DroppedItemOwnerSnapshotSchema,
+                ))
+                if (Result.isFailure(droppedSnapshot)) {
+                  yield* recordGameplayStageFailure(state, {
+                    _tag: 'Failed',
+                    operation: 'OwnerSnapshot',
+                    subject: 'ItemUse',
+                    error: droppedSnapshot.failure,
+                  })
+                  break itemUseAction
+                }
+                if (droppedSnapshot.success.revision !== observed.success.revision) {
+                  yield* recordGameplayStageFailure(state, {
+                    _tag: 'Failed',
+                    operation: 'OwnerSnapshot',
+                    subject: 'ItemUse',
+                    error: new WorldRevisionConflict({
+                      expected: observed.success.revision,
+                      actual: droppedSnapshot.success.revision,
+                    }),
+                  })
+                  yield* requeueItemUsesFrom(itemUseIndex)
+                  break itemUseRequests
+                }
+                const eligibleFromFrame = (yield* Ref.get(state.tickCount)) + DROPPED_ITEM_PICKUP_DELAY_TICKS
+                const droppedItems = appendDroppedItemSpawns(
+                  droppedSnapshot.success.state,
+                  outcome.drops.map((drop) => ({ ...drop, at, dimension, eligibleFromFrame })),
+                  observed.success.revision,
+                )
+                if (Result.isFailure(droppedItems)) {
+                  yield* recordGameplayStageFailure(state, {
+                    _tag: 'Failed',
+                    operation: 'CandidateBuild',
+                    subject: 'ItemUse',
+                    error: droppedItems.failure,
+                  })
+                  break itemUseAction
+                }
+                const changes: Array<ReplicatedOwnerCandidate> = [
+                  { ownerId: commit.playerStorageOwnerId, state: observed.success.state },
+                  cropChange,
+                  { ownerId: droppedItemsOwnerId, state: droppedItems.success },
+                ]
                 const committed = yield* Effect.result(Effect.gen(function* () {
                   const expectedDimensionRevision = yield* commit.coordinator.dimensionRevision(dimension)
                   const blockWrite = yield* Schema.decodeUnknownEffect(WorldWriteBatchSchema)({

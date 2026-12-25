@@ -1427,7 +1427,7 @@ describe('the break loop', () => {
       )
       expect(dirtCount).toBe(1)
       expect(storedItemCount(finalStorage.state, 'cobblestone')).toBe(0)
-      expect(yield* droppedItemCount(commit, 'cobblestone')).toBe(1)
+      expect(yield* droppedItemCount({ ...commit, coordinator }, 'cobblestone')).toBe(1)
       expect(yield* world.inventory.storageSnapshot).toEqual(localStorageBefore)
       expect(yield* registeredCoordinator.revision).toBe(2)
       expect(yield* registeredCoordinator.dimensionRevision('overworld')).toBe(1)

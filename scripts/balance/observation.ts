@@ -9,6 +9,7 @@ import { drainGameplayEntityStageFaults, resolveTargetedBlock } from '../../src/
 import { countPlayerStorageItem } from './gameplay-harness.js'
 import type { Observation, OperationRecord, Trial } from './progression.js'
 import { isShelterClosed } from './shelter.js'
+import { takeMined } from './take-mined.js'
 
 export const exploreForFirstLog = (runtime: HeadlessRuntime, store: ChunkStoreApi, maxTicks: number, targetCount: number = 1): Effect.Effect<{ firstLog: Observation<number>, operations: OperationRecord[] }, unknown> => Effect.gen(function* () {
   const context = { coordinator: runtime.coordinator, playerOwnerId: GAMEPLAY_PLAYER_OWNER_ID, entitiesOwnerId: GAMEPLAY_ENTITIES_OWNER_ID }
@@ -21,6 +22,7 @@ export const exploreForFirstLog = (runtime: HeadlessRuntime, store: ChunkStoreAp
     if (step > 0 && Option.isSome(target)) {
       const reading = yield* store.getBlock(blockPosition(BlockAxis(target.value.position.x), BlockAxis(target.value.position.y), BlockAxis(target.value.position.z)))
       mining = reading._tag === 'Block' && Result.getOrThrow(blockTypeOfId(reading.block)) === 'oak_log'
+      if (mining) yield* takeMined(runtime, target.value.position)
     }
     const yaw = mining || step === 0 || step % 20 !== 0 ? before.pose.yawRadians : before.pose.yawRadians + Math.PI / 4
     yield* runtime.tick({ movement: { forward: mining ? 0 : 1, strafe: 0 }, jump: false, sneak: false, sprint: false, mine: mining, viewpoint: { yawRadians: yaw, pitchRadians: 0 } })

@@ -3572,11 +3572,17 @@ type DroppedItemMotionFailure = Extract<import('./registration-core.js').Gamepla
 
 const THROWN_ITEM_PROFILE: ProjectileProfile = {
   ...ARROW_PROFILE,
-  // Vanilla item gravity is 0.04 blocks/tick² at 20 Hz.
-  gravity: Schema.decodeUnknownSync(BlocksPerSecondSquaredSchema)(16),
+  gravity: Schema.decodeUnknownSync(BlocksPerSecondSquaredSchema)(0),
   airDrag: 1,
   waterDrag: 1,
 }
+
+/** Blocks per second squared: vanilla's 0.04 blocks/tick² at 20 Hz. */
+const ITEM_GRAVITY = 16
+/** Blocks per second squared: against the drag of water, an item rises at vanilla's 0.5 blocks per second. */
+const ITEM_BUOYANCY = 2
+/** Where an item floats in the topmost cell of water, a tenth of a block below the surface. */
+const ITEM_FLOAT_HEIGHT = 0.79
 
 type ThrownItemStep = Readonly<{
   record: DroppedItemOwnerSnapshot['items'][number] | undefined
@@ -3597,11 +3603,10 @@ const stepThrownItem = (
     x: BlocksPerSecondSchema, y: BlocksPerSecondSchema, z: BlocksPerSecondSchema,
   }))(drop.velocity)
   const dx = velocity.x * dt
-  const dy = (velocity.y - THROWN_ITEM_PROFILE.gravity * dt) * dt
   const dz = velocity.z * dt
   const segment = [
     { start: drop.feetPosition.x, end: drop.feetPosition.x + dx },
-    { start: drop.feetPosition.y, end: drop.feetPosition.y + dy },
+    { start: drop.feetPosition.y, end: drop.feetPosition.y + (velocity.y - ITEM_GRAVITY * dt) * dt },
     { start: drop.feetPosition.z, end: drop.feetPosition.z + dz },
   ]
   if (!segment.every(({ start, end }) =>
@@ -3617,6 +3622,18 @@ const stepThrownItem = (
     { entities: [], nextSerial: EntitySerial(0) }, drop.feetPosition, dimension, window, coords,
     (surfaces) => { collisionSurfaces = surfaces },
   )
+  const { isInWater } = adapter.world
+  const inWater = isInWater(drop.feetPosition)
+  const feetCellY = Math.floor(drop.feetPosition.y)
+  const underWater = inWater &&
+    isInWater(position(drop.feetPosition.x, PositionAxis(feetCellY + 1), drop.feetPosition.z))
+  const floatY = underWater ? Number.POSITIVE_INFINITY : feetCellY + ITEM_FLOAT_HEIGHT
+  const buoyant = inWater && drop.feetPosition.y <= floatY
+  const moving = {
+    ...velocity,
+    y: BlocksPerSecond(velocity.y + (buoyant ? ITEM_BUOYANCY : -ITEM_GRAVITY) * dt),
+  }
+  const dy = moving.y * dt
   const world: ProjectileWorld = {
     ...adapter.world,
     bounds: {
@@ -3627,7 +3644,7 @@ const stepThrownItem = (
     entities: [],
   }
   const stepped = stepProjectile({
-    state: 'flying', position: drop.feetPosition, velocity, ageSeconds: FixedDurationSecs(0),
+    state: 'flying', position: drop.feetPosition, velocity: moving, ageSeconds: FixedDurationSecs(0),
   }, dt, world, THROWN_ITEM_PROFILE)
   const failure = adapter.queryFailure()
   if (failure !== undefined) {
@@ -3639,14 +3656,11 @@ const stepThrownItem = (
     _tag: 'DroppedItemMotionFailure', reason: stepped.projectile.reason,
   } satisfies DroppedItemMotionFailure)
   let at = stepped.projectile.position
-  let nextVelocity: Readonly<{ x: number; y: number; z: number }> = stepped.projectile.state === 'flying'
-    ? stepped.projectile.velocity
-    : { x: velocity.x, y: velocity.y - THROWN_ITEM_PROFILE.gravity * dt, z: velocity.z }
-  const fluidDrag = world.isInWater(drop.feetPosition) ? 0.8 : 0.98
+  let nextVelocity: Readonly<{ x: number; y: number; z: number }> = moving
+  const fluidDrag = inWater ? 0.8 : 0.98
   let horizontalDrag = fluidDrag
   if (stepped.projectile.state === 'stuck') {
     const { hit } = stepped.projectile
-    const gravityVelocity = velocity.y - THROWN_ITEM_PROFILE.gravity * dt
     const touching = collisionSurfaces.filter(({ bounds: box }) =>
       hit.point.x >= box.minX - 1e-9 && hit.point.x <= box.maxX + 1e-9 &&
       hit.point.y >= box.minY - 1e-9 && hit.point.y <= box.maxY + 1e-9 &&
@@ -3654,20 +3668,21 @@ const stepThrownItem = (
     const face = touching.flatMap(({ bounds: box, blockType }) => [
       { point: hit.point.x, bound: box.minX, toward: velocity.x > 0, normal: { x: -1, y: 0, z: 0 }, blockType },
       { point: hit.point.x, bound: box.maxX, toward: velocity.x < 0, normal: { x: 1, y: 0, z: 0 }, blockType },
-      { point: hit.point.y, bound: box.minY, toward: gravityVelocity > 0, normal: { x: 0, y: -1, z: 0 }, blockType },
-      { point: hit.point.y, bound: box.maxY, toward: gravityVelocity < 0, normal: { x: 0, y: 1, z: 0 }, blockType },
+      { point: hit.point.y, bound: box.minY, toward: moving.y > 0, normal: { x: 0, y: -1, z: 0 }, blockType },
+      { point: hit.point.y, bound: box.maxY, toward: moving.y < 0, normal: { x: 0, y: 1, z: 0 }, blockType },
       { point: hit.point.z, bound: box.minZ, toward: velocity.z > 0, normal: { x: 0, y: 0, z: -1 }, blockType },
       { point: hit.point.z, bound: box.maxZ, toward: velocity.z < 0, normal: { x: 0, y: 0, z: 1 }, blockType },
     ]).find((candidate) => candidate.toward && Math.abs(candidate.point - candidate.bound) < 1e-9 &&
       ((hit.normal.x === 0 && hit.normal.y === 0 && hit.normal.z === 0) ||
         (candidate.normal.x === hit.normal.x && candidate.normal.y === hit.normal.y && candidate.normal.z === hit.normal.z)))
-    if (face === undefined) return yield* Effect.fail({
-      _tag: 'DroppedItemMotionFailure', reason: 'InitialContactFaceUnavailable',
-    } satisfies DroppedItemMotionFailure)
+    if (face === undefined) {
+      const resting = velocity.x === 0 && velocity.y === 0 && velocity.z === 0
+      return { record: resting ? drop : { ...drop, velocity: { x: 0, y: 0, z: 0 } } }
+    }
     const normal = face.normal
     nextVelocity = {
       x: normal.x === 0 ? velocity.x : 0,
-      y: normal.y === 0 ? gravityVelocity : 0,
+      y: normal.y === 0 ? moving.y : 0,
       z: normal.z === 0 ? velocity.z : 0,
     }
     at = position(
@@ -3676,6 +3691,10 @@ const stepThrownItem = (
       PositionAxis(hit.point.z + normal.z * 0.001),
     )
     if (normal.y > 0) horizontalDrag *= face.blockType === 'ice' ? 0.98 : 0.6
+  }
+  if (buoyant && at.y > floatY) {
+    at = position(at.x, PositionAxis(floatY), at.z)
+    nextVelocity = { ...nextVelocity, y: 0 }
   }
   if (at.y < -64) return {
     record: undefined,

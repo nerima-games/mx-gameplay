@@ -776,19 +776,18 @@ mc-serverは、mc-worldgenの`ChunkStore`から`openChunkWindow`で開いた`Chu
 | `DroppedItemOwnerSnapshot` / `DroppedItemPickupRequest` / `DroppedItemPickupCommitIncomplete` / `DroppedItemPickup` / `DroppedItemPickupResult` と各 `Schema` | 内部(可視) | owner snapshot、pickup request、commit 結果を検査する |
 | `droppedItemOwnerRegistration` / `droppedItemPickupOwnerRegistrations` / `pickupDroppedItemsCommitted` | 内部(可視) | dropped-item と player storage の候補を `WorldCommitCoordinator` の 1 回の commit で確定する。受理数は commit 後の dropped-item state から求める |
 
-採掘 stage は `breakBlock` の前にセル座標を保持する。loot 全量を `InventoryService.add` へ渡し、
-戻った remainder だけをその座標へ spawn するため、部分受理でも inventory と地面の合計は loot 数と一致する。
-同一フレームに複数セルを壊した場合も各 remainder は元のセルを失わない。
+採掘と収穫の loot は、持ち物に空きがあっても全量を壊したセルの中央へ spawn する。持ち物へ入るのは拾ったときだけである。
+同一フレームに複数セルを壊した場合も、各 drop は元のセルの中央に出る。
 
 gameplay stage が地面アイテムを dropped-item owner へ追加する経路は、`eligibleFromFrame` に現在の tick + 10 を付ける。
-対象は採掘とアイテム使用の overflow、Mob death（近接・TNT・爆発・火・飛び道具・Thorns）、プレイヤー死亡である。
+対象は採掘と収穫、アイテム使用の overflow、Mob death（近接・TNT・爆発・火・飛び道具・Thorns）、プレイヤー死亡である。
 `DropSelectedItem` による投擲だけは、従来どおり 40 tick を維持する。
 `eligibleFromFrame` は session 内の tick カウンタ（起動時に 0 から数え直す）を基準にするため、`droppedItemOwnerRegistration` / `droppedItemPickupOwnerRegistrations` / `gameplayOwnerRegistrations` は初期 state を受け取るとき、全 record の `eligibleFromFrame` を捨てる。保存済みの地面アイテムは新しい session の最初の tick から取得できる。保存形式と schema は変えない。roster 版の `spawnDroppedItem(s)` と `spawnMobDrop(s)` は tick を持たないため、遅延が必要なら呼び出し側が `eligibleFromFrame` を渡す。
 
 `gameplay:entities` は毎 tick の末尾に、静止している地面アイテムを統合する。静止とは、`velocity` を持たないか、3 成分の絶対値がいずれも軸ごとに 1e-6 以下であること（着地した投擲アイテムの速度は抗力で縮むだけなので、厳密に 0 になるのは千 tick 以上先になる）で、1 成分でもそれを超えれば動いている扱いで統合しない。
 `dimension`、item、durability、customName、itemComponents、enchantments がすべて等しく、互いに 0.75 ブロック以内にある stack が対象で、
 `dimension` を持たない record（古い保存データや、次元を特定できない経路）は、同じ座標でも別次元の stack と区別できないため統合しない。
-gameplay stage の各経路は、採掘とアイテム使用の overflow、近接・TNT・爆発・火・飛び道具・Thorns の Mob drop、プレイヤー死亡のいずれも、プレイヤーまたは発生源の `dimension` を record に保存する。
+gameplay stage の各経路は、採掘と収穫、アイテム使用の overflow、近接・TNT・爆発・火・飛び道具・Thorns の Mob drop、プレイヤー死亡のいずれも、プレイヤーまたは発生源の `dimension` を record に保存する。
 合計は item の最大スタック数（`itemComponents.maxStackSize` があればその値）を超えない。
 統合先は snapshot で先にある record で、id を引き継ぎ、位置は両者の個数による加重平均になる。
 統合先は自分の `velocity`（ほぼ 0）を保つ。投擲アイテムは `itemComponents` を持つため、持たない採掘・Mob の drop とは統合しない。

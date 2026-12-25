@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@effect/vitest'
 import { Effect, Option, Ref, Result, Schema, Stream } from 'effect'
-import { DeltaTimeSecs, StackCount, blockIdOf, type ItemType, enchantmentsComponent, itemComponents, BlockId, WorldRevisionSchema, textComponent, RepairCost, MaxStackSize, type BlockPosition } from '@nerima-games/mc-kernel'
+import { AIR_BLOCK_ID, DeltaTimeSecs, StackCount, blockIdOf, type ItemType, enchantmentsComponent, itemComponents, BlockId, WorldRevisionSchema, textComponent, RepairCost, MaxStackSize, type BlockPosition } from '@nerima-games/mc-kernel'
 import {
   DomainEventBus,
   EntityId,
@@ -646,7 +646,7 @@ describe('held-item throwing through entity frame processing', () => {
     }),
   )
 
-  it.effect('reports an embedded initial contact without fabricating a face or losing the stack', () =>
+  it.effect('rests an item inside a block and lets it fall again once the block is gone', () =>
     Effect.gen(function* () {
       const drop = thrownRecord('embedded-motion', position(8.5, 64.5, 8.5), { x: 6, y: 0, z: 0 })
       const slice = yield* makeSlice({
@@ -654,11 +654,15 @@ describe('held-item throwing through entity frame processing', () => {
         blocks: world([[blockPosition(8, 64, 8), Option.getOrThrow(blockIdOf('stone'))]]),
       })
       yield* slice.step()
-      expect((yield* slice.snapshot()).state.items).toEqual([drop])
-      expect(yield* Ref.get(slice.state.operationFailures)).toContainEqual(expect.objectContaining({
-        subject: 'DroppedItem', operation: 'CandidateBuild',
-        error: { _tag: 'DroppedItemMotionFailure', reason: 'InitialContactFaceUnavailable' },
-      }))
+      const resting = yield* slice.snapshot()
+      expect(resting.state.items).toEqual([{ ...drop, velocity: { x: 0, y: 0, z: 0 } }])
+      yield* slice.step()
+      expect((yield* slice.snapshot()).revision).toBe(resting.revision)
+      expect(yield* Ref.get(slice.state.operationFailures)).toEqual([])
+
+      yield* slice.store.setBlock(blockPosition(8, 64, 8), AIR_BLOCK_ID)
+      yield* slice.step()
+      expect((yield* slice.snapshot()).state.items[0]?.feetPosition.y).toBeLessThan(drop.feetPosition.y)
     }),
   )
 
