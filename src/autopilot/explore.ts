@@ -246,6 +246,9 @@ const standoff = (feet: Point, target: Point, distance: number): Point => {
   return { x: target.x - (target.x - feet.x) / length * distance, z: target.z - (target.z - feet.z) / length * distance }
 }
 
+/** Whether a staircase is being turned, or on a stretch along the level: its heading is then its own. */
+const underWay = ({ refused, ahead = ExplorationCount(0) }: NonNullable<AutopilotExploration['stairs']>): boolean => refused > 0 || ahead > 0
+
 /** Cut or take one step of a staircase, turning when this heading will not do. */
 const takeStairs = (context: Context, direction: 'down' | 'up', { ahead = ExplorationCount(0), ...stairs }: NonNullable<AutopilotExploration['stairs']>, keep = false): AutopilotDecision => {
   const { observation, before } = context
@@ -376,7 +379,7 @@ const descend = (context: Context, target: Column, level: number): AutopilotDeci
   const stairs = shaftOf(context.exploration) ?? { top: BlockAxis(y), heading: 0 as Heading, refused: ExplorationCount(0) }
   const inward = headingOf(here, target)
   const room = stepsApart(here, target) > y - level
-  return takeStairs(context, 'down', stairs.refused > 0 ? stairs : { ...stairs, heading: room ? inward : oppositeHeading(inward) })
+  return takeStairs(context, 'down', underWay(stairs) ? stairs : { ...stairs, heading: room ? inward : oppositeHeading(inward) })
 }
 
 /** Go to a gate that is out of sight, digging down to it from close by where it lies under the ground. */
