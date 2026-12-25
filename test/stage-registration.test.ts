@@ -4560,6 +4560,20 @@ describe('the targeted-block family resolves through the same raycast as placeme
     }),
   )
 
+  it.effect('requestTargetedItemUse enqueues an ignition use against the TNT it points at', () =>
+    Effect.gen(function* () {
+      const { state, store, commit } = yield* aimingAt(Option.getOrThrow(blockIdOf('tnt')))
+      yield* requestTargetedItemUse(state, store.api, targetingContextFor(commit), 'ignite-tnt', 'flint_and_steel')
+      expect(yield* Ref.get(state.pendingItemUses)).toStrictEqual([
+        {
+          requestId: 'ignite-tnt',
+          positionKey: positionKey('0,1,0'),
+          heldItem: 'flint_and_steel',
+        },
+      ])
+    }),
+  )
+
   it.effect('requestTargetedBlockPlacement enqueues its item at the adjacent cell', () =>
     Effect.gen(function* () {
       const { state, store, commit } = yield* aimingAt(STONE)
