@@ -953,7 +953,7 @@ describe('stronghold decisions', () => {
     expect(act(next(seeking(sighting(8.5, 80.5, 1, 0), { stronghold: { first, second: true } })))).toEqual(onward)
   })
 
-  const center = { x: 8, z: 8 }
+  const center = column(8, 8)
   const known = { first, center }
   it('makes for the nearer of the two sides without lava', () => {
     // One block nearer for each one down, and seven to stay outside the walls.
