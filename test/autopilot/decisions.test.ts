@@ -4,7 +4,7 @@ import { craftGrid, EntityKind, itemStack, PlayerStorageSnapshotSchema, Replicat
 import { Effect, Option, Result, Schema } from 'effect'
 import { afloat, attackerInReach, cookedMeat, decideEat, decideFetchWater, decideFlee, decidePack, decideRetreat, decideReturnTo, decideSparePickaxe, decideStockMeat, decideStrike, keepStairs, nextElementMemory, resumeElement, turnStairs, wantsSparePickaxe } from '../../src/autopilot/chores.js'
 import { startAutopilot, type AutopilotDecision, type AutopilotMemory } from '../../src/autopilot/decide.js'
-import { cellBefore, headingTowards, poolCellOf, stairStep, tunnelEnds, tunnelStep, type Heading } from '../../src/autopilot/dig.js'
+import { cellBefore, headingTowards, poolCellOf, stairStep, tunnelEnds, tunnelStep, type Column, type Heading } from '../../src/autopilot/dig.js'
 import { decideExploring, ExplorationCount, ExplorationKey, startExploration, type AutopilotExploration } from '../../src/autopilot/explore.js'
 import type { AutopilotIntent } from '../../src/autopilot/intent.js'
 import { observeDistant, type AutopilotObservation } from '../../src/autopilot/observation.js'
@@ -21,6 +21,7 @@ type BlockName = Parameters<typeof blockIdOf>[0]
 const at = (x: number, y: number, z: number, dimension = 'overworld') => Schema.decodeUnknownSync(WorldPositionSchema)({ x, y, z, dimension })
 const poseAt = (x: number, y: number, z: number) => Schema.decodeUnknownSync(ReplicatedPlayerPoseSchema)({ feetPosition: { x, y, z, dimension: 'overworld' }, yawRadians: 0, pitchRadians: 0 })
 const id = (name: BlockName) => Option.getOrThrow(blockIdOf(name))
+const column = (x: number, z: number): Column => ({ x: BlockAxis(x), z: BlockAxis(z) })
 const cube = (x: number, y: number, z: number, name: BlockName) => ({ position: blockPosition(x, y, z), block: id(name) })
 const empty = Schema.decodeUnknownSync(PlayerStorageSnapshotSchema)({
   inventory: { slots: Array.from({ length: 36 }, () => undefined) },
@@ -98,7 +99,7 @@ describe('chore decisions', () => {
   it('swims back to where it last stood, and stops trying in the end', () => {
     expect(afloat(see({ pose: poseAt(8.5, 63.9, 8.5), blocks: [cube(8, 63, 8, 'water')] }))).toBe(true)
     expect(afloat(see({ pose: poseAt(8.5, 63.9, 8.5), blocks: [cube(8, 63, 8, 'stone'), cube(9, 63, 8, 'water')] }))).toBe(false)
-    const back = decideReturnTo({ x: 28.5, z: 8.5 })
+    const back = decideReturnTo(at(28.5, 64, 8.5))
     expect(act(back(stage('morning'), see(), undefined))).toMatchObject({ _tag: 'Walk', destination: { x: 28.5, z: 8.5 } })
     expect(back(stage('morning'), see({ pose: poseAt(28, 64, 8.5) }), undefined)._tag).toBe('Finished')
     expect(Array.from({ length: 16 }, () => back(stage('morning'), see(), undefined)._tag)).toEqual([...Array.from({ length: 15 }, () => 'Continue'), 'Finished'])
@@ -355,15 +356,15 @@ describe('digging decisions', () => {
   })
 
   it('finds a way round what is blocked, or none', () => {
-    const from = { x: 0, z: 0 }
-    expect(headingTowards(from, { x: 5, z: 0 }, () => false)).toBe(0)
-    expect(headingTowards(from, { x: 0, z: -5 }, () => false)).toBe(3)
-    expect([1, 3]).toContain(headingTowards(from, { x: 5, z: 0 }, ({ x, z }) => x === 1 && z === 0))
-    expect(headingTowards(from, { x: 5, z: 0 }, ({ x }) => x === 2)).toBeUndefined()
+    const from = column(0, 0)
+    expect(headingTowards(from, column(5, 0), () => false)).toBe(0)
+    expect(headingTowards(from, column(0, -5), () => false)).toBe(3)
+    expect([1, 3]).toContain(headingTowards(from, column(5, 0), ({ x, z }) => x === 1 && z === 0))
+    expect(headingTowards(from, column(5, 0), ({ x }) => x === 2)).toBeUndefined()
   })
 
   it('leaves no pool in a square untouched by its lines', () => {
-    for (const cell of [{ x: 0, z: 0 }, { x: -1, z: 2 }]) for (const from of [{ x: cell.x * 64 + 3, z: cell.z * 64 + 60 }, { x: cell.x * 64 + 60, z: cell.z * 64 + 3 }]) {
+    for (const cell of [column(0, 0), column(-1, 2)]) for (const from of [column(cell.x * 64 + 3, cell.z * 64 + 60), column(cell.x * 64 + 60, cell.z * 64 + 3)]) {
       const ends = tunnelEnds(cell, from)
       expect(Math.hypot(ends[0]!.x - from.x, ends[0]!.z - from.z)).toBeLessThan(10)
       const beside = new Set<string>()
@@ -378,11 +379,11 @@ describe('digging decisions', () => {
         expect(met, `${cx},${cz}`).toBe(true)
       }
     }
-    expect(poolCellOf({ x: -1, z: 64 })).toEqual({ x: -1, z: 1 })
+    expect(poolCellOf(column(-1, 64))).toEqual({ x: -1, z: 1 })
   })
 
   it('names the open cell a block is seen through', () => {
-    const feet = { x: 8.5, y: 8, z: 8.5 }
+    const feet = at(8.5, 8, 8.5)
     expect(cellBefore(feet, blockPosition(12, 9, 8))).toEqual(blockPosition(11, 9, 8))
     expect(cellBefore(feet, blockPosition(8, 9, 5))).toEqual(blockPosition(8, 9, 6))
     expect(cellBefore(feet, blockPosition(9, 6, 8))).toEqual(blockPosition(9, 7, 8))
@@ -396,12 +397,12 @@ describe('digging decisions', () => {
     const lost = { _tag: 'TimedOut' } as const
     const again = decideExploring({ ...first.memory, exploration: { ...first.memory.exploration!, failures: { [first.memory.exploration!.last!.key!]: ExplorationCount(2) } } }, view(101), lost, (memory) => ({ _tag: 'GaveUp', memory, reason: 'NoVisibleOre' }))
     expect(act(again)).not.toEqual(first.intent)
-    const all = { cells: [0, 1, 2, 3].map((x) => ({ x, z: 0 })), from: { x: 8, z: 8 }, next: ExplorationCount(16) }
+    const all = { cells: [0, 1, 2, 3].map((x) => column(x, 0)), from: column(8, 8), next: ExplorationCount(16) }
     expect(act(lacking('NoVisibleOre', view(100), deep({ tunnel: all })))).toBe('SearchExhausted')
-    const one = lacking('NoVisibleOre', view(100), deep({ tunnel: { ...all, cells: [{ x: 0, z: 0 }] } }))
+    const one = lacking('NoVisibleOre', view(100), deep({ tunnel: { ...all, cells: [column(0, 0)] } }))
     expect(one).toMatchObject({ memory: { exploration: { tunnel: { cells: [{ x: 0, z: 0 }, { x: 1, z: 0 }] } } } })
     const arrived = see({ pose: poseAt(9.5, 8, 9.5), blocks: [cube(10, 7, 9, 'deepslate')] }, pick)
-    expect(lacking('NoVisibleOre', arrived, deep({ tunnel: { cells: [{ x: 0, z: 0 }], from: { x: 8, z: 8 }, next: ExplorationCount(0) } }))).toMatchObject({ memory: { exploration: { tunnel: { next: 1 } } } })
+    expect(lacking('NoVisibleOre', arrived, deep({ tunnel: { cells: [column(0, 0)], from: column(8, 8), next: ExplorationCount(0) } }))).toMatchObject({ memory: { exploration: { tunnel: { next: 1 } } } })
   })
 
   it('goes back down for the lava it remembers once it has water', () => {
@@ -533,7 +534,7 @@ describe('digging decisions', () => {
   })
 
   it('goes past a line end that is barred, even from beside it', () => {
-    const search = { cells: [{ x: 0, z: 0 }], from: { x: 8, z: 8 }, next: ExplorationCount(0) }
+    const search = { cells: [column(0, 0)], from: column(8, 8), next: ExplorationCount(0) }
     const beside = see({ pose: poseAt(8.5, 8, 9.5), blocks: [cube(8, 7, 9, 'deepslate'), cube(9, 7, 9, 'deepslate')] }, pick)
     const next = (banned: AutopilotExploration['banned']) => lacking('NoVisibleOre', beside, deep({ tunnel: search, banned })).memory.exploration?.tunnel?.next
     expect(next({})).toBe(0)
@@ -541,7 +542,7 @@ describe('digging decisions', () => {
   })
 
   it('looks for lava from the start, but takes an interrupted search up where it was', () => {
-    const tunnel = { cells: [{ x: 0, z: 0 }], from: { x: 8, z: 8 }, next: ExplorationCount(5) }
+    const tunnel = { cells: [column(0, 0)], from: column(8, 8), next: ExplorationCount(5) }
     const digging = layered({ tunnel }, 'diamond-pickaxe')
     expect(nextElementMemory(digging, digging.objective).exploration?.tunnel).toEqual(tunnel)
     const other = nextElementMemory(digging, stage('obsidian').objective)

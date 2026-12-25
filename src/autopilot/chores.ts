@@ -8,8 +8,8 @@ import { VANILLA_FUEL_RULES, VANILLA_SMELTING_RECIPES, craftGrid } from '@nerima
 import type { EntityKind } from '@nerima-games/mc-sim'
 import { Array as Arr, Brand, Option, Result } from 'effect'
 import { startAutopilot, type AutopilotDecision, type AutopilotMemory, type AutopilotObjective } from './decide.js'
-import { HEADINGS, oppositeHeading, pickaxeUses, stairStep, type Heading } from './dig.js'
-import { ExplorationCount, ExplorationKey, type AutopilotExploration } from './explore.js'
+import { HEADINGS, oppositeHeading, pickaxesWorn, stairStep, type Heading } from './dig.js'
+import { ExplorationCount, ExplorationDistance, ExplorationKey, type AutopilotExploration } from './explore.js'
 import type { AutopilotIntent, AutopilotOutcome } from './intent.js'
 import type { AutopilotObservation } from './observation.js'
 
@@ -20,14 +20,12 @@ const ANIMALS: ReadonlyArray<string> = ['cow', 'pig', 'chicken', 'sheep']
 export const MEAT_STOCK = 8
 /** Eating stops here; a fuller bar would waste the meat. */
 export const FED_HUNGER = 18
-const FLEE_DISTANCE = 8
+const FLEE_DISTANCE = ExplorationDistance(8)
 /** An attacker this near can be struck from where the player stands. */
-const STRIKE_DISTANCE = 2.5
+const STRIKE_DISTANCE = ExplorationDistance(2.5)
 const SWORDS = ['diamond_sword', 'iron_sword', 'stone_sword', 'wooden_sword'] as const
 /** Wood for the fuel, sticks and tables of the tools made underground. */
 const LOG_STOCK = 12
-/** With this few blocks left to cut, a new pickaxe is made while the old one still can. */
-const WORN_USES = 10
 const TICKS_PER_SECOND = 20
 const ARRIVED = 1
 /** Enough to swim back across a lake a day's search has led over. */
@@ -43,6 +41,8 @@ const furnaceGrid = Result.getOrThrow(craftGrid(3, 3, ['cobblestone', 'cobblesto
 
 const burnSecs = (fuel: string) => Number(Option.getOrThrow(Arr.findFirst(VANILLA_FUEL_RULES, (rule) => rule.fuel === fuel)).burnTimeSecs)
 const cookSecs = (input: string) => Number(Option.getOrThrow(Arr.findFirst(VANILLA_SMELTING_RECIPES, (recipe) => recipe.input === input)).cookTimeSecs)
+
+type Entity = AutopilotObservation['entities'][number]
 
 export type Chore = (memory: AutopilotMemory, observation: AutopilotObservation, lastOutcome: AutopilotOutcome | undefined) => AutopilotDecision
 
@@ -134,7 +134,7 @@ export const decideFetchWater: Chore = (memory, observation) => {
 
 /** Whether the pickaxes are nearly worn out while there is still what another one takes. */
 export const wantsSparePickaxe = (observation: AutopilotObservation): boolean => {
-  if (pickaxeUses(observation) > WORN_USES || count(observation, 'cobblestone') < 3) return false
+  if (!pickaxesWorn(observation) || count(observation, 'cobblestone') < 3) return false
   const wood = count(observation, 'oak_planks') + count(observation, 'oak_log') * 4
   return wood >= (count(observation, 'stick') < 2 ? 2 : 0) + (count(observation, 'crafting_table') === 0 && nearestSeen(observation, 'crafting_table') === undefined ? 4 : 0)
 }
@@ -212,7 +212,7 @@ export const afloat = (observation: AutopilotObservation): boolean => {
 }
 
 /** Go back to a place stood on before; ends after a set number of walks, there or not. */
-export const decideReturnTo = (place: Readonly<{ x: number; z: number }>): Chore => {
+export const decideReturnTo = (place: Readonly<{ x: PositionAxis; z: PositionAxis }>): Chore => {
   let walks = 0
   return (memory, observation) => {
     const feet = observation.pose.feetPosition
@@ -223,16 +223,16 @@ export const decideReturnTo = (place: Readonly<{ x: number; z: number }>): Chore
 }
 
 /** The nearest of the kinds given in sight within a distance. */
-export const nearestThreat = (observation: AutopilotObservation, threats: ReadonlyArray<EntityKind>, within: number): AutopilotObservation['entities'][number] | undefined => {
+export const nearestThreat = (observation: AutopilotObservation, threats: ReadonlyArray<EntityKind>, within: ExplorationDistance): Entity | undefined => {
   const feet = observation.pose.feetPosition
-  const away = (entity: AutopilotObservation['entities'][number]) => Math.hypot(entity.position.x - feet.x, entity.position.z - feet.z)
+  const away = (entity: Entity) => Math.hypot(entity.position.x - feet.x, entity.position.z - feet.z)
   return [...observation.entities, ...(observation.distant?.entities ?? [])]
     .filter((entity) => threats.includes(entity.kind) && away(entity) <= within)
     .sort((a, b) => away(a) - away(b))[0]
 }
 
 /** The nearest of the kinds given that stands within a blow of the player, on about the same level. */
-export const attackerInReach = (observation: AutopilotObservation, attackers: ReadonlyArray<EntityKind>): AutopilotObservation['entities'][number] | undefined => {
+export const attackerInReach = (observation: AutopilotObservation, attackers: ReadonlyArray<EntityKind>): Entity | undefined => {
   const level = observation.entities.filter((entity) => Math.abs(entity.position.y - observation.pose.feetPosition.y) <= STRIKE_DISTANCE)
   return nearestThreat({ ...observation, entities: level, distant: { blocks: [], entities: [] } }, attackers, STRIKE_DISTANCE)
 }
@@ -265,9 +265,9 @@ export const decideRetreat = (heading: Heading): Chore => {
 }
 
 /** Walk directly away from the nearest of the threats given until it is far enough off. */
-export const decideFlee = (threats: ReadonlyArray<EntityKind>, within: number = FLEE_DISTANCE): Chore => (memory, observation) => {
+export const decideFlee = (threats: ReadonlyArray<EntityKind>): Chore => (memory, observation) => {
   const feet = observation.pose.feetPosition
-  const threat = nearestThreat(observation, threats, within)
+  const threat = nearestThreat(observation, threats, FLEE_DISTANCE)
   if (threat === undefined) return { _tag: 'Finished', memory }
   const dx = feet.x - threat.position.x, dz = feet.z - threat.position.z
   const length = Math.hypot(dx, dz) || 1

@@ -83,7 +83,7 @@ export type AutopilotExploration = Readonly<{
   approach?: Readonly<{ key: ExplorationKey; tried: Readonly<Record<ExplorationKey, Readonly<{ best: ExplorationDistance; misses: ExplorationCount; escaped?: true }>>> }>
   stalled: ExplorationCount
   /** When something was last newly gathered, visited or dug, and the most held of each item: handling the same blocks again is no headway. */
-  progress: Readonly<{ mark: ExplorationKey; tick: SimulationTick; most?: Readonly<Record<string, number>> }>
+  progress: Readonly<{ mark: ExplorationKey; tick: SimulationTick; most?: Readonly<Record<ExplorationKey, ExplorationCount>> }>
   /** The staircase in use: the level it was begun on and the way it goes down. One cut to escape a hollow only goes up to its top. */
   stairs?: Readonly<{ top: BlockAxis; heading: Heading; refused: ExplorationCount; shifts?: ExplorationCount; escape?: true }>
   lowest?: BlockAxis
@@ -265,8 +265,8 @@ const approach = (context: Context, key: ExplorationKey, point: Point): Autopilo
   return act({ ...context, exploration: updated }, before, { _tag: 'Walk', destination: position(PositionAxis(point.x), PositionAxis(feet.y), PositionAxis(point.z)) }, key)
 }
 
-const columnOf = (observation: AutopilotObservation): Column => ({ x: Math.floor(observation.pose.feetPosition.x), z: Math.floor(observation.pose.feetPosition.z) })
-const columnKey = (way: 'tunnel' | 'reach', { x, z }: Column): ExplorationKey => ExplorationKey(`${way}:${x},${z}`)
+const columnOf = (observation: AutopilotObservation): Column => ({ x: BlockAxis(Math.floor(observation.pose.feetPosition.x)), z: BlockAxis(Math.floor(observation.pose.feetPosition.z)) })
+const columnKey = (way: 'tunnel' | 'reach', { x, z }: Point): ExplorationKey => ExplorationKey(`${way}:${x},${z}`)
 
 /** Cut or take one level step towards a column, around whatever cannot be gone through. Undefined when there is no way. */
 const advance = (context: Context, way: 'tunnel' | 'reach', target: Column): AutopilotDecision | undefined => {
@@ -299,7 +299,7 @@ const tunnel = (context: Context, limit: number): AutopilotDecision => {
       if (step !== undefined) return step
     }
     if (search.cells.length >= limit) return exhausted(context)
-    search = { cells: [...search.cells, { x: cell.x + 1, z: cell.z }], from: here, next: ExplorationCount(0) }
+    search = { cells: [...search.cells, { x: BlockAxis(cell.x + 1), z: cell.z }], from: here, next: ExplorationCount(0) }
   }
 }
 
@@ -413,7 +413,7 @@ const makeRoom = (context: Context): AutopilotDecision => {
   const [dx, dz] = HEADINGS[exploration.visited.length % HEADINGS.length]!
   const key = ExplorationKey(`room:${x},${z}`)
   // On a ledge there is nowhere to walk to, but a floor can be laid.
-  if ((exploration.banned[key] ?? 0) > observation.tick) return advance(context, 'reach', { x: x + dx * 2, z: z + dz * 2 }) ?? exhausted(context)
+  if ((exploration.banned[key] ?? 0) > observation.tick) return advance(context, 'reach', { x: BlockAxis(x + dx * 2), z: BlockAxis(z + dz * 2) }) ?? exhausted(context)
   return approach(context, key, { x: x + 0.5 + dx * 2, z: z + 0.5 + dz * 2 })
 }
 
@@ -498,8 +498,8 @@ export const decideExploring = (memory: AutopilotMemory, observation: AutopilotO
   if (stairs !== undefined && lowest < (exploration.lowest ?? lowest)) stairs = { ...stairs, refused: ExplorationCount(0) }
   const held: Record<string, number> = {}
   for (const slot of observation.storage.inventory.slots) if (slot !== undefined) held[slot.item] = (held[slot.item] ?? 0) + slot.count
-  const most: Record<string, number> = { ...exploration.progress.most }
-  for (const [item, amount] of Object.entries(held)) most[item] = Math.max(most[item] ?? 0, amount)
+  const most: Record<ExplorationKey, ExplorationCount> = { ...exploration.progress.most }
+  for (const [item, amount] of Object.entries(held)) most[ExplorationKey(item)] = ExplorationCount(Math.max(most[ExplorationKey(item)] ?? 0, amount))
   const gathered = Object.entries(most).map(([item, amount]) => `${item}=${amount}`).join()
   // On the surface the level changes with every hop.
   const depth = stairs === undefined ? '' : `${lowest},${highest}`

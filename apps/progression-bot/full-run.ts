@@ -2,7 +2,7 @@
  * A whole run: a written list of goal stages and chores, taken one at a time,
  * with eating, fleeing and the night allowed to interrupt.
  */
-import { NonNegativeTickCount, type RandomSeed } from '@nerima-games/mc-kernel'
+import { NonNegativeTickCount, type PositionAxis, type RandomSeed } from '@nerima-games/mc-kernel'
 import { isNight, PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, timeOfDay } from '@nerima-games/mc-sim'
 import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { Effect } from 'effect'
@@ -10,7 +10,7 @@ import { constructShelter } from '../../scripts/balance/shelter.js'
 import { afloat, attackerInReach, cookedMeat, decideEat, decideFetchWater, decideFlee, decidePack, decideRetreat, decideReturnTo, decideSparePickaxe, decideStockMeat, decideStrike, FED_HUNGER, keepStairs, nearestThreat, nextElementMemory, resumeElement, turnStairs, type Chore, wantsSparePickaxe } from '../../src/autopilot/chores.js'
 import { startAutopilot, type AutopilotMemory, type AutopilotObjective } from '../../src/autopilot/decide.js'
 import { HEADINGS, stairStep, type Heading } from '../../src/autopilot/dig.js'
-import { startExploration } from '../../src/autopilot/explore.js'
+import { ExplorationDistance, startExploration } from '../../src/autopilot/explore.js'
 import type { AutopilotObservation } from '../../src/autopilot/observation.js'
 import { DRAIN_LIMIT_TICKS } from '../../src/autopilot/stages/b.js'
 import { NIGHT_START_FRACTION } from '../../src/domain/day-night.js'
@@ -44,7 +44,7 @@ const EAT_HEALTH = 12
 const EAT_HUNGER = 14
 const FLEE_HEALTH = 8
 /** A creeper is kept further off than it can light its fuse from, however healthy the player. */
-const CREEPER_DISTANCE = 8
+const CREEPER_DISTANCE = ExplorationDistance(8)
 /** A flight that got nowhere is not tried again for this long. */
 const FLEE_REST_TICKS = 100
 /** A blow that could not land is not tried again for this long. */
@@ -164,7 +164,7 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
   let retooled = 0
   let health: number = (yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints
   /** Where the player last stood on the ground, and whether they are swimming now. */
-  let ashore: Readonly<{ x: number; z: number }> = start.pose.feetPosition
+  let ashore: Readonly<{ x: PositionAxis; z: PositionAxis }> = start.pose.feetPosition
   let swimming = false
   const attempt = (objective: AutopilotObjective, chore: Chore | undefined, interruptible: boolean, exploring = true) => Effect.gen(function* () {
     const next = keepStairs(memory, nextElementMemory(memory, objective))

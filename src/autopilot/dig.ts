@@ -28,7 +28,8 @@ const PICKAXES = [
 /** What a gap is closed with. */
 const FILL: ReadonlyArray<ItemType> = ['deepslate', 'dirt', 'cobblestone']
 
-export type Column = Readonly<{ x: number; z: number }>
+/** A column of blocks, or a square of columns counted off the same way. */
+export type Column = Readonly<{ x: BlockAxis; z: BlockAxis }>
 
 export type StairStep =
   | Readonly<{ _tag: 'Act'; intent: AutopilotIntent }>
@@ -62,8 +63,11 @@ const usesLeft = (observation: AutopilotObservation, slotIndex: number): number 
 const usablePickaxes = (observation: AutopilotObservation) => PICKAXES.flatMap(({ item, reserve }) =>
   observation.storage.inventory.slots.flatMap((slot, slotIndex) => slot?.item === item && usesLeft(observation, slotIndex) > reserve ? [{ item, slotIndex, uses: usesLeft(observation, slotIndex) - reserve }] : []))
 
-/** How many more blocks the pickaxes in hand cut before a new one is needed. */
-export const pickaxeUses = (observation: AutopilotObservation): number => usablePickaxes(observation).reduce((sum, { uses }) => sum + uses, 0)
+/** With this few blocks left to cut, a new pickaxe is made while the old one still can. */
+const WORN_USES = 10
+
+/** Whether the pickaxes in hand are nearly used up. */
+export const pickaxesWorn = (observation: AutopilotObservation): boolean => usablePickaxes(observation).reduce((sum, { uses }) => sum + uses, 0) <= WORN_USES
 
 const select = (slotIndex: number): StairStep => ({ _tag: 'Act', intent: { _tag: 'Select', location: { _tag: 'Inventory', slotIndex } } })
 
@@ -146,9 +150,11 @@ export const headingTowards = (from: Column, to: Column, blocked: (column: Colum
         const [dx, dz] = HEADINGS[heading]!
         const x = column.x - dx, z = column.z - dz
         if (x === from.x && z === from.z) return heading as Heading
-        if (x < minX || z < minZ || x >= minX + width || z >= minZ + depth || seen[indexOf(x, z)] === 1 || blocked({ x, z })) continue
+        if (x < minX || z < minZ || x >= minX + width || z >= minZ + depth || seen[indexOf(x, z)] === 1) continue
+        const beside: Column = { x: BlockAxis(x), z: BlockAxis(z) }
+        if (blocked(beside)) continue
         seen[indexOf(x, z)] = 1
-        next.push({ x, z })
+        next.push(beside)
       }
     }
     front = next
@@ -163,7 +169,7 @@ const POOL_INSET = 6
 export const TUNNEL_SPACING = 7
 const LINES = Math.ceil((POOL_CELL - POOL_INSET * 2) / TUNNEL_SPACING)
 
-export const poolCellOf = ({ x, z }: Column): Column => ({ x: Math.floor(x / POOL_CELL), z: Math.floor(z / POOL_CELL) })
+export const poolCellOf = ({ x, z }: Column): Column => ({ x: BlockAxis(Math.floor(x / POOL_CELL)), z: BlockAxis(Math.floor(z / POOL_CELL)) })
 
 /** The ends of the parallel lines through one pool square, in the order of a single walk from the corner nearest to `from`. */
 export const tunnelEnds = (cell: Column, from: Column): ReadonlyArray<Column> => {
@@ -171,14 +177,14 @@ export const tunnelEnds = (cell: Column, from: Column): ReadonlyArray<Column> =>
   const reversed = from.x - cell.x * POOL_CELL > POOL_CELL / 2
   const mirrored = from.z - cell.z * POOL_CELL > POOL_CELL / 2
   return Array.from({ length: LINES }, (_, line) => {
-    const z = cell.z * POOL_CELL + near + (mirrored ? LINES - 1 - line : line) * TUNNEL_SPACING
+    const z = BlockAxis(cell.z * POOL_CELL + near + (mirrored ? LINES - 1 - line : line) * TUNNEL_SPACING)
     const along = (line % 2 === 0) === reversed ? [far, near] : [near, far]
-    return along.map((x) => ({ x: cell.x * POOL_CELL + x, z }))
+    return along.map((x) => ({ x: BlockAxis(cell.x * POOL_CELL + x), z }))
   }).flat()
 }
 
 /** The open cell a block in sight is seen through: the one on the face the line from the eyes enters by. */
-export const cellBefore = (feet: Readonly<{ x: number; y: number; z: number }>, block: BlockPosition): BlockPosition => {
+export const cellBefore = (feet: AutopilotObservation['pose']['feetPosition'], block: BlockPosition): BlockPosition => {
   const dx = block.x + 0.5 - feet.x, dy = block.y + 0.5 - (feet.y + EYE_LEVEL_OFFSET), dz = block.z + 0.5 - feet.z
   const widest = Math.max(Math.abs(dx), Math.abs(dy), Math.abs(dz))
   if (Math.abs(dy) === widest) return blockPosition(block.x, BlockAxis(block.y - Math.sign(dy)), block.z)
