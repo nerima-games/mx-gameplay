@@ -340,7 +340,7 @@ headless runtime の `tick` はネザーの門を通過した後、到着先の�
 | `makeGameplayFrameState` | 内部(可視) | 再入可能な初期化。テストが 2 つ作って独立性を検査する（DN-GP-6） |
 | `GameplayFrameState` | **契約（handle 型のみ）** | stage 構築と fault 回収に渡す handle。内部は一時状態でありセーブ対象ではない。文書化された受信箱以外の内部Refへの直接書き込みは契約に含めない |
 | `HeldInventorySlotIndex` / `HeldInventorySlotIndexSchema` | **契約** | 手に持つ stack の player storage index。0〜8 または 27〜35 を受け付け、配置はホストが決める。Drop・PickBlock の `HotbarInventoryContext` も同じ slot を受け付ける |
-| `setUseHeld` / `getSpyglassUse` | **契約** | ホストは `selectedHotbarSlot` に `HeldInventorySlotIndex` または `undefined` を毎 frame 設定し、`setUseHeld` で使用ボタンの押下・解放を積む。選択 item は動物の誘導にも使う。`getSpyglassUse` は望遠鏡の使用状態を返す。`offhand` が盾なら押下で構え、解放と死亡で下ろす。盾が無効化されたあとは押し直すまで構えない。mc-sim の装備一覧に盾が入るまで、offhand に盾は置けない |
+| `setUseHeld` / `getSpyglassUse` | **契約** | ホストは `selectedHotbarSlot` に `HeldInventorySlotIndex` または `undefined` を毎 frame 設定し、`setUseHeld` で使用ボタンの押下・解放を積む。選択 item は動物の誘導と修繕の対象にも使う。`undefined` の間、修繕はメインハンドを対象にしない。`getSpyglassUse` は望遠鏡の使用状態を返す。`offhand` が盾なら押下で構え、解放と死亡で下ろす。盾が無効化されたあとは押し直すまで構えない。mc-sim の装備一覧に盾が入るまで、offhand に盾は置けない |
 | `getHeldToolView` | **契約** | ホストが `heldSlotIndex` を含む同一 tick の snapshot と地図・初期地点の取得手段を port に渡し、選択中の道具の表示状態を取得する |
 | `getMiningView` | **契約** | 採掘進捗と同一 tick の選択 item から必要な道具、採取可能か、残り秒を取得する。採掘中でなければ `null`、破壊不能なら残り秒は `null` |
 | `getAnimalsView` | **契約** | 同じ revision のプレイヤーと動物を読み、同じ次元の指定半径内にいる生存中の牛・豚・羊・鶏・ハチの種類、年齢、恋と繁殖待ちの残り tick を返す。羊には毛刈り状態も返す。半径は非負の有限値として検証する。旧データの動物状態が無い場合は成体で残り tick は 0 とする |

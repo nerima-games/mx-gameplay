@@ -1008,7 +1008,7 @@ describe('full-composition enchantment coverage', () => {
           slots: { ...storage.equipment.slots, head: unenchantedHelmet },
         },
       }
-      const { coordinator, stages } = yield* makeProductionScenario({
+      const { coordinator, stages, state } = yield* makeProductionScenario({
         storage: mendingStorage,
         statusEffects: emptyStatusEffectState(),
         zombieHealth: 20,
@@ -1031,6 +1031,7 @@ describe('full-composition enchantment coverage', () => {
         changes: [{ ownerId: GAMEPLAY_EXPERIENCE_ORBS_OWNER_ID, state: orbs }],
       })
 
+      yield* Ref.set(state.selectedHotbarSlot, 0)
       yield* runFrame(stages, DeltaTimeSecs(0.05))
 
       const [storageAfter, vitalsAfter, orbsAfter] = yield* Effect.all([

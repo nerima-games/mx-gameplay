@@ -243,20 +243,21 @@ const mendingIronHelmetStorage = (currentDurability = 163): PlayerStorage => {
   }
 }
 
-const mendingIronPickaxeStorage = (currentDurability = 244): PlayerStorage => {
+const mendingIronPickaxeStorage = (pickaxeSlots: ReadonlyArray<number>): PlayerStorage => {
   const storage = emptyPlayerStorage()
   const components = Result.getOrThrow(itemComponents('iron_pickaxe', {
     enchantments: Result.getOrThrow(enchantmentsComponent({ 'minecraft:mending': 1 })),
   }))
   const pickaxe = Result.getOrThrow(itemStack('iron_pickaxe', StackCount(1), { components }))
+  const slots = [...storage.inventory.slots]
   const inventoryDurability = [...storage.inventoryDurability]
-  inventoryDurability[0] = Result.getOrThrow(durability(currentDurability, 250))
+  for (const slot of pickaxeSlots) {
+    slots[slot] = pickaxe
+    inventoryDurability[slot] = Result.getOrThrow(durability(244, 250))
+  }
   return {
     ...storage,
-    inventory: {
-      ...storage.inventory,
-      slots: [pickaxe, ...storage.inventory.slots.slice(1)],
-    },
+    inventory: { ...storage.inventory, slots },
     inventoryDurability,
   }
 }
@@ -7236,7 +7237,7 @@ describe('entities stage owner-backed MobSimulation', () => {
     ])
   })
 
-  it('uses Mending on a damaged main-hand pickaxe before crediting the remaining XP', async () => {
+  it.each([0, 27, 35] as const)('uses Mending on the damaged pickaxe selected in slot %i before crediting the remaining XP', async (heldSlot) => {
     const playerPose = {
       ...INITIAL_PLAYER_POSE,
       feetPosition: position(PositionAxis(0), PositionAxis(64), PositionAxis(0)),
@@ -7245,7 +7246,7 @@ describe('entities stage owner-backed MobSimulation', () => {
     const harness = await Effect.runPromise(makeHarness({
       entity: null,
       playerPose,
-      playerStorage: mendingIronPickaxeStorage(),
+      playerStorage: mendingIronPickaxeStorage([heldSlot]),
       vitals: SPAWN_VITALS,
       experienceOrbs: {
         orbs: [{
@@ -7260,6 +7261,7 @@ describe('entities stage owner-backed MobSimulation', () => {
       },
     }))
     await Effect.runPromise(Ref.set(harness.state.tickCount, SimulationTick(1)))
+    await Effect.runPromise(Ref.set(harness.state.selectedHotbarSlot, heldSlot))
 
     await harness.run(makeDeltaTimeSecs(0.05))
 
@@ -7276,13 +7278,60 @@ describe('entities stage owner-backed MobSimulation', () => {
       ExperienceOrbOwnerSnapshotSchema,
     ))
 
-    expect(storageAfter.state.inventoryDurability[0]).toStrictEqual({ current: 250, max: 250 })
+    expect(storageAfter.state.inventoryDurability[heldSlot]).toStrictEqual({ current: 250, max: 250 })
     expect(vitalsAfter.state.vitals.totalExperience).toBe(0)
     expect(orbsAfter.state.orbs).toStrictEqual([])
     expect(await Effect.runPromise(Ref.get(harness.state.experienceOrbAbsorptionExecutions))).toMatchObject([{
       request: { orb: orbId },
       outcome: { _tag: 'Completed', result: [{ _tag: 'ExperienceCollected', amount: 3, orb: orbId }] },
     }])
+  })
+
+  it.each([
+    { held: 'another item', selectedSlot: 28 },
+    { held: 'an empty slot', selectedSlot: 29 },
+    { held: 'nothing selected', selectedSlot: undefined },
+  ] as const)('leaves unselected Mending tools damaged and credits all XP with $held', async ({ selectedSlot }) => {
+    const orbId = EntityId('test:mending-unselected-xp-orb')
+    const damaged = mendingIronPickaxeStorage([0, 27])
+    const slots = [...damaged.inventory.slots]
+    slots[28] = Result.getOrThrow(itemStack('wheat', StackCount(1)))
+    const playerStorage = { ...damaged, inventory: { ...damaged.inventory, slots } }
+    const harness = await Effect.runPromise(makeHarness({
+      entity: null,
+      playerPose: {
+        ...INITIAL_PLAYER_POSE,
+        feetPosition: position(PositionAxis(0), PositionAxis(64), PositionAxis(0)),
+      },
+      playerStorage,
+      vitals: SPAWN_VITALS,
+      experienceOrbs: {
+        orbs: [{
+          id: orbId,
+          value: Result.getOrThrow(createExperienceOrbValue(3)),
+          position: Schema.decodeUnknownSync(WorldPositionSchema)({
+            dimension: INITIAL_DIMENSION,
+            ...position(PositionAxis(1.02), PositionAxis(64), PositionAxis(0)),
+          }),
+          spawnedAt: SimulationTick(0),
+        }],
+      },
+    }))
+    await Effect.runPromise(Ref.set(harness.state.tickCount, SimulationTick(1)))
+    await Effect.runPromise(Ref.set(harness.state.selectedHotbarSlot, selectedSlot))
+
+    await harness.run(makeDeltaTimeSecs(0.05))
+
+    const storageAfter = await Effect.runPromise(harness.coordinator.snapshot(
+      GAMEPLAY_PLAYER_STORAGE_OWNER_ID,
+      PlayerStorageSnapshotSchema,
+    ))
+    const vitalsAfter = await Effect.runPromise(harness.coordinator.snapshot(
+      GAMEPLAY_VITALS_OWNER_ID,
+      ExperienceOrbVitalsOwnerSnapshotSchema,
+    ))
+    expect(storageAfter.state.inventoryDurability).toStrictEqual(playerStorage.inventoryDurability)
+    expect(vitalsAfter.state.vitals.totalExperience).toBe(3)
   })
 
   it('records an unknown registered-orb snapshot as a typed failure without consuming the request', async () => {
