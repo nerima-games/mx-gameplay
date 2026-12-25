@@ -3649,6 +3649,7 @@ describe('the potato farming slice: host input reaches farming rules', () => {
             foodPoints: 1,
             saturationModifier: 0.3,
             effects: [],
+            clearsEffects: false,
           },
         },
       ])
@@ -3685,6 +3686,7 @@ describe('the potato farming slice: host input reaches farming rules', () => {
               { type: 'nausea', durationSecs: 15, amplifier: 0 },
               { type: 'hunger', durationSecs: 15, amplifier: 2 },
             ],
+            clearsEffects: false,
           },
         },
       ])

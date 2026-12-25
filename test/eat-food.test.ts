@@ -218,6 +218,31 @@ describe('resolveFoodUse', () => {
     }),
   )
 
+  it.effect('drinks milk at any hunger without nutrition and clears every effect', () =>
+    Effect.sync(() => {
+      for (const hungerPoints of [0, 19, 20]) {
+        expect(foodUse(request('milk_bucket', { hungerPoints }))).toStrictEqual({
+          _tag: 'consume',
+          count: 1,
+          effects: [],
+          clearsEffects: true,
+          foodPoints: 0,
+          saturationModifier: 0,
+        })
+      }
+      expect(foodUse(request('milk_bucket', { healthPoints: 0 }))).toStrictEqual({ _tag: 'dead' })
+      expect(foodUse(request('bucket'))).toStrictEqual({ _tag: 'notFood' })
+    }),
+  )
+
+  it.effect('never clears every effect with a food', () =>
+    Effect.sync(() => {
+      for (const { item } of VANILLA_FOOD_DEFINITIONS) {
+        expect(foodUse(request(item, { hungerPoints: 0 })), item).toMatchObject({ _tag: 'consume', clearsEffects: false })
+      }
+    }),
+  )
+
   it.effect('classifies non-food items and refuses consumption after death', () =>
     Effect.sync(() => {
       expect(foodUse(request('stone', {}, 0))).toStrictEqual({ _tag: 'notFood' })

@@ -795,8 +795,8 @@ describe('animal item uses', () => {
     expect((await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema))).state).toEqual(playerStorage)
     expect(await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema))).toEqual(before)
   })
-  it.each(['FeedAnimal', 'ShearAnimal'] as const)('refuses %s when a required owner is missing', async (action) => {
-    const harness = await Effect.runPromise(makeHarness(action === 'FeedAnimal' ? { omitEntitiesOwnerId: true } : { omitDroppedItemsOwnerId: true }))
+  it.each(['FeedAnimal', 'ShearAnimal', 'MilkAnimal'] as const)('refuses %s when a required owner is missing', async (action) => {
+    const harness = await Effect.runPromise(makeHarness(action === 'ShearAnimal' ? { omitDroppedItemsOwnerId: true } : { omitEntitiesOwnerId: true }))
     await Effect.runPromise(requestAnimalItemUse(harness.state, action, 'missing-owner', EntityId('test:animal'), { mode: 'survival', slotIndex: 27 }))
     await harness.run()
     expect(await Effect.runPromise(drainItemUseResults(harness.state))).toMatchObject([{ outcome: 'Unavailable', success: false }])
@@ -1009,6 +1009,8 @@ describe('animal item uses', () => {
     { kind: 'sheep', action: 'ShearAnimal', outcome: 'InvalidItem' },
     { kind: 'cow', action: 'ShearAnimal', outcome: 'InvalidTarget' },
     { kind: 'squid', action: 'FeedAnimal', outcome: 'InvalidTarget' },
+    { kind: 'cow', action: 'MilkAnimal', outcome: 'InvalidItem' },
+    { kind: 'sheep', action: 'MilkAnimal', outcome: 'InvalidTarget' },
   ] as const)('rejects $action on $kind with an empty hand', async ({ kind, action, outcome }) => {
     const id = EntityId('test:animal')
     const entities = { nextSerial: EntitySerial(1), entities: [{ id, kind: EntityKind(kind),
@@ -1036,6 +1038,153 @@ describe('animal item uses', () => {
     expect(harness.commitCalls()).toBe(0)
     const storage = await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema))
     expect(storage.state).toEqual(playerStorage)
+  })
+})
+
+describe('milking a cow', () => {
+  const nearbyPlayer = Schema.decodeUnknownSync(PlayerServiceSnapshotSchema)({ pose: {
+    feetPosition: { dimension: DIMENSION, x: 0, y: 64, z: 0 }, yawRadians: 0, pitchRadians: 0,
+  } }).pose
+  const HELD_SLOT = 27
+  const cowId = EntityId('test:cow')
+  const herd = (options: Readonly<{ x?: number; growthTicks?: number }> = {}) => ({
+    nextSerial: EntitySerial(1),
+    entities: [{
+      id: cowId, kind: EntityKind('cow'),
+      feetPosition: position(PositionAxis(options.x ?? 0), PositionAxis(64), PositionAxis(0)),
+      healthPoints: EntityHealthPoints(10),
+      behaviour: { ...initialEcosystemMobState(), animal: {
+        growthTicks: NonNegativeTickCount(options.growthTicks ?? 0), loveTicks: NonNegativeTickCount(0),
+        breedingCooldownTicks: NonNegativeTickCount(0), sheared: false,
+      } },
+    }],
+  })
+  const storageWith = (
+    items: Readonly<Record<number, readonly [ItemType, number]>>,
+    base: PlayerStorage = emptyPlayerStorage(),
+  ): PlayerStorage => ({
+    ...base,
+    inventory: { ...base.inventory, slots: base.inventory.slots.map((slot, index) => {
+      const entry = items[index]
+      return entry === undefined ? slot : Result.getOrThrow(makeItemStack(entry[0], StackCount(entry[1])))
+    }) },
+  })
+  const itemsIn = (storage: PlayerStorage) => storage.inventory.slots.flatMap((stack, index) =>
+    stack === undefined ? [] : [[index, stack.item, Number(stack.count)] as const])
+  type Harness = Effect.Success<ReturnType<typeof makeHarness>>
+  const storageOf = async (harness: Harness) => (await Effect.runPromise(
+    harness.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema))).state
+  const cowOf = async (harness: Harness) => (await Effect.runPromise(
+    harness.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema))).state
+  const milk = async (harness: Harness, mode: 'survival' | 'creative' = 'survival') => {
+    await Effect.runPromise(requestAnimalItemUse(harness.state, 'MilkAnimal', 'milk', cowId, { mode, slotIndex: HELD_SLOT }))
+    await harness.run()
+    return Effect.runPromise(drainItemUseResults(harness.state))
+  }
+
+  it.each(['survival', 'creative'] as const)('turns the only bucket into milk in %s without changing the cow', async (mode) => {
+    const harness = await Effect.runPromise(makeHarness({
+      playerStorage: storageWith({ [HELD_SLOT]: ['bucket', 1] }), entities: herd(), playerPose: nearbyPlayer,
+    }))
+    const cowBefore = await cowOf(harness)
+
+    expect(await milk(harness, mode)).toStrictEqual([
+      { action: 'MilkAnimal', requestId: 'milk', success: true, outcome: 'Milked' },
+    ])
+
+    expect(itemsIn(await storageOf(harness))).toStrictEqual([[0, 'milk_bucket', 1]])
+    expect(await cowOf(harness)).toStrictEqual(cowBefore)
+    expect(harness.commitCalls()).toBe(1)
+  })
+
+  it('milks the same cow twice in a row from one stack of buckets', async () => {
+    const harness = await Effect.runPromise(makeHarness({
+      playerStorage: storageWith({ [HELD_SLOT]: ['bucket', 3] }), entities: herd(), playerPose: nearbyPlayer,
+    }))
+
+    expect(await milk(harness)).toMatchObject([{ success: true, outcome: 'Milked' }])
+    expect(await milk(harness)).toMatchObject([{ success: true, outcome: 'Milked' }])
+
+    expect(itemsIn(await storageOf(harness))).toStrictEqual([
+      [0, 'milk_bucket', 1], [1, 'milk_bucket', 1], [HELD_SLOT, 'bucket', 1],
+    ])
+  })
+
+  it('takes the bucket from the held slot even when a later slot holds buckets too', async () => {
+    const harness = await Effect.runPromise(makeHarness({
+      playerStorage: storageWith({ [HELD_SLOT]: ['bucket', 2], 35: ['bucket', 2] }), entities: herd(), playerPose: nearbyPlayer,
+    }))
+
+    expect(await milk(harness)).toMatchObject([{ success: true, outcome: 'Milked' }])
+
+    expect(itemsIn(await storageOf(harness))).toStrictEqual([
+      [0, 'milk_bucket', 1], [HELD_SLOT, 'bucket', 1], [35, 'bucket', 2],
+    ])
+  })
+
+  it('reuses the emptied held slot when every other slot is full', async () => {
+    const harness = await Effect.runPromise(makeHarness({
+      playerStorage: storageWith({ [HELD_SLOT]: ['bucket', 1] }, fullPlayerStorage()), entities: herd(), playerPose: nearbyPlayer,
+    }))
+
+    expect(await milk(harness)).toMatchObject([{ success: true, outcome: 'Milked' }])
+
+    expect((await storageOf(harness)).inventory.slots[HELD_SLOT]).toMatchObject({ item: 'milk_bucket', count: 1 })
+  })
+
+  it.each([
+    { reason: 'a full inventory', items: { [HELD_SLOT]: ['bucket', 2] }, base: fullPlayerStorage(), entities: herd(), outcome: 'InventoryFull' },
+    { reason: 'a calf', items: { [HELD_SLOT]: ['bucket', 1] }, base: emptyPlayerStorage(), entities: herd({ growthTicks: 100 }), outcome: 'InvalidTarget' },
+    { reason: 'a cow out of reach', items: { [HELD_SLOT]: ['bucket', 1] }, base: emptyPlayerStorage(), entities: herd({ x: 20 }), outcome: 'InvalidTarget' },
+    { reason: 'a filled bucket', items: { [HELD_SLOT]: ['water_bucket', 1] }, base: emptyPlayerStorage(), entities: herd(), outcome: 'InvalidItem' },
+  ] as const)('answers $outcome for $reason and changes nothing', async ({ items, base, entities, outcome }) => {
+    const playerStorage = storageWith(items, base)
+    const harness = await Effect.runPromise(makeHarness({ playerStorage, entities, playerPose: nearbyPlayer }))
+    const cowBefore = await cowOf(harness)
+
+    expect(await milk(harness)).toMatchObject([{ success: false, outcome }])
+
+    expect(await storageOf(harness)).toEqual(playerStorage)
+    expect(await cowOf(harness)).toStrictEqual(cowBefore)
+    expect(harness.commitCalls()).toBe(0)
+    expect(await Effect.runPromise(Ref.get(harness.state.pendingItemUses))).toStrictEqual([])
+  })
+
+  it('retries after another owner commits between its snapshots', async () => {
+    const playerStorage = storageWith({ [HELD_SLOT]: ['bucket', 1] })
+    const harness = await Effect.runPromise(makeHarness({ playerStorage, entities: herd(), playerPose: nearbyPlayer }))
+    const interactions = harness.interactionsWithCoordinator(
+      coordinatorWithRevisionBump(harness.coordinator, GAMEPLAY_PLAYER_STORAGE_OWNER_ID))
+    await Effect.runPromise(requestAnimalItemUse(harness.state, 'MilkAnimal', 'milk', cowId, { mode: 'survival', slotIndex: HELD_SLOT }))
+
+    await Effect.runPromise(interactions.run(DeltaTimeSecs(0)).pipe(Effect.provide(FrameServicesLayer)))
+    expect(await Effect.runPromise(drainItemUseResults(harness.state))).toStrictEqual([])
+    expect(await storageOf(harness)).toEqual(playerStorage)
+
+    await Effect.runPromise(interactions.run(DeltaTimeSecs(0)).pipe(Effect.provide(FrameServicesLayer)))
+    expect(await Effect.runPromise(drainItemUseResults(harness.state))).toMatchObject([{ success: true, outcome: 'Milked' }])
+    expect(itemsIn(await storageOf(harness))).toStrictEqual([[0, 'milk_bucket', 1]])
+  })
+
+  it('milks the cow under the crosshair', async () => {
+    const playerPose = Schema.decodeUnknownSync(PlayerServiceSnapshotSchema)({ pose: {
+      feetPosition: { dimension: DIMENSION, x: 0.5, y: 64, z: 5.5 }, yawRadians: 0, pitchRadians: 0,
+    } }).pose
+    const cow = herd().entities[0]!
+    const harness = await Effect.runPromise(makeHarness({
+      playerStorage: storageWith({ [HELD_SLOT]: ['bucket', 1] }), playerPose,
+      entities: { nextSerial: EntitySerial(1), entities: [
+        { ...cow, feetPosition: position(PositionAxis(0.5), PositionAxis(64.72), PositionAxis(4)) },
+      ] },
+    }))
+    await Effect.runPromise(requestTargetedAnimalItemUse(harness.state, harness.store.api, {
+      coordinator: harness.coordinator, playerOwnerId: GAMEPLAY_PLAYER_OWNER_ID, entitiesOwnerId: GAMEPLAY_ENTITIES_OWNER_ID,
+    }, { action: 'MilkAnimal', requestId: 'aimed', inventory: { mode: 'survival', slotIndex: HELD_SLOT } }))
+    await harness.run()
+
+    expect(await Effect.runPromise(drainItemUseResults(harness.state))).toMatchObject([
+      { action: 'MilkAnimal', success: true, outcome: 'Milked' },
+    ])
   })
 })
 
@@ -3325,6 +3474,65 @@ describe('retrying item-use intents after owner revision conflicts', () => {
         { type: 'resistance', amplifier: 0, remainingSecs: 300 },
       ])
     expect(status.state.absorptionHealthPoints).toBe(16)
+  })
+
+  it('clears good and bad effects and absorption hearts with milk and returns the bucket', async () => {
+    const harness = await Effect.runPromise(makeHarness({
+      playerStorage: playerStorageWithItems([['enchanted_golden_apple', 1], ['pufferfish', 1], ['milk_bucket', 1]]),
+      vitals: { ...SPAWN_VITALS, hungerPoints: HungerPoints(5) },
+    }))
+    const vitalsOf = async () => (await Effect.runPromise(harness.coordinator.snapshot(
+      GAMEPLAY_VITALS_OWNER_ID, ExperienceOrbVitalsOwnerSnapshotSchema))).state.vitals
+    const statusOf = async () => (await Effect.runPromise(harness.coordinator.snapshot(
+      GAMEPLAY_STATUS_EFFECTS_OWNER_ID, StatusEffectStateSchema))).state
+    const use = async (item: ItemType, slotIndex: number) => {
+      const { healthPoints, hungerPoints, maxHungerPoints } = await vitalsOf()
+      await Effect.runPromise(requestFoodUse(harness.state, item, item,
+        { healthPoints, hungerPoints, maxHungerPoints }, { _tag: 'Inventory', slotIndex }))
+      await harness.run()
+      return Effect.runPromise(drainItemUseResults(harness.state))
+    }
+    await use('enchanted_golden_apple', 0)
+    await use('pufferfish', 1)
+    const active = await statusOf()
+    expect(active.effects.map(({ type }) => type)).toEqual(expect.arrayContaining(['regeneration', 'absorption', 'poison', 'hunger']))
+    expect(active.absorptionHealthPoints).toBe(16)
+    const vitalsBefore = await vitalsOf()
+
+    expect(await use('milk_bucket', 2)).toMatchObject([
+      { action: 'EatFood', success: true, consumedCount: 1, outcome: { _tag: 'consume', clearsEffects: true } },
+    ])
+
+    expect(await statusOf()).toStrictEqual({ effects: [] })
+    expect(await vitalsOf()).toStrictEqual(vitalsBefore)
+    const storage = await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema))
+    expect(storage.state.inventory.slots.flatMap((stack) => stack === undefined ? [] : [[stack.item, Number(stack.count)]]))
+      .toStrictEqual([['bucket', 1]])
+    expect(harness.lastRequest()?.changes.map(({ ownerId }) => ownerId)).toStrictEqual([
+      GAMEPLAY_PLAYER_STORAGE_OWNER_ID, GAMEPLAY_VITALS_OWNER_ID, GAMEPLAY_STATUS_EFFECTS_OWNER_ID,
+    ])
+  })
+
+  it('drinks milk at full hunger with no active effect and stacks the returned bucket', async () => {
+    const harness = await Effect.runPromise(makeHarness({
+      playerStorage: playerStorageWithItems([['bucket', 1], ['milk_bucket', 1]]),
+      vitals: SPAWN_VITALS,
+    }))
+    const { healthPoints, hungerPoints, maxHungerPoints } = SPAWN_VITALS
+    expect(hungerPoints).toBe(maxHungerPoints)
+    await Effect.runPromise(requestFoodUse(harness.state, 'milk', 'milk_bucket',
+      { healthPoints, hungerPoints, maxHungerPoints }, { _tag: 'Inventory', slotIndex: 1 }))
+
+    await harness.run()
+
+    expect(await Effect.runPromise(drainItemUseResults(harness.state))).toMatchObject([{ success: true, consumedCount: 1 }])
+    const storage = await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema))
+    expect(storage.state.inventory.slots.flatMap((stack) => stack === undefined ? [] : [[stack.item, Number(stack.count)]]))
+      .toStrictEqual([['bucket', 2]])
+    const vitals = await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_VITALS_OWNER_ID, ExperienceOrbVitalsOwnerSnapshotSchema))
+    expect(vitals.state.vitals).toStrictEqual(SPAWN_VITALS)
+    const status = await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_STATUS_EFFECTS_OWNER_ID, StatusEffectStateSchema))
+    expect(status.state).toStrictEqual({ effects: [] })
   })
 
   it('does not consume effectful food when its status-effect owner is unavailable', async () => {

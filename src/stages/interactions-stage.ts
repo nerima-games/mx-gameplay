@@ -4212,7 +4212,7 @@ const processAnimalItemUse = (
   const respond = (outcome: import('./registration-core.js').AnimalItemUseResult['outcome']) =>
     Ref.update(state.itemUseResults, (results) => [...results, {
       action: request.action, requestId: request.requestId,
-      success: outcome === 'Fed' || outcome === 'Sheared', outcome,
+      success: outcome === 'Fed' || outcome === 'Sheared' || outcome === 'Milked', outcome,
     }])
   if (commit?.entitiesOwnerId === undefined || commit.playerStorageOwnerId === undefined ||
     (request.action === 'ShearAnimal' && commit.droppedItemsOwnerId === undefined)) {
@@ -4247,7 +4247,12 @@ const processAnimalItemUse = (
     const interaction = planAnimalInteraction(target, request.action, item)
     if (!('entity' in interaction)) return interaction
     let nextStorage = storage.state
-    if (request.inventory.mode === 'survival') {
+    if (interaction.outcome === 'Milked') {
+      const removed = yield* Effect.fromResult(removeItemAt(nextStorage.inventory, slot, 'bucket', 1))
+      const added = yield* Effect.fromResult(addInventoryItem(removed.inventory, 'milk_bucket', 1))
+      if (added.leftover > 0) return { outcome: 'InventoryFull' as const }
+      nextStorage = yield* Effect.fromResult(withInventory(nextStorage, added.inventory))
+    } else if (request.inventory.mode === 'survival') {
       if (interaction.outcome === 'Fed') {
         const removed = yield* Effect.fromResult(removeItemAt(nextStorage.inventory, slot, item!, 1))
         nextStorage = yield* Effect.fromResult(withInventory(nextStorage, removed.inventory))
@@ -4882,7 +4887,7 @@ export const makeInteractionsStage = (context: GameplayStageContext): StageRegis
             yield* processEmptyMapUse(state, mapContext, request)
             continue
           }
-          if ('action' in request && (request.action === 'FeedAnimal' || request.action === 'ShearAnimal')) {
+          if ('action' in request && (request.action === 'FeedAnimal' || request.action === 'ShearAnimal' || request.action === 'MilkAnimal')) {
             yield* processAnimalItemUse(state, commit, request)
             continue
           }
@@ -5687,7 +5692,7 @@ export const makeInteractionsStage = (context: GameplayStageContext): StageRegis
                 }
                 let statusEffectCandidate: ReplicatedOwnerCandidate | undefined
                 let nextStatusEffectState: ValidatedStatusEffectState | undefined
-                if (outcome.effects.length > 0) {
+                if (outcome.effects.length > 0 || outcome.clearsEffects) {
                   const statusEffectsOwnerId = commit.statusEffectsOwnerId
                   if (statusEffectsOwnerId === undefined) {
                     yield* recordGameplayUnsupportedOperation(state, {
@@ -5726,7 +5731,9 @@ export const makeInteractionsStage = (context: GameplayStageContext): StageRegis
                     yield* requeueItemUsesFrom(itemUseIndex)
                     break itemUseRequests
                   }
-                  let nextStatusEffects = statusEffectsSnapshot.success.state
+                  let nextStatusEffects = outcome.clearsEffects
+                    ? emptyStatusEffectState()
+                    : statusEffectsSnapshot.success.state
                   for (const effect of outcome.effects) {
                     const applied = applyStatusEffectToValidatedState(nextStatusEffects, effect)
                     nextStatusEffects = applied.state
