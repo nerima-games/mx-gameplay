@@ -9,7 +9,7 @@ import { EntityKind } from '@nerima-games/mc-sim'
 import { Array as Arr, Brand, Option, Result } from 'effect'
 import { decideAutopilot, startAutopilot, type AutopilotDecision, type AutopilotMemory, type AutopilotObjective } from './decide.js'
 import { FILL, HEADINGS, fillStep, oppositeHeading, pickaxesWorn, stairStep, tunnelStep, type Heading } from './dig.js'
-import { COMPANY_DISTANCE, ExplorationCount, ExplorationDistance, ExplorationKey, type AutopilotExploration } from './explore.js'
+import { COMPANY_DISTANCE, ExplorationCount, ExplorationDistance, ExplorationKey, resumeProgress, type AutopilotExploration } from './explore.js'
 import { freeFloor } from './free-floor.js'
 import type { AutopilotIntent, AutopilotOutcome } from './intent.js'
 import type { AutopilotObservation } from './observation.js'
@@ -127,16 +127,18 @@ export const resumeElement = (interrupted: AutopilotMemory, detour: AutopilotMem
 /**
  * Take up what an interruption left half done: a load in the furnace, or poured
  * water still to be taken back. An action that failed did not begin its phase.
+ * The time gone by without headway counts on as well.
  */
 export const resumePhases = (interrupted: AutopilotMemory, restarted: AutopilotMemory, failed: boolean): AutopilotMemory => {
   const { smeltPhase } = (failed ? interrupted.exploration?.last?.before : undefined) ?? interrupted
   const { pour, exploration } = interrupted
   const batch = exploration?.batch
+  const searching = exploration === undefined || restarted.exploration === undefined ? undefined : resumeProgress(exploration, restarted.exploration)
   return {
     ...restarted,
     ...(smeltPhase === undefined ? {} : { smeltPhase }),
     ...(pour === undefined ? {} : { pour }),
-    ...(batch === undefined || restarted.exploration === undefined ? {} : { exploration: { ...restarted.exploration, batch } }),
+    ...(searching === undefined ? {} : { exploration: { ...searching, ...(batch === undefined ? {} : { batch }) } }),
   }
 }
 
