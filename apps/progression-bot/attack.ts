@@ -137,11 +137,9 @@ export const attackHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegis
     const dx = target.feetPosition.x - feet.x, dy = target.feetPosition.y + entityDimensionsOf(target.kind).height / 2 - feet.y - EYE_LEVEL_OFFSET, dz = target.feetPosition.z - feet.z
     yield* runtime.tick({ ...idle, viewpoint: { yawRadians: Math.atan2(-dx, -dz), pitchRadians: Math.atan2(dy, Math.hypot(dx, dz)) } })
     const resolution = yield* resolveTargetedPrimaryAttack(store, context)
-    missed.push(resolution)
     return resolution._tag === 'Melee' && resolution.target.id === intent.target
   })
   let stance: Stance = STANCES[0]
-  const missed: Array<unknown> = []
   let aimed = false
   for (const next of staring ? STANCES : STANCES.slice(0, 1)) {
     stance = next
@@ -155,7 +153,7 @@ export const attackHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegis
     aimed = hit.success
     if (aimed) break
   }
-  if (!aimed) return { _tag: 'Failed', reason: 'OutOfReach', cause: { aimedAt: missed } }
+  if (!aimed) return { _tag: 'Failed', reason: 'OutOfReach' }
   const storage = yield* Effect.result(runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema))
   if (Result.isFailure(storage)) return { _tag: 'Failed', reason: 'Unavailable', cause: storage.failure }
   const held = selected?._tag === 'Inventory' ? storage.success.state.inventory.slots[selected.slotIndex] : undefined

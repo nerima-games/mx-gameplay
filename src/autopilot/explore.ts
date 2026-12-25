@@ -267,6 +267,9 @@ const standoff = (feet: Point, target: Point, distance: number): Point => {
   return { x: target.x - (target.x - feet.x) / length * distance, z: target.z - (target.z - feet.z) / length * distance }
 }
 
+/** Whether a staircase is being turned, or on a stretch along the level: its heading is then its own. */
+const underWay = ({ refused, ahead = ExplorationCount(0) }: NonNullable<AutopilotExploration['stairs']>): boolean => refused > 0 || ahead > 0
+
 /** Cut or take one step of a staircase, turning when this heading will not do. */
 const takeStairs = (context: Context, direction: 'down' | 'up', { ahead = ExplorationCount(0), ...stairs }: NonNullable<AutopilotExploration['stairs']>, keep = false): AutopilotDecision => {
   const { observation, before } = context
@@ -283,10 +286,14 @@ const takeStairs = (context: Context, direction: 'down' | 'up', { ahead = Explor
     // Going up retraces the way down first.
     const taken = direction === 'down' ? heading : oppositeHeading(heading)
     const step = stairStep(observation, direction, taken, selected, keep)
+    const turned = ((heading + 1) % HEADINGS.length) as Heading
     if (step._tag === 'Act') {
-      return act({ ...context, exploration: { ...context.exploration, stairs: { ...stairs, heading, refused: ExplorationCount(refused) } } }, before, step.intent, step.intent._tag === 'Walk' ? ExplorationKey(`stairs:${cellKey(step.intent.destination)}`) : undefined)
+      // Laying the floor again is the last thing done about a heading.
+      const next = step.intent._tag === 'Place' ? { ...stairs, heading: turned, refused: ExplorationCount(refused + 1) } : { ...stairs, heading, refused: ExplorationCount(refused) }
+      const steps = step.intent._tag === 'Walk' && Math.floor(step.intent.destination.y) !== Math.floor(observation.pose.feetPosition.y)
+      return act({ ...context, exploration: { ...context.exploration, stairs: next } }, before, step.intent, steps ? ExplorationKey(`stairs:${cellKey(step.intent.destination)}`) : undefined)
     }
-    heading = ((heading + 1) % HEADINGS.length) as Heading
+    heading = turned
   }
   // Nothing goes this way from here, so go on from a little further along, turning back only at a dead end.
   const shifts = stairs.shifts ?? 0
@@ -393,7 +400,7 @@ const descend = (context: Context, target: Column, level: number): AutopilotDeci
   const stairs = shaftOf(context.exploration) ?? { top: BlockAxis(y), heading: 0 as Heading, refused: ExplorationCount(0) }
   const inward = headingOf(here, target)
   const room = stepsApart(here, target) > y - level
-  return takeStairs(context, 'down', stairs.refused > 0 ? stairs : { ...stairs, heading: room ? inward : oppositeHeading(inward) })
+  return takeStairs(context, 'down', underWay(stairs) ? stairs : { ...stairs, heading: room ? inward : oppositeHeading(inward) })
 }
 
 /** Go to a gate that is out of sight, digging down to it from close by where it lies under the ground. */
@@ -563,7 +570,7 @@ const enterStronghold = (context: Context, stronghold: NonNullable<AutopilotExpl
     const inward = headingOf(here, center)
     // One step nearer for each one down; what a detour has used up is made good by going the other way.
     const room = Math.max(Math.abs(here.x - center.x), Math.abs(here.z - center.z)) >= y - PORTAL_FLOOR_Y + PORTAL_CLEARANCE
-    return takeStairs(context, 'down', stairs.refused > 0 ? stairs : { ...stairs, heading: room ? inward : oppositeHeading(inward) })
+    return takeStairs(context, 'down', underWay(stairs) ? stairs : { ...stairs, heading: room ? inward : oppositeHeading(inward) })
   }
   let { banned } = exploration
   for (const side of [near, -near]) {
@@ -776,8 +783,11 @@ export const decideExploring = (memory: AutopilotMemory, observation: AutopilotO
   const lowest = BlockAxis(Math.min(exploration.lowest ?? level, level))
   // Only a new lowest level starts the count of the climb again: going back down to the last one is no headway.
   const highest = BlockAxis(level < (exploration.lowest ?? level) ? level : Math.max(exploration.highest ?? level, level))
-  // A step down that was taken clears the headings refused before it.
-  if (stairs !== undefined && lowest < (exploration.lowest ?? lowest)) stairs = { ...stairs, refused: ExplorationCount(0) }
+  // A step down that was taken clears the headings refused before it, and the stretches gone to find it.
+  if (stairs !== undefined && lowest < (exploration.lowest ?? lowest)) {
+    const { shifts: _shifts, ...deeper } = stairs
+    stairs = { ...deeper, refused: ExplorationCount(0) }
+  }
   const held: Record<string, number> = {}
   for (const slot of observation.storage.inventory.slots) if (slot !== undefined) held[slot.item] = (held[slot.item] ?? 0) + slot.count
   const most: Record<ExplorationKey, ExplorationCount> = { ...exploration.progress.most }

@@ -23,6 +23,10 @@ const mutants = [
   ['e6-c', 'src/autopilot/explore.ts', '  const { observation, before } = from\n  const found = from.exploration.stronghold', '  const { observation, before } = from\n  if (observation.tick >= 0) return act(from, before, onward)\n  const found = from.exploration.stronghold', [T('decisions'), T('end')]],
   ['e6-d', 'src/autopilot/explore.ts', '{ x: center.x + 0.5, z: center.z + 0.5 + side * (y - PORTAL_FLOOR_Y + PORTAL_CLEARANCE) }', '{ x: center.x + 0.5 + side * (y - PORTAL_FLOOR_Y + PORTAL_CLEARANCE), z: center.z + 0.5 }', [T('decisions'), T('end')]],
   ['e6-e', 'src/autopilot/explore.ts', 'PositionAxis(frame.position.y), PositionAxis(center.z + 0.5))', 'PositionAxis(frame.position.y), PositionAxis(center.z + 2.5))', [T('decisions'), T('end')]],
+  ['e4-f', 'src/autopilot/dig.ts', ': fillStep(observation, selected, blockPosition(BlockAxis(nx), BlockAxis(y - 1), BlockAxis(nz)))', ": { _tag: 'Refused' }", [T('decisions'), T('dig')]],
+  ['e4-g', 'src/autopilot/explore.ts', 'const { shifts: _shifts, ...deeper } = stairs', 'const deeper = stairs', [T('decisions')]],
+  ['e5-j', 'src/autopilot/explore.ts', "\n  return takeStairs(context, 'down', underWay(stairs) ?", "\n  return takeStairs(context, 'down', stairs.refused > 0 ?", [T('decisions')]],
+  ['e6-f', 'src/autopilot/explore.ts', "\n    return takeStairs(context, 'down', underWay(stairs) ?", "\n    return takeStairs(context, 'down', stairs.refused > 0 ?", [T('decisions')]],
 ]
 const testsPassing = (tests) => {
   const run = spawnSync('pnpm', ['exec', 'vitest', 'run', '--testTimeout=60000', ...tests], { encoding: 'utf8', env: { ...process.env, NO_COLOR: '1', FORCE_COLOR: '0' } })

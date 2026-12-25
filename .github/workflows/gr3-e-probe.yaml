@@ -12,6 +12,7 @@ permissions:
 jobs:
   run-seed:
     name: seed ${{ matrix.seed }} ${{ matrix.from }} through ${{ matrix.through }} salt ${{ matrix.salt }}
+    needs: types
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:

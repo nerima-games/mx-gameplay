@@ -93,7 +93,16 @@ export const fillStep = (observation: AutopilotObservation, selected: ItemType |
   return selected === item ? { _tag: 'Act', intent: { _tag: 'Place', target } } : select(slots.findIndex((slot) => slot?.item === item))
 }
 
-/** Cut the next column from the head down and step into it, one level lower or higher. */
+/** From further back in its cell than this, the player's own floor hides the one two levels down beside it. */
+const EDGE_SIGHT = 0.54
+/** How far beyond the middle of its cell the player goes to look down over the edge. */
+const LEAN = 0.35
+
+/**
+ * Cut the next column from the head down and step into it, one level lower or
+ * higher. Where the way down turns out to lead into a cave, the floor cut away
+ * is laid again, since what is left standing may have no other hold.
+ */
 export const stairStep = (observation: AutopilotObservation, direction: 'down' | 'up', heading: Heading, selected: ItemType | undefined, keep = false): StairStep => {
   const feet = observation.pose.feetPosition
   const x = Math.floor(feet.x), y = Math.floor(feet.y), z = Math.floor(feet.z)
@@ -108,8 +117,13 @@ export const stairStep = (observation: AutopilotObservation, direction: 'down' |
     if (UNCUT.includes(type)) return { _tag: 'Refused' }
     if (type !== undefined) return cut(observation, selected, keep, cx, cy, cz)
   }
+  if (direction === 'down' && isFluid(typeAt(observation, nx, y - 2, nz))) return { _tag: 'Refused' }
   // With the ground underfoot in sight, a floor that is not is missing: the step would lead into a cave.
-  if (direction === 'down' && (isFluid(typeAt(observation, nx, y - 2, nz)) || (holdsUp(observation, x, y - 1, z) && !holdsUp(observation, nx, y - 2, nz)))) return { _tag: 'Refused' }
+  if (direction === 'down' && holdsUp(observation, x, y - 1, z) && !holdsUp(observation, nx, y - 2, nz)) {
+    const back = 0.5 - (feet.x - x - 0.5) * dx - (feet.z - z - 0.5) * dz
+    return back > EDGE_SIGHT ? { _tag: 'Act', intent: { _tag: 'Walk', destination: position(PositionAxis(x + 0.5 + dx * LEAN), PositionAxis(y), PositionAxis(z + 0.5 + dz * LEAN)) } }
+      : fillStep(observation, selected, blockPosition(BlockAxis(nx), BlockAxis(y - 1), BlockAxis(nz)))
+  }
   // Going up needs something to step onto, which the wall above it hides until that is cut.
   if (direction === 'up' && !holdsUp(observation, nx, y, nz)) return { _tag: 'Refused' }
   return walk(nx, direction === 'down' ? y - 1 : y + 1, nz)

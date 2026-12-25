@@ -522,6 +522,28 @@ describe('digging decisions', () => {
     expect(stopped.memory.exploration?.stairs).toEqual({ top: 70, heading: 2, refused: 1, shifts: 4 })
   })
 
+  it('lays the floor again where it finds a cave under it, and then looks another way', () => {
+    const over = (x: number) => see({ pose: poseAt(x, 64, 8.5), blocks: [cube(8, 63, 8, 'stone')] }, pick)
+    const laid = { intent: { _tag: 'Place', target: { x: 9, y: 63, z: 8 } } }
+    expect(stairStep(over(8.5), 'down', 0, 'cobblestone')).toMatchObject(laid)
+    expect(stairStep(over(8.5), 'down', 0, 'stone_pickaxe')).toMatchObject({ intent: { _tag: 'Select', location: slot(1) } })
+    // From the far half of the cell the player's own floor hides what lies below, so the edge comes first.
+    expect(stairStep(over(8.4), 'down', 0, 'cobblestone')).toMatchObject({ intent: { _tag: 'Walk', destination: { x: 8.85, y: 64, z: 8.5 } } })
+    expect(stairStep(over(8.4), 'down', 2, 'cobblestone')).toMatchObject({ intent: { _tag: 'Place', target: { x: 7 } } })
+    const run = (x: number) => lacking('NoVisibleOre', over(x), { ...deep(), selected: slot(1) })
+    expect(run(8.5)).toMatchObject({ ...laid, memory: { exploration: { stairs: { heading: 1, refused: 1 }, last: { key: 'block:9,62,8' } } } })
+    const nearer = run(8.4)
+    expect(nearer).toMatchObject({ intent: { _tag: 'Walk' }, memory: { exploration: { stairs: { heading: 0, refused: 0 } } } })
+    expect(nearer.memory.exploration?.last?.key).toBeUndefined()
+  })
+
+  it('may go as many stretches again on each new level', () => {
+    const stairs = { top: BlockAxis(70), heading: 2 as Heading, refused: ExplorationCount(2), shifts: ExplorationCount(9) }
+    const at64 = (lowest: number) => decideExploring(deep({ stairs, lowest: BlockAxis(lowest) }), see(), undefined, (memory) => ({ _tag: 'Finished', memory })).memory.exploration?.stairs
+    expect(at64(65)).toEqual({ top: 70, heading: 2, refused: 0 })
+    expect(at64(64)).toEqual(stairs)
+  })
+
   it('counts refusals anew after each step taken', () => {
     const last = { tick: SimulationTick(99), before: deep(), intent: { _tag: 'UseItem' as const }, key: ExplorationKey('stairs:x') }
     const stairs = { top: BlockAxis(70), heading: 2 as Heading, refused: ExplorationCount(2) }
@@ -772,6 +794,7 @@ describe('portal and hunt decisions', () => {
     expect(act(run(8.5, [10, 60, 8]))).toMatchObject({ _tag: 'Walk', destination: { x: 7.5, y: 63 } })
     expect(act(run(5.5, [10, 60, 8]))).toMatchObject({ _tag: 'Walk', destination: { x: 6.5, y: 63 } })
     expect(act(run(8.5, [10, 60, 8], { stairs: { ...stairs, heading: 1, refused: ExplorationCount(1) } }))).toMatchObject({ _tag: 'Walk', destination: { x: 8.5, y: 63, z: 9.5 } })
+    expect(act(run(8.5, [10, 60, 8], { stairs: { ...stairs, heading: 1, ahead: ExplorationCount(1) } }, [cube(8, 63, 9, 'stone')]))).toMatchObject({ _tag: 'Walk', destination: { x: 8.5, y: 64, z: 9.5 } })
     expect(run(0.5, [10, 60, 8]).memory.exploration?.last?.key).toBe('block:10,60,8')
     // Going down slantwise, one axis after the other, it stays on the stairs.
     expect(run(0.5, [5, 61, 13]).memory.exploration?.last?.key).toBe('block:5,61,13')
@@ -1114,6 +1137,7 @@ describe('stronghold decisions', () => {
     expect(down(29.5)).toMatchObject({ destination: { y: 19, z: 28.5 } })
     expect(down(24.5)).toMatchObject({ destination: { y: 19, z: 25.5 } })
     expect(down(29.5, { refused: ExplorationCount(1) })).toMatchObject({ destination: { x: 9.5, y: 19, z: 29.5 } })
+    expect(down(29.5, { heading: 1, ahead: ExplorationCount(1) })).toMatchObject({ destination: { x: 8.5, y: 19, z: 30.5 } })
   })
 
   it('goes level through the wall at the bottom, and gives up where that is barred', () => {

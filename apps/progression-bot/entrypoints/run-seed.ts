@@ -2,7 +2,7 @@
 import { parseArgs } from 'node:util'
 import { RandomSeed, StackCount } from '@nerima-games/mc-kernel'
 import { ChunkCapacity, generatedDimensionChunkSource, NoiseSeed, type ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
-import { itemStack, PlayerStorageSnapshotSchema, type TimeServiceApi } from '@nerima-games/mc-sim'
+import { itemStack, PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, type TimeServiceApi } from '@nerima-games/mc-sim'
 import { Effect, Ref, Result } from 'effect'
 import type { MobBehaviour } from '../../../src/domain/entities/mob-frame.js'
 import { GOAL_CATALOG, GoalStageId, updateGoalProgress, type GoalProgress } from '../../../src/domain/goal-catalog.js'
@@ -10,7 +10,7 @@ import { makeGeneratedWorld } from '../../../src/domain/in-memory-world.js'
 import { makeHeadlessBedPort } from '../../../src/headless/bed.js'
 import { makeHeadlessRuntime, type HeadlessRuntime } from '../../../src/headless/runtime.js'
 import { ChunkRadius, loadTerrainAround, withTerrainStreaming } from '../../../src/headless/streaming.js'
-import { GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema, GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../../../src/stages/gameplay-owner-registrations.js'
+import { GAMEPLAY_ENTITIES_OWNER_ID, GAMEPLAY_PLAYER_OWNER_ID, GameplayEntityRosterSchema, GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../../../src/stages/gameplay-owner-registrations.js'
 import type { AutopilotObservation } from '../../../src/autopilot/observation.js'
 import { inventoryGoals } from '../../../src/stages/goal-observation.js'
 import { RUN_ELEMENTS, runFullRun, type RunElement } from '../full-run.js'
@@ -74,7 +74,8 @@ export const reportRun = (
     yield* runtime.tick(input)
     const healthAfter = (yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints
     if (healthAfter < healthBefore) {
-      const { tick: hurtAt, pose: { feetPosition: at }, grounded } = yield* runtime.observe
+      const { tick: hurtAt, grounded } = yield* runtime.observe
+      const at = (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)).state.pose.feetPosition
       const block = yield* stores.forDimension(at.dimension).getBlock({ x: Math.floor(at.x), y: Math.floor(at.y), z: Math.floor(at.z) } as Parameters<ReturnType<typeof stores.forDimension>['getBlock']>[0])
       const near = (yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)).state.entities
         .map((entity) => ({ kind: entity.kind, away: Math.hypot(entity.feetPosition.x - at.x, entity.feetPosition.y - at.y, entity.feetPosition.z - at.z) })).filter(({ away }) => away < 16).sort((a, b) => a.away - b.away).slice(0, 4)
