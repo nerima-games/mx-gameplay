@@ -305,7 +305,7 @@ const approach = (context: Context, key: ExplorationKey, point: Point): Autopilo
   if (stretched) {
     const crossing = previous?.escaped === true && distance > previous.best - CROSSING
     if (crossing || hopeless) {
-      const begun: AutopilotExploration = { ...exploration, approach: { key, tried: { ...tried, [key]: { best: crossing ? previous.best : ExplorationDistance(distance), misses: ExplorationCount(0), escaped: true } } } }
+      const begun: AutopilotExploration = { ...exploration, approach: { key, tried: { ...tried, [key]: { best: crossing ? previous.best : next.best, misses: ExplorationCount(0), escaped: true } } } }
       return advance({ ...context, exploration: begun }, 'reach', { x: BlockAxis(Math.floor(point.x)), z: BlockAxis(Math.floor(point.z)) })
         ?? act({ ...context, exploration: { ...begun, banned: { ...exploration.banned, [key]: FOREVER } } }, before, { _tag: 'Wait', ticks: NonNegativeTickCount(1) })
     }
