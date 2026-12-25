@@ -7,6 +7,7 @@ import { BlockAxis, PositionAxis, SimulationTick, blockIdOf, blockTypeOfId, posi
 import { Brand, Option, Result } from 'effect'
 import { DEFAULT_MELEE_REACH } from '../domain/interactions/melee-attack.js'
 import { EYE_LEVEL_OFFSET } from '../domain/in-memory-player.js'
+import { betterWeapon } from './stages/a.js'
 import { decideAutopilot, type AutopilotDecision, type AutopilotMemory } from './decide.js'
 import { DIG_FLOOR_Y, HEADINGS, cellBefore, fillStep, headingTowards, oppositeHeading, poolCellOf, stairStep, tunnelEnds, tunnelStep, type Column, type Heading } from './dig.js'
 import type { AutopilotIntent, AutopilotOutcome } from './intent.js'
@@ -51,6 +52,10 @@ const SEAL_RANGE = 4
 const LAVA_ARRIVAL = 1.5
 const FOREVER = SimulationTick(Number.MAX_SAFE_INTEGER)
 
+/** Mobs are looked for this far from the gate, so that the way back stays short. */
+const HUNT_RADIUS = 64
+const QUARRY: ReadonlyArray<string> = ['blaze', 'enderman']
+
 const ANIMALS: ReadonlyArray<string> = ['cow', 'pig', 'chicken', 'sheep']
 
 type Inner = Omit<AutopilotMemory, 'exploration'>
@@ -91,6 +96,8 @@ export type AutopilotExploration = Readonly<{
   highest?: BlockAxis
   /** The level search at the bottom: the squares gone through, the last being the one under way, and the line end made for. */
   tunnel?: Readonly<{ cells: ReadonlyArray<Column>; from: Column; next: ExplorationCount }>
+  /** The mob last struck and where it stood, to pick up what it drops. */
+  quarry?: Readonly<{ id: string; at: Point }>
   /** How many items the furnace was given in one go. */
   batch?: ExplorationCount
 }>
@@ -171,6 +178,9 @@ const headingOf = (from: Point, to: Point): Heading => {
 const LAVA = Option.getOrThrow(blockIdOf('lava'))
 const lavaKey = (observation: AutopilotObservation): ExplorationKey => ExplorationKey(`${observation.pose.feetPosition.dimension}:lava`)
 
+const GATE = Option.getOrThrow(blockIdOf('nether_portal'))
+export const gateKey = (dimension: string): ExplorationKey => ExplorationKey(`${dimension}:nether_portal`)
+
 const STATIONS = (['crafting_table', 'furnace'] as const).map((type) => ({ type, block: Option.getOrThrow(blockIdOf(type)) }))
 
 const remember = (exploration: AutopilotExploration, observation: AutopilotObservation): AutopilotExploration['places'] => {
@@ -180,6 +190,7 @@ const remember = (exploration: AutopilotExploration, observation: AutopilotObser
     const station = STATIONS.find((candidate) => candidate.block === block.block)
     if (station !== undefined) places[ExplorationKey(`${dimension}:${station.type}`)] = block.position
     if (block.block === LAVA) places[lavaKey(observation)] = block.position
+    if (block.block === GATE) places[gateKey(dimension)] = block.position
   }
   return places
 }
@@ -379,13 +390,17 @@ const searchSurface = (from: Context, seen: AutopilotObservation, wanted: Readon
   const middle = (index: number) => (index + 0.5) * REGION_SIZE
   const current = exploration.approach?.key
   let best: Readonly<{ key: ExplorationKey; point: Point; distance: number }> | undefined
-  const reach = Math.ceil(SEARCH_RADIUS / REGION_SIZE)
-  const originX = Math.floor(exploration.origin.x / REGION_SIZE), originZ = Math.floor(exploration.origin.z / REGION_SIZE)
+  // The search below began at the gate, not where the one above did.
+  const nether = feet.dimension === 'nether'
+  const origin: Point = nether ? exploration.places[gateKey('nether')] ?? feet : exploration.origin
+  const radius = nether ? HUNT_RADIUS : SEARCH_RADIUS
+  const reach = Math.ceil(radius / REGION_SIZE)
+  const originX = Math.floor(origin.x / REGION_SIZE), originZ = Math.floor(origin.z / REGION_SIZE)
   for (let rx = originX - reach; rx <= originX + reach; rx += 1) {
     for (let rz = originZ - reach; rz <= originZ + reach; rz += 1) {
       const key = regionKey(feet.dimension, rx, rz)
       const point = { x: middle(rx), z: middle(rz) }
-      if (visited.has(key) || (exploration.banned[key] ?? 0) > observation.tick || horizontal(exploration.origin, point) > SEARCH_RADIUS) continue
+      if (visited.has(key) || (exploration.banned[key] ?? 0) > observation.tick || horizontal(origin, point) > radius) continue
       // Keep to the region being walked to, or the nearest would change at every step.
       const distance = key === current ? -1 : horizontal(feet, point)
       if (best === undefined || distance < best.distance) best = { key, point, distance }
@@ -427,6 +442,7 @@ const search = (context: Context, seen: AutopilotObservation, reason: GaveUpReas
       const end = before.objective.end
       return searchSurface(context, seen, { kinds: end === 'shelter-or-bed' || end === 'morning' ? ['sheep'] : ANIMALS })
     }
+    case 'NoVisibleMob': return searchSurface(context, seen, { kinds: [before.objective.end === 'ender-pearls' ? 'enderman' : 'blaze'] })
     case 'NoVisibleGravel': return searchSurface(context, seen, { blocks: ['gravel'] })
     case 'NoVisibleStone': return digsStone(context, seen)
     case 'NoVisibleOre': return dig(context, ORE_CELLS)
@@ -441,7 +457,18 @@ const search = (context: Context, seen: AutopilotObservation, reason: GaveUpReas
 
 const reachable = (context: Context, seen: AutopilotObservation, memory: Inner, intent: AutopilotIntent): AutopilotDecision => {
   const feet = context.observation.pose.feetPosition
+  if (intent._tag === 'Walk' && context.before.objective.end === 'ender-pearls') {
+    // Walking up to an enderman means looking away from its eyes, so the attack does the last of the way itself.
+    const enderman = seen.entities.filter((entity) => entity.kind === 'enderman').sort((a, b) => horizontal(feet, a.position) - horizontal(feet, b.position))[0]
+    if (enderman !== undefined) return reachable(context, seen, memory, { _tag: 'Attack', target: enderman.id })
+  }
   if (intent._tag === 'Attack') {
+    const quarry = seen.entities.find((entity) => entity.id === intent.target && QUARRY.includes(entity.kind))
+    if (quarry !== undefined) {
+      const weapon = betterWeapon(memory, context.observation)
+      const exploration = { ...context.exploration, quarry: { id: quarry.id, at: { x: quarry.position.x, z: quarry.position.z } } }
+      return act({ ...context, exploration }, memory, weapon === undefined ? intent : { _tag: 'Select', location: weapon })
+    }
     const target = seen.entities.find((entity) => entity.id === intent.target)
     if (target !== undefined && ANIMALS.includes(target.kind) && horizontal(feet, target.position) > Math.min(ATTACK_DISTANCE, DEFAULT_MELEE_REACH)) {
       return approach(context, entityKey(target.id), standoff(feet, target.position, ATTACK_STANDOFF))
@@ -513,6 +540,11 @@ export const decideExploring = (memory: AutopilotMemory, observation: AutopilotO
   if (stalled >= STALL_LIMIT || observation.tick - progress.tick >= PROGRESS_LIMIT_TICKS) return exhausted(context)
   const sealing = seal(context)
   if (sealing !== undefined) return sealing
+  const { quarry, ...unburdened } = updated
+  if (quarry !== undefined && ![...observation.entities, ...(observation.distant?.entities ?? [])].some((entity) => entity.id === quarry.id)) {
+    const at = position(PositionAxis(quarry.at.x), PositionAxis(feet.y), PositionAxis(quarry.at.z))
+    return act({ ...context, exploration: unburdened }, current, { _tag: 'Walk', destination: at }, ExplorationKey(`drop:${quarry.id}`))
+  }
   const seen = seenBy(observation, updated)
   const decision = inner({ ...current, exploration: updated }, seen, undefined, observation)
   const { exploration: chosen = updated, ...next } = decision.memory
