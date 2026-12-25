@@ -26,11 +26,14 @@ const stage = (id: string): GoalStageId => GoalStageId(id)
 
 export const RUN_ELEMENTS: ReadonlyArray<RunElement> = [
   stage('stone-pickaxe'), stage('stone-sword'), stage('cook-meat'), 'pack',
-  stage('shelter-or-bed'), 'first-night', 'stock-meat',
+  stage('shelter-or-bed'), 'first-night', 'stock-meat', 'pack',
   stage('iron-pickaxe'), stage('bucket'), 'fetch-water', stage('diamond-pickaxe'), stage('obsidian'), stage('flint-and-steel'),
   'stock-meat', stage('enter-nether'), stage('blaze-rods'), stage('ender-pearls'),
   stage('insert-eye'), stage('enter-end'), stage('defeat-dragon'), stage('return-portal'),
 ]
+
+/** What is only worth doing until the first night: wool for a bed, and wood while trees are at hand. The wood is seen to again later. */
+const EVENING: ReadonlyArray<RunElement> = ['pack', stage('shelter-or-bed')]
 
 const CHORES: Readonly<Record<string, Chore>> = { 'stock-meat': decideStockMeat, pack: decidePack, 'fetch-water': decideFetchWater }
 
@@ -206,7 +209,8 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
   })
 
   let nights = 0
-  for (const element of RUN_ELEMENTS) {
+  for (const [index, element] of RUN_ELEMENTS.entries()) {
+    const optional = EVENING.includes(element) && index < RUN_ELEMENTS.indexOf('first-night')
     const objective: AutopilotObjective = element === 'first-night' ? { start: stage('morning'), end: stage('morning') }
       : element === 'stock-meat' ? meal
       : element === 'pack' ? { start: stage('logs'), end: stage('logs') }
@@ -222,8 +226,7 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
         }
         break
       }
-      // A night met during an earlier element ends the hunt for wool as well.
-      if (element === stage('shelter-or-bed') && nights > 0) { skipped = true; break }
+      if (optional && nights > 0) { skipped = true; break }
       const { result, interrupt } = yield* attempt(objective, CHORES[element], true)
       const interrupted = memory
       if (interrupt === 'eat') {
@@ -247,10 +250,8 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
         if (failure !== undefined) return { _tag: 'GaveUp', reason: failure, element }
         nights += 1
         memory = resumeElement(interrupted, memory)
-        // The first night puts an end to the hunt for wool.
-        if (element === stage('shelter-or-bed')) { skipped = true; break }
       } else if (result._tag === 'GaveUp') {
-        if (element === stage('shelter-or-bed') && result.reason === 'SearchExhausted') { skipped = true; break }
+        if (optional && result.reason === 'SearchExhausted') { skipped = true; break }
         return { _tag: 'GaveUp', reason: result.reason, element, ...(result.reason === 'ActionFailed' ? { outcome: result.outcome } : {}) }
       } else if (result._tag === 'Finished') break
     }

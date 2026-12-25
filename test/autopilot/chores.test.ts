@@ -178,5 +178,8 @@ describe('chores', () => {
     const at = (element: string) => RUN_ELEMENTS.findIndex((candidate) => candidate === element)
     expect(at('bucket')).toBeLessThan(at('fetch-water'))
     expect(at('fetch-water')).toBeLessThan(at('obsidian'))
+    // Wood is gathered on the surface, whether or not the first evening left time for it.
+    expect(RUN_ELEMENTS.lastIndexOf('pack')).toBeGreaterThan(at('first-night'))
+    expect(RUN_ELEMENTS.lastIndexOf('pack')).toBeLessThan(at('iron-pickaxe'))
   })
 })

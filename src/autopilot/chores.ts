@@ -127,7 +127,7 @@ export const decideFetchWater: Chore = (memory, observation) => {
 export const wantsSparePickaxe = (observation: AutopilotObservation): boolean => {
   if (pickaxeUses(observation) > WORN_USES || count(observation, 'cobblestone') < 3) return false
   const wood = count(observation, 'oak_planks') + count(observation, 'oak_log') * 4
-  return wood >= (count(observation, 'stick') < 2 ? 2 : 0) + (count(observation, 'crafting_table') === 0 ? 4 : 0)
+  return wood >= (count(observation, 'stick') < 2 ? 2 : 0) + (count(observation, 'crafting_table') === 0 && nearestSeen(observation, 'crafting_table') === undefined ? 4 : 0)
 }
 
 /** Make another stone pickaxe on the spot. */

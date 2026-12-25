@@ -417,6 +417,9 @@ describe('digging decisions', () => {
     const last = { tick: SimulationTick(99), before: deep(), intent: { _tag: 'Place' as const, target: blockPosition(9, 7, 8) }, key }
     const failed = decideExploring(deep({ last }), see({ pose: down }), { _tag: 'Failed', reason: 'OutOfReach' }, (memory) => ({ _tag: 'Finished', memory }))
     expect(failed.memory.exploration?.banned[key]).toBe(700)
+    const sealed = ExplorationKey('seal:9,8,8')
+    const refused = decideExploring(deep({ last: { ...last, key: sealed } }), see({ pose: down }), { _tag: 'Failed', reason: 'OutOfReach' }, (memory) => ({ _tag: 'Finished', memory }))
+    expect(refused.memory.exploration?.banned[sealed]).toBe(700)
   })
 
   it('steps sideways when a staircase can go no further', () => {
@@ -455,6 +458,41 @@ describe('digging decisions', () => {
     }
     expect(from({ highest: BlockAxis(63) })).toBe('Finished')
     expect(from({ highest: BlockAxis(63) }, false)).toBe('GaveUp')
+    // Back at the lowest level after a climb that led nowhere.
+    const { stairs: held, ...plain } = deep({ lowest: BlockAxis(64), highest: BlockAxis(72), visited: [ExplorationKey('region:overworld:0,0')] }).exploration!
+    expect(at64({ ...plain, stairs: held!, progress: { mark: ExplorationKey('|1|64,72'), tick: SimulationTick(200) } })._tag).toBe('GaveUp')
+  })
+
+  it('cuts its way out of a hollow before it gives a region up', () => {
+    const hollow = [[9, 8], [8, 9], [7, 8], [8, 7]].flatMap(([x, z]) => [63, 64, 65, 66].map((y) => cube(x!, y, z!, 'stone')))
+    const run = (tick: number, memory: AutopilotMemory, blocks = hollow) => lacking('NoVisibleLog', see({ blocks, tick: SimulationTick(tick) }, pick), memory) as Extract<AutopilotDecision, { _tag: 'Continue' }>
+    const stuck = (memory: AutopilotMemory, blocks = hollow) => [100, 101, 102, 103].reduce((held, tick) => run(tick, held, blocks).memory, memory)
+    const out = stuck(layered())
+    expect(out.exploration).toMatchObject({ banned: {}, stairs: { top: 72, escape: true } })
+    expect(run(104, out).intent).toMatchObject({ _tag: expect.stringMatching(/^(Select|Break)$/) })
+    // In the open again, the search goes on; a region that is no nearer after that is given up.
+    const again = run(104, out, []).memory
+    expect(again.exploration?.stairs).toBeUndefined()
+    expect(Object.keys(stuck(again, []).exploration?.banned ?? {})).toHaveLength(1)
+    // It is no staircase to go down by or to climb back to a station on.
+    const deeper = lacking('NoVisibleOre', see({ blocks: hollow }, pick), out)
+    expect(deeper.memory.exploration?.stairs?.escape).toBeUndefined()
+    for (const [point, heading] of [[{ x: 200, z: 8 }, 2], [{ x: -200, z: 8 }, 0], [{ x: 8, z: 200 }, 3], [{ x: 8, z: -200 }, 1]] as const) {
+      const far = layered({ origin: point })
+      const visited = Array.from({ length: 81 * 81 }, (_, index) => [index % 81 - 40, Math.floor(index / 81) - 40] as const)
+        .filter(([rx, rz]) => rx !== Math.floor(point.x / 16) || rz !== Math.floor(point.z / 16)).map(([rx, rz]) => ExplorationKey(`region:overworld:${rx},${rz}`))
+      expect(stuck({ ...far, exploration: { ...far.exploration!, visited } }).exploration?.stairs?.heading).toBe(heading)
+    }
+  })
+
+  it('cuts coal in sight on the way down', () => {
+    const seen = see({ blocks: [cube(9, 64, 8, 'coal_ore')] }, [['wooden_pickaxe', 1]])
+    expect(act(decideExploring({ ...layered({}, 'torch'), selected: slot(0) }, seen, undefined))).toMatchObject({ _tag: 'Break', target: { x: 9 } })
+  })
+
+  it('gives the tunnel up where every way on is barred', () => {
+    const barred = Object.fromEntries(['9,8', '8,9', '7,8', '8,7'].map((column) => [`tunnel:${column}`, SimulationTick(999)]))
+    expect(act(lacking('NoVisibleOre', see({ pose: down, blocks: floor }, pick), deep({ banned: barred })))).toBe('SearchExhausted')
   })
 
   it('does not take a plant for a floor', () => {
