@@ -17,6 +17,9 @@ type Stance = (typeof STANCES)[number]
 const STARE_APPROACH_TICKS = 60
 /** Blows closer together than this do less. */
 const RECOVERY_TICKS = 20
+/** What an enderman drops lies out of reach from where it was hit: how near to go for it, and for how long. */
+const PICKUP_DISTANCE = 1
+const PICKUP_TICKS = 20
 /** A drop this deep is still walked down without harm. */
 const SAFE_DROP = 3
 
@@ -75,6 +78,19 @@ const closeIn = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, id: En
   return 'OutOfReach' as const
 })
 
+/** Walk to where an enderman fell, as far as there is ground. */
+const goTo = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, place: Readonly<{ x: number; z: number }>) => Effect.gen(function* () {
+  for (let tick = 0; tick < PICKUP_TICKS; tick += 1) {
+    const { pose, grounded } = yield* runtime.observe
+    const dx = place.x - pose.feetPosition.x, dz = place.z - pose.feetPosition.z
+    const distance = Math.hypot(dx, dz)
+    if (distance <= PICKUP_DISTANCE) return
+    const ahead = yield* stepAhead(stores, pose.feetPosition, dx / distance, dz / distance)
+    if (ahead === 'none') return
+    yield* runtime.tick({ ...idle, movement: { forward: 1, strafe: 0 }, jump: ahead === 'up' && grounded, viewpoint: { yawRadians: Math.atan2(-dx, -dz), pitchRadians: 0 } })
+  }
+})
+
 /** One blow. An enderman is walked up to first and stared down afterwards; anything else has to be in reach already. */
 export const attackHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, intent: Extract<AutopilotIntent, { readonly _tag: 'Attack' }>, selected: StorageLocation | undefined): Effect.Effect<AutopilotOutcome> => Effect.gen(function* () {
   const player = yield* Effect.result(runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema))
@@ -106,10 +122,12 @@ export const attackHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegis
   const staring = found.kind === 'enderman'
   const store = stores.forDimension(player.success.state.pose.feetPosition.dimension)
   const context = { coordinator: runtime.coordinator, playerOwnerId: GAMEPLAY_PLAYER_OWNER_ID, entitiesOwnerId: GAMEPLAY_ENTITIES_OWNER_ID }
+  let fell = found.feetPosition
   /** Turn to the middle of the target: whether a blow would land on it from here. */
   const aim = Effect.gen(function* () {
     const { feetPosition: feet } = (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)).state.pose
     const target = (yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)).state.entities.find((entity) => entity.id === intent.target) ?? found
+    fell = target.feetPosition
     const dx = target.feetPosition.x - feet.x, dy = target.feetPosition.y + entityDimensionsOf(target.kind).height / 2 - feet.y - EYE_LEVEL_OFFSET, dz = target.feetPosition.z - feet.z
     yield* runtime.tick({ ...idle, viewpoint: { yawRadians: Math.atan2(-dx, -dz), pitchRadians: Math.atan2(dy, Math.hypot(dx, dz)) } })
     const resolution = yield* resolveTargetedPrimaryAttack(store, context)
@@ -145,9 +163,16 @@ export const attackHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegis
   if (!results.some((result) => result.requestId === requestId && result.success)) return { _tag: 'Failed', reason: 'Blocked', cause: results }
   let gone = !staring
   for (let tick = 0; tick < RECOVERY_TICKS; tick += 1) {
+    const standing = yield* Effect.result(runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema))
+    if (Result.isFailure(standing)) return { _tag: 'Failed', reason: 'Unavailable', cause: standing.failure }
+    fell = standing.success.state.entities.find((entity) => entity.id === intent.target)?.feetPosition ?? fell
     const waited = yield* Effect.result(gone ? Effect.as(runtime.tick(idle), undefined) : stareAt(runtime, stores, intent.target, stance))
     if (Result.isFailure(waited)) return { _tag: 'Failed', reason: 'Blocked', cause: waited.failure }
     gone ||= waited.success === undefined
+  }
+  if (staring && gone) {
+    const collected = yield* Effect.result(goTo(runtime, stores, fell))
+    if (Result.isFailure(collected)) return { _tag: 'Failed', reason: 'Blocked', cause: collected.failure }
   }
   const frame = yield* runtime.observe
   yield* requestDroppedItemPickup(runtime.state, { actor: EntityId('autopilot'), tick: SimulationTick(frame.tick), position: frame.pose.feetPosition })

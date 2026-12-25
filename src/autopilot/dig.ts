@@ -25,6 +25,8 @@ const PICKAXES = [
   { item: 'stone_pickaxe', reserve: 0 },
   { item: 'wooden_pickaxe', reserve: 0 },
 ] as const
+/** What nothing is dug through: the bottom of the world, and the frame of a gate and what stands in it. */
+const UNCUT: ReadonlyArray<string | undefined> = ['bedrock', 'obsidian', 'nether_portal']
 /** What a gap is closed with. */
 const FILL: ReadonlyArray<ItemType> = ['deepslate', 'dirt', 'cobblestone']
 
@@ -101,7 +103,7 @@ export const stairStep = (observation: AutopilotObservation, direction: 'down' |
   if (isWet(observation, clear)) return { _tag: 'Refused' }
   for (const [cx, cy, cz] of clear) {
     const type = typeAt(observation, cx, cy, cz)
-    if (type === 'bedrock') return { _tag: 'Refused' }
+    if (UNCUT.includes(type)) return { _tag: 'Refused' }
     if (type !== undefined) return cut(observation, selected, keep, cx, cy, cz)
   }
   // With the ground underfoot in sight, a floor that is not is missing: the step would lead into a cave.
@@ -120,7 +122,7 @@ export const tunnelStep = (observation: AutopilotObservation, heading: Heading, 
   const clear = [[nx, y + 1, nz], [nx, y, nz]] as const
   if (isWet(observation, clear)) return { _tag: 'Refused' }
   const under = typeAt(observation, nx, y - 1, nz)
-  if (isFluid(under) || clear.some(([cx, cy, cz]) => typeAt(observation, cx, cy, cz) === 'bedrock')) return { _tag: 'Refused' }
+  if (isFluid(under) || clear.some(([cx, cy, cz]) => UNCUT.includes(typeAt(observation, cx, cy, cz)))) return { _tag: 'Refused' }
   const blocked = clear.find(([cx, cy, cz]) => typeAt(observation, cx, cy, cz) !== undefined)
   if (blocked !== undefined) return cut(observation, selected, false, ...blocked)
   const floor = blockPosition(BlockAxis(nx), BlockAxis(y - 1), BlockAxis(nz))
