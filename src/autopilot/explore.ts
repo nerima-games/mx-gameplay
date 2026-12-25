@@ -189,7 +189,7 @@ const lavaKey = (observation: AutopilotObservation): ExplorationKey => Explorati
 const GATE = Option.getOrThrow(blockIdOf('nether_portal'))
 export const gateKey = (dimension: string): ExplorationKey => ExplorationKey(`${dimension}:nether_portal`)
 
-const STATIONS = (['crafting_table', 'furnace'] as const).map((type) => ({ type, block: Option.getOrThrow(blockIdOf(type)) }))
+const STATIONS = (['crafting_table', 'furnace', 'nether_portal'] as const).map((type) => ({ type, block: Option.getOrThrow(blockIdOf(type)) }))
 
 const remember = (exploration: AutopilotExploration, observation: AutopilotObservation): AutopilotExploration['places'] => {
   const dimension = observation.pose.feetPosition.dimension
@@ -198,7 +198,6 @@ const remember = (exploration: AutopilotExploration, observation: AutopilotObser
     const station = STATIONS.find((candidate) => candidate.block === block.block)
     if (station !== undefined) places[ExplorationKey(`${dimension}:${station.type}`)] = block.position
     if (block.block === LAVA) places[lavaKey(observation)] = block.position
-    if (block.block === GATE) places[gateKey(dimension)] = block.position
   }
   return places
 }
@@ -460,7 +459,11 @@ const search = (context: Context, seen: AutopilotObservation, reason: GaveUpReas
       const end = before.objective.end
       return searchSurface(context, seen, { kinds: end === 'shelter-or-bed' || end === 'morning' ? ['sheep'] : ANIMALS })
     }
-    case 'NoVisibleMob': return searchSurface(context, seen, { kinds: [before.objective.end === 'ender-pearls' ? 'enderman' : 'blaze'] })
+    case 'NoVisibleMob': {
+      const end = before.objective.end
+      // With the eyes made, only the way back is looked for.
+      return searchSurface(context, seen, { kinds: end === 'insert-eye' ? [] : [end === 'ender-pearls' ? 'enderman' : 'blaze'] })
+    }
     case 'NoVisibleGravel': return searchSurface(context, seen, { blocks: ['gravel'] })
     case 'NoVisibleStone': return digsStone(context, seen)
     case 'NoVisibleOre': return dig(context, ORE_CELLS)
@@ -493,6 +496,10 @@ const reachable = (context: Context, seen: AutopilotObservation, memory: Inner, 
     }
   }
   if (intent._tag === 'Walk') {
+    const gate = context.exploration.places[gateKey(feet.dimension)]
+    if (gate !== undefined && Math.floor(intent.destination.x) === gate.x && Math.floor(intent.destination.z) === gate.z && !context.observation.blocks.some((block) => block.block === GATE)) {
+      return approach(context, blockKey(gate), intent.destination)
+    }
     const key = ExplorationKey(`walk:${Math.floor(intent.destination.x)},${Math.floor(intent.destination.z)}`)
     // There is a place for the portal in sight, but no way to it.
     if ((context.exploration.banned[key] ?? 0) > context.observation.tick && GATE_STAGES.includes(memory.objective.end)) return makeSite(context, seen)
