@@ -135,6 +135,24 @@ describe('fighting an enderman', () => {
     expect(ticks - struckAt!).toBe(1)
   }))
 
+  it.effect('counts the one it kills even when another strikes in the same tick', () => Effect.gen(function* () {
+    const { runtime, stores } = yield* field([0.5, 64, 0.5], [{ x: 0.5, z: -1.9, healthPoints: 1 }])
+    const [target] = (yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)).state.entities
+    let ticks = 0
+    let fellAt: number | undefined
+    const tick: typeof runtime.tick = (input) => Effect.gen(function* () {
+      yield* runtime.tick(input)
+      ticks += 1
+      const { entities } = (yield* Effect.orDie(runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema))).state
+      if (!entities.some((entity) => entity.id === target!.id)) fellAt ??= ticks
+    })
+    const snapshot = Effect.map(runtime.state.survivalHunger.snapshot, (real) => (fellAt === undefined ? real : { ...real, vitals: { ...real.vitals, healthPoints: 13 } }) as typeof real)
+    const survivalHunger: typeof runtime.state.survivalHunger = Object.create(runtime.state.survivalHunger, { snapshot: { value: snapshot, enumerable: true } })
+    const struck: typeof runtime = Object.create(runtime, { tick: { value: tick, enumerable: true }, state: { value: { ...runtime.state, survivalHunger }, enumerable: true } })
+    expect(yield* attackHeadless(struck, stores, { _tag: 'Attack', target: target!.id }, undefined)).toEqual({ _tag: 'Completed', killed: true })
+    expect(ticks - fellAt!).toBe(1)
+  }))
+
   it.effect('keeps its eyes on one that jumps away and walks up to it again', () => Effect.gen(function* () {
     const { runtime, stores } = yield* field([0.5, 64, 0.5], [{ x: 0.5, z: -1.9 }])
     const [target] = (yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)).state.entities
