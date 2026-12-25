@@ -780,11 +780,13 @@ export const decideExploring = (memory: AutopilotMemory, observation: AutopilotO
   const here = regionKey(feet.dimension, Math.floor(feet.x / REGION_SIZE), Math.floor(feet.z / REGION_SIZE))
   const visited = exploration.visited.includes(here) ? exploration.visited : [...exploration.visited, here]
   const level = Math.floor(feet.y)
-  const lowest = BlockAxis(Math.min(exploration.lowest ?? level, level))
+  // How deep the last staircase went says nothing about the next.
+  const deepest = stairs === undefined ? level : exploration.lowest ?? level
+  const lowest = BlockAxis(Math.min(deepest, level))
   // Only a new lowest level starts the count of the climb again: going back down to the last one is no headway.
-  const highest = BlockAxis(level < (exploration.lowest ?? level) ? level : Math.max(exploration.highest ?? level, level))
+  const highest = BlockAxis(level < deepest ? level : Math.max(exploration.highest ?? level, level))
   // A step down that was taken clears the headings refused before it, and the stretches gone to find it.
-  if (stairs !== undefined && lowest < (exploration.lowest ?? lowest)) {
+  if (stairs !== undefined && lowest < deepest) {
     const { shifts: _shifts, ...deeper } = stairs
     stairs = { ...deeper, refused: ExplorationCount(0) }
   }

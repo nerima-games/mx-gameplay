@@ -596,6 +596,14 @@ describe('digging decisions', () => {
     expect(after(64)).toMatchObject({ heading: 2, refused: 0 })
   })
 
+  it('measures a staircase from where it begins, not from how deep the last one went', () => {
+    const begun = decideExploring(layered({ lowest: BlockAxis(30) }), see(), undefined, (memory) => ({ _tag: 'Finished', memory }))
+    expect(begun.memory.exploration?.lowest).toBe(64)
+    const stairs = { top: BlockAxis(70), heading: 1 as const, refused: ExplorationCount(0), shifts: ExplorationCount(1) }
+    const down = decideExploring({ ...begun.memory, exploration: { ...begun.memory.exploration!, stairs } }, see({ pose: poseAt(8.5, 63, 8.5) }), undefined, (memory) => ({ _tag: 'Finished', memory }))
+    expect(down.memory.exploration?.stairs?.shifts).toBeUndefined()
+  })
+
   it('counts climbing out as progress, but not hopping about on the surface', () => {
     const at64 = (exploration: AutopilotExploration) => decideExploring({ ...deep(), exploration }, see({ tick: SimulationTick(9000) }), undefined, (memory) => ({ _tag: 'Finished', memory }))
     const from = (changes: Partial<AutopilotExploration>, stairs = true) => {
@@ -1030,6 +1038,12 @@ describe('portal and hunt decisions', () => {
     expect(alone(8, 10, [['cooked_beef', 1]])).toMatchObject({ _tag: 'Select' })
     expect(alone(8, 10)).toBe('Finished')
     expect(alone(18, 20)).toBe('Finished')
+    const shot = (kind: string, x: number) => see({ vitals: vitals(8, 20), entities: [entity(kind, x, 8.5)] })
+    for (const kind of ['blaze', 'wither_skeleton', 'ghast']) expect(act(decideTakeCover()(memory, shot(kind, 10.5), undefined))).toMatchObject({ _tag: 'Walk', destination: { x: 0.5 } })
+    expect(act(decideTakeCover()(memory, shot('zombified_piglin', 10.5), undefined))).toEqual({ _tag: 'Wait', ticks: 20 })
+    expect(act(decideTakeCover()(memory, shot('blaze', 17.5), undefined))).toEqual({ _tag: 'Wait', ticks: 20 })
+    const cornered = decideTakeCover()
+    expect(Array.from({ length: 4 }, () => cornered(memory, shot('blaze', 10.5), undefined)._tag)).toEqual(['Continue', 'Continue', 'Continue', 'GaveUp'])
     const resting = decideTakeCover()
     const waits = Array.from({ length: 41 }, () => resting(memory, see({ vitals: vitals(8, 20) }), undefined)._tag)
     expect(waits.filter((tag) => tag === 'Continue')).toHaveLength(40)
