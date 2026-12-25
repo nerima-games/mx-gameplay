@@ -1,5 +1,28 @@
 # @nerima-games/mx-gameplay
 
+## 0.24.0
+
+### Minor Changes
+
+- Give villagers trading experience and a level from 1 to 5.
+  
+  - `Villager` gains an optional `experience` total. A save without it reads as 0.
+  - `villagerLevelProgress(villager)` returns the level and the progress within it for the trade screen.
+  - The offers do not change with the level yet.
+- Let the autopilot search for what it cannot see and survive its first night on generated terrain.
+  
+  - `AutopilotObservation` gains an optional `distant` view (blocks and entities in sight within 40 blocks).
+  - `AutopilotMemory` gains an optional `exploration`, and `AutopilotDecision` can give up with `SearchExhausted`.
+- Turn the front of a placed furnace, chest or ender chest toward the player.
+  
+  - A placement requested without targeting keeps the default facing.
+  - Adjacent chests stay two `single` chests.
+
+### Patch Changes
+
+- Mending now repairs the tool in `selectedHotbarSlot` instead of always repairing inventory slot 0. While `selectedHotbarSlot` is `undefined`, no main-hand item is mended.
+- Let the autopilot tunnel for ore and lava, turn a lava pool into obsidian without touching the lava, and make another pickaxe underground. It strikes back at attackers in reach, backs away up its staircase from blows it cannot see the source of, and cuts its way out of hollows.
+
 ## 0.23.0
 
 ### Minor Changes

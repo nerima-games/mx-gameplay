@@ -4,7 +4,8 @@ import { createWriteStream, mkdirSync } from 'node:fs'
 import { availableParallelism } from 'node:os'
 import { join } from 'node:path'
 
-const NETHER = 'obsidian:10,flint_and_steel:1,diamond_pickaxe:1,iron_pickaxe:1,stone_sword:1,stone_sword:1,stone_sword:1,cooked_beef:8,cobblestone:64,crafting_table:1,oak_log:12'
+const NETHER = 'obsidian:10,flint_and_steel:1,diamond_pickaxe:1,iron_pickaxe:1,stone_sword:1,stone_sword:1,stone_sword:1,cooked_beef:16,cobblestone:64,crafting_table:1,oak_log:12'
+const BEFORE = NETHER.replace('cooked_beef:16', 'cooked_beef:8')
 const sections = [
   { seed: 206, from: '', through: 'flint-and-steel', ticks: 140000, salt: 0, skip: '', kit: '' },
   { seed: 212, from: '', through: 'flint-and-steel', ticks: 140000, salt: 0, skip: '', kit: '' },
@@ -20,8 +21,8 @@ const sections = [
   // The way to the fortress, which the sections above leave out.
   { seed: 206, from: 'enter-nether', through: 'blaze-rods', ticks: 60000, salt: 1, skip: '', kit: NETHER },
   // The two that died in run 51761066072, with the rules under trial holding only from just before the first blow.
-  { seed: 206, from: 'enter-nether', through: 'ender-pearls', ticks: 60000, salt: 3, skip: 'blaze-rods', kit: NETHER, rulesFrom: 30490 },
-  { seed: 206, from: 'enter-nether', through: 'ender-pearls', ticks: 60000, salt: 5, skip: 'blaze-rods', kit: NETHER, rulesFrom: 37350 },
+  { seed: 206, from: 'enter-nether', through: 'ender-pearls', ticks: 60000, salt: 3, skip: 'blaze-rods', kit: BEFORE, rulesFrom: 30490 },
+  { seed: 206, from: 'enter-nether', through: 'ender-pearls', ticks: 60000, salt: 5, skip: 'blaze-rods', kit: BEFORE, rulesFrom: 37350 },
 ]
 const directory = process.argv[2] ?? 'traces'
 const nameOf = ({ seed, from, through, salt, rulesFrom }) => `trace-${seed}-${from}-${through}-${salt}${rulesFrom === undefined ? '' : `-from-${rulesFrom}`}`
