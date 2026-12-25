@@ -678,7 +678,7 @@ describe('portal and hunt decisions', () => {
 
   it('leaves the staircase behind with the dimension it was cut in', () => {
     expect(forgetStairs(stage('enter-nether'))).toEqual(stage('enter-nether'))
-    const memory = forgetStairs(layered({ stairs, lowest: BlockAxis(60), highest: BlockAxis(64), room: blockPosition(8, 60, 8), quarry: { id: 'near', at: { x: 1, z: 1 } } }))
+    const memory = forgetStairs(layered({ stairs, lowest: BlockAxis(60), highest: BlockAxis(64), room: blockPosition(8, 60, 8), quarry: { id: EntityId('near'), at: { x: 1, z: 1 } } }))
     expect(memory.exploration).toEqual(startExploration(see()))
   })
 
@@ -691,7 +691,7 @@ describe('portal and hunt decisions', () => {
     expect(struck.memory.exploration?.quarry).toEqual({ id: 'near', at: { x: 11, z: 8.5 } })
     expect(act(intending(towards, see(), hunting()))).toEqual(towards)
     expect(act(intending(towards, { ...pair, storage: inventory([['stone_sword', 1]]) }, hunting()))).toMatchObject({ _tag: 'Select', location: { slotIndex: 0 } })
-    const quarry = { id: 'near', at: { x: 11, z: 8.5 } }
+    const quarry = { id: EntityId('near'), at: { x: 11, z: 8.5 } }
     expect(act(intending(towards, see(), hunting({ quarry })))).toMatchObject({ _tag: 'Walk', destination: { x: 11, z: 8.5 } })
     expect(act(intending({ _tag: 'UseItem' }, see({ distant: { blocks: [], entities: [entity('enderman', 11, 8.5, 'near')] } }), hunting({ quarry })))).toEqual({ _tag: 'UseItem' })
     expect(act(lacking('NoVisibleMob', see({ distant: { blocks: [], entities: [entity('blaze', 20, 8.5), entity('enderman', 30, 8.5)] } }), hunting()))).toMatchObject({ _tag: 'Walk', destination: { x: 29.25 } })
@@ -808,7 +808,7 @@ describe('portal and hunt decisions', () => {
   })
 
   it('goes for what a mob dropped only once it is back at the hunt', () => {
-    const quarry = { id: 'near', at: { x: 11, z: 8.5 } }
+    const quarry = { id: EntityId('near'), at: { x: 11, z: 8.5 } }
     const hunting = layered({ quarry }, 'ender-pearls')
     const detour = nextElementMemory(hunting, stage('cook-meat').objective)
     expect(detour.exploration?.quarry).toBeUndefined()

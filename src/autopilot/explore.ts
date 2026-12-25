@@ -3,7 +3,7 @@
  * a search and a failed action into a bounded retry. A memory without
  * `exploration` gets exactly the inner decision.
  */
-import { BlockAxis, PositionAxis, SimulationTick, blockIdOf, blockPosition, blockTypeOfId, position, type BlockPosition } from '@nerima-games/mc-kernel'
+import { BlockAxis, PositionAxis, SimulationTick, blockIdOf, blockPosition, blockTypeOfId, position, type BlockPosition, type EntityId } from '@nerima-games/mc-kernel'
 import { Brand, Option, Result } from 'effect'
 import { DEFAULT_MELEE_REACH } from '../domain/interactions/melee-attack.js'
 import { EYE_LEVEL_OFFSET } from '../domain/in-memory-player.js'
@@ -103,7 +103,7 @@ export type AutopilotExploration = Readonly<{
   /** The level search at the bottom: the squares gone through, the last being the one under way, and the line end made for. */
   tunnel?: Readonly<{ cells: ReadonlyArray<Column>; from: Column; next: ExplorationCount }>
   /** The mob last struck and where it stood, to pick up what it drops. */
-  quarry?: Readonly<{ id: string; at: Point }>
+  quarry?: Readonly<{ id: EntityId; at: Point }>
   /** Where the last room was cut for a portal; it did not do, or the portal would stand. */
   room?: BlockPosition
   /** How many items the furnace was given in one go. */
@@ -187,7 +187,7 @@ const LAVA = Option.getOrThrow(blockIdOf('lava'))
 const lavaKey = (observation: AutopilotObservation): ExplorationKey => ExplorationKey(`${observation.pose.feetPosition.dimension}:lava`)
 
 const GATE = Option.getOrThrow(blockIdOf('nether_portal'))
-export const gateKey = (dimension: string): ExplorationKey => ExplorationKey(`${dimension}:nether_portal`)
+export const gateKey = (dimension: 'overworld' | 'nether' | 'end'): ExplorationKey => ExplorationKey(`${dimension}:nether_portal`)
 
 const STATIONS = (['crafting_table', 'furnace', 'nether_portal'] as const).map((type) => ({ type, block: Option.getOrThrow(blockIdOf(type)) }))
 
