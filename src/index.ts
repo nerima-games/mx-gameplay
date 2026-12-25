@@ -129,6 +129,7 @@ export {
   type StairHitHeight,
 } from './domain/interactions/block-state-rules.js'
 export * from './domain/interactions/place-cactus-sides.js'
+export { CREATIVE_BLOCK_REACH, DEFAULT_BLOCK_REACH, type BlockReach } from './domain/interactions/block-reach.js'
 export * from './domain/interactions/melee-attack.js'
 export * from './domain/interactions/place-door-upper.js'
 export * from './domain/interactions/place-mushroom-light.js'

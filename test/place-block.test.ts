@@ -35,7 +35,7 @@
  * off the stack.
  */
 import { describe, expect, it } from '@effect/vitest'
-import { makeTimeService, PlayerStorageSnapshotSchema, type PlayerPose } from '@nerima-games/mc-sim'
+import { EntityId, EntityKind, makeTimeService, PlayerStorageSnapshotSchema, type PlayerPose } from '@nerima-games/mc-sim'
 import { Effect, Option, Ref, Result, Schema } from 'effect'
 import {
   AIR_BLOCK_ID,
@@ -46,6 +46,8 @@ import {
   blockTypeOfId,
   canBlockStaySupported,
   capabilityOfBlockId,
+  EntityHealthPoints,
+  EntitySerial,
   itemStack,
   needsOneOf,
   PLACEABLE_ITEM_TYPES,
@@ -67,6 +69,7 @@ import {
   PLAYER_HALF_WIDTH,
   type PlaceOutcome,
 } from '../src/domain/interactions/place-block'
+import { StairHitHeightSchema } from '../src/domain/interactions/block-state-rules'
 import { cactusSidesObjection } from '../src/domain/interactions/place-cactus-sides'
 import { doorUpperBreakCell, doorUpperCell } from '../src/domain/interactions/place-door-upper'
 import { sugarCaneWaterObjection } from '../src/domain/interactions/place-sugar-cane-water'
@@ -77,12 +80,12 @@ import {
   requestBlockBreak,
   requestBlockPlacementCommand,
 } from '../src/stages/registration'
-import { lightWorld, makeChunkStoreDouble, SAND, STONE, WATER, world } from './support/chunk-store-double'
+import { lightWorld, makeChunkStoreDouble, SAND, STONE, WATER, WORLD_HEIGHT, world } from './support/chunk-store-double'
 import { makeEntityManagerDouble } from './support/entity-manager-double'
 import { makePlayerServiceDouble } from './support/player-service-double'
 import { emptySlots, makeInventoryDouble } from './support/inventory-service-double'
 import { blockPosition, chunkCoord, position as fixturePosition } from './support/coordinate-fixtures'
-import type { MobBehaviour } from '../src/domain/entities/mob-frame'
+import { initialBehaviourOfKind, type MobBehaviour, type MobRoster } from '../src/domain/entities/mob-frame'
 import { runFrame } from './support/frame-runner'
 import {
   makeGameplayCommitServices,
@@ -1169,6 +1172,8 @@ const stagedSlice = (
   entries: ReadonlyArray<readonly [BlockPosition, number]>,
   stocked = true,
   initialPlayerPose?: PlayerPose,
+  mobs: ReadonlyArray<MobRoster['entities'][number]> = [],
+  rosterRegistered = true,
 ) =>
   Effect.gen(function* () {
     const store = yield* makeTransactionalChunkStoreDouble(
@@ -1182,6 +1187,7 @@ const stagedSlice = (
       initialInventory[0] = Result.getOrThrow(itemStack('sand', StackCount(1)))
       initialInventory[1] = Result.getOrThrow(itemStack('stone', StackCount(1)))
       initialInventory[2] = Result.getOrThrow(itemStack('redstone_dust', StackCount(1)))
+      initialInventory[3] = Result.getOrThrow(itemStack('torch', StackCount(1)))
     }
     const inventory = yield* makeInventoryDouble(initialInventory)
     const time = yield* makeTimeService()
@@ -1189,7 +1195,9 @@ const stagedSlice = (
     const commit = yield* makeGameplayCommitServices(store.api, inventory.api, {
       playerPose: yield* player.api.pose,
       dimension: yield* player.api.dimension,
+      entities: { entities: mobs, nextSerial: EntitySerial(0) },
     })
+    const { entitiesOwnerId: _entitiesOwnerId, ...withoutRoster } = commit
     return {
       store,
       state,
@@ -1205,7 +1213,7 @@ const stagedSlice = (
         time,
         undefined,
         {},
-        commit,
+        rosterRegistered ? commit : withoutRoster,
       ),
     }
   })
@@ -1224,6 +1232,135 @@ const countOwnerItem = (
     (total, slot) => total + (slot?.item === item ? slot.count : 0),
     0,
   )
+
+describe('placement at the top of the world', () => {
+  it.effect('fills the top layer and refuses the cell above it', () =>
+    Effect.gen(function* () {
+      const top = blockPosition(2, WORLD_HEIGHT - 1, 3)
+      const store = yield* storeWith([[blockPosition(2, WORLD_HEIGHT - 2, 3), STONE]])
+
+      const placed = yield* planPlaceBlock(store.api, { position: top, heldItem: 'stone' })
+      expect(placed.outcome).toMatchObject({ _tag: 'Placed', block: STONE })
+      expect(placed.edits).toStrictEqual([{ position: top, block: STONE }])
+
+      expect(yield* planPlaceBlock(store.api, { position: blockPosition(2, WORLD_HEIGHT, 3), heldItem: 'stone' }))
+        .toStrictEqual({ outcome: { _tag: 'OutOfWorld' }, edits: [] })
+    }),
+  )
+})
+
+describe('placement into a mob', () => {
+  const mob = (
+    kind: string,
+    feetPosition: Position = fixturePosition(target.x + 0.5, target.y, target.z + 0.5),
+    dimension: 'overworld' | 'nether' = 'overworld',
+  ): MobRoster['entities'][number] => ({
+    id: EntityId(`placement:${kind}`),
+    kind: EntityKind(kind),
+    feetPosition,
+    healthPoints: EntityHealthPoints(10),
+    behaviour: initialBehaviourOfKind(EntityKind(kind)),
+    dimension,
+  })
+  const placeInto = (
+    mobs: ReadonlyArray<MobRoster['entities'][number]>,
+    heldItem: 'sand' | 'torch' = 'sand',
+    rosterRegistered = true,
+  ) =>
+    Effect.gen(function* () {
+      const { store, state, commit, stages } = yield* stagedSlice([[below, STONE]], true, undefined, mobs, rosterRegistered)
+      yield* requestBlockPlacementCommand(state, { requestId: 'mob', positionKey: blockPositionKeyOf(target), heldItem })
+      yield* runFrame(stages)
+      const [result] = yield* drainBlockPlacementResults(state)
+      return { result, block: yield* store.blockAt(target), left: countOwnerItem(yield* playerStorage(commit), heldItem) }
+    })
+
+  it.effect.each([
+    ['its feet', fixturePosition(target.x + 0.5, target.y, target.z + 0.5)],
+    ['its head', fixturePosition(target.x + 0.5, target.y - 1, target.z + 0.5)],
+    ['its side', fixturePosition(target.x - 0.4, target.y, target.z + 0.5)],
+  ] as const)('refuses a solid block in the cell of %s and keeps the item', ([, feet]) =>
+    Effect.gen(function* () {
+      expect(yield* placeInto([mob('cow', feet)])).toMatchObject({
+        result: { success: false, consumed: false, outcome: { _tag: 'InsideEntity' } },
+        block: undefined,
+        left: 1,
+      })
+    }),
+  )
+
+  it.effect.each([
+    ['a mob clear of the cell', [mob('cow', fixturePosition(target.x + 2.5, target.y, target.z + 0.5))]],
+    ['a mob in another dimension', [mob('cow', undefined, 'nether')]],
+    ['a dropped item', [mob('dropped_item')]],
+    ['primed TNT', [mob('primed_tnt')]],
+  ] as const)('places beside %s', ([, mobs]) =>
+    Effect.gen(function* () {
+      expect(yield* placeInto(mobs)).toMatchObject({ result: { success: true }, block: SAND, left: 0 })
+    }),
+  )
+
+  it.effect('places when no entity roster owner is registered', () =>
+    Effect.gen(function* () {
+      expect(yield* placeInto([mob('cow')], 'sand', false)).toMatchObject({ result: { success: true }, block: SAND, left: 0 })
+    }),
+  )
+
+  const placePaired = (heldItem: 'bed' | 'door', facing: 'east' | 'west', feet: Position) =>
+    Effect.gen(function* () {
+      const { store, state, stages } = yield* stagedSlice([[below, STONE]], true, undefined, [mob('cow', feet)])
+      yield* requestBlockPlacementCommand(state, {
+        requestId: 'paired',
+        positionKey: blockPositionKeyOf(target),
+        heldItem,
+        mode: 'creative',
+        targeting: { facing, hitFace: 'up', hitY: Schema.decodeUnknownSync(StairHitHeightSchema)(0.5) },
+      })
+      yield* runFrame(stages)
+      const [result] = yield* drainBlockPlacementResults(state)
+      return { result, block: yield* store.blockAt(target) }
+    })
+  const besideTarget = fixturePosition(target.x + 1.5, target.y, target.z + 0.5)
+
+  it.effect.each([
+    ['the head of a bed', 'bed', besideTarget],
+    ['the upper half of a door', 'door', fixturePosition(target.x + 0.5, target.y + 1.2, target.z + 0.5)],
+  ] as const)('refuses to put %s into a mob', ([, heldItem, feet]) =>
+    Effect.gen(function* () {
+      expect(yield* placePaired(heldItem, 'east', feet)).toMatchObject({
+        result: { success: false, consumed: false, outcome: { _tag: 'InsideEntity' } },
+        block: undefined,
+      })
+    }),
+  )
+
+  it.effect('lets a mob stand behind the foot of a bed', () =>
+    Effect.gen(function* () {
+      // This slice has no block state world, which is asked only after the bodies are clear.
+      expect(yield* placePaired('bed', 'west', besideTarget)).toMatchObject({
+        result: { outcome: { _tag: 'StateRuleUnavailable' } },
+      })
+    }),
+  )
+
+  it.effect('keeps the head of a bed out of the player', () =>
+    Effect.gen(function* () {
+      const store = yield* storeWith([[below, STONE]])
+      const request = { position: target, heldItem: 'bed' as const, playerFeet: besideTarget }
+      const beyond = blockPosition(target.x + 1, target.y, target.z)
+      expect((yield* planPlaceBlock(store.api, { ...request, alsoFills: [beyond] })).outcome).toStrictEqual({ _tag: 'InsidePlayer' })
+      expect((yield* planPlaceBlock(store.api, request)).outcome).toMatchObject({ _tag: 'Placed' })
+    }),
+  )
+
+  it.effect('places a block without collision in the cell a mob stands in', () =>
+    Effect.gen(function* () {
+      expect(yield* placeInto([mob('cow')], 'torch')).toMatchObject({
+        result: { success: true }, block: TORCH,
+      })
+    }),
+  )
+})
 
 describe('placement through gameplay:interactions', () => {
   it.effect('a queued placement is serviced and the item is reported as spent', () =>

@@ -23,6 +23,7 @@ import { Effect, Option, Result, Stream } from 'effect'
 import {
   GAMEPLAY_BREWING_OWNER_ID,
   GAMEPLAY_CROPS_OWNER_ID,
+  GAMEPLAY_DROPPED_ITEMS_OWNER_ID,
   GAMEPLAY_FISHING_OWNER_ID,
   GAMEPLAY_PLAYER_STORAGE_OWNER_ID,
   GAMEPLAY_VITALS_OWNER_ID,
@@ -37,6 +38,7 @@ import {
   requestPotatoPlanting,
   requestSoilTill,
 } from '../../src/stages/registration'
+import { DroppedItemOwnerSnapshotSchema } from '../../src/domain/entities/dropped-item'
 import type { MobBehaviour } from '../../src/domain/entities/mob-frame'
 import { makeEntityManagerDouble } from '../support/entity-manager-double'
 import { emptySlots, makeInventoryDouble } from '../support/inventory-service-double'
@@ -156,11 +158,13 @@ describe('farming through registered gameplay stages', () => {
         PlayerStorageSnapshotSchema,
       )
       expect(storageOwner.state.inventory.slots.some((slot) => slot?.item === 'bone_meal')).toBe(false)
-      const harvestedPotatoes = storageOwner.state.inventory.slots.reduce(
-        (count, slot) => count + (slot?.item === 'potato' ? slot.count : 0),
-        0,
+      const droppedItems = yield* commit.coordinator.snapshot(
+        GAMEPLAY_DROPPED_ITEMS_OWNER_ID,
+        DroppedItemOwnerSnapshotSchema,
       )
-      expect(harvestedPotatoes).toBe(4)
+      expect(droppedItems.state.items).toMatchObject([
+        { behaviour: { _tag: 'DroppedItem', item: 'potato', count: 4 } },
+      ])
     }),
   )
 

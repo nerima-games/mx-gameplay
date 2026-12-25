@@ -3,6 +3,7 @@ import { craftGrid } from '@nerima-games/mc-sim'
 import { Result } from 'effect'
 import { GoalStageId } from '../../domain/goal-catalog.js'
 import type { AutopilotDecision, AutopilotMemory } from '../decide.js'
+import { freeFloor } from '../free-floor.js'
 import type { AutopilotObservation } from '../observation.js'
 import { betterWeapon } from './a.js'
 import { decideGroupB } from './b.js'
@@ -96,7 +97,7 @@ export const decideGroupC = (memory: AutopilotMemory, observation: AutopilotObse
     const gravel = nearest('gravel')
     if (gravel !== undefined) return action({ _tag: 'Break', target: gravel.position })
     if (count('gravel') === 0) return { _tag: 'GaveUp', memory, reason: 'NoVisibleGravel' }
-    const support = observation.blocks.filter((b) => b.position.y === Math.floor(feet.y) - 1 && (b.position.x !== Math.floor(feet.x) || b.position.z !== Math.floor(feet.z)) && !observation.blocks.some((o) => o.position.x === b.position.x && o.position.y === b.position.y + 1 && o.position.z === b.position.z)).sort((a, b) => Math.hypot(a.position.x + 0.5 - feet.x, a.position.z + 0.5 - feet.z) - Math.hypot(b.position.x + 0.5 - feet.x, b.position.z + 0.5 - feet.z))[0]
+    const support = [...freeFloor(observation)].sort((a, b) => Math.hypot(a.position.x + 0.5 - feet.x, a.position.z + 0.5 - feet.z) - Math.hypot(b.position.x + 0.5 - feet.x, b.position.z + 0.5 - feet.z))[0]
     if (support === undefined) return { _tag: 'GaveUp', memory, reason: 'NoPlacementSpace' }
     return hold('gravel') ?? action({ _tag: 'Place', target: blockPosition(support.position.x, BlockAxis(support.position.y + 1), support.position.z) })
   }

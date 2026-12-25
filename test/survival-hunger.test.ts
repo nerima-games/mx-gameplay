@@ -178,6 +178,34 @@ describe('survival hunger', () => {
     }),
   )
 
+  it.effect('clears every status effect in the respawn commit', () =>
+    Effect.gen(function* () {
+      const statusOwner = makeReplicatedOwnerId('survival-hunger-respawn-status')
+      const poisoned = Result.getOrThrow(applyStatusEffect(emptyStatusEffectState(), {
+        type: 'poison', durationSecs: 45,
+      })).state
+      const status = Result.getOrThrow(applyStatusEffect(poisoned, { type: 'absorption', durationSecs: 10 })).state
+      const coordinator = yield* makeWorldCommitCoordinator({
+        world: WorldId('survival-hunger-respawn'),
+        owners: [
+          vitalsOwnerRegistration(REPLICATED_VITALS_OWNER, { vitals: vitals({ healthPoints: EntityHealthPoints(0) }) }),
+          { ownerId: statusOwner, schema: StatusEffectStateSchema, initialState: status },
+        ],
+      })
+      const modifiers = yield* Ref.make(statusEffectModifiers(status))
+      const runtime = yield* makeReplicatedSurvivalHungerRuntime(coordinator, REPLICATED_VITALS_OWNER, 'normal', statusOwner, modifiers)
+      const before = yield* coordinator.revision
+
+      yield* runtime.respawn
+
+      expect((yield* runtime.snapshot).vitals.healthPoints).toBe(20)
+      const after = yield* coordinator.snapshot(statusOwner, StatusEffectStateSchema)
+      expect(after.state).toEqual(emptyStatusEffectState())
+      expect(after.revision).toBe(before + 1)
+      expect(yield* Ref.get(modifiers)).toEqual(statusEffectModifiers(emptyStatusEffectState()))
+    }),
+  )
+
   it.effect('commits absorption with player damage and forwards only excess to health', () =>
     Effect.gen(function* () {
       const statusOwner = makeReplicatedOwnerId('survival-hunger-status')

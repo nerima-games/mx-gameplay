@@ -83,7 +83,7 @@ const memoryWorld = (initial: ReadonlyArray<readonly [BlockPosition, BlockStateC
     })),
     write: (edits) => Effect.sync(() => {
       writes.push(edits)
-      for (const edit of edits) cells.set(keyOf(edit.position), { block: edit.block, state: edit.state })
+      for (const edit of edits) cells.set(keyOf(edit.position), { block: edit.block, state: edit.state ?? {} })
       return { _tag: 'Written' }
     }),
   }
@@ -564,6 +564,48 @@ describe('block state rules', () => {
     }),
   )
 
+  it.effect('bed placement writes the foot here and the head in the cell ahead', () =>
+    Effect.gen(function* () {
+      for (const facing of ['north', 'east', 'south', 'west'] as const) {
+        const head = step(position, facing)
+        const world = memoryWorld([[head, { block: blockId('water'), state: stateOf('water') }]])
+
+        expect(yield* applyRuleAt(world.port, { _tag: 'PlaceBed', facing }), facing).toMatchObject({ _tag: 'Applied' })
+        expect(world.writes, facing).toStrictEqual([[
+          { position, block: blockId('bed'), state: { facing, occupied: false, part: 'foot' } },
+          { position: head, block: blockId('bed'), state: { facing, occupied: false, part: 'head' } },
+        ]])
+      }
+    }),
+  )
+
+  it.effect('bed placement writes nothing without two free, readable cells', () =>
+    Effect.gen(function* () {
+      const placeBed = { _tag: 'PlaceBed', facing: 'east' } as const
+      const head = step(position, 'east')
+      const stone = { block: blockId('stone'), state: stateOf('stone') }
+      for (const cells of [[[position, stone]], [[head, stone]]] as const) {
+        const world = memoryWorld(cells)
+        expect(yield* applyRuleAt(world.port, placeBed)).toStrictEqual({ _tag: 'InvalidState', position })
+        expect(world.writes).toHaveLength(0)
+      }
+
+      const world = memoryWorld([])
+      for (const missing of [position, head]) {
+        const port: BlockStateWorldPort = {
+          ...world.port,
+          read: (at) => keyOf(at) === keyOf(missing)
+            ? Effect.succeed({ _tag: 'Unavailable', reason: 'ChunkNotLoaded' })
+            : world.port.read(at),
+        }
+        expect(yield* applyRuleAt(port, placeBed)).toStrictEqual({
+          _tag: 'Unavailable', position: missing, reason: 'ChunkNotLoaded',
+        })
+      }
+      expect(world.writes).toHaveLength(0)
+    }),
+  )
+
   it.effect('door placement rejects overflow, occupied cells, failed reads, and unsupported writes', () =>
     Effect.gen(function* () {
       const upperPosition = above(position)
@@ -980,7 +1022,7 @@ describe('block state rules', () => {
     }),
   )
 
-  it.effect('the state port advances crops and saplings, rejects nether wart bone meal, and refuses vegetation spread', () =>
+  it.effect('the state port advances crops and saplings, rejects nether wart bone meal, and grows plants on grass', () =>
     Effect.gen(function* () {
       const netherWartPosition = fixtureBlockPosition(3, 64, -3)
       const world = memoryWorld([
@@ -1016,7 +1058,8 @@ describe('block state rules', () => {
         operation: { _tag: 'BoneMeal', cropStages: stagesOf(2), saplingRoll: rollOf(0), treeSpaceAvailable: true },
       })
       expect(grassOutcome).toStrictEqual({
-        _tag: 'Unsupported', operation: 'vegetationSpread', position: grassPosition,
+        _tag: 'Applied',
+        edits: [{ position: fixtureBlockPosition(5, 65, -2), block: blockId('tall_grass'), state: stateOf('tall_grass') }],
       })
     }),
   )
@@ -1040,7 +1083,8 @@ describe('block state rules', () => {
       const treeRequired = saplingAtStage(1)
       expect(yield* applyRuleAt(treeRequired.port, {
         _tag: 'SaplingGrowthAttempt', roll: rollOf(0), treeSpace: { _tag: 'Available' },
-      })).toStrictEqual({ _tag: 'Unsupported', operation: 'treePlacement', position })
+      })).toMatchObject({ _tag: 'Applied' })
+      expect(treeRequired.cells.get(keyOf(position))?.block).toBe(blockId('oak_log'))
 
       const missingStage = memoryWorld([[position, { block: blockId('sapling'), state: {} }]])
       expect(yield* applyRuleAt(missingStage.port, {
@@ -1082,6 +1126,87 @@ describe('block state rules', () => {
     }),
   )
 
+  describe('growing an oak', () => {
+    const over = (rise: number, dx = 0, dz = 0) => fixtureBlockPosition(position.x + dx, position.y + rise, position.z + dz)
+    const sapling = [position, { block: blockId('sapling'), state: { stage: stageOf(1) } }] as const
+    const grow = (port: BlockStateWorldPort, saplingRoll = 0) =>
+      applyRuleAt(port, { _tag: 'BoneMeal', cropStages: stagesOf(2), saplingRoll: rollOf(saplingRoll), treeSpaceAvailable: true })
+
+    it.effect('replaces the sapling with a trunk of four to six logs under one layer of leaves', () => Effect.gen(function* () {
+      for (const [roll, height] of [[0, 4], [0.2, 5], [0.44, 6]] as const) {
+        const { port, cells, writes } = memoryWorld([sapling])
+        expect(yield* grow(port, roll)).toMatchObject({ _tag: 'Applied' })
+        const of = (type: BlockType) => [...cells].filter(([, { block }]) => block === blockId(type)).map(([key]) => key)
+        expect(of('oak_log')).toEqual(Array.from({ length: height }, (_, rise) => keyOf(over(rise))))
+        expect(of('oak_leaves')).toHaveLength(20)
+        expect(of('oak_leaves')).toContain(keyOf(over(height - 1, 2, 1)))
+        expect(of('oak_leaves')).not.toContain(keyOf(over(height - 1, 2, 2)))
+        expect(writes).toHaveLength(1)
+      }
+    }))
+
+    it.effect('grows through leaves and leaves other blocks beside the crown alone', () => Effect.gen(function* () {
+      const { port, cells } = memoryWorld([
+        sapling,
+        [over(2), { block: blockId('oak_leaves'), state: stateOf('oak_leaves') }],
+        [over(3, 1), { block: blockId('stone'), state: {} }],
+      ])
+      expect(yield* grow(port)).toMatchObject({ _tag: 'Applied' })
+      expect(cells.get(keyOf(over(2)))?.block).toBe(blockId('oak_log'))
+      expect(cells.get(keyOf(over(3, 1)))?.block).toBe(blockId('stone'))
+    }))
+
+    it.effect('does not grow into a block, an unloaded chunk or the top of the world', () => Effect.gen(function* () {
+      const blocked = memoryWorld([sapling, [over(3), { block: blockId('stone'), state: {} }]])
+      expect(yield* grow(blocked.port)).toStrictEqual({ _tag: 'NoChange', reason: 'blocked' })
+      expect(blocked.writes).toHaveLength(0)
+
+      const unknown = memoryWorld([sapling, [over(1), unregisteredCell]])
+      expect(yield* grow(unknown.port)).toStrictEqual(unregisteredBlockAt(over(1)))
+
+      for (const [hidden, reading, reason] of [
+        [over(3, 2, 1), 'ChunkNotLoaded', 'chunkNotLoaded'],
+        [over(3), 'OutOfWorld', 'outOfWorld'],
+      ] as const) {
+        const { port, writes } = memoryWorld([sapling])
+        const partial: BlockStateWorldPort = {
+          ...port,
+          read: (at) => keyOf(at) === keyOf(hidden) ? Effect.succeed({ _tag: 'Unavailable', reason: reading }) : port.read(at),
+        }
+        expect(yield* grow(partial)).toStrictEqual({ _tag: 'NoChange', reason })
+        expect(writes).toHaveLength(0)
+      }
+    }))
+  })
+
+  it.effect('bone meal on grass brings up grass and flowers on free grass blocks near it', () => Effect.gen(function* () {
+    const grass = { block: blockId('grass_block'), state: stateOf('grass_block') }
+    const field = Array.from({ length: 81 }, (_, index) =>
+      [fixtureBlockPosition(position.x + index % 9 - 4, position.y + (index % 9 > 6 ? 1 : 0), position.z + Math.floor(index / 9) - 4), grass] as const)
+    const grown = new Set<BlockType>()
+    for (const roll of [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7]) {
+      const { port, cells } = memoryWorld(field)
+      const outcome = yield* applyRuleAt(port, {
+        _tag: 'BoneMeal', cropStages: stagesOf(2), saplingRoll: rollOf(roll), treeSpaceAvailable: true,
+      })
+      expect(outcome._tag).toBe('Applied')
+      if (outcome._tag !== 'Applied') continue
+      expect(cells.get(keyOf(fixtureBlockPosition(position.x, position.y + 1, position.z)))?.block).toBe(blockId('tall_grass'))
+      for (const edit of outcome.edits) {
+        expect(Math.max(Math.abs(edit.position.x - position.x), Math.abs(edit.position.z - position.z))).toBeLessThanOrEqual(3)
+        const ground = fixtureBlockPosition(edit.position.x, edit.position.y - 1, edit.position.z)
+        expect(cells.get(keyOf(ground))?.block).toBe(blockId('grass_block'))
+        for (const type of ['tall_grass', 'dandelion', 'poppy'] as const) if (edit.block === blockId(type)) grown.add(type)
+      }
+    }
+    expect([...grown].sort()).toEqual(['dandelion', 'poppy', 'tall_grass'])
+
+    const covered = memoryWorld([[position, grass], [fixtureBlockPosition(position.x, position.y + 1, position.z), { block: blockId('stone'), state: {} }]])
+    expect(yield* applyRuleAt(covered.port, {
+      _tag: 'BoneMeal', cropStages: stagesOf(2), saplingRoll: rollOf(0), treeSpaceAvailable: true,
+    })).toStrictEqual({ _tag: 'NoChange', reason: 'blocked' })
+  }))
+
   it.effect('bone meal handles supported crop and sapling states', () =>
     Effect.gen(function* () {
       const applyBoneMealAt = (port: BlockStateWorldPort, cropStages = stagesOf(2), saplingRoll = rollOf(0)) =>
@@ -1112,9 +1237,8 @@ describe('block state rules', () => {
       })).toStrictEqual({ _tag: 'NoChange', reason: 'blocked' })
 
       const treeRequiredSapling = memoryWorld([[position, { block: blockId('sapling'), state: { stage: 1 } }]])
-      expect(yield* applyBoneMealAt(treeRequiredSapling.port)).toStrictEqual({
-        _tag: 'Unsupported', operation: 'treePlacement', position,
-      })
+      expect(yield* applyBoneMealAt(treeRequiredSapling.port)).toMatchObject({ _tag: 'Applied' })
+      expect(treeRequiredSapling.cells.get(keyOf(position))?.block).toBe(blockId('oak_log'))
 
       const missingCropAge = memoryWorld([[position, { block: blockId('wheat_crop'), state: {} }]])
       expect(yield* applyBoneMealAt(missingCropAge.port)).toStrictEqual({ _tag: 'InvalidState', position })

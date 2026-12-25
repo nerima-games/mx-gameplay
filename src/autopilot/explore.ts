@@ -6,8 +6,8 @@
 import { BlockAxis, NonNegativeTickCount, PositionAxis, SimulationTick, blockIdOf, blockPosition, blockTypeOfId, position, type BlockPosition, type EntityId } from '@nerima-games/mc-kernel'
 import { STRONGHOLD_FLOOR_Y } from '@nerima-games/mc-worldgen'
 import { Brand, Option, Result } from 'effect'
+import { DEFAULT_BLOCK_REACH, withinBlockReach } from '../domain/interactions/block-reach.js'
 import { DEFAULT_MELEE_REACH } from '../domain/interactions/melee-attack.js'
-import { EYE_LEVEL_OFFSET } from '../domain/in-memory-player.js'
 import { betterWeapon } from './stages/a.js'
 import { ENDER_EYE_GOAL } from './stages/d.js'
 import { decideAutopilot, type AutopilotDecision, type AutopilotMemory } from './decide.js'
@@ -28,8 +28,6 @@ const SHUN_TICKS = 1200
 const PROGRESS_LIMIT_TICKS = 6000
 /** Decisions in a row that advance no tick; a tick limit alone never stops those. */
 const STALL_LIMIT = 20
-/** The same reach the block actions are checked against. */
-const BLOCK_REACH = 5
 /** Attacking from this close leaves the drop within pickup range. */
 const ATTACK_DISTANCE = 1.5
 const ATTACK_STANDOFF = 0.75
@@ -185,12 +183,6 @@ const targetKey = (intent: AutopilotIntent): ExplorationKey | undefined => {
     case 'Craft': return intent.station === undefined ? undefined : blockKey(intent.station)
     default: return undefined
   }
-}
-
-const withinReach = (observation: AutopilotObservation, cell: BlockPosition): boolean => {
-  const feet = observation.pose.feetPosition
-  const eyeY = feet.y + EYE_LEVEL_OFFSET
-  return Math.hypot(Math.max(cell.x - feet.x, 0, feet.x - (cell.x + 1)), Math.max(cell.y - eyeY, 0, eyeY - (cell.y + 1)), Math.max(cell.z - feet.z, 0, feet.z - (cell.z + 1))) <= BLOCK_REACH
 }
 
 /** Leave out the targets that are banned, and add the remembered stations that are out of sight. */
@@ -425,7 +417,7 @@ const descend = (context: Context, target: Column, level: number): AutopilotDeci
 const toGate = (context: Context, gate: BlockPosition): AutopilotDecision => {
   const feet = context.observation.pose.feetPosition
   const drop = Math.floor(feet.y) - gate.y
-  const near = stepsApart(columnOf(context.observation), gate) <= drop + BLOCK_REACH
+  const near = stepsApart(columnOf(context.observation), gate) <= drop + DEFAULT_BLOCK_REACH
   if (drop > 0 && near) return descend(context, gate, gate.y)
   const step = drop === 0 && near ? advance(context, 'reach', gate) : undefined
   return step ?? approach(context, blockKey(gate), { x: gate.x + 0.5, z: gate.z + 0.5 })
@@ -761,7 +753,7 @@ const reachable = (context: Context, seen: AutopilotObservation, memory: Inner, 
     return act(context, memory, intent, key)
   }
   const station = intent._tag === 'Craft' || intent._tag === 'Smelt' ? intent.station : intent._tag === 'UseBlock' ? intent.target : undefined
-  if (station !== undefined && !withinReach(context.observation, station)) {
+  if (station !== undefined && !withinBlockReach(feet, station)) {
     const stairs = shaftOf(context.exploration)
     if (stairs !== undefined && Math.floor(feet.y) < station.y && sunken(context.observation, stairs)) return takeStairs(context, 'up', stairs)
     return approach(context, blockKey(station), standoff(feet, { x: station.x + 0.5, z: station.z + 0.5 }, BLOCK_STANDOFF))

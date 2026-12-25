@@ -4,7 +4,9 @@ import { itemComponents } from '@nerima-games/mc-kernel/domain/item-components'
 import { enchantmentsComponent } from '@nerima-games/mc-kernel/domain/item-enchantments'
 import { Effect, Option, Ref, Result, Schema } from 'effect'
 import { cellKey, chunkKey, chunkOf, makeInMemoryWorld } from '../../src/domain/in-memory-world.js'
+import { DroppedItemOwnerSnapshotSchema } from '../../src/domain/entities/dropped-item'
 import type { MobBehaviour } from '../../src/domain/entities/mob-frame'
+import { GAMEPLAY_DROPPED_ITEMS_OWNER_ID } from '../../src/stages/gameplay-owner-registrations'
 import {
   gameplayStages,
   getMiningProgressFraction,
@@ -13,7 +15,7 @@ import {
   requestStatusEffect,
   requestTargetedBlockBreak,
 } from '../../src/stages/registration'
-import { PlayerStorageSnapshotSchema, storageFromInventory } from '@nerima-games/mc-sim'
+import { storageFromInventory } from '@nerima-games/mc-sim'
 import { runFrame } from '../support/frame-runner'
 import { makeGameplayCommitServices } from '../support/transactional-stage-doubles'
 import { blockPosition, position as fixturePosition } from '../support/coordinate-fixtures'
@@ -36,13 +38,11 @@ const EXPECTED_PROGRESS_BEFORE_EFFICIENCY_I_STONE_BREAK =
   (EFFICIENCY_I_WOOD_PICKAXE_SPEED * (EXPECTED_EFFICIENCY_I_STONE_TICKS - 1)) /
   (STONE_HARDNESS * 30)
 
-const storedItemCount = (
-  storage: Schema.Schema.Type<typeof PlayerStorageSnapshotSchema>,
-  item: string,
-): number => storage.inventory.slots.reduce(
-  (count, slot) => count + (slot?.item === item ? slot.count : 0),
-  0,
-)
+const droppedStacks = ({ coordinator }: Effect.Success<ReturnType<typeof makeGameplayCommitServices>>) =>
+  Effect.map(
+    coordinator.snapshot(GAMEPLAY_DROPPED_ITEMS_OWNER_ID, DroppedItemOwnerSnapshotSchema),
+    ({ state }) => state.items.map(({ behaviour }) => [behaviour.item, behaviour.count]),
+  )
 
 describe('mining gameplay scenario', () => {
   it.effect('aims at a block, runs all gameplay stages, and commits its removal and drop', () =>
@@ -78,11 +78,6 @@ describe('mining gameplay scenario', () => {
         {},
         commit,
       )
-      const before = yield* commit.coordinator.snapshot(
-        commit.playerStorageOwnerId,
-        PlayerStorageSnapshotSchema,
-      )
-
       const target = yield* requestTargetedBlockBreak(state, world.chunkStore, {
         coordinator: commit.coordinator,
         playerOwnerId: commit.playerOwnerId,
@@ -97,11 +92,7 @@ describe('mining gameplay scenario', () => {
         block: AIR_BLOCK_ID,
       })
       expect(yield* Ref.get(state.pendingBreaks)).toStrictEqual([])
-      const after = yield* commit.coordinator.snapshot(
-        commit.playerStorageOwnerId,
-        PlayerStorageSnapshotSchema,
-      )
-      expect(storedItemCount(after.state, 'dirt') - storedItemCount(before.state, 'dirt')).toBe(1)
+      expect(yield* droppedStacks(commit)).toStrictEqual([['dirt', 1]])
     }),
   )
 
@@ -164,11 +155,7 @@ describe('mining gameplay scenario', () => {
         _tag: 'Block',
         block: AIR_BLOCK_ID,
       })
-      const after = yield* commit.coordinator.snapshot(
-        commit.playerStorageOwnerId,
-        PlayerStorageSnapshotSchema,
-      )
-      expect(storedItemCount(after.state, 'cobblestone')).toBe(1)
+      expect(yield* droppedStacks(commit)).toStrictEqual([['cobblestone', 1]])
     }),
   )
 
