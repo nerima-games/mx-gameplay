@@ -464,6 +464,15 @@ export const redstonePlacementFacing = (
   }
 }
 
+const PLAYER_FACING_BLOCKS: ReadonlyArray<BlockType> = ['furnace', 'chest', 'ender_chest']
+
+/** The state that turns a container's front toward the player placing it. Undefined for every other block. */
+export const playerFacingState = (type: BlockType, look: HorizontalBlockStateFacing): BlockStateValues | undefined => {
+  if (!PLAYER_FACING_BLOCKS.includes(type)) return undefined
+  const defaults = Result.getOrThrow(defaultBlockState(Option.getOrThrow(blockIdOf(type))))
+  return { ...defaults, facing: OPPOSITE_FACING[look] }
+}
+
 const stairCellState = (position: BlockPosition, { cell, type }: TypedBlockStateCell): StairCellState => {
   if (!isStairType(type)) return { _tag: 'NotStair' }
   const facing = cell.state.facing
