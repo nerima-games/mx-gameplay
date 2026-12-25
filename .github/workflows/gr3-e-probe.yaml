@@ -109,6 +109,10 @@ jobs:
   mutants:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -133,7 +137,7 @@ jobs:
 
       - name: Check
         run: |
-          node scripts/gr3-e-mutants.mjs
+          node scripts/gr3-e-mutants.mjs ${{ matrix.shard }}/4
 
   autopilot-tests:
     runs-on: ubuntu-latest

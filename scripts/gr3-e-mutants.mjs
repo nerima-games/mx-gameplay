@@ -3,7 +3,8 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 
 const T = (name) => `test/autopilot/${name}.test.ts`
-const mutants = [
+const [shard, shards] = (process.argv[2] ?? '0/1').split('/').map(Number)
+const every = [
   ['e4-a', 'src/autopilot/dig.ts', "  if (isWet(observation, clear)) return { _tag: 'Refused' }\n  const under", '  const under', [T('decisions'), T('dig')]],
   ['e4-b', 'src/autopilot/dig.ts', 'return !holdsUp(observation, nx, y - 1, nz) ? fillStep(observation, selected, floor) : walk(nx, y, nz)', 'return walk(nx, y, nz)', [T('decisions'), T('dig')]],
   ['e4-c', 'src/autopilot/dig.ts', 'TUNNEL_SPACING = 7', 'TUNNEL_SPACING = 14', [T('decisions'), T('dig')]],
@@ -25,9 +26,14 @@ const mutants = [
   ['e6-e', 'src/autopilot/explore.ts', 'PositionAxis(frame.position.y), PositionAxis(center.z + 0.5))', 'PositionAxis(frame.position.y), PositionAxis(center.z + 2.5))', [T('decisions'), T('end')]],
   ['e4-f', 'src/autopilot/dig.ts', ': fillStep(observation, selected, blockPosition(BlockAxis(nx), BlockAxis(y - 1), BlockAxis(nz)))', ": { _tag: 'Refused' }", [T('decisions'), T('dig')]],
   ['e4-g', 'src/autopilot/explore.ts', 'const { shifts: _shifts, ...deeper } = stairs', 'const deeper = stairs', [T('decisions')]],
+  ['e4-h', 'src/autopilot/explore.ts', "last?.intent._tag === 'Select' && last.tick === observation.tick) {", 'false) {', [T('decisions')]],
+  ['e4-i', 'src/autopilot/dig.ts', 'EDGE_SIGHT = 0.54', 'EDGE_SIGHT = 0.56', [T('decisions')]],
+  ['e4-j', 'src/autopilot/observation.ts', 'level - y < GROUND_EPSILON', 'level === y', [T('bot')]],
   ['e5-j', 'src/autopilot/explore.ts', "\n  return takeStairs(context, 'down', underWay(stairs) ?", "\n  return takeStairs(context, 'down', stairs.refused > 0 ?", [T('decisions')]],
   ['e6-f', 'src/autopilot/explore.ts', "\n    return takeStairs(context, 'down', underWay(stairs) ?", "\n    return takeStairs(context, 'down', stairs.refused > 0 ?", [T('decisions')]],
 ]
+const mutants = every.filter((_, index) => index % shards === shard)
+console.log(`shard ${shard} of ${shards}: ${mutants.length} of ${every.length} mutants`)
 const testsPassing = (tests) => {
   const run = spawnSync('pnpm', ['exec', 'vitest', 'run', '--testTimeout=60000', ...tests], { encoding: 'utf8', env: { ...process.env, NO_COLOR: '1', FORCE_COLOR: '0' } })
   const lines = (run.stdout + run.stderr).replace(/\x1b\[[0-9;]*m/g, '').split('\n')

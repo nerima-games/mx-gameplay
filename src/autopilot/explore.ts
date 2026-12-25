@@ -700,7 +700,7 @@ const reachable = (context: Context, seen: AutopilotObservation, memory: Inner, 
   const feet = context.observation.pose.feetPosition
   if (intent._tag === 'Walk' && context.before.objective.end === 'ender-pearls') {
     // Walking up to an enderman means looking away from its eyes, so the attack does the last of the way itself.
-    const enderman = seen.entities.filter((entity) => entity.kind === 'enderman').sort((a, b) => horizontal(feet, a.position) - horizontal(feet, b.position))[0]
+    const enderman = seen.entities.find((entity) => entity.kind === 'enderman')
     if (enderman !== undefined) return reachable(context, seen, memory, { _tag: 'Attack', target: enderman.id })
   }
   if (intent._tag === 'Walk' && feet.dimension === 'overworld' && memory.end?.bearing !== undefined && STRONGHOLD_STAGES.includes(context.before.objective.end)) {
@@ -813,7 +813,13 @@ export const decideExploring = (memory: AutopilotMemory, observation: AutopilotO
   }
   if (aboveGateLevel(context)) return dig(context, ORE_CELLS)
   const seen = apart(observation, seenBy(observation, updated))
-  const decision = inner({ ...current, exploration: updated }, seen, undefined, observation)
+  const remembered: AutopilotMemory = { ...current, exploration: updated }
+  let decision = inner(remembered, seen, undefined, observation)
+  if (decision._tag === 'Continue' && decision.intent._tag === 'Select' && last?.intent._tag === 'Select' && last.tick === observation.tick) {
+    // The search took something else in hand for its next step; going back and forth would take no time, and so never end.
+    const satisfied = inner({ ...remembered, selected: decision.intent.location }, seen, undefined, observation)
+    if (satisfied._tag === 'GaveUp') decision = { ...satisfied, memory: remembered }
+  }
   const { exploration: chosen = updated, ...next } = decision.memory
   const after: Context = { ...context, exploration: chosen }
   if (decision._tag === 'Finished') return { _tag: 'Finished', memory: { ...next, exploration: chosen } }
