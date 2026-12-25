@@ -94,16 +94,20 @@ import {
 import {
   DeltaTimeSecs,
   StageId,
+  enchantmentsComponent,
+  itemComponents,
   type BlockPositionKey,
   type FrameServices,
   type GameModule,
   type StageRegistration,
 } from '@nerima-games/mc-kernel'
+import { CREATIVE_BLOCK_REACH } from '../src/index'
 import { disturb, takeBatch } from '../src/domain/falling-block'
 import type { FluidWorkItem } from '../src/domain/fluid-frontier'
 import { chunkCoordsAround } from '../src/domain/chunk-window'
 import { PORTAL_WINDOW_RADIUS } from '../src/domain/interactions/ignite-portal'
-import { DEFAULT_ROLL_SEED } from '../src/domain/frame-rolls'
+import { DEFAULT_ROLL_SEED, drawRolls } from '../src/domain/frame-rolls'
+import { unbreakingArmorSeed } from './support/unbreaking-seed'
 import { StatusEffectStateSchema } from '../src/domain/status-effect.js'
 import {
   gameplayStages,
@@ -990,6 +994,48 @@ describe('fire lifecycle stage integration', () => {
       expect(ownerAfter.state.equipment.slots.head?.durability?.current).toBe(164)
     }),
   )
+
+  for (const { name, spared } of [
+    { name: 'spares', spared: true },
+    { name: 'wears', spared: false },
+  ]) {
+    it.effect(`${name} Unbreaking III armour in fire according to the durability roll`, () =>
+      Effect.gen(function* () {
+        const { state, store, stages, inventory, commit } = yield* builtStages
+        const position = fixtureBlockPosition(0, 64, 0)
+        yield* store.api.setBlock(fixtureBlockPosition(position.x, position.y - 1, position.z), STONE)
+        yield* store.api.setBlock(position, FIRE)
+        yield* Ref.set(state.fireLifecycle, makeFireLifecycleState([position], 29))
+        const seed = unbreakingArmorSeed(3, spared)
+        yield* Ref.set(state.rollSeed, seed)
+        const before = yield* inventory.api.storageSnapshot
+        const helmet = Result.getOrThrow(makeEquipmentItem(
+          Result.getOrThrow(makeItemStack('iron_helmet', 1, {
+            components: Result.getOrThrow(itemComponents('iron_helmet', {
+              enchantments: Result.getOrThrow(enchantmentsComponent({ 'minecraft:unbreaking': 3 })),
+            })),
+          })),
+          Result.getOrThrow(makeDurability(165, 165)),
+        ))
+        yield* commit.coordinator.commit({
+          expectedRevision: yield* commit.coordinator.revision,
+          expectedDimensions: [],
+          changes: [{
+            ownerId: commit.playerStorageOwnerId,
+            state: { ...before, equipment: { ...before.equipment, slots: { ...before.equipment.slots, head: helmet } } },
+          }],
+        })
+
+        const fireStage = stages.find((stage) => stage.id === GAMEPLAY_STAGE_IDS.fire)!
+        yield* fireStage.run(DeltaTimeSecs(FIRE_TICK_INTERVAL_SECS)).pipe(Effect.provide(FrameServicesLayer))
+
+        expect(yield* drainPlayerDamages(state)).toHaveLength(1)
+        const after = yield* commit.coordinator.snapshot(commit.playerStorageOwnerId, PlayerStorageSnapshotSchema)
+        expect(after.state.equipment.slots.head?.durability?.current).toBe(spared ? 165 : 164)
+        expect(yield* Ref.get(state.rollSeed)).toBe(Result.getOrThrow(drawRolls(seed, 1)).seed)
+      }),
+    )
+  }
 
   it.effect('commits fire removal and player storage in one coordinator revision', () =>
     Effect.gen(function* () {
@@ -3932,6 +3978,46 @@ describe('the targeted-block family resolves through the same raycast as placeme
     }),
   )
 
+  /** Aim at the near face of the farmland from this many blocks in front of it. */
+  const aimingFrom = (distance: number) =>
+    builtStagesInWorld(
+      world([[AIMED_AT, Option.getOrThrow(blockIdOf('farmland'))]]),
+      ['0,0'],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { playerPose: { ...AIMING_POSE, feetPosition: fixturePosition(0.5, 0, 1 + distance) } },
+    )
+
+  it.effect.each([{ distance: 4.4, reached: true }, { distance: 4.6, reached: false }])(
+    'survival reach at $distance blocks from the eyes is $reached',
+    ({ distance, reached }) =>
+      Effect.gen(function* () {
+        const { state, store, commit } = yield* aimingFrom(distance)
+        const targeting = cropTargetingContextFor(commit)
+        expect(Option.isSome(yield* resolveTargetedBlock(store.api, targeting))).toBe(reached)
+        expect(Option.isSome(yield* requestTargetedBlockBreak(state, store.api, targeting))).toBe(reached)
+        expect(Option.isSome(yield* requestTargetedCropPlanting(state, store.api, targeting, 'plant', 'potato'))).toBe(reached)
+        expect(yield* Ref.get(state.pendingBreaks)).toHaveLength(reached ? 1 : 0)
+        expect(yield* Ref.get(state.pendingItemUses)).toHaveLength(reached ? 1 : 0)
+      }),
+  )
+
+  it.effect.each([{ distance: 4.9, reached: true }, { distance: 5.1, reached: false }])(
+    'creative reach at $distance blocks from the eyes is $reached',
+    ({ distance, reached }) =>
+      Effect.gen(function* () {
+        const { state, store, commit } = yield* aimingFrom(distance)
+        const targeting = cropTargetingContextFor(commit)
+        expect(Option.isSome(yield* resolveTargetedBlock(store.api, targeting, CREATIVE_BLOCK_REACH))).toBe(reached)
+        expect(Option.isSome(yield* requestTargetedCropPlanting(state, store.api, targeting, 'plant', 'potato', CREATIVE_BLOCK_REACH))).toBe(reached)
+      }),
+  )
+
   it.effect('resolveTargetedBlock is None when nothing is within reach', () =>
     Effect.gen(function* () {
       const harness = yield* builtStagesInWorld(
@@ -4555,6 +4641,20 @@ describe('the targeted-block family resolves through the same raycast as placeme
           requestId: 'ignite-1',
           positionKey: positionKey('0,1,1'),
           heldItem: 'fire_charge',
+        },
+      ])
+    }),
+  )
+
+  it.effect('requestTargetedItemUse enqueues an ignition use against the TNT it points at', () =>
+    Effect.gen(function* () {
+      const { state, store, commit } = yield* aimingAt(Option.getOrThrow(blockIdOf('tnt')))
+      yield* requestTargetedItemUse(state, store.api, targetingContextFor(commit), 'ignite-tnt', 'flint_and_steel')
+      expect(yield* Ref.get(state.pendingItemUses)).toStrictEqual([
+        {
+          requestId: 'ignite-tnt',
+          positionKey: positionKey('0,1,0'),
+          heldItem: 'flint_and_steel',
         },
       ])
     }),
@@ -7419,7 +7519,13 @@ describe('farming and food item uses through the full interactions stage', () =>
       ])
       const storage = yield* commit.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)
       const crops = yield* commit.coordinator.snapshot(GAMEPLAY_CROPS_OWNER_ID, CropSnapshotSchema)
-      expect(countStoredItem(storage.state, 'potato')).toBe(4)
+      const dropped = yield* commit.coordinator.snapshot(GAMEPLAY_DROPPED_ITEMS_OWNER_ID, DroppedItemOwnerSnapshotSchema)
+      expect(countStoredItem(storage.state, 'potato')).toBe(0)
+      expect(dropped.state.items).toMatchObject([{
+        feetPosition: { x: position.x + 0.5, y: position.y + 0.5, z: position.z + 0.5 },
+        dimension: 'overworld',
+        behaviour: { _tag: 'DroppedItem', item: 'potato', count: 4 },
+      }])
       expect(crops.state.crops).toStrictEqual([])
       expect(yield* store.api.getBlock(position)).toStrictEqual({ _tag: 'Block', block: AIR_BLOCK_ID })
       expect(yield* Ref.get(commitCalls)).toBe(1)
@@ -7503,7 +7609,7 @@ describe('farming and food item uses through the full interactions stage', () =>
       const droppedItemsCandidate = Schema.decodeUnknownSync(DroppedItemOwnerSnapshotSchema)(droppedItemsChange.state)
       expect(droppedItemsCandidate.items).toHaveLength(1)
       expect(droppedItemsCandidate.items[0]).toMatchObject({
-        feetPosition: { x: position.x, y: position.y, z: position.z },
+        feetPosition: { x: position.x + 0.5, y: position.y + 0.5, z: position.z + 0.5 },
         behaviour: { _tag: 'DroppedItem', item: 'potato', count: 4 },
       })
       yield* expectTenTickPickupDelay(droppedItemsCandidate, spawnTick, 1, 'overworld')

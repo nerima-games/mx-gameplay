@@ -9,6 +9,7 @@ import { GAMEPLAY_DROPPED_ITEMS_OWNER_ID, GAMEPLAY_ENTITIES_OWNER_ID, GAMEPLAY_P
 import { PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, type StorageLocation } from '@nerima-games/mc-sim'
 import { selectHeadless } from '../../src/headless/inventory-move.js'
 import { requestBlockMining, requestDroppedItemPickup, resolveTargetedBlock } from '../../src/stages/registration-core.js'
+import { takeMined } from '../../scripts/balance/take-mined.js'
 import { executeCraftSmelt } from './craft-smelt.js'
 import { placeHeadless } from './place.js'
 import { attackHeadless } from './attack.js'
@@ -80,6 +81,7 @@ export const executeHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegi
       if (Option.isNone(aimed.success) || Number(aimed.success.value.position.x) !== target.x || Number(aimed.success.value.position.y) !== target.y || Number(aimed.success.value.position.z) !== target.z) return { _tag: 'Failed', reason: 'OutOfReach' } as const
       yield* requestBlockMining(runtime.state, { position: target, dimension: feet.dimension, toolLocation: selected })
     }
+    yield* takeMined(runtime, target)
     const result = yield* Effect.result(runtime.tick(selected === undefined ? { ...idle, mine: true, viewpoint } : { ...idle, viewpoint }))
     if (Result.isFailure(result)) return { _tag: 'Failed', reason: 'Blocked', cause: result.failure } as const
     const current = yield* store.getBlock(target)

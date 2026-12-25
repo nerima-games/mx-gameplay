@@ -45,6 +45,7 @@ import {
   blockIdOf,
 } from '@nerima-games/mc-kernel'
 import type { BlockStateWorldPort } from './block-state-rules.js'
+import { otherHalfOf } from './paired-block.js'
 import { isDoorBlock } from './place-door-upper.js'
 import { entityWorldBlockDataAt, EntityWorldQueryFailureSchema, type EntityWorldQueryFailure } from '../entities/entity-world-cell.js'
 import {
@@ -88,7 +89,7 @@ export type BreakBlockPlanContext = Readonly<{
   readonly ownerId: ReplicatedOwnerId
   /** Captured when the mining action starts. `undefined` means the player used a hand. */
   readonly toolLocation: StorageLocation | undefined
-  /** Without it a wall torch's facing is unknown, so breaking its wall leaves it. */
+  /** Without it breaking a wall leaves its torches, and breaking a bed or an upper door leaves the other half. */
   readonly readBlockState?: BlockStateWorldPort['read']
 }>
 
@@ -173,7 +174,7 @@ export const BreakTransactionResultSchema: Schema.Codec<BreakTransactionResult, 
   Schema.TaggedStruct('CommittedCascade', {
     primary: BlockPositionSchema,
     yielded: BlockIdSchema,
-    /** Primary position first, then the unsupported column above it, then the wall torches hanging on either. */
+    /** Primary position first, then the unsupported column above it, then the other half of a bed or door with its column, then the wall torches hanging on any of them. */
     removed: Schema.Array(BlockPositionSchema),
     worldRevision: WorldRevisionSchema,
     dimensionRevision: DimensionRevisionSchema,
@@ -269,52 +270,68 @@ export const planBreakBlock = (
       candidateStorage = damaged.storage
     }
 
-    const removed: Array<BlockPosition> = [position]
-    let parent: Readonly<{ position: BlockPosition; block: BlockId }> = {
-      position,
-      block: primaryRead.reading.block,
-    }
-
-    while (true) {
-      const above = Result.getOrThrow(adjacentBlockPosition(parent.position, 'up'))
-      const snapshotResult = yield* observe([above])
-      if (Result.isFailure(snapshotResult)) {
-        return failure({ _tag: 'ObservationFailed', error: snapshotResult.failure })
-      }
-      const snapshot = snapshotResult.success
-      if (snapshot.revision !== initial.revision) {
-        return failure({
-          _tag: 'ObservationChanged',
-          expectedWorldRevision: initial.revision,
-          actualWorldRevision: snapshot.revision,
-        })
-      }
-
-      const read = snapshot.blocks.find((block) => positionKey(block.position) === positionKey(above))
-      if (read === undefined) {
-        return failure({ _tag: 'ObservationIncomplete', position: above })
-      }
-      const reading = read.reading
-      if (reading._tag === 'ChunkNotLoaded') {
-        return failure({ _tag: 'BlockUnavailable', reason: 'chunk-not-loaded' })
-      }
-      if (reading._tag === 'OutOfWorld' || reading.block === AIR_BLOCK_ID) break
-
-      const readingData = entityWorldBlockDataAt(above, reading.block)
-      if (Result.isFailure(readingData)) {
-        return failure({ _tag: 'WorldDataFault', failure: readingData.failure })
-      }
-
-      const pairedDoor = isDoorBlock(parent.block) && isDoorBlock(reading.block)
-      const isSupported = Result.getOrThrow(canBlockStaySupported(reading.block, AIR_BLOCK_ID))
-      // A wall torch hangs on its wall, so losing the block below leaves it.
-      if (!pairedDoor && (isSupported || Result.getOrThrow(blockTypeOfId(reading.block)) === 'redstone_wall_torch')) break
-
-      removed.push(above)
-      parent = { position: above, block: reading.block }
-    }
-
     const readBlockState = context.readBlockState
+    const otherHalf = readBlockState === undefined
+      ? undefined
+      : yield* otherHalfOf(readBlockState, position, primaryRead.reading.block)
+    if (otherHalf?._tag === 'NotLoaded') {
+      return failure({ _tag: 'BlockUnavailable', reason: 'chunk-not-loaded' })
+    }
+
+    const removed: Array<BlockPosition> = []
+    const removedKeys = new Set<string>()
+    const columns: ReadonlyArray<Readonly<{ position: BlockPosition; block: BlockId }>> = [
+      { position, block: primaryRead.reading.block },
+      ...(otherHalf?._tag === 'Paired' ? [otherHalf] : []),
+    ]
+    for (const column of columns) {
+      if (removedKeys.has(positionKey(column.position))) continue
+      removed.push(column.position)
+      removedKeys.add(positionKey(column.position))
+      let parent = column
+
+      while (true) {
+        const above = Result.getOrThrow(adjacentBlockPosition(parent.position, 'up'))
+        if (removedKeys.has(positionKey(above))) break
+        const snapshotResult = yield* observe([above])
+        if (Result.isFailure(snapshotResult)) {
+          return failure({ _tag: 'ObservationFailed', error: snapshotResult.failure })
+        }
+        const snapshot = snapshotResult.success
+        if (snapshot.revision !== initial.revision) {
+          return failure({
+            _tag: 'ObservationChanged',
+            expectedWorldRevision: initial.revision,
+            actualWorldRevision: snapshot.revision,
+          })
+        }
+
+        const read = snapshot.blocks.find((block) => positionKey(block.position) === positionKey(above))
+        if (read === undefined) {
+          return failure({ _tag: 'ObservationIncomplete', position: above })
+        }
+        const reading = read.reading
+        if (reading._tag === 'ChunkNotLoaded') {
+          return failure({ _tag: 'BlockUnavailable', reason: 'chunk-not-loaded' })
+        }
+        if (reading._tag === 'OutOfWorld' || reading.block === AIR_BLOCK_ID) break
+
+        const readingData = entityWorldBlockDataAt(above, reading.block)
+        if (Result.isFailure(readingData)) {
+          return failure({ _tag: 'WorldDataFault', failure: readingData.failure })
+        }
+
+        const pairedDoor = isDoorBlock(parent.block) && isDoorBlock(reading.block)
+        const isSupported = Result.getOrThrow(canBlockStaySupported(reading.block, AIR_BLOCK_ID))
+        // A wall torch hangs on its wall, so losing the block below leaves it.
+        if (!pairedDoor && (isSupported || Result.getOrThrow(blockTypeOfId(reading.block)) === 'redstone_wall_torch')) break
+
+        removed.push(above)
+        removedKeys.add(positionKey(above))
+        parent = { position: above, block: reading.block }
+      }
+    }
+
     if (readBlockState !== undefined) {
       const beside = removed.flatMap((support) => WALL_TORCH_FACINGS.map((facing) => ({
         facing,

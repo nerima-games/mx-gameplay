@@ -4,7 +4,6 @@ import {
   DomainEventBus,
   TNT_REPLICATED_OWNER_ID,
   WorldCommitCoordinator,
-  PlayerStorageSnapshotSchema,
   makeBrewingService,
   makeFishingService,
   makeProjectileService,
@@ -16,12 +15,13 @@ import {
 } from '@nerima-games/mc-sim'
 import type { StageRegistration } from '@nerima-games/mc-kernel'
 import { Effect, Ref, Result, Schema, Stream } from 'effect'
+import { DroppedItemOwnerSnapshotSchema } from '../src/domain/entities/dropped-item'
 import { gameplayStages } from '../src/stages/registration'
 import { GAMEPLAY_STAGE_IDS } from '../src/stages/stage-ids'
 import {
   GAMEPLAY_BREWING_OWNER_ID,
+  GAMEPLAY_DROPPED_ITEMS_OWNER_ID,
   GAMEPLAY_FISHING_OWNER_ID,
-  GAMEPLAY_PLAYER_STORAGE_OWNER_ID,
   gameplayOwnerRegistrations,
   GAMEPLAY_VITALS_OWNER_ID,
 } from '../src/stages/gameplay-owner-registrations'
@@ -84,10 +84,10 @@ const GRAVEL_CELL = fixtureBlockPosition(4, 64, 3)
 const withoutProperty = (value: object, excluded: string): Record<string, unknown> =>
   Object.fromEntries(Object.entries(value).filter(([key]) => key !== excluded))
 
-const storedItemCount = (
-  storage: Schema.Schema.Type<typeof PlayerStorageSnapshotSchema>,
+const droppedItemCount = (
+  dropped: Schema.Schema.Type<typeof DroppedItemOwnerSnapshotSchema>,
   item: string,
-): number => storage.inventory.slots.reduce((count, slot) => count + (slot?.item === item ? slot.count : 0), 0)
+): number => dropped.items.reduce((count, { behaviour }) => count + (behaviour.item === item ? behaviour.count : 0), 0)
 
 const orderEntitiesBeforeInteractions = (
   stages: ReadonlyArray<StageRegistration>,
@@ -185,9 +185,10 @@ const replay = (seed: number, frames = REPLAY_FRAMES, reorder = false) =>
     const playerPose = yield* player.api.pose
     const playerDimension = yield* player.api.dimension
     const timeSnapshot = yield* time.snapshot
-    const playerStorageSnapshot = Schema.decodeUnknownSync(PlayerStorageSnapshotSchema)(
-      owners.find(([ownerId]) => ownerId === GAMEPLAY_PLAYER_STORAGE_OWNER_ID)?.[1].state,
-    )
+    const droppedItems = (yield* commit.coordinator.snapshot(
+      GAMEPLAY_DROPPED_ITEMS_OWNER_ID,
+      DroppedItemOwnerSnapshotSchema,
+    )).state
     const frameValues = yield* Effect.all({
       enderDragonEncounter: state.enderDragonEncounter.snapshot,
       survivalHunger: state.survivalHunger.snapshot,
@@ -274,7 +275,7 @@ const replay = (seed: number, frames = REPLAY_FRAMES, reorder = false) =>
     return {
       hash: hashGameplayState(snapshot),
       resultHash: hashGameplayState(resultSnapshot),
-      playerStorage: playerStorageSnapshot,
+      droppedItems,
       scheduledStageIds,
       spyglass: {
         selectedHotbarSlot: frameValues.selectedHotbarSlot,
@@ -308,9 +309,9 @@ describe('deterministic gameplay replay', () => {
       const first = yield* replay(0x1a2b3c4d)
       const second = yield* replay(0x5e6f7081)
       expect(randomControl.lootBatches).toBeGreaterThan(0)
-      expect(second.playerStorage).not.toStrictEqual(first.playerStorage)
-      expect(storedItemCount(first.playerStorage, 'flint')).toBe(1)
-      expect(storedItemCount(second.playerStorage, 'gravel')).toBe(1)
+      expect(second.droppedItems).not.toStrictEqual(first.droppedItems)
+      expect(droppedItemCount(first.droppedItems, 'flint')).toBe(1)
+      expect(droppedItemCount(second.droppedItems, 'gravel')).toBe(1)
       expect(second.resultHash).not.toBe(first.resultHash)
     }),
   )

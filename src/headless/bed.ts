@@ -6,7 +6,7 @@ import { advanceSleep, enterSleep, initialSleepRuntimeState, isDangerNearby, res
 import { DAWN_FRACTION } from '../domain/day-night.js'
 import { HOSTILE_KINDS } from '../domain/entities/mob-frame.js'
 import { entityWorldBlockDataAt } from '../domain/entities/entity-world-cell.js'
-import { withinBlockReach } from './reach.js'
+import { withinBlockReach } from '../domain/interactions/block-reach.js'
 import type { WeatherState } from '../domain/weather.js'
 import { GAMEPLAY_ENTITIES_OWNER_ID, GAMEPLAY_PLAYER_OWNER_ID, GameplayEntityRosterSchema } from '../stages/gameplay-owner-registrations.js'
 import type { HeadlessInput } from './runtime.js'

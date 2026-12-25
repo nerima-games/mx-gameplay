@@ -2,6 +2,7 @@ import { BlockAxis, NonNegativeTickCount, PositionAxis, StackCount, blockPositio
 import { craftGrid, type StorageLocation } from '@nerima-games/mc-sim'
 import { Result } from 'effect'
 import type { AutopilotDecision, AutopilotMemory } from '../decide.js'
+import { freeFloor } from '../free-floor.js'
 import type { AutopilotObservation } from '../observation.js'
 import { GoalStageId } from '../../domain/goal-catalog.js'
 import { meleeDamageForItem } from '../../domain/interactions/melee-attack.js'
@@ -67,7 +68,7 @@ export const decideGroupA = (memory: AutopilotMemory, observation: AutopilotObse
         const slotIndex = observation.storage.inventory.slots.findIndex((slot) => slot?.item === 'furnace')
         return { _tag: 'Continue', memory, intent: { _tag: 'Select', location: { _tag: 'Inventory', slotIndex } } }
       }
-      const support = observation.blocks.find((block) => block.position.y === Math.floor(feet.y) - 1 && (block.position.x !== Math.floor(feet.x) || block.position.z !== Math.floor(feet.z)) && !observation.blocks.some((other) => other.position.x === block.position.x && other.position.y === block.position.y + 1 && other.position.z === block.position.z))
+      const support = freeFloor(observation)[0]
       if (support === undefined) return { _tag: 'GaveUp', memory, reason: 'NoPlacementSpace' }
       return { _tag: 'Continue', memory, intent: { _tag: 'Place', target: blockPosition(support.position.x, BlockAxis(support.position.y + 1), support.position.z) } }
     }
@@ -132,7 +133,7 @@ export const decideGroupA = (memory: AutopilotMemory, observation: AutopilotObse
       const slotIndex = observation.storage.inventory.slots.findIndex((slot) => slot?.item === 'crafting_table')
       return { _tag: 'Continue', memory, intent: { _tag: 'Select', location: { _tag: 'Inventory', slotIndex } } }
     }
-    const support = observation.blocks.find((block) => block.position.y === Math.floor(feet.y) - 1 && (block.position.x !== Math.floor(feet.x) || block.position.z !== Math.floor(feet.z)) && !observation.blocks.some((other) => other.position.x === block.position.x && other.position.y === block.position.y + 1 && other.position.z === block.position.z))
+    const support = freeFloor(observation)[0]
     if (support === undefined) return { _tag: 'GaveUp', memory, reason: 'NoPlacementSpace' }
     return { _tag: 'Continue', memory, intent: { _tag: 'Place', target: blockPosition(support.position.x, BlockAxis(support.position.y + 1), support.position.z) } }
   }

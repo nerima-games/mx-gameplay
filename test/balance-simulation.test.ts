@@ -29,9 +29,11 @@ import {
   balanceDayBoundaries,
   observeNight1Death,
 } from '../scripts/balance/simulator.js'
+import { DroppedItemOwnerSnapshotSchema } from '../src/domain/entities/dropped-item.js'
 import { HOSTILE_KINDS, hostileMobSnapshot } from '../src/domain/entities/mob-frame.js'
 import { ZOMBIE_KIND } from '../src/domain/mob/hostile-combat.js'
 import {
+  GAMEPLAY_DROPPED_ITEMS_OWNER_ID,
   GAMEPLAY_ENTITIES_OWNER_ID,
   GameplayEntityRosterSchema,
   restoreGameplayEntityMetadata,
@@ -394,6 +396,7 @@ describe('balance simulation runner', () => {
         before: Schema.Schema.Type<typeof PlayerStorageSnapshotSchema>
         block: Effect.Success<ReturnType<typeof runtime.world.chunkStore.getBlock>>
         after: Schema.Schema.Type<typeof PlayerStorageSnapshotSchema>
+        dropped: Schema.Schema.Type<typeof DroppedItemOwnerSnapshotSchema>
         player: Readonly<{ state: Schema.Schema.Type<typeof PlayerServiceSnapshotSchema> }>
         events: ReadonlyArray<Readonly<{ tick: number; event: unknown }>>
         stageTicks: number
@@ -415,6 +418,10 @@ describe('balance simulation runner', () => {
           before: before.state,
           block,
           after: after.state,
+          dropped: (yield* runtime.commit.coordinator.snapshot(
+            GAMEPLAY_DROPPED_ITEMS_OWNER_ID,
+            DroppedItemOwnerSnapshotSchema,
+          )).state,
           player: yield* runtime.commit.coordinator.snapshot(
             runtime.commit.playerOwnerId,
             PlayerServiceSnapshotSchema,
@@ -432,7 +439,9 @@ describe('balance simulation runner', () => {
     expect(first).toStrictEqual(replay)
     expect(first.result.block).toStrictEqual({ _tag: 'Block', block: AIR_BLOCK_ID })
     expect(countPlayerStorageItem(first.result.before, 'dirt')).toBe(0)
-    expect(countPlayerStorageItem(first.result.after, 'dirt')).toBe(1)
+    expect(countPlayerStorageItem(first.result.after, 'dirt')).toBe(0)
+    expect(first.result.dropped.items.map(({ behaviour }) => [behaviour.item, behaviour.count]))
+      .toStrictEqual([['dirt', 1]])
     expect(first.result.player.state.pose.feetPosition.x).toBe(0.75)
     expect(first.result.stageTicks).toBe(1)
     expect(first.result.events).toHaveLength(1)
