@@ -211,6 +211,27 @@ describe('chore decisions', () => {
     expect(act(search(search(interrupt(climbed), 250, lower).memory, 6200, lower))).toBe('SearchExhausted')
   })
 
+  it('takes coming to a region below for headway twice, so that going to and fro ends', () => {
+    const pose = (x: number) => Schema.decodeUnknownSync(ReplicatedPlayerPoseSchema)({ feetPosition: { x, y: 64, z: 8.5, dimension: 'nether' }, yawRadians: 0, pitchRadians: 0 })
+    const pace = (xs: ReadonlyArray<number>, interrupted = -1) => {
+      let memory = layered({}, 'ender-pearls')
+      for (let step = 0; step < 400; step += 1) {
+        const tick = SimulationTick(100 + step * 50)
+        const decision = intending({ _tag: 'Wait', ticks: NonNegativeTickCount(50) }, see({ tick, pose: pose(xs[step % xs.length]!) }), memory)
+        if (decision._tag !== 'Continue') return { tick, reason: act(decision) }
+        memory = decision.memory
+        if (step === interrupted) memory = resumePhases(memory, nextElementMemory(resumeElement(memory, nextElementMemory(memory, stage('cook-meat').objective)), memory.objective), false)
+      }
+      return undefined
+    }
+    // Each of the two is come to for the second time by the fourth step, at tick 250.
+    expect(pace([8.5, 24.5])).toEqual({ tick: 6250, reason: 'SearchExhausted' })
+    expect(pace([8.5, 24.5], 60)).toEqual({ tick: 6250, reason: 'SearchExhausted' })
+    expect(pace([8.5])).toEqual({ tick: 6100, reason: 'SearchExhausted' })
+    // New ground every 5,000 ticks keeps the search going.
+    expect(pace(Array.from({ length: 400 }, (_, step) => 8.5 + 16 * Math.floor(step / 100)))).toBeUndefined()
+  })
+
   it('strikes the attacker beside it once, with the best sword it has', () => {
     const zombies = [EntityKind('zombie')]
     const beside = { entities: [entity('zombie', 10.5, 8.5, 'near')] }
