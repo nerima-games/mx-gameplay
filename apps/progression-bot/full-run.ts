@@ -7,7 +7,7 @@ import { isNight, PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, time
 import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { Effect } from 'effect'
 import { constructShelter } from '../../scripts/balance/shelter.js'
-import { afloat, attackerInReach, cookedMeat, decideEat, decideFetchWater, decideFlee, decidePack, decideRetreat, decideReturnTo, decideSparePickaxe, decideStockMeat, decideStrike, FED_HUNGER, keepStairs, nearestThreat, nextElementMemory, resumeElement, turnStairs, type Chore, wantsSparePickaxe } from '../../src/autopilot/chores.js'
+import { afloat, attackerInReach, decideEat, decideFetchWater, decideFlee, decidePack, decideReturnTo, decideEyes, decideHoleUp, decideLeaveNether, decideSparePickaxe, decideSpareSwords, decideStockMeat, decideStrike, cookedMeat, FED_HUNGER, forgetStairs, keepStairs, nearestThreat, nextElementMemory, resumeElement, wantsSparePickaxe, decideRetreat, turnStairs, type Chore } from '../../src/autopilot/chores.js'
 import { startAutopilot, type AutopilotMemory, type AutopilotObjective } from '../../src/autopilot/decide.js'
 import { HEADINGS, stairStep, type Heading } from '../../src/autopilot/dig.js'
 import { startExploration } from '../../src/autopilot/explore.js'
@@ -21,22 +21,22 @@ import type { HeadlessRuntime } from '../../src/headless/runtime.js'
 import { GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../../src/stages/gameplay-owner-registrations.js'
 import { makeBotSession, runProgressionBot, type BotSession } from './main.js'
 
-export type RunElement = GoalStageId | 'first-night' | 'stock-meat' | 'pack' | 'fetch-water'
+export type RunElement = GoalStageId | 'first-night' | 'stock-meat' | 'pack' | 'fetch-water' | 'spare-swords' | 'eyes' | 'leave-nether'
 
 const stage = (id: string): GoalStageId => GoalStageId(id)
 
 export const RUN_ELEMENTS: ReadonlyArray<RunElement> = [
   stage('stone-pickaxe'), stage('stone-sword'), stage('cook-meat'), 'pack',
   stage('shelter-or-bed'), 'first-night', 'stock-meat', 'pack',
-  stage('iron-pickaxe'), stage('bucket'), 'fetch-water', stage('diamond-pickaxe'), stage('obsidian'), stage('flint-and-steel'),
-  'stock-meat', stage('enter-nether'), stage('blaze-rods'), stage('ender-pearls'),
+  stage('iron-pickaxe'), stage('bucket'), 'spare-swords', 'fetch-water', stage('diamond-pickaxe'), stage('obsidian'), stage('flint-and-steel'),
+  'stock-meat', stage('enter-nether'), stage('blaze-rods'), stage('ender-pearls'), 'eyes', 'leave-nether',
   stage('insert-eye'), stage('enter-end'), stage('defeat-dragon'), stage('return-portal'),
 ]
 
 /** What is only worth doing until the first night: wool for a bed, and wood while trees are at hand. The wood is seen to again later. */
 const EVENING: ReadonlyArray<RunElement> = ['pack', stage('shelter-or-bed')]
 
-const CHORES: Readonly<Record<string, Chore>> = { 'stock-meat': decideStockMeat, pack: decidePack, 'fetch-water': decideFetchWater }
+const CHORES: Readonly<Record<string, Chore>> = { 'stock-meat': decideStockMeat, pack: decidePack, 'fetch-water': decideFetchWater, 'spare-swords': decideSpareSwords, eyes: decideEyes, 'leave-nether': decideLeaveNether }
 
 /** The shelter has to be closed before night, and building it takes a while. */
 const SHELTER_LEAD_TICKS = 1200
@@ -203,8 +203,9 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
     const night = { start: stage('morning'), end: stage('morning') }
     const waited = yield* attempt(night, waitForMorning(), false, false)
     if (waited.result._tag !== 'Finished') return 'the night in the shelter did not end'
-    const climbed = yield* attempt(night, climbTo(built.position.y + 3), false, false)
-    return climbed.result._tag === 'Finished' ? undefined : 'could not climb out of the shelter'
+    // Where the way up is barred, what comes next cuts its own way out of the hollow.
+    yield* attempt(night, climbTo(built.position.y + 3), false, false)
+    return undefined
   })
 
   /** See the night through, in a bed when there is one. */
@@ -226,6 +227,9 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
       : element === 'stock-meat' ? meal
       : element === 'pack' ? { start: stage('logs'), end: stage('logs') }
       : element === 'fetch-water' ? { start: stage('bucket'), end: stage('bucket') }
+      : element === 'spare-swords' ? { start: stage('stone-sword'), end: stage('stone-sword') }
+      : element === 'eyes' ? { start: stage('ender-pearls'), end: stage('ender-pearls') }
+      : element === 'leave-nether' ? { start: stage('insert-eye'), end: stage('insert-eye') }
       : { start: element, end: element }
     let skipped = false
     for (;;) {
@@ -241,6 +245,7 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
       const { result, interrupt } = yield* attempt(objective, CHORES[element], true)
       const interrupted = memory
       if (interrupt === 'eat') {
+        if ((yield* poseOf(runtime)).feetPosition.dimension === 'nether' && health <= EAT_HEALTH) yield* attempt(meal, decideHoleUp(), false, false)
         const eaten = yield* attempt(meal, decideEat, false)
         if (eaten.result._tag === 'GaveUp') return { _tag: 'GaveUp', reason: eaten.result.reason, element }
         memory = resumeElement(interrupted, memory)
@@ -271,6 +276,7 @@ export const runFullRun = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryA
       } else if (result._tag === 'Finished') break
     }
     options.note?.({ type: 'element', element, tick: (yield* runtime.observe).tick, ...(skipped ? { unmet: true } : {}) })
+    if (element === stage('enter-nether') || element === 'leave-nether') memory = forgetStairs(memory)
     if (element === options.through) break
   }
   return { _tag: 'Finished' }

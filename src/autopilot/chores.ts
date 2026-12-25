@@ -7,8 +7,8 @@ import { BlockAxis, NonNegativeTickCount, PositionAxis, SimulationTick, StackCou
 import { VANILLA_FUEL_RULES, VANILLA_SMELTING_RECIPES, craftGrid } from '@nerima-games/mc-sim'
 import type { EntityKind } from '@nerima-games/mc-sim'
 import { Array as Arr, Brand, Option, Result } from 'effect'
-import { startAutopilot, type AutopilotDecision, type AutopilotMemory, type AutopilotObjective } from './decide.js'
-import { HEADINGS, oppositeHeading, pickaxeUses, stairStep, type Heading } from './dig.js'
+import { decideAutopilot, startAutopilot, type AutopilotDecision, type AutopilotMemory, type AutopilotObjective } from './decide.js'
+import { HEADINGS, fillStep, oppositeHeading, pickaxeUses, stairStep, tunnelStep, type Heading } from './dig.js'
 import { ExplorationCount, ExplorationKey, type AutopilotExploration } from './explore.js'
 import type { AutopilotIntent, AutopilotOutcome } from './intent.js'
 import type { AutopilotObservation } from './observation.js'
@@ -28,6 +28,15 @@ const SWORDS = ['diamond_sword', 'iron_sword', 'stone_sword', 'wooden_sword'] as
 const LOG_STOCK = 12
 /** With this few blocks left to cut, a new pickaxe is made while the old one still can. */
 const WORN_USES = 10
+/** A hunt in the nether wears out more than one. */
+const SWORD_STOCK = 3
+/** Two are thrown to find the stronghold, and twelve fill its frame. */
+const EYE_STOCK = 14
+/** How far into a wall the player goes to eat, and the actions and waits that may take. */
+const HOLE_DEPTH = 2
+const HOLE_ACTIONS = 40
+const HOLE_WAIT_TICKS = 100
+const HEALED = 18
 const TICKS_PER_SECOND = 20
 const ARRIVED = 1
 /** Enough to swim back across a lake a day's search has led over. */
@@ -39,6 +48,9 @@ const planksGrid = Result.getOrThrow(craftGrid(1, 1, ['oak_log']))
 const tableGrid = Result.getOrThrow(craftGrid(2, 2, ['oak_planks', 'oak_planks', 'oak_planks', 'oak_planks']))
 const sticksGrid = Result.getOrThrow(craftGrid(1, 2, ['oak_planks', 'oak_planks']))
 const stonePickaxeGrid = Result.getOrThrow(craftGrid(3, 3, ['cobblestone', 'cobblestone', 'cobblestone', undefined, 'stick', undefined, undefined, 'stick', undefined]))
+const stoneSwordGrid = Result.getOrThrow(craftGrid(1, 3, ['cobblestone', 'cobblestone', 'stick']))
+const powderGrid = Result.getOrThrow(craftGrid(1, 1, ['blaze_rod']))
+const eyeGrid = Result.getOrThrow(craftGrid(2, 1, ['ender_pearl', 'blaze_powder']))
 const furnaceGrid = Result.getOrThrow(craftGrid(3, 3, ['cobblestone', 'cobblestone', 'cobblestone', 'cobblestone', undefined, 'cobblestone', 'cobblestone', 'cobblestone', 'cobblestone']))
 
 const burnSecs = (fuel: string) => Number(Option.getOrThrow(Arr.findFirst(VANILLA_FUEL_RULES, (rule) => rule.fuel === fuel)).burnTimeSecs)
@@ -53,7 +65,7 @@ export const cookedMeat = (observation: AutopilotObservation): MeatCount => Meat
 
 /** A new objective searches afresh: regions gone through for something else may hold what it wants. */
 const nextExploration = (exploration: AutopilotExploration, sameObjective: boolean): AutopilotExploration => {
-  const { last: _last, approach: _approach, stairs, lowest: _lowest, highest: _highest, tunnel, batch: _batch, ...learnt } = exploration
+  const { last: _last, approach: _approach, stairs, lowest: _lowest, highest: _highest, tunnel, batch: _batch, quarry: _quarry, ...learnt } = exploration
   return { ...learnt, ...(sameObjective && stairs !== undefined ? { stairs } : {}), ...(sameObjective && tunnel !== undefined ? { tunnel } : {}), visited: sameObjective ? learnt.visited : [], stalled: ExplorationCount(0), progress: { mark: ExplorationKey(''), tick: SimulationTick(0) } }
 }
 
@@ -71,6 +83,13 @@ export const keepStairs = (from: AutopilotMemory, to: AutopilotMemory): Autopilo
   return to.exploration === undefined || stairs === undefined ? to : { ...to, exploration: { ...to.exploration, stairs, ...(lowest === undefined ? {} : { lowest }) } }
 }
 
+/** In another dimension the way back up is no way at all. */
+export const forgetStairs = (memory: AutopilotMemory): AutopilotMemory => {
+  if (memory.exploration === undefined) return memory
+  const { stairs: _stairs, lowest: _lowest, highest: _highest, room: _room, quarry: _quarry, ...exploration } = memory.exploration
+  return { ...memory, exploration }
+}
+
 /**
  * An interruption is a detour: the element goes on under its own objective, with
  * the staircase it was using and the ground it had covered.
@@ -78,8 +97,8 @@ export const keepStairs = (from: AutopilotMemory, to: AutopilotMemory): Autopilo
 export const resumeElement = (interrupted: AutopilotMemory, detour: AutopilotMemory): AutopilotMemory => {
   const held = interrupted.exploration
   if (held === undefined || detour.exploration === undefined) return { ...detour, objective: interrupted.objective }
-  const { visited, stairs, lowest, tunnel } = held
-  return { ...detour, objective: interrupted.objective, exploration: { ...detour.exploration, visited, ...(stairs === undefined ? {} : { stairs }), ...(lowest === undefined ? {} : { lowest }), ...(tunnel === undefined ? {} : { tunnel }) } }
+  const { visited, stairs, lowest, tunnel, quarry } = held
+  return { ...detour, objective: interrupted.objective, exploration: { ...detour.exploration, visited, ...(stairs === undefined ? {} : { stairs }), ...(lowest === undefined ? {} : { lowest }), ...(tunnel === undefined ? {} : { tunnel }), ...(quarry === undefined ? {} : { quarry }) } }
 }
 
 /** Take the staircase on another way, away from where it had led. */
@@ -139,16 +158,42 @@ export const wantsSparePickaxe = (observation: AutopilotObservation): boolean =>
   return wood >= (count(observation, 'stick') < 2 ? 2 : 0) + (count(observation, 'crafting_table') === 0 && nearestSeen(observation, 'crafting_table') === undefined ? 4 : 0)
 }
 
-/** Make another stone pickaxe on the spot. */
-export const decideSparePickaxe: Chore = (memory, observation) => {
-  if (!wantsSparePickaxe(observation)) return { _tag: 'Finished', memory }
+/** Make a stone tool that takes this many sticks, putting a table down where there is none. */
+const makeTool = (memory: AutopilotMemory, observation: AutopilotObservation, grid: typeof stonePickaxeGrid, sticks: number): AutopilotDecision => {
   const planks = count(observation, 'oak_planks')
-  if (count(observation, 'stick') < 2) return planks >= 2 ? continueWith(memory, { _tag: 'Craft', grid: sticksGrid }) : logsToPlanks(memory, observation)
+  if (count(observation, 'stick') < sticks) return planks >= 2 ? continueWith(memory, { _tag: 'Craft', grid: sticksGrid }) : logsToPlanks(memory, observation)
   const table = nearestSeen(observation, 'crafting_table')
-  if (table !== undefined) return continueWith(memory, { _tag: 'Craft', grid: stonePickaxeGrid, station: table.position })
+  if (table !== undefined) return continueWith(memory, { _tag: 'Craft', grid, station: table.position })
   if (count(observation, 'crafting_table') > 0) return placeBeside(memory, observation, 'crafting_table')
   return planks >= 4 ? continueWith(memory, { _tag: 'Craft', grid: tableGrid }) : logsToPlanks(memory, observation)
 }
+
+/** Make another stone pickaxe on the spot. */
+export const decideSparePickaxe: Chore = (memory, observation) =>
+  wantsSparePickaxe(observation) ? makeTool(memory, observation, stonePickaxeGrid, 2) : { _tag: 'Finished', memory }
+
+/** Make stone swords until there are enough for the hunt. */
+export const decideSpareSwords: Chore = (memory, observation) => {
+  if (SWORDS.reduce((sum, item) => sum + count(observation, item), 0) >= SWORD_STOCK) return { _tag: 'Finished', memory }
+  return count(observation, 'cobblestone') < 2 ? { _tag: 'GaveUp', memory, reason: 'NoVisibleStone' } : makeTool(memory, observation, stoneSwordGrid, 1)
+}
+
+/** Turn the rods and pearls into eyes of ender, and hunt for the pearls still short. */
+export const decideEyes: Chore = (memory, observation) => {
+  if (count(observation, 'eye_of_ender') >= EYE_STOCK) return { _tag: 'Finished', memory }
+  if (count(observation, 'ender_pearl') > 0) {
+    if (count(observation, 'blaze_powder') > 0) return continueWith(memory, { _tag: 'Craft', grid: eyeGrid })
+    return count(observation, 'blaze_rod') > 0 ? continueWith(memory, { _tag: 'Craft', grid: powderGrid }) : { _tag: 'GaveUp', memory, reason: 'UnsupportedObjective' }
+  }
+  const feet = observation.pose.feetPosition
+  const away = (entity: AutopilotObservation['entities'][number]) => Math.hypot(entity.position.x - feet.x, entity.position.z - feet.z)
+  const enderman = observation.entities.filter((entity) => entity.kind === 'enderman').sort((a, b) => away(a) - away(b))[0]
+  return enderman === undefined ? { _tag: 'GaveUp', memory, reason: 'NoVisibleMob' } : continueWith(memory, { _tag: 'Attack', target: enderman.id })
+}
+
+/** Go back through the gate; the stage rules head for it once the eyes are made. */
+export const decideLeaveNether: Chore = (memory, observation, lastOutcome) =>
+  observation.pose.feetPosition.dimension === 'overworld' ? { _tag: 'Finished', memory } : decideAutopilot(memory, observation, lastOutcome)
 
 /** Eat cooked meat until well fed. */
 export const decideEat: Chore = (memory, observation) => {
@@ -203,6 +248,57 @@ export const decideStockMeat: Chore = (memory, observation) => {
   if (memory.smeltPhase === 'wait') return continueWith({ ...memory, smeltPhase: 'collect' }, { _tag: 'Wait', ticks: NonNegativeTickCount(Math.ceil(secs * TICKS_PER_SECOND) + 1) })
   const { smeltPhase: _done, ...collected } = memory
   return continueWith(collected, { _tag: 'Smelt', station, operation: { _tag: 'CollectOutput' } })
+}
+
+/**
+ * Cut into a wall beside the player, close the way in, eat and heal there, and
+ * open it again. Ends at once where there is no wall to cut into, and after a
+ * set number of actions whatever happens.
+ */
+export const decideHoleUp = (): Chore => {
+  let actions = 0
+  let hole: Readonly<{ x: number; z: number; heading: Heading }> | undefined
+  let phase: 'in' | 'close' | 'rest' | 'out' = 'in'
+  let filling = false
+  return (memory, observation, lastOutcome) => {
+    const failed = lastOutcome !== undefined && lastOutcome._tag !== 'Completed'
+    const feet = observation.pose.feetPosition
+    const x = Math.floor(feet.x), y = Math.floor(feet.y), z = Math.floor(feet.z)
+    const selected = memory.selected?._tag === 'Inventory' ? observation.storage.inventory.slots[memory.selected.slotIndex]?.item : undefined
+    const solid = (cx: number, cy: number, cz: number) => observation.blocks.some(({ position: at }) => at.x === cx && at.y === cy && at.z === cz)
+    if (hole === undefined) {
+      const heading = HEADINGS.findIndex(([dx, dz], index) => solid(x + dx, y, z + dz) && solid(x + dx, y + 1, z + dz) && tunnelStep(observation, index as Heading, selected)._tag === 'Act')
+      if (heading < 0) return { _tag: 'Finished', memory }
+      hole = { x, z, heading: heading as Heading }
+    }
+    const next = (intent: AutopilotIntent): AutopilotDecision => {
+      actions += 1
+      return actions > HOLE_ACTIONS ? { _tag: 'Finished', memory } : continueWith(memory, intent)
+    }
+    const [dx, dz] = HEADINGS[hole.heading]
+    if (phase === 'in') {
+      const depth = (x - hole.x) * dx + (z - hole.z) * dz
+      const step = depth < HOLE_DEPTH && !failed ? tunnelStep(observation, hole.heading, selected) : undefined
+      if (step?._tag === 'Act') return next(step.intent)
+      if (depth === 0) return { _tag: 'Finished', memory }
+      phase = 'close'
+    }
+    if (phase === 'close') {
+      const open = [y, y + 1].find((cy) => !solid(x - dx, cy, z - dz))
+      const step = open === undefined || (filling && failed) ? undefined : fillStep(observation, selected, blockPosition(BlockAxis(x - dx), BlockAxis(open), BlockAxis(z - dz)))
+      filling = true
+      if (step?._tag === 'Act') return next(step.intent)
+      phase = 'rest'
+    }
+    if (phase === 'rest') {
+      const meal = decideEat(memory, observation, undefined)
+      if (meal._tag === 'Continue') return next(meal.intent)
+      if (observation.vitals.healthPoints < HEALED && observation.vitals.hungerPoints >= FED_HUNGER) return next({ _tag: 'Wait', ticks: NonNegativeTickCount(HOLE_WAIT_TICKS) })
+      phase = 'out'
+    }
+    const step = tunnelStep(observation, oppositeHeading(hole.heading), selected)
+    return step._tag === 'Act' && step.intent._tag !== 'Walk' && step.intent._tag !== 'Place' ? next(step.intent) : { _tag: 'Finished', memory }
+  }
 }
 
 /** Whether the player is swimming. */

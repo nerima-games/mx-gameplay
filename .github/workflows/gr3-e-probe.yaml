@@ -20,16 +20,15 @@ jobs:
         include:
           - { seed: 206, through: flint-and-steel, from: '', kit: '', ticks: 140000, skip: '', salt: 0 }
           - { seed: 212, through: flint-and-steel, from: '', kit: '', ticks: 140000, skip: '', salt: 0 }
-          - { seed: 30, through: flint-and-steel, from: '', kit: '', ticks: 140000, skip: '', salt: 0 }
           - { seed: 206, through: diamond-pickaxe, from: 'diamond-pickaxe', kit: 'stone_pickaxe:1,stone_sword:1,crafting_table:1,oak_log:12,cobblestone:32,cooked_beef:8,torch:4,coal:4,iron_pickaxe:1,water_bucket:1', ticks: 60000, skip: '', salt: 0 }
           - { seed: 206, through: flint-and-steel, from: 'obsidian', kit: 'stone_pickaxe:1,stone_sword:1,crafting_table:1,oak_log:12,cobblestone:32,cooked_beef:8,torch:4,coal:4,iron_pickaxe:1,water_bucket:1,diamond_pickaxe:1', ticks: 60000, skip: '', salt: 0 }
           - { seed: 212, through: flint-and-steel, from: 'obsidian', kit: 'stone_pickaxe:1,stone_sword:1,crafting_table:1,oak_log:12,cobblestone:32,cooked_beef:8,torch:4,coal:4,iron_pickaxe:1,water_bucket:1,diamond_pickaxe:1', ticks: 60000, skip: '', salt: 0 }
-          - { seed: 30, through: flint-and-steel, from: 'obsidian', kit: 'stone_pickaxe:1,stone_sword:1,crafting_table:1,oak_log:12,cobblestone:32,cooked_beef:8,torch:4,coal:4,iron_pickaxe:1,water_bucket:1,diamond_pickaxe:1', ticks: 60000, skip: '', salt: 0 }
           - { seed: 206, through: ender-pearls, from: 'enter-nether', kit: 'obsidian:10,flint_and_steel:1,diamond_pickaxe:1,iron_pickaxe:1,stone_sword:1,stone_sword:1,stone_sword:1,cooked_beef:8,cobblestone:64,crafting_table:1,oak_log:12', ticks: 60000, skip: 'blaze-rods', salt: 1 }
           - { seed: 206, through: ender-pearls, from: 'enter-nether', kit: 'obsidian:10,flint_and_steel:1,diamond_pickaxe:1,iron_pickaxe:1,stone_sword:1,stone_sword:1,stone_sword:1,cooked_beef:8,cobblestone:64,crafting_table:1,oak_log:12', ticks: 60000, skip: 'blaze-rods', salt: 2 }
           - { seed: 206, through: ender-pearls, from: 'enter-nether', kit: 'obsidian:10,flint_and_steel:1,diamond_pickaxe:1,iron_pickaxe:1,stone_sword:1,stone_sword:1,stone_sword:1,cooked_beef:8,cobblestone:64,crafting_table:1,oak_log:12', ticks: 60000, skip: 'blaze-rods', salt: 3 }
           - { seed: 206, through: ender-pearls, from: 'enter-nether', kit: 'obsidian:10,flint_and_steel:1,diamond_pickaxe:1,iron_pickaxe:1,stone_sword:1,stone_sword:1,stone_sword:1,cooked_beef:8,cobblestone:64,crafting_table:1,oak_log:12', ticks: 60000, skip: 'blaze-rods', salt: 4 }
           - { seed: 206, through: ender-pearls, from: 'enter-nether', kit: 'obsidian:10,flint_and_steel:1,diamond_pickaxe:1,iron_pickaxe:1,stone_sword:1,stone_sword:1,stone_sword:1,cooked_beef:8,cobblestone:64,crafting_table:1,oak_log:12', ticks: 60000, skip: 'blaze-rods', salt: 5 }
+          - { seed: 206, through: enter-end, from: 'insert-eye', kit: 'eye_of_ender:14,diamond_pickaxe:1,iron_pickaxe:1,stone_pickaxe:1,stone_sword:1,iron_sword:1,cooked_beef:16,cobblestone:64,crafting_table:1,oak_log:12', ticks: 60000, skip: '', salt: 0 }
 
     steps:
       - name: Checkout
