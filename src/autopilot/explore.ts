@@ -47,6 +47,8 @@ const ENCLOSED_RANGE = 16
 const SHAFT_DEPTH = 10
 /** How far up a way out of a hollow is cut. */
 const ESCAPE_RISE = 8
+/** How far to go at one level, through walls and over gaps, before trying to walk again. */
+const CROSSING = 16
 /** Lava seen this close is walled off before it runs any nearer. */
 const SEAL_RANGE = 4
 /** Remembered lava that is still out of sight from here is gone. */
@@ -273,13 +275,15 @@ const approach = (context: Context, key: ExplorationKey, point: Point): Autopilo
   const nearer = previous === undefined || distance < previous.best - 1
   const next = { ...previous, best: nearer ? ExplorationDistance(distance) : previous.best, misses: ExplorationCount(nearer ? 0 : previous.misses + 1) }
   const hopeless = next.misses >= ATTEMPT_LIMIT
-  if (key.startsWith('region:') && (feet.dimension === 'nether' ? hopeless || next.escaped === true : hopeless && next.escaped !== true)) {
-    const begun: AutopilotExploration = { ...exploration, approach: { key, tried: { ...tried, [key]: { ...next, misses: ExplorationCount(0), escaped: true } } } }
-    if (feet.dimension === 'nether') {
-      // Open lava lies between one shore and the next, so go on at this level, laying a floor.
+  if (feet.dimension === 'nether' && key.startsWith('region:')) {
+    const crossing = previous?.escaped === true && distance > previous.best - CROSSING
+    if (crossing || hopeless) {
+      const begun: AutopilotExploration = { ...exploration, approach: { key, tried: { ...tried, [key]: { best: crossing ? previous.best : ExplorationDistance(distance), misses: ExplorationCount(0), escaped: true } } } }
       return advance({ ...context, exploration: begun }, 'reach', { x: BlockAxis(Math.floor(point.x)), z: BlockAxis(Math.floor(point.z)) })
         ?? act({ ...context, exploration: { ...begun, banned: { ...exploration.banned, [key]: FOREVER } } }, before, { _tag: 'Wait', ticks: NonNegativeTickCount(1) })
     }
+  } else if (hopeless && key.startsWith('region:') && next.escaped !== true) {
+    const begun: AutopilotExploration = { ...exploration, approach: { key, tried: { ...tried, [key]: { ...next, misses: ExplorationCount(0), escaped: true } } } }
     const out = takeStairs({ ...context, exploration: begun }, 'up', { top: BlockAxis(Math.floor(feet.y) + ESCAPE_RISE), heading: oppositeHeading(headingOf(feet, point)), refused: ExplorationCount(0), escape: true })
     if (out._tag === 'Continue') return out
   }
