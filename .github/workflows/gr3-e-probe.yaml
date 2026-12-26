@@ -147,7 +147,7 @@ jobs:
 
       - name: Fights within the usual limit
         if: always()
-        run: pnpm exec vitest run test/autopilot/fight.test.ts test/autopilot/nether.test.ts --reporter=verbose
+        run: pnpm exec vitest run test/autopilot/fight.test.ts test/autopilot/nether.test.ts test/autopilot/fortress.test.ts --reporter=verbose
 
   autopilot-tests:
     runs-on: ubuntu-latest

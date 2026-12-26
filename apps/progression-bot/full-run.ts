@@ -7,7 +7,7 @@ import { isNight, PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, time
 import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { Effect } from 'effect'
 import { constructShelter } from '../../scripts/balance/shelter.js'
-import { afloat, attackerInReach, decideEat, decideFetchWater, decideFlee, decidePack, decideReturnTo, decideEyes, decideTakeCover, joinedBy, leaveQuarry, decideLeaveNether, decideSparePickaxe, decideSpareSwords, decideStockMeat, decideStockNetherMeat, decideStrike, cookedMeat, FED_HUNGER, forgetStairs, keepStairs, nearestThreat, nextElementMemory, resumeElement, resumePhases, wantsSparePickaxe, decideRetreat, turnStairs, type Chore } from '../../src/autopilot/chores.js'
+import { afloat, attackerInReach, decideEat, decideFetchWater, decideFlee, decidePack, decideReturnTo, decideEyes, decideTakeCover, joinedBy, leaveQuarry, decideLeaveNether, decideSparePickaxe, decideSpareSwords, decideStockMeat, decideStockNetherMeat, decideStrike, cookedMeat, FED_HUNGER, forgetStairs, isArmed, keepStairs, nearestThreat, nextElementMemory, resumeElement, resumePhases, wantsSparePickaxe, decideRetreat, turnStairs, type Chore } from '../../src/autopilot/chores.js'
 import { startAutopilot, type AutopilotMemory, type AutopilotObjective } from '../../src/autopilot/decide.js'
 import { HEADINGS, stairStep, type Heading } from '../../src/autopilot/dig.js'
 import { COMPANY_DISTANCE, countKill, ExplorationDistance, shunEndermen, startExploration } from '../../src/autopilot/explore.js'
@@ -46,6 +46,8 @@ const SHELTER_LEAD_TICKS = 1200
 const EAT_HEALTH = 12
 const EAT_HUNGER = 14
 const FLEE_HEALTH = 8
+/** Nearer than this, a creeper could light its fuse before a blow at something else is over. */
+const BLOW_CLEARANCE = ExplorationDistance(5)
 /** A creeper follows a player up to 16 blocks off. */
 const SHAKEN_OFF_DISTANCE = ExplorationDistance(17)
 /** A flight that got nowhere is not tried again for this long. */
@@ -95,10 +97,16 @@ const threatened = (observation: AutopilotObservation): boolean =>
   (observation.vitals.healthPoints <= FLEE_HEALTH && observation.entities.some((entity) => HOSTILE_KINDS.includes(entity.kind)))
   || nearestThreat(observation, CREEPERS, CREEPER_DISTANCE) !== undefined
 
+/** With a sword, whoever is in reach is struck down rather than run from: a back turned on it is struck as well. */
+const strikesFirst = (observation: AutopilotObservation): boolean =>
+  isArmed(observation)
+  && attackerInReach(observation, ATTACKERS) !== undefined
+  && nearestThreat(observation, CREEPERS, BLOW_CLEARANCE) === undefined
+
 const enderman = (observation: AutopilotObservation): boolean => inForce(observation.tick) && nearestThreat(observation, HOSTILE_KINDS, COMPANY_DISTANCE)?.kind === 'enderman'
 
 /** Creepers are run from until they no longer follow, and endermen until they are further behind than the others. */
-export const fleeFrom = (observation: AutopilotObservation): Chore => {
+const runFrom = (observation: AutopilotObservation): Chore => {
   if (nearestThreat(observation, CREEPERS, CREEPER_DISTANCE) !== undefined) return decideFlee(CREEPERS, SHAKEN_OFF_DISTANCE)
   const clear = decideFlee(HOSTILE_KINDS)
   if (!enderman(observation)) return clear
@@ -107,6 +115,12 @@ export const fleeFrom = (observation: AutopilotObservation): Chore => {
     const step = clear(...seen)
     return step._tag === 'Finished' ? further(...seen) : step
   }
+}
+
+/** Run, until there is someone to strike first. */
+export const fleeFrom = (observation: AutopilotObservation, strikes: (seen: AutopilotObservation) => boolean = strikesFirst): Chore => {
+  const away = runFrom(observation)
+  return (memory, seen, ...rest) => strikes(seen) ? { _tag: 'Finished', memory } : away(memory, seen, ...rest)
 }
 
 /** Go on after a flight: not the way the staircase had led, where what was fled from still waits, nor for a while back to an enderman. */
@@ -126,6 +140,7 @@ const needsCover = (observation: AutopilotObservation, memory: AutopilotMemory):
 /** What has to be seen to before the current element goes on. A half-done smelt or pour is only left to run away or strike back. */
 export const interruptOf = (observation: AutopilotObservation, memory: AutopilotMemory, resting: Resting = { flee: false, strike: false }, healthBefore: number = observation.vitals.healthPoints): Interrupt | undefined => {
   if (resting.cover !== true && needsCover(observation, memory)) return 'cover'
+  if (!resting.strike && strikesFirst(observation)) return 'strike'
   if (!resting.flee && threatened(observation)) return 'flee'
   if (!resting.strike && attackerInReach(observation, ATTACKERS) !== undefined) return 'strike'
   if (inShaft(observation, memory) && observation.vitals.hungerPoints > 0 && healthBefore - observation.vitals.healthPoints >= BLOW_DAMAGE) return 'retreat'
@@ -224,6 +239,7 @@ export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi
   })
 
   const meal = { start: stage('cook-meat'), end: stage('cook-meat') }
+  const strikesNow = (seen: AutopilotObservation) => seen.tick >= struckOut && strikesFirst(seen)
 
   const shelter = () => Effect.gen(function* () {
     // Nothing can be dug in open water, however far the shelter's own search for a column goes.
@@ -301,7 +317,7 @@ export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi
         if (eaten.result._tag === 'GaveUp') return { _tag: 'GaveUp', reason: eaten.result.reason, element }
         memory = resumeElement(interrupted, memory)
       } else if (interrupt === 'flee' && result._tag === 'Stopped') {
-        const fled = yield* attempt(meal, fleeFrom(result.observation), false)
+        const fled = yield* attempt(meal, fleeFrom(result.observation, strikesNow), false)
         // Cornered out of a creeper's reach, it runs again as soon as the creeper comes near.
         if (fled.result._tag === 'GaveUp' && fled.menaced) rested = (yield* runtime.observe).tick + FLEE_REST_TICKS
         memory = resumeFromFlight(interrupted, memory, result.observation, (yield* runtime.observe).tick)
