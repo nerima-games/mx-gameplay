@@ -235,22 +235,24 @@ describe('mining duration', () => {
     }),
   )
 
-  it.effect('uses the vanilla slow divisor when the tool cannot harvest the block', () =>
+  it.effect('uses matching tool speed even when the tool cannot harvest the block', () =>
     Effect.sync(() => {
       const lowTier: HarvestToolRequirement = { category: 'pickaxe', minTier: 'wooden' }
       const highTier: HarvestToolRequirement = { category: 'pickaxe', minTier: 'diamond' }
       const woodenPickaxe = miningToolForItem('wooden_pickaxe')
+      const efficientWoodenPickaxe = miningToolForItem('wooden_pickaxe', enchantmentLevel(1))
 
       expect(miningSpeed(woodenPickaxe, lowTier)).toBe(2)
-      expect(miningSpeed(woodenPickaxe, highTier)).toBe(1)
+      expect(miningSpeed(woodenPickaxe, highTier)).toBe(2)
+      expect(miningSpeed(efficientWoodenPickaxe, highTier)).toBe(4)
       expect(miningSpeed(HAND_MINING_TOOL, highTier)).toBe(1)
       expect(
-        miningSpeed(woodenPickaxe, { category: 'shovel', minTier: 'wooden' }),
+        miningSpeed(efficientWoodenPickaxe, { category: 'shovel', minTier: 'wooden' }),
       ).toBe(1)
       const obsidian = registeredBlockId('obsidian')
       const obsidianHardness = Result.getOrThrow(propertyOfBlockId(obsidian, 'hardness'))
       expect(miningDurationSecsForBlock(obsidian, 'wooden_pickaxe')).toBe(
-        Math.ceil(obsidianHardness * 100) / MINING_TICKS_PER_SECOND,
+        Math.ceil(obsidianHardness * 100 / 2) / MINING_TICKS_PER_SECOND,
       )
       expect(miningDurationSecsForBlock(obsidian, 'diamond_pickaxe')).toBe(
         Math.ceil(obsidianHardness * 30 / 8) / MINING_TICKS_PER_SECOND,

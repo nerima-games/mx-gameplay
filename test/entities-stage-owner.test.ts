@@ -47,6 +47,7 @@ import {
   makeWorldCommitCoordinator,
   DomainEventBus,
   durability,
+  durabilityForItem,
   PlayerServiceSnapshotSchema,
   PlayerStorageSnapshotSchema,
   ProjectileServiceSnapshotSchema,
@@ -100,7 +101,7 @@ import { entityStageFaultForMobMovement, makeEntitiesStage } from '../src/stages
 import { makeFireStage } from '../src/stages/fire-stage.js'
 import { FIRE_TICK_INTERVAL_SECS } from '../src/domain/fire-lifecycle.js'
 import { SHEEP_GRAZING_ODDS } from '../src/domain/mob/animal-interaction.js'
-import { StatusEffectStateSchema } from '../src/domain/status-effect.js'
+import { applyStatusEffect, emptyStatusEffectState, StatusEffectStateSchema } from '../src/domain/status-effect.js'
 import { drawRolls, nextRoll as nextRollResult } from '../src/domain/frame-rolls.js'
 import {
   CREEPER_KIND,
@@ -241,6 +242,32 @@ const storageWithShield = (currentDurability = 336, unbreaking = 0): PlayerStora
     equipment: {
       ...storage.equipment,
       slots: { ...storage.equipment.slots, offhand: shield },
+    },
+  }
+}
+
+const protectionFourArmorStorage = (): PlayerStorage => {
+  const storage = emptyPlayerStorage()
+  const piece = (item: 'iron_helmet' | 'iron_chestplate' | 'iron_leggings' | 'iron_boots') =>
+    Result.getOrThrow(equipmentItem(
+      Result.getOrThrow(itemStack(item, StackCount(1), {
+        components: Result.getOrThrow(itemComponents(item, {
+          enchantments: Result.getOrThrow(enchantmentsComponent({ 'minecraft:protection': 4 })),
+        })),
+      })),
+      durabilityForItem(item),
+    ))
+  return {
+    ...storage,
+    equipment: {
+      ...storage.equipment,
+      slots: {
+        ...storage.equipment.slots,
+        head: piece('iron_helmet'),
+        chest: piece('iron_chestplate'),
+        legs: piece('iron_leggings'),
+        feet: piece('iron_boots'),
+      },
     },
   }
 }
@@ -3542,6 +3569,34 @@ describe('entities stage owner-backed MobSimulation', () => {
     )
     const roster = await Effect.runPromise(strictRoster(harness.coordinator))
     expect(roster.state.pendingMobProjectileImpacts).toContainEqual(expect.objectContaining({ id: projectileId }))
+  })
+
+  it.each([
+    { armor: 'no armour', playerStorage: emptyPlayerStorage(), dealt: 6 },
+    { armor: 'Protection IV armour', playerStorage: protectionFourArmorStorage(), dealt: 6 * (1 - 16 / 25) },
+  ])('a witch potion of Harming deals $dealt through $armor', async ({ playerStorage, dealt }) => {
+    const harness = await Effect.runPromise(makeHarness({
+      entity: null, projectileService: true, statusEffects: true, playerStorage,
+    }))
+    const status = await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_STATUS_EFFECTS_OWNER_ID, StatusEffectStateSchema))
+    // A target that already has the other three effects is thrown Harming.
+    const afflicted = (['poison', 'slowness', 'weakness'] as const).reduce(
+      (state, type) => Result.getOrThrow(applyStatusEffect(state, { type, durationSecs: 100 })).state,
+      emptyStatusEffectState(),
+    )
+    await Effect.runPromise(harness.coordinator.commit({
+      expectedRevision: status.revision,
+      expectedDimensions: [],
+      changes: [{ ownerId: GAMEPLAY_STATUS_EFFECTS_OWNER_ID, state: afflicted }],
+    }))
+    await seedPendingMobProjectileImpact(harness.coordinator, { kind: WITCH_KIND })
+
+    await Effect.runPromise(harness.stage.run(makeDeltaTimeSecs(0.05)).pipe(Effect.provide(FrameServicesLayer)))
+
+    const { vitals } = (await Effect.runPromise(
+      harness.coordinator.snapshot(GAMEPLAY_VITALS_OWNER_ID, ExperienceOrbVitalsOwnerSnapshotSchema),
+    )).state
+    expect(vitals.healthPoints).toBeCloseTo(20 - dealt, 10)
   })
 
   it('fails closed when projectile support has no dropped item owner', async () => {

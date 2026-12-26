@@ -14,6 +14,7 @@ import type { MobBehaviour } from '../src/domain/entities/mob-frame.js'
 import { makeHeadlessRuntime } from '../src/headless/runtime.js'
 import { position } from './support/coordinate-fixtures.js'
 import { emptySlots } from './support/inventory-service-double.js'
+import { stepOutOfPortalAndBack } from './support/portal-walk.js'
 
 const cell = (x: number, y: number, z: number) => blockPosition(BlockAxis(x), BlockAxis(y), BlockAxis(z))
 const idle = { movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, sprint: false }
@@ -54,6 +55,7 @@ describe('portal travel fixture', () => {
     expect(yield* destination.chunkStore.getBlock(cell(1, 64, 1))).toMatchObject({ _tag: 'Block', block: portal })
     // Return departure uses a fixture because the portal is solid; W4-KRN-PORTAL will fix walking.
     yield* runtime.coordinator.commit({ expectedRevision: nether.revision, expectedDimensions: [], changes: [{ ownerId: GAMEPLAY_PLAYER_OWNER_ID, state: { pose: { ...nether.state.pose, feetPosition: { dimension: 'nether', x: 1, y: 64, z: 1 } } } }] })
+    yield* stepOutOfPortalAndBack({ coordinator: runtime.coordinator, playerOwnerId: GAMEPLAY_PLAYER_OWNER_ID }, runtime.tick(idle))
     for (let tick = 0; tick < 164; tick += 1) yield* runtime.tick(idle)
     const returned = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)
     expect(returned.state.pose.feetPosition).toMatchObject({ dimension: 'overworld', x: 8, y: 64, z: 8 })

@@ -981,6 +981,9 @@ describe('enchantment derivations', () => {
     expect(
       armorDamageWithEnchantments({ amount: 10, cause: 'mob' }, armorPoints(15), unenchantedArmor),
     ).toEqual({ amount: 6, cause: 'mob' })
+    // Diamond's toughness of 8 keeps 20 - 4 * 10 / 16 = 17.5 of the 20 armor points.
+    expect(armorDamageWithEnchantments({ amount: 10, cause: 'mob' }, armorPoints(20), [], 8).amount)
+      .toBeCloseTo(10 * (1 - 17.5 / 25), 10)
     expect(enchantmentProtectionFactor(armor, 'generic')).toBe(1 - 16 / 25)
     expect(
       enchantmentProtectionFactor(

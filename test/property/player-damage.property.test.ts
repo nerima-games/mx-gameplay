@@ -31,6 +31,7 @@ const deathCauses: ReadonlyArray<DeathCause> = [
   'void',
   'ender_pearl',
   'poison',
+  'wither',
   'generic',
 ]
 

@@ -490,7 +490,12 @@ export function advanceFireLifecycle(
     const fires = [...new Map([...survivors, ...additions.values()].map((fire) => [key(fire.position), fire])).values()]
       .sort((a, b) => compare(a.position, b.position))
     const orderedMutations = [...mutations.values()].sort((a, b) => compare(a.position, b.position))
-    const fireKeys = new Set(fires.map((fire) => key(fire.position)))
+    // Fire that was never registered here, such as fire in a saved world, burns too.
+    const fireKeys = new Set([
+      ...fires.map((fire) => key(fire.position)),
+      ...cells.flatMap((cell) =>
+        cell.block === 'fire' && mutations.get(key(cell.position))?.block !== 'air' ? [key(cell.position)] : []),
+    ])
     const existingActors = state.burningActors === undefined ? [] : state.burningActors
     const actors = advanceBurningActors(
       existingActors,

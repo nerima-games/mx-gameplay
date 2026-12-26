@@ -624,7 +624,7 @@ export const makeSite = (
         yield* previewPlayer.restore({ ...movedPose, yawRadians }, dimension)
       }
       const pose = yield* previewPlayer.pose
-      const dimension = yield* previewPlayer.dimension
+      const dimension = current.state.pose.feetPosition.dimension
       const candidate = yield* Schema.decodeUnknownEffect(PlayerServiceSnapshotSchema)({
         pose: {
           feetPosition: {

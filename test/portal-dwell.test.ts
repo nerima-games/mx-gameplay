@@ -9,20 +9,19 @@
  * follows is written against the arithmetic in `physics-stage-portal.ts:35-100`
  * directly, and the four properties worth naming are:
  *
- *   EXACTLY ONCE PER CROSSING. The state that fires is also the state that
- *   starts the cooldown, so no sequence of inputs can fire twice without an
- *   intervening exit. This is the property the reference gets from an early
- *   return and the type gets from `Cooling` carrying no dwell.
+ *   EXACTLY ONCE PER CROSSING. The step that fires moves the state to
+ *   `Arrived`, so no sequence of inputs can fire twice without an intervening
+ *   exit.
  *
  *   THE FRAME RATE CANNOT CHANGE THE ANSWER. Four frames of 1.0 s, eight of
  *   0.5 s and one of 4.0 s all fire on the frame that reaches the threshold.
  *   A rule that fired a frame late on one of them would be a rule whose
  *   behaviour depended on the machine.
  *
- *   THE COOLDOWN IS WHY TRAVEL DOES NOT OSCILLATE. A traveller arrives standing
+ *   `Arrived` IS WHY TRAVEL DOES NOT OSCILLATE. A traveller arrives standing
  *   INSIDE the destination portal — `inPortal` is true on the very next frame —
- *   and the last test here drives exactly that and asserts it does not fire
- *   again until the cooldown is spent.
+ *   and `a whole crossing` drives exactly that and asserts that it never fires
+ *   again until the traveller has left.
  *
  *   THE CONSTANTS ARE PINNED AS `> 0`, NOT AS `=== 4`. Both are transcribed and
  *   neither is justified (`domain/portal-dwell.ts`'s header says so), so
@@ -46,6 +45,7 @@ import {
 const dt = (seconds: number): DeltaTimeSecs => DeltaTimeSecs(seconds)
 
 const STANDING = (dwelledSecs: number): PortalDwell => ({ _tag: 'Standing', dwelledSecs })
+const ARRIVED: PortalDwell = { _tag: 'Arrived' }
 const COOLING = (remainingSecs: number): PortalDwell => ({ _tag: 'Cooling', remainingSecs })
 
 /** Drive `frames` steps of `seconds` each, collecting the frames that fired. */
@@ -71,8 +71,7 @@ describe('the two durations', () => {
   it.effect('are both positive, which is the only thing about them that is an argument', () =>
     Effect.sync(() => {
       // A zero activation delay would fire on contact — a different rule, not a
-      // faster one. A zero cooldown would let travel oscillate forever, since a
-      // traveller arrives standing inside the destination portal.
+      // faster one.
       expect(PORTAL_ACTIVATION_SECS).toBeGreaterThan(0)
       expect(PORTAL_REENTRY_COOLDOWN_SECS).toBeGreaterThan(0)
     }),
@@ -134,7 +133,7 @@ describe('standing in a portal', () => {
       const step = stepPortalDwell(OUTSIDE_PORTAL, true, dt(PORTAL_ACTIVATION_SECS * 10))
 
       expect(step.travels).toBe(true)
-      expect(step.dwell).toStrictEqual(COOLING(PORTAL_REENTRY_COOLDOWN_SECS))
+      expect(step.dwell).toStrictEqual(ARRIVED)
     }),
   )
 
@@ -161,19 +160,19 @@ describe('standing in a portal', () => {
 })
 
 describe('the re-entry cooldown', () => {
-  it.effect('firing starts the full cooldown and clears the dwell', () =>
+  it.effect('firing clears the dwell and waits for the traveller to leave', () =>
     Effect.sync(() => {
       const step = stepPortalDwell(STANDING(PORTAL_ACTIVATION_SECS), true, dt(0))
 
       expect(step.travels).toBe(true)
-      expect(step.dwell).toStrictEqual(COOLING(PORTAL_REENTRY_COOLDOWN_SECS))
+      expect(step.dwell).toStrictEqual(ARRIVED)
     }),
   )
 
-  it.effect('ticks down while the traveller is still standing in the portal', () =>
+  it.effect('ticks down while the traveller is standing in the portal again', () =>
     Effect.sync(() => {
-      // `inPortal` is TRUE throughout, because a traveller arrives inside the
-      // destination portal. The cooldown branch does not consult it.
+      // `inPortal` is TRUE throughout, as for a traveller who stepped straight
+      // back in. The cooldown branch does not consult it.
       const { dwell, firedOn } = run(COOLING(PORTAL_REENTRY_COOLDOWN_SECS), true, 1, 2)
 
       expect(dwell).toStrictEqual(COOLING(PORTAL_REENTRY_COOLDOWN_SECS - 2))
@@ -216,19 +215,22 @@ describe('the re-entry cooldown', () => {
 })
 
 describe('a whole crossing', () => {
-  it.effect('fires EXACTLY ONCE and then refuses for the length of the cooldown', () =>
+  it.effect('a traveller who never leaves the arrival portal is never sent back', () =>
     Effect.sync(() => {
-      // The traveller stands in a portal and never moves — which is what really
-      // happens, because arriving puts them inside the destination portal. Over
-      // 16 seconds at 1 s a frame the portal must fire on frame 4 (the dwell),
-      // then not again until the cooldown is spent AND a fresh dwell completes:
-      // frames 5-8 cool, frames 9-12 dwell, frame 12 fires.
-      const { firedOn } = run(OUTSIDE_PORTAL, true, 1, 16)
+      expect(run(OUTSIDE_PORTAL, true, 1, 120).firedOn).toStrictEqual([4])
+    }),
+  )
 
-      expect(firedOn).toStrictEqual([4, 12])
-      // The gap between two firings is the cooldown plus the dwell, never less.
-      const [first, second] = firedOn
-      expect((second ?? 0) - (first ?? 0)).toBe(PORTAL_REENTRY_COOLDOWN_SECS + PORTAL_ACTIVATION_SECS)
+  it.effect('leaving the arrival portal starts the cooldown, and re-entering fires again', () =>
+    Effect.sync(() => {
+      const arrived = run(OUTSIDE_PORTAL, true, 1, 60).dwell
+      const left = stepPortalDwell(arrived, false, dt(1))
+
+      expect(left.travels).toBe(false)
+      expect(left.dwell).toStrictEqual(COOLING(PORTAL_REENTRY_COOLDOWN_SECS))
+      expect(run(left.dwell, true, 1, 60).firedOn).toStrictEqual([
+        PORTAL_REENTRY_COOLDOWN_SECS + PORTAL_ACTIVATION_SECS,
+      ])
     }),
   )
 

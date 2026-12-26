@@ -8,7 +8,7 @@ minimumReleaseAgeExclude:
   - '@nerima-games/mc-save@0.3.0 || 0.4.1 || 0.7.0 || 0.8.0'
   - '@nerima-games/mc-sim@0.2.1 || 0.4.1 || 0.4.2 || 0.6.0 || 0.7.0 || 0.7.1 || 0.9.0 || 0.10.0 || 0.11.0 || 0.11.1 || 0.13.0 || 0.17.0 || 0.18.0 || 0.18.1 || 0.18.2 || 0.21.0 || 0.21.1'
   - '@nerima-games/mc-worldgen@0.2.0 || 0.3.0 || 0.3.1 || 0.3.2 || 0.7.0 || 0.8.0 || 0.9.0 || 0.9.1 || 0.10.0 || 0.11.0 || 0.14.0'
-  - '@nerima-games/mc-kernel@0.5.1 || 0.6.0 || 0.6.1 || 0.7.0 || 0.11.0 || 0.12.0 || 0.14.0 || 0.17.0 || 0.18.0 || 0.20.0 || 0.23.0'
+  - '@nerima-games/mc-kernel@0.5.1 || 0.6.0 || 0.6.1 || 0.7.0 || 0.11.0 || 0.12.0 || 0.14.0 || 0.17.0 || 0.18.0 || 0.20.0 || 0.23.0 || 0.24.0'
 
 allowBuilds:
   esbuild: true
@@ -31,9 +31,9 @@ packageExtensions:
 # shell-quote overrides until Changesets depends on patched versions of both.
 overrides:
   # Keep one mc-kernel in the tree. The published mc-audio 0.7.0 and mc-physics 0.6.0
-  # pin mc-kernel 0.17.0 and mc-worldgen 0.14.0 pins 0.20.0, so this forces 0.23.0 for
-  # all of them. Remove when they publish releases that pin 0.23.0.
-  '@nerima-games/mc-kernel': '0.23.0'
+  # pin mc-kernel 0.17.0 and mc-worldgen 0.14.0 pins 0.20.0, so this forces 0.24.0 for
+  # all of them. Remove when they publish releases that pin 0.24.0.
+  '@nerima-games/mc-kernel': '0.24.0'
   # mc-sim 0.21.1 pins mc-worldgen 0.12.0; force the 0.14.0 this repo uses.
   '@nerima-games/mc-worldgen': '0.14.0'
   nanoid: '>=3.3.18'

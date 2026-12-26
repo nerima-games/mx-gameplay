@@ -29,7 +29,6 @@ import {
   prepareUnequipTopmost,
   type Equipment,
 } from '../../src/domain/interactions/unequip-armor'
-import { BOW_TARGET_CENTER_Y_OFFSET } from '../../src/domain/interactions/bow-shot'
 import { type MobBehaviour } from '../../src/domain/entities/mob-frame'
 import { ZOMBIE_KIND } from '../../src/domain/mob/hostile-combat'
 import { blockPosition, position } from '../support/coordinate-fixtures'
@@ -261,7 +260,7 @@ describe('melee target boundary property', () => {
         const target: Entity<MobBehaviour> = {
           id: EntityId('property-melee-target'),
           kind: ZOMBIE_KIND,
-          feetPosition: position(0, 64 - BOW_TARGET_CENTER_Y_OFFSET, depth),
+          feetPosition: position(0, 64 - 0.9, depth),
           healthPoints: EntityHealthPoints(20),
           behaviour: undefined,
         }
