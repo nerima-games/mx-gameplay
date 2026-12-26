@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path'
 import { parseArgs, promisify } from 'node:util'
 import { Effect } from 'effect'
 import { aggregateCampaign, assertCampaignCode, openCampaign, runCampaign, saveRun, type CodeIdentity, type Job, type Policy } from './campaign.js'
-import { measurePolicySeed } from './policy-run.js'
+import { measurePolicySeed, type SeedRunner } from './policy-run.js'
 
 const usage = `Usage:
   g3.ts run --out <directory> --seed-start <n> --seeds <n> [--jobs <n>]   (jobs defaults to CPUSLOT_N; rerun to resume)
@@ -52,7 +52,7 @@ const readCodeIdentity = async (root: string): Promise<CodeIdentity> => {
   }
 }
 
-const measure = async (root: string, out: string, { policy, seed }: Job, jobs: number): Promise<void> => {
+const measure = async (root: string, out: string, { policy, seed }: Job, jobs: number, seedRunner: SeedRunner): Promise<void> => {
   // Read right after this process loaded the sources, so it describes the code that measures.
   const code = await readCodeIdentity(root)
   // saveRun checks again; this one avoids measuring a run that would be refused.
@@ -60,7 +60,7 @@ const measure = async (root: string, out: string, { policy, seed }: Job, jobs: n
   const startedAt = new Date().toISOString()
   const loadStart = loadavg()
   const started = performance.now()
-  const entry = await measurePolicySeed(seed, policy, Effect.runPromise)
+  const entry = await measurePolicySeed(seed, policy, Effect.runPromise, seedRunner)
   await saveRun(out, policy, entry, code, {
     startedAt,
     finishedAt: new Date().toISOString(),
@@ -84,7 +84,7 @@ const policyOf = (value: string | undefined): Policy => {
   return value
 }
 
-const run = async (script: string, root: string, argv: ReadonlyArray<string>): Promise<number> => {
+const run = async (script: string, root: string, argv: ReadonlyArray<string>, seedRunner: SeedRunner): Promise<number> => {
   const { positionals, values } = parseArgs({
     args: [...argv],
     allowPositionals: true,
@@ -95,7 +95,7 @@ const run = async (script: string, root: string, argv: ReadonlyArray<string>): P
   })
   const out = resolve(required('--out', values.out))
   if (positionals[0] === 'seed') {
-    await measure(root, out, { policy: policyOf(values.policy), seed: integer('--seed', values.seed) }, integer('--jobs', values.jobs))
+    await measure(root, out, { policy: policyOf(values.policy), seed: integer('--seed', values.seed) }, integer('--jobs', values.jobs), seedRunner)
     return 0
   }
   if (positionals[0] === 'aggregate') {
@@ -128,9 +128,9 @@ const run = async (script: string, root: string, argv: ReadonlyArray<string>): P
   return outcome.crashed.length === 0 ? 0 : 1
 }
 
-export const runCampaignCli = async (script: string, root: string, argv: ReadonlyArray<string>): Promise<number> => {
+export const runCampaignCli = async (script: string, root: string, argv: ReadonlyArray<string>, seedRunner: SeedRunner): Promise<number> => {
   try {
-    return await run(script, root, argv)
+    return await run(script, root, argv, seedRunner)
   } catch (error) {
     process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n${usage}\n`)
     return 2

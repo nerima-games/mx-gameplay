@@ -31,6 +31,7 @@ export type BotOptions = Readonly<{
   session?: BotSession
   /** Look into the distance even without the exploring layer. */
   distant?: true
+  onAction?: (memory: AutopilotMemory) => void
 }>
 
 export const runProgressionBot = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, objective: AutopilotObjective, seed: RandomSeed, until?: (observation: AutopilotObservation, memory: AutopilotMemory) => boolean, options: BotOptions = {}): Effect.Effect<Exclude<AutopilotDecision, { readonly _tag: 'Continue' }> | { readonly _tag: 'Stopped'; readonly memory: AutopilotMemory; readonly observation: AutopilotObservation; readonly lastOutcome: AutopilotOutcome | undefined }, WorldCommitCoordinatorError | Schema.SchemaError | Effect.Error<HeadlessRuntime["state"]["survivalHunger"]["snapshot"]>> => Effect.gen(function* () {
@@ -75,6 +76,7 @@ export const runProgressionBot = (runtime: HeadlessRuntime, stores: ChunkStoreRe
     const before = cooking?.before ?? memory
     memory = decision.memory
     if (decision._tag !== 'Continue') return decision
+    options.onAction?.(memory)
     const { intent } = decision
     const outcome = yield* executeHeadless(runtime, stores, intent, session.executor)
     const cutShort = intent._tag === 'Wait' && outcome._tag === 'TimedOut'
