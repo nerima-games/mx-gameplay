@@ -170,7 +170,6 @@ export const brewingOutput = (
     if (ingredient === 'spider_eye') return 'poison'
     if (ingredient === 'ghast_tear') return 'regeneration'
     if (ingredient === 'glistering_melon_slice') return 'healing'
-    if (ingredient === 'glowstone_dust') return 'healing'
     return undefined
   }
   if (bottle.potion === 'speed') {

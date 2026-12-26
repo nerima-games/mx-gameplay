@@ -1,6 +1,7 @@
 import type { Damage } from '../death-cause.js'
 import { Brand, Result, Schema } from 'effect'
 import {
+  AngleRadians,
   DamageAmountSchema,
   DimensionIdSchema,
   DomainEventSchema,
@@ -25,6 +26,7 @@ import {
   type EntityId,
   type IntentPayload,
 } from '@nerima-games/mc-sim'
+import { playerLookVector } from '../player-look-vector.js'
 import { explosionDamageAt, explosionRadius, type Explosion, type ExplosionInputFailure } from './explosion.js'
 import {
   DifficultyDamageResultSchema,
@@ -276,10 +278,9 @@ export const prepareShieldBlocking = (
     const dx = attack.success.attackerPosition.x - pose.success.feetPosition.x
     const dz = attack.success.attackerPosition.z - pose.success.feetPosition.z
     const distance = Math.hypot(dx, dz)
-    const facingX = -Math.sin(pose.success.yawRadians)
-    const facingZ = Math.cos(pose.success.yawRadians)
-    const dot = facingX * dx + facingZ * dz
-    const cross = facingX * dz - facingZ * dx
+    const facing = playerLookVector(pose.success.yawRadians, AngleRadians(0))
+    const dot = facing.x * dx + facing.z * dz
+    const cross = facing.x * dz - facing.z * dx
     if (!Number.isFinite(distance) || !Number.isFinite(dot) || !Number.isFinite(cross)) {
       return Result.fail('invalid-attack')
     }
