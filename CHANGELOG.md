@@ -1,5 +1,16 @@
 # @nerima-games/mx-gameplay
 
+## 0.27.0
+
+### Minor Changes
+
+- Expose dropped-item lava contact and resistance decisions for host integration.
+- Milk an adult cow with the new `MilkAnimal` action of `requestAnimalItemUse`: it turns one `bucket` in the held slot into a `milk_bucket`, or answers `InventoryFull` and changes nothing. Drinking a `milk_bucket` through `EatFood` works at full hunger, removes every status effect and returns the `bucket`. The `consume` outcome of `resolveFoodUse` gains `clearsEffects`.
+
+### Patch Changes
+
+- Stop wearing armour for damage that armour does not reduce, such as falling, drowning, poison, wither, and burning after leaving the fire.
+
 ## 0.26.0
 
 ### Minor Changes
