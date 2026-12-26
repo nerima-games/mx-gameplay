@@ -3006,6 +3006,45 @@ describe('entities stage owner-backed MobSimulation', () => {
     expect(roster.state.entities.find(({ id }) => id === squid.id)?.behaviour).toMatchObject({ squidDryTicks: 300 })
   })
 
+  it('starts dry time when knockback moves a squid out of water', async () => {
+    const squid: MobEntity = {
+      id: EntityId('test:knocked-squid'), kind: EntityKind('squid'),
+      feetPosition: position(PositionAxis(8.5), PositionAxis(64), PositionAxis(4.5)),
+      healthPoints: EntityHealthPoints(10), dimension: 'overworld',
+      behaviour: { ...initialEcosystemMobState(), squidDryTicks: NonNegativeTickCount(299) },
+    }
+    const harness = await Effect.runPromise(makeHarness({
+      entity: squid, blocks: [[blockPosition(BlockAxis(8), BlockAxis(64), BlockAxis(4)), Option.getOrThrow(blockIdOf('water'))]],
+    }))
+    await Effect.runPromise(requestMobKnockback(harness.state, {
+      id: squid.id, direction: Result.getOrThrow(knockbackDirection(1, 0)), distance: BlockLength(2),
+    }))
+
+    await harness.run(makeDeltaTimeSecs(0.05))
+
+    const after = (await Effect.runPromise(strictRoster(harness.coordinator))).state.entities.find(({ id }) => id === squid.id)
+    expect(after?.feetPosition.x).toBeGreaterThan(10)
+    expect(after?.healthPoints).toBe(10)
+    expect(after?.behaviour).toMatchObject({ squidDryTicks: 1 })
+  })
+
+  it('keeps a squid with dormant behaviour when sensing water', async () => {
+    const squid: MobEntity = {
+      id: EntityId('test:dormant-squid'), kind: EntityKind('squid'),
+      feetPosition: position(PositionAxis(8), PositionAxis(64), PositionAxis(4)),
+      healthPoints: EntityHealthPoints(10), dimension: 'overworld', behaviour: { _tag: 'Dormant' },
+    }
+    const harness = await Effect.runPromise(makeHarness({
+      entity: squid, blocks: [[blockPosition(BlockAxis(8), BlockAxis(64), BlockAxis(4)), Option.getOrThrow(blockIdOf('water'))]],
+    }))
+
+    await harness.run(makeDeltaTimeSecs(0.05))
+
+    const after = (await Effect.runPromise(strictRoster(harness.coordinator))).state.entities.find(({ id }) => id === squid.id)
+    expect(after?.healthPoints).toBe(10)
+    expect(after?.behaviour).toMatchObject({ _tag: 'Dormant' })
+  })
+
   it('keeps undead protected when their chunk and skylight are unavailable', async () => {
     const lightReads: Array<Readonly<{ x: number; y: number; z: number }>> = []
     const skeleton: MobEntity = {
