@@ -246,6 +246,7 @@ try {
       throw new Error('The root export does not expose breakBlock');
     }
     for (const name of [
+      'entityHitboxDimensionsOf',
       'generateEnchantmentTableOffersForItem',
       'enchantmentTableResultItemOf',
       'droppedItemOwnerRegistration',
