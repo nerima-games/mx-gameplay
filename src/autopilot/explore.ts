@@ -328,6 +328,7 @@ const takeStairs = (context: Context, direction: 'down' | 'up', { ahead = Explor
     const next = { ...stairs, ahead: ExplorationCount(walks ? ahead - 1 : ahead) }
     return act({ ...context, exploration: { ...context.exploration, stairs: next } }, before, onward.intent, ExplorationKey(`stairs:along:${ahead}`))
   }
+  const barred = (key: ExplorationKey) => (context.exploration.banned[key] ?? 0) > observation.tick
   let heading = stairs.heading
   let refused: number = stairs.refused
   for (; refused < HEADINGS.length; refused += 1) {
@@ -335,8 +336,7 @@ const takeStairs = (context: Context, direction: 'down' | 'up', { ahead = Explor
     const taken = direction === 'down' ? heading : oppositeHeading(heading)
     const step = stairStep(observation, direction, taken, selected, keep)
     const turned = ((heading + 1) % HEADINGS.length) as Heading
-    const barred = step._tag === 'Act' && step.intent._tag === 'Break' && (context.exploration.banned[blockKey(step.intent.target)] ?? 0) > observation.tick
-    if (step._tag === 'Act' && !barred) {
+    if (step._tag === 'Act' && !(step.intent._tag === 'Break' && barred(blockKey(step.intent.target)))) {
       // Laying the floor again is the last thing done about a heading.
       const next = step.intent._tag === 'Place' ? { ...stairs, heading: turned, refused: ExplorationCount(refused + 1) } : { ...stairs, heading, refused: ExplorationCount(refused) }
       const steps = step.intent._tag === 'Walk' && Math.floor(step.intent.destination.y) !== Math.floor(observation.pose.feetPosition.y)
@@ -351,10 +351,12 @@ const takeStairs = (context: Context, direction: 'down' | 'up', { ahead = Explor
   for (const turn of turns) {
     const along = ((heading + turn) % HEADINGS.length) as Heading
     const step = tunnelStep(observation, along, selected)
-    if (step._tag === 'Refused' || shifts >= SHIFT_LIMIT) continue
+    const { x, y, z } = observation.pose.feetPosition
+    const key = ExplorationKey(`stairs:over:${cellKey({ x: Math.floor(x) + HEADINGS[along][0], y: Math.floor(y), z: Math.floor(z) + HEADINGS[along][1] })}`)
+    if (step._tag === 'Refused' || shifts >= SHIFT_LIMIT || barred(step.intent._tag === 'Break' ? blockKey(step.intent.target) : key)) continue
     const walks = step.intent._tag === 'Walk'
     const next = { ...stairs, heading: along, refused: ExplorationCount(walks ? 0 : HEADINGS.length), shifts: ExplorationCount(walks ? shifts + 1 : shifts), ahead: ExplorationCount(walks ? Math.min(shifts, STRETCH_LIMIT) : 0) }
-    return act({ ...context, exploration: { ...context.exploration, stairs: next } }, before, step.intent, step.intent._tag === 'Break' ? undefined : ExplorationKey(`stairs:${shifts},${along}`))
+    return act({ ...context, exploration: { ...context.exploration, stairs: next } }, before, step.intent, step.intent._tag === 'Break' ? undefined : key)
   }
   return exhausted(context)
 }
@@ -891,7 +893,7 @@ export const decideExploring = (memory: AutopilotMemory, observation: AutopilotO
         stairs = { ...halted, heading: ((stairs.heading + 1) % HEADINGS.length) as Heading, refused: ExplorationCount(stairs.refused + 1) }
       }
     }
-  } else if (stairs !== undefined && last?.key?.startsWith('stairs:') === true && last.intent._tag !== 'Place') stairs = { ...stairs, refused: ExplorationCount(0) }
+  } else if (stairs !== undefined && last?.key?.startsWith('stairs:') === true && last.intent._tag !== 'Place' && last.intent._tag !== 'Select') stairs = { ...stairs, refused: ExplorationCount(0) }
   const feet = observation.pose.feetPosition
   const here = regionKey(feet.dimension, Math.floor(feet.x / REGION_SIZE), Math.floor(feet.z / REGION_SIZE))
   const visited = exploration.visited.includes(here) ? exploration.visited : [...exploration.visited, here]

@@ -33,6 +33,8 @@ const UNCUT: ReadonlyArray<string | undefined> = ['bedrock', 'obsidian', 'nether
 export const cuttable = (blocks: AutopilotObservation['blocks']): AutopilotObservation['blocks'] => blocks.filter(({ block }) => !UNCUT.includes(Result.getOrUndefined(blockTypeOfId(block))))
 /** What a gap is closed with. Tools are made of the last. */
 export const FILL: ReadonlyArray<ItemType> = ['deepslate', 'dirt', 'netherrack', 'cobblestone']
+/** What one stone pickaxe is made of, kept back from the floors laid underground. */
+export const PICKAXE_STONES = 3
 /** A floor laid across the lava takes about one block a step. */
 const FILL_STOCK = 64
 
@@ -80,8 +82,11 @@ const usablePickaxes = (observation: AutopilotObservation) => pickaxesOf(observa
 /** With this few blocks left to cut, a new pickaxe is made while the old one still can. */
 const WORN_USES = 10
 
-/** Whether the pickaxes in hand are nearly used up. */
-export const pickaxesWorn = (observation: AutopilotObservation): boolean => usablePickaxes(observation).reduce((sum, { uses }) => sum + uses, 0) <= WORN_USES
+/** Whether the pickaxes in hand are nearly used up: all of them, or with `spared` all but the best. */
+export const pickaxesWorn = (observation: AutopilotObservation, spared = false): boolean => {
+  const uses = usablePickaxes(observation).map((pickaxe) => pickaxe.uses).sort((a, b) => b - a)
+  return uses.slice(spared ? 1 : 0).reduce((sum, left) => sum + left, 0) <= WORN_USES
+}
 
 const select = (slotIndex: number): StairStep => ({ _tag: 'Act', intent: { _tag: 'Select', location: { _tag: 'Inventory', slotIndex } } })
 
@@ -110,10 +115,13 @@ export const cut = (observation: AutopilotObservation, selected: ItemType | unde
 
 export const walk = ({ x, y, z }: BlockPosition): StairStep => ({ _tag: 'Act', intent: { _tag: 'Walk', destination: position(PositionAxis(x + 0.5), PositionAxis(y), PositionAxis(z + 0.5)) } })
 
-/** Put a block of whatever is at hand into an open cell, or refuse for want of one. */
-export const fillStep = (observation: AutopilotObservation, selected: ItemType | undefined, target: BlockPosition): StairStep => {
+const held = (observation: AutopilotObservation, item: ItemType): number =>
+  observation.storage.inventory.slots.reduce((sum, slot) => sum + (slot?.item === item ? slot.count : 0), 0)
+
+/** Put a block of whatever is at hand into an open cell, or refuse for want of one. The stone kept for a pickaxe goes only with `urgent`. */
+export const fillStep = (observation: AutopilotObservation, selected: ItemType | undefined, target: BlockPosition, urgent = false): StairStep => {
   const slots = observation.storage.inventory.slots
-  const item = FILL.find((candidate) => slots.some((slot) => slot?.item === candidate))
+  const item = FILL.find((candidate) => held(observation, candidate) > (candidate === 'cobblestone' && !urgent ? PICKAXE_STONES : 0))
   if (item === undefined) return { _tag: 'Refused' }
   return selected === item ? { _tag: 'Act', intent: { _tag: 'Place', target } } : select(slots.findIndex((slot) => slot?.item === item))
 }
@@ -125,8 +133,7 @@ export const fillStep = (observation: AutopilotObservation, selected: ItemType |
  * `ground`, the ground about the player is cut as well, all but what they stand on.
  */
 export const gatherStep = (observation: AutopilotObservation, selected: ItemType | undefined, allowed: (cell: BlockPosition) => boolean, ground = false): StairStep => {
-  const held = observation.storage.inventory.slots.reduce((sum, slot) => sum + (slot !== undefined && FILL.includes(slot.item) ? slot.count : 0), 0)
-  if (held >= FILL_STOCK || usablePickaxes(observation).length === 0) return { _tag: 'Refused' }
+  if (FILL.reduce((sum, item) => sum + held(observation, item), 0) >= FILL_STOCK || usablePickaxes(observation).length === 0) return { _tag: 'Refused' }
   const feet = observation.pose.feetPosition
   const y = Math.floor(feet.y)
   const away = ({ position: at }: AutopilotObservation['blocks'][number]) => Math.hypot(at.x + 0.5 - feet.x, at.y + 0.5 - feet.y - EYE_LEVEL_OFFSET, at.z + 0.5 - feet.z)
