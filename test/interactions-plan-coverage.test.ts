@@ -154,7 +154,6 @@ import { DroppedItemOwnerSnapshotSchema } from '../src/domain/entities/dropped-i
 import { ExperienceOrbVitalsOwnerSnapshotSchema } from '../src/domain/entities/xp-orb.js'
 import { makeVillager, type VillagerTradeState } from '../src/domain/villager-trade.js'
 import { BOW_FULL_CHARGE_SECS, BOW_MIN_CHARGE_SECS } from '../src/domain/interactions/draw-bow.js'
-import { BOW_TARGET_CENTER_Y_OFFSET } from '../src/domain/interactions/bow-shot.js'
 import { MeleeFallDistanceSchema } from '../src/domain/interactions/melee-attack.js'
 import { placeBlock } from '../src/domain/interactions/place-block.js'
 import { cactusSidesObjection } from '../src/domain/interactions/place-cactus-sides.js'
@@ -210,7 +209,7 @@ const combatTarget = (id: string, healthPoints = 20) => ({
   dimension: DIMENSION,
   feetPosition: position(
     PositionAxis(0),
-    PositionAxis(64 - BOW_TARGET_CENTER_Y_OFFSET),
+    PositionAxis(64 - 0.9),
     PositionAxis(2),
   ),
   healthPoints: EntityHealthPoints(healthPoints),
@@ -1747,7 +1746,7 @@ describe('interaction input and world boundaries', () => {
   it('records a bow knockback offset overflow when the host origin differs from the player pose', async () => {
     const target = {
       ...combatTarget('bow-offset-overflow'),
-      feetPosition: position(PositionAxis(Number.MAX_VALUE), PositionAxis(64 - BOW_TARGET_CENTER_Y_OFFSET), PositionAxis(0)),
+      feetPosition: position(PositionAxis(Number.MAX_VALUE), PositionAxis(64 - 0.9), PositionAxis(0)),
     }
     const playerPose = {
       ...meleePlayerPose,
@@ -1775,7 +1774,7 @@ describe('interaction input and world boundaries', () => {
       }),
     }
     await Effect.runPromise(requestBowShot(harness.state, 'bow-offset-overflow', {
-      origin: position(target.feetPosition.x, PositionAxis(target.feetPosition.y + BOW_TARGET_CENTER_Y_OFFSET), target.feetPosition.z),
+      origin: position(target.feetPosition.x, PositionAxis(target.feetPosition.y + 0.9), target.feetPosition.z),
       dirX: 0, dirY: 1, dirZ: 0, chargeSecs: BOW_FULL_CHARGE_SECS, inventory: { mode: 'creative', slotIndex: 0 },
     }))
     await Effect.runPromise(harness.interactionsWithCoordinator(coordinator).run(DeltaTimeSecs(0)).pipe(Effect.provide(FrameServicesLayer)))
@@ -4217,7 +4216,7 @@ describe('registered combat and teleport requests in the interactions stage', ()
     expect(await Effect.runPromise(drainMeleeAttackResults(harness.state))).toMatchObject([{
       requestId: 'melee-damage-retry',
       success: true,
-      target: { id: target.id, distance: 2 },
+      target: { id: target.id, distance: 1.7 },
     }])
     expect(await Effect.runPromise(Ref.get(harness.state.pendingMeleeAttacks))).toStrictEqual([])
     expect(harness.commitCalls()).toBe(2)
@@ -4253,7 +4252,7 @@ describe('registered combat and teleport requests in the interactions stage', ()
     expect(await Effect.runPromise(drainMeleeAttackResults(harness.state))).toMatchObject([{
       requestId: 'melee-knockback-outbox',
       success: true,
-      target: { id: target.id, distance: 2 },
+      target: { id: target.id, distance: 1.7 },
     }])
     expect(await Effect.runPromise(Ref.get(harness.state.pendingMobKnockbacks))).toStrictEqual([{
       id: target.id,

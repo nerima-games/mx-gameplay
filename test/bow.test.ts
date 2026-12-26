@@ -41,7 +41,6 @@ import {
   BOW_AIM_EPSILON_SQUARED,
   BOW_LINE_OF_SIGHT_EPSILON,
   BOW_LINE_OF_SIGHT_STEP,
-  BOW_TARGET_CENTER_Y_OFFSET,
   BOW_TARGET_RADIUS,
   BowShotPreparationSchema,
   prepareBowShot,
@@ -559,30 +558,30 @@ describe('bowPowerMultiplier — the +1 the reference never evaluates at level 0
 // The hitscan
 // ---------------------------------------------------------------------------
 
-describe('shotTarget — the cylinder', () => {
+describe('shotTarget — the body box', () => {
   it('hits a mob straight ahead', () => {
     const hit = shotTarget([standing('a', 0, 63.1, 10)], EYE, 0, 0, 1)
     expect(hit?.id).toBe('a')
-    expect(hit?.distance).toBeCloseTo(10)
+    expect(hit?.distance).toBeCloseTo(9.7)
   })
 
-  it('the aim point is the feet plus BOW_TARGET_CENTER_Y_OFFSET, not the feet', () => {
+  it('hits the body above the feet', () => {
     // Feet at y=64-0.9 puts the CENTRE exactly at eye height, so the
     // perpendicular distance is zero and the shot is dead on.
-    const centred = standing('a', 0, 64 - BOW_TARGET_CENTER_Y_OFFSET, 10)
+    const centred = standing('a', 0, 64 - 0.9, 10)
     expect(shotTarget([centred], EYE, 0, 0, 1)?.id).toBe('a')
   })
 
-  it('misses a mob further from the ray than BOW_TARGET_RADIUS', () => {
-    const justOutside = BOW_TARGET_RADIUS + 0.01
-    const inside = BOW_TARGET_RADIUS - 0.01
-    const y = 64 - BOW_TARGET_CENTER_Y_OFFSET
+  it('misses outside the zombie body and hits inside it', () => {
+    const justOutside = 0.3 + 0.01
+    const inside = 0.3 - 0.01
+    const y = 64 - 0.9
     expect(shotTarget([standing('a', justOutside, y, 10)], EYE, 0, 0, 1)).toBeUndefined()
     expect(shotTarget([standing('a', inside, y, 10)], EYE, 0, 0, 1)?.id).toBe('a')
   })
 
   it('misses a mob past the reach, and hits one exactly at it', () => {
-    const y = 64 - BOW_TARGET_CENTER_Y_OFFSET
+    const y = 64 - 0.9
     expect(shotTarget([standing('a', 0, y, BOW_MAX_RANGE + 1)], EYE, 0, 0, 1)).toBeUndefined()
     expect(shotTarget([standing('a', 0, y, BOW_MAX_RANGE)], EYE, 0, 0, 1)?.id).toBe('a')
   })
@@ -591,12 +590,12 @@ describe('shotTarget — the cylinder', () => {
     // `alongRay < 0` in `attack-targeting.ts:36`. Dropping that half of the
     // guard is invisible in a forward-facing test and lets every shot hit
     // whatever is behind you.
-    const y = 64 - BOW_TARGET_CENTER_Y_OFFSET
+    const y = 64 - 0.9
     expect(shotTarget([standing('a', 0, y, -10)], EYE, 0, 0, 1)).toBeUndefined()
   })
 
   it('takes the NEAREST of several in the crosshair', () => {
-    const y = 64 - BOW_TARGET_CENTER_Y_OFFSET
+    const y = 64 - 0.9
     const hit = shotTarget(
       [standing('far', 0, y, 30), standing('near', 0, y, 5), standing('mid', 0, y, 12)],
       EYE,
@@ -610,7 +609,7 @@ describe('shotTarget — the cylinder', () => {
   it('TIES GO TO THE FIRST IN THE ROSTER — the comparison is strict < (attack-targeting.ts:42)', () => {
     // The reference does not record which of two equidistant mobs is hit. It is
     // pinned here so that a change to `<=` fails a named test.
-    const y = 64 - BOW_TARGET_CENTER_Y_OFFSET
+    const y = 64 - 0.9
     const hit = shotTarget([standing('first', 0, y, 10), standing('second', 0, y, 10)], EYE, 0, 0, 1)
     expect(hit?.id).toBe('first')
   })
@@ -637,7 +636,7 @@ describe('shotTarget — the ownership argument, executable', () => {
       standing(
         id,
         EYE.x + (aim.x / length) * t,
-        EYE.y + (aim.y / length) * t - BOW_TARGET_CENTER_Y_OFFSET,
+        EYE.y + (aim.y / length) * t - 0.9,
         EYE.z + (aim.z / length) * t,
       )
     const candidates = [along('far', 20), along('near', 8)]
@@ -655,7 +654,7 @@ describe('shotTarget — the ownership argument, executable', () => {
 
   it('normalizes a very large finite aim instead of collapsing it to zero', () => {
     // Catches a squared-length overflow that makes direct division return a zero direction.
-    const y = 64 - BOW_TARGET_CENTER_Y_OFFSET
+    const y = 64 - 0.9
     expect(shotTarget([standing('a', 0, y, 10)], EYE, 0, 0, Number.MAX_VALUE)?.id).toBe('a')
   })
 
@@ -663,12 +662,12 @@ describe('shotTarget — the ownership argument, executable', () => {
     // `THREE.Vector3.normalize()` of a zero vector yields zero, after which
     // every projection is zero and the nearest mob within the radius is struck
     // regardless of where the bow pointed. See `shotTarget`'s doc comment.
-    const y = 64 - BOW_TARGET_CENTER_Y_OFFSET
+    const y = 64 - 0.9
     expect(shotTarget([standing('a', 0, y, 0.5)], EYE, 0, 0, 0)).toBeUndefined()
   })
 
   it('the deadband is BOW_AIM_EPSILON_SQUARED, on the SQUARED length', () => {
-    const y = 64 - BOW_TARGET_CENTER_Y_OFFSET
+    const y = 64 - 0.9
     const candidates = [standing('a', 0, y, 10)]
     // Just inside the deadband: refused. Comfortably outside: aims.
     const tiny = Math.sqrt(BOW_AIM_EPSILON_SQUARED) / 2
@@ -677,7 +676,7 @@ describe('shotTarget — the ownership argument, executable', () => {
   })
 
   it('non-finite inputs hit nothing, explicitly rather than by luck', () => {
-    const y = 64 - BOW_TARGET_CENTER_Y_OFFSET
+    const y = 64 - 0.9
     const candidates = [standing('a', 0, y, 10)]
     expect(shotTarget(candidates, EYE, Number.NaN, 0, 1)).toBeUndefined()
     expect(shotTarget(candidates, unsafePosition(Number.NaN, 64, 0), 0, 0, 1)).toBeUndefined()
@@ -685,7 +684,7 @@ describe('shotTarget — the ownership argument, executable', () => {
   })
 
   it('a candidate with a non-finite position is never nearest', () => {
-    const y = 64 - BOW_TARGET_CENTER_Y_OFFSET
+    const y = 64 - 0.9
     const broken = standing('broken', 0, y, 1)
     const hit = shotTarget(
       [{ ...broken, feetPosition: unsafePosition(Number.NaN, y, 1) }, standing('real', 0, y, 10)],
@@ -1108,7 +1107,7 @@ const AHEAD: EntityRoster<MobBehaviour> = {
     {
       id: EntityId('target'),
       kind: EntityKind('creeper'),
-      feetPosition: atPosition(0, 64 - BOW_TARGET_CENTER_Y_OFFSET, 10 ),
+      feetPosition: atPosition(0, 64 - 0.9, 10 ),
       healthPoints: EntityHealthPoints(20),
       behaviour: undefined,
     },

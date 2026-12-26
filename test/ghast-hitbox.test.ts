@@ -21,7 +21,7 @@ describe('mob body targeting', () => {
   })
 
   it('hits at distance zero when the eye is inside the body', () => {
-    const inside = { ...ghast, feetPosition: position(0, 64, 0) }
+    const inside = { ...ghast, feetPosition: position(1.8, 64, 1.8) }
     expect(Result.getOrThrow(meleeTarget([inside], request))?.distance).toBe(0)
     expect(shotTarget([inside], origin, 0, 0, -1)?.distance).toBe(0)
   })
@@ -30,6 +30,9 @@ describe('mob body targeting', () => {
     const far = { ...ghast, feetPosition: position(0, 64, -5.01) }
     expect(Result.getOrThrow(meleeTarget([far], request))).toBeUndefined()
     expect(shotTarget([far], origin, 0, 0, -1, 3)).toBeUndefined()
+    const edge = { ...ghast, feetPosition: position(0, 64, -5) }
+    expect(Result.getOrThrow(meleeTarget([edge], request))?.distance).toBe(3)
+    expect(shotTarget([edge], origin, 0, 0, -1, 3)?.distance).toBe(3)
     expect(Result.getOrThrow(meleeTarget([ghast], { ...request, hitDistance: 1 }))).toBeUndefined()
     expect(Result.getOrThrow(meleeTarget([ghast], { ...request, hitDistance: 2 }))).toBeUndefined()
   })
