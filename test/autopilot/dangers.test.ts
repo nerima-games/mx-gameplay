@@ -68,11 +68,11 @@ describe('dangers met on the way', () => {
       // Held up while the zombie is about, as by a passage still to be cut.
       yield* real.tick(come() && !met.struck ? { ...input, movement: still.movement } : input)
       yield* watch
-      const { x, y, z } = (yield* real.observe).pose.feetPosition
+      const { grounded, pose: { feetPosition: { x, y, z } } } = yield* real.observe
       if (lowest === undefined && y < 60.5) yield* Effect.orDie(real.state.survivalHunger.damage({ amount: 3, cause: 'generic' }))
       if (lowest !== undefined || y < 60.5) lowest = Math.min(lowest ?? y, y)
-      // Only on its first step back up does it meet the zombie, on the next.
-      if (!come() && lowest !== undefined && y > lowest + 0.4) yield* comes({ x: x - 1, y: Math.round(lowest) + 1, z })
+      // One step back up it meets the zombie, on the next.
+      if (!come() && grounded && lowest !== undefined && y > lowest + 0.9) yield* comes({ x: x - 1, y: Math.round(y) + 1, z })
       if (met.struck && !given) { given = true; yield* give(real, ['cobblestone', 3]) }
     })
     let given = false
