@@ -3019,7 +3019,7 @@ describe('entities stage owner-backed MobSimulation', () => {
       id: EntityId('test:out-of-grid-squid'), kind: EntityKind('squid'),
       feetPosition: position(PositionAxis(8), PositionAxis(Number.MAX_SAFE_INTEGER), PositionAxis(4)),
       healthPoints: EntityHealthPoints(10), dimension: 'overworld',
-      behaviour: { ...initialEcosystemMobState(), squidDryTicks: NonNegativeTickCount(320) },
+      behaviour: hostileMobSnapshot({ ...initialEcosystemMobState(), squidDryTicks: NonNegativeTickCount(320) }, { persistent: true }),
     }
     const harness = await Effect.runPromise(makeHarness({ entity: squid }))
 
