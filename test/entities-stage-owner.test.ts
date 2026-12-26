@@ -213,6 +213,24 @@ const equippedIronHelmetStorage = (): PlayerStorage => {
   }
 }
 
+const storageWithShield = (currentDurability = 336, unbreaking = 0): PlayerStorage => {
+  const storage = emptyPlayerStorage()
+  const components = Result.getOrThrow(itemComponents('shield', unbreaking === 0 ? {} : {
+    enchantments: Result.getOrThrow(enchantmentsComponent({ 'minecraft:unbreaking': unbreaking })),
+  }))
+  const shield = Result.getOrThrow(equipmentItem(
+    Result.getOrThrow(itemStack('shield', StackCount(1), { components })),
+    Result.getOrThrow(durability(currentDurability, 336)),
+  ))
+  return {
+    ...storage,
+    equipment: {
+      ...storage.equipment,
+      slots: { ...storage.equipment.slots, offhand: shield },
+    },
+  }
+}
+
 const nearlyBrokenIronHelmetStorage = (): PlayerStorage => {
   const storage = emptyPlayerStorage()
   const helmet = Result.getOrThrow(equipmentItem(
@@ -332,8 +350,6 @@ const makeHarness = (options: Readonly<{
   readonly provideTntService?: boolean
   readonly playerPose?: PlayerPose
   readonly playerStorage?: PlayerStorage
-  readonly synthesizeShieldStorageSnapshot?: boolean
-  readonly shieldDurability?: number
   readonly droppedItems?: DroppedItemOwnerSnapshot
   readonly vitals?: Vitals
   readonly experienceOrbs?: ExperienceOrbOwnerSnapshot
@@ -432,29 +448,6 @@ const makeHarness = (options: Readonly<{
       const snapshotNumber = (snapshotsByOwner.get(ownerId) ?? 0) + 1
       snapshotsByOwner.set(ownerId, snapshotNumber)
       return baseCoordinator.snapshot(ownerId, schema).pipe(Effect.flatMap((snapshot) => {
-        if (
-          options.synthesizeShieldStorageSnapshot === true &&
-          ownerId === GAMEPLAY_PLAYER_STORAGE_OWNER_ID &&
-          schema === PlayerStorageSnapshotSchema &&
-          'state' in snapshot
-        ) {
-          // Installed mc-sim/mc-kernel catalogs cannot represent shield equipment yet.
-          const shield = {
-            ...Result.getOrThrow(itemStack('shield', StackCount(1))),
-            durability: { current: options.shieldDurability ?? 336, max: 336 },
-          }
-          const storage = snapshot.state as PlayerStorage
-          return Effect.succeed({
-            ...snapshot,
-            state: {
-              ...storage,
-              equipment: {
-                ...storage.equipment,
-                slots: { ...storage.equipment.slots, offhand: shield },
-              },
-            } as typeof snapshot.state,
-          })
-        }
         const armedOwner = ownerId === mismatchNextSnapshotOwnerId && mismatchSnapshotsRemaining > 0
         const armedMismatch = armedOwner && mismatchSkipSnapshots === 0
         if (armedOwner && mismatchSkipSnapshots > 0) mismatchSkipSnapshots -= 1
@@ -1994,7 +1987,7 @@ describe('entities stage owner-backed MobSimulation', () => {
     const harness = await Effect.runPromise(makeHarness({
       entity: zombieAt(1, 64),
       playerPose,
-      synthesizeShieldStorageSnapshot: true,
+      playerStorage: storageWithShield(),
     }))
     await Effect.runPromise(harness.state.survivalHunger.setDifficulty('easy'))
     await Effect.runPromise(Ref.set(harness.state.hostileContactCooldowns, new Map([
@@ -2039,7 +2032,7 @@ describe('entities stage owner-backed MobSimulation', () => {
     const harness = await Effect.runPromise(makeHarness({
       entity: { ...zombieAt(1, 64), behaviour: hostileMobSnapshot(undefined, { heldItem }) },
       playerPose,
-      synthesizeShieldStorageSnapshot: true,
+      playerStorage: storageWithShield(),
     }))
     const actor = EntityId('mx-gameplay:player-avatar')
     await Effect.runPromise(harness.state.survivalHunger.setDifficulty('easy'))
@@ -2059,7 +2052,7 @@ describe('entities stage owner-backed MobSimulation', () => {
       feetPosition: position(PositionAxis(0), PositionAxis(64), PositionAxis(0)),
       yawRadians: -Math.PI / 2 as typeof INITIAL_PLAYER_POSE.yawRadians,
     }
-    const harness = await Effect.runPromise(makeHarness({ entity: zombieAt(1, 64), playerPose, synthesizeShieldStorageSnapshot: true }))
+    const harness = await Effect.runPromise(makeHarness({ entity: zombieAt(1, 64), playerPose, playerStorage: storageWithShield() }))
     const actor = EntityId('mx-gameplay:player-avatar')
     await Effect.runPromise(harness.state.survivalHunger.setDifficulty('easy'))
     await Effect.runPromise(Ref.set(harness.state.hostileContactCooldowns, new Map([[EntityId('test:zombie'), SimulationTick(0)]])))
@@ -2083,8 +2076,7 @@ describe('entities stage owner-backed MobSimulation', () => {
       const harness = await Effect.runPromise(makeHarness({
         entity: zombieAt(1, 64),
         playerPose,
-        synthesizeShieldStorageSnapshot: true,
-        shieldDurability,
+        playerStorage: storageWithShield(shieldDurability),
       }))
       await Effect.runPromise(harness.state.survivalHunger.setDifficulty('hard'))
       await Effect.runPromise(Ref.set(harness.state.hostileContactCooldowns, new Map([
@@ -2132,7 +2124,7 @@ describe('entities stage owner-backed MobSimulation', () => {
 
   it('observes shield raising, cooldown after release, and expiry', async () => {
     const actor = EntityId('mx-gameplay:player-avatar')
-    const harness = await Effect.runPromise(makeHarness({ entity: null, synthesizeShieldStorageSnapshot: true }))
+    const harness = await Effect.runPromise(makeHarness({ entity: null, playerStorage: storageWithShield() }))
     expect(await Effect.runPromise(getShieldView(harness.state, actor))).toEqual({ raised: false, blocking: false, disabledRemainingTicks: 0 })
     await Effect.runPromise(requestShieldBlocking(harness.state, { _tag: 'SetShieldBlocking', actor, blocking: true }))
     await harness.run(0.05 as DeltaTimeSecs)
@@ -4159,7 +4151,7 @@ describe('entities stage owner-backed MobSimulation', () => {
       feetPosition: position(PositionAxis(0), PositionAxis(64), PositionAxis(0)),
       yawRadians: -Math.PI / 2 as typeof INITIAL_PLAYER_POSE.yawRadians }
     const harness = await Effect.runPromise(makeHarness({ entity: null, playerPose, projectileService: true,
-      statusEffects: true, synthesizeShieldStorageSnapshot: shield, shieldDurability: 1 }))
+      statusEffects: true, ...(shield ? { playerStorage: storageWithShield(1) } : {}) }))
     if (shield) await Effect.runPromise(Ref.set(harness.state.shieldBlocking, {
       actor: EntityId('mx-gameplay:player-avatar'), raisedAt: SimulationTick(1),
     }))
@@ -4190,8 +4182,7 @@ describe('entities stage owner-backed MobSimulation', () => {
         entity: null,
         playerPose,
         projectileService: true,
-        synthesizeShieldStorageSnapshot: true,
-        shieldDurability,
+        playerStorage: storageWithShield(shieldDurability),
       }))
       await Effect.runPromise(Ref.set(harness.state.shieldBlocking, {
         actor: EntityId('mx-gameplay:player-avatar'),
@@ -4238,6 +4229,44 @@ describe('entities stage owner-backed MobSimulation', () => {
     expect(resistant.offhand).toBeNull()
     expect(resistant.damages).toStrictEqual([])
     expect(resistant.fires).toStrictEqual([])
+  })
+
+  it('wears an Unbreaking shield less when it blocks a projectile', async () => {
+    const seeds = Array.from({ length: 10 }, (_, index) => RandomSeed(index + 1))
+    const totalWear = async (unbreaking: number) => {
+      const wears = await Promise.all(seeds.map(async (seed) => {
+        const harness = await Effect.runPromise(makeHarness({
+          entity: null,
+          playerPose: {
+            ...INITIAL_PLAYER_POSE,
+            feetPosition: position(PositionAxis(0), PositionAxis(64), PositionAxis(0)),
+            yawRadians: -Math.PI / 2 as typeof INITIAL_PLAYER_POSE.yawRadians,
+          },
+          projectileService: true,
+          playerStorage: storageWithShield(336, unbreaking),
+        }))
+        await Effect.runPromise(Ref.set(harness.state.rollSeed, seed))
+        await Effect.runPromise(Ref.set(harness.state.shieldBlocking, {
+          actor: EntityId('mx-gameplay:player-avatar'),
+          raisedAt: SimulationTick(1),
+        }))
+        await Effect.runPromise(Ref.set(harness.state.tickCount, SimulationTick(15)))
+        await seedPendingMobProjectileImpact(harness.coordinator, {
+          point: position(PositionAxis(1), PositionAxis(64), PositionAxis(0)),
+        })
+        await harness.run(makeDeltaTimeSecs(0.05))
+        const after = await Effect.runPromise(
+          harness.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema),
+        )
+        return 336 - after.state.equipment.slots.offhand!.durability!.current
+      }))
+      return wears.reduce((total, wear) => total + wear, 0)
+    }
+
+    expect(await totalWear(0)).toBe(3 * seeds.length)
+    const enchanted = await totalWear(3)
+    expect(enchanted).toBeGreaterThan(0)
+    expect(enchanted).toBeLessThan(3 * seeds.length)
   })
 
   it.each([

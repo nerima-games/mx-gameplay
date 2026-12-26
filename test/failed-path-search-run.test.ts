@@ -19,7 +19,7 @@ import { runNight } from './support/failed-path-search-run.js'
 
 const searched = (remember: boolean) => Effect.gen(function* () {
   const before = counter.searches
-  const run = yield* runNight(0, 600, remember)
+  const run = yield* runNight(1, 600, remember)
   return { ...run, searches: counter.searches - before }
 })
 
