@@ -2942,7 +2942,7 @@ const processPlacement = (
           yield* recordGameplayEntityStageFault(state, {
             _tag: 'WorldDataFailure',
             source: 'ItemUse',
-            operation: 'ReadLight',
+            operation: reason._tag === 'BlockStateCodecFailure' ? 'ReadBlockState' : 'ReadLight',
             position,
             reason,
           })
