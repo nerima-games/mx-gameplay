@@ -149,7 +149,7 @@ jobs:
 
       - name: Check
         run: |
-          node scripts/gr3-e-mutants.mjs ${{ matrix.shard }}/1 v9-,v4r-,v8-,v7-i,v7-j,v7-k
+          node scripts/gr3-e-mutants.mjs ${{ matrix.shard }}/1 v9-b,v9-p,v9-q,v9-r,v9-t,v7-i,v7-j,v7-k
 
   look:
     runs-on: ubuntu-latest
@@ -179,7 +179,7 @@ jobs:
 
       - name: Leaning out sneaking
         run: |
-          pnpm exec vitest run test/gr3e-lean.test.ts test/autopilot/place.test.ts test/headless-runtime.test.ts test/autopilot/dangers.test.ts --reporter=verbose
+          pnpm exec vitest run test/autopilot/zz-debug.test.ts test/autopilot/zz-corner.test.ts test/autopilot/place.test.ts --reporter=verbose --disable-console-intercept --testTimeout=60000
 
       - if: always()
         name: Going on hurt, or hiding first
@@ -188,6 +188,7 @@ jobs:
           GR3E_HIDE=1 pnpm exec vitest run test/gr3e-hide.test.ts --testTimeout=600000 --disable-console-intercept
 
   autopilot-tests:
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

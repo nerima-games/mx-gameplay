@@ -197,13 +197,16 @@ describe('chores', () => {
   it.effect('leaves the pickaxe it is making to strike at a zombie that comes', () => Effect.gen(function* () {
     const world = yield* makeInMemoryWorld<MobBehaviour>({
       world: { blocks: ground('dirt'), loaded: ['0,0'] },
-      inventory: items([['wooden_pickaxe', 1], ['crafting_table', 1], ['stick', 8], ['stone_sword', 1]]),
+      inventory: items([['stone_pickaxe', 1], ['crafting_table', 1], ['stick', 8], ['wooden_sword', 1]]),
       spawnPose: { feetPosition: position(8.5, 64, 8.5), yawRadians: 0, pitchRadians: 0 },
     })
     const stores = { forDimension: () => world.chunkStore }
     const real = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
     const storage = real.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)
     const roster = real.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)
+    // Ten blocks are left in the pickaxe in hand.
+    const held = yield* storage
+    yield* real.coordinator.commit({ expectedRevision: held.revision, expectedDimensions: [], changes: [{ ownerId: GAMEPLAY_PLAYER_STORAGE_OWNER_ID, state: damageAt(held.state, { _tag: 'Inventory', slotIndex: held.state.inventory.slots.findIndex((slot) => slot?.item === 'stone_pickaxe') }, 121).storage }] })
     /** Down the staircase, enough stone for a pickaxe comes to hand. */
     const find = Effect.gen(function* () {
       const { revision, state } = yield* storage
@@ -222,11 +225,11 @@ describe('chores', () => {
         zombie = (yield* world.entities.spawn({ kind: EntityKind('zombie'), feetPosition: position(feet.x - 1, 64, feet.z), healthPoints: EntityHealthPoints(20), behaviour: hostileMobSnapshot(undefined) })).id
       }
       const health = zombie === undefined ? 20 : (yield* Effect.orDie(roster)).state.entities.find(({ id }) => id === zombie)?.healthPoints ?? 0
-      if ((yield* countOf(real, 'stone_pickaxe')) > 0 && !events.includes('made')) events.push('made')
+      if ((yield* countOf(real, 'stone_pickaxe')) > 1 && !events.includes('made')) events.push('made')
       if (health < 20 && !events.includes('struck')) events.push('struck')
     })
     const runtime: HeadlessRuntime = Object.create(real, { tick: { value: tick, enumerable: true } })
-    expect(yield* runFullRun(runtime, stores, RandomSeed(1), { through: GoalStageId('stone-pickaxe') })).toEqual({ _tag: 'Finished' })
+    expect(yield* runFullRun(runtime, stores, RandomSeed(1), { through: GoalStageId('stone-sword') })).toEqual({ _tag: 'Finished' })
     yield* runtime.tick({ movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, sprint: false })
     expect(events).toEqual(['found', 'met', 'struck', 'made'])
   }))

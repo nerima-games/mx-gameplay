@@ -69,7 +69,7 @@ const approach = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, inten
     const dropping = Math.floor(destination.y) < here.y && below._tag === 'Block' && below.block === 0
     if (!dropping && supported && Math.hypot(destination.x - before.x, destination.z - before.z) < ARRIVAL_DISTANCE) return { _tag: 'Completed' }
     // Measurement only: every creeper within 12 blocks, whether it is seen, and whether this walk takes no more notice of it.
-    const about = (yield* Effect.orDie(runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema))).state.entities.filter(({ kind, dimension, feetPosition: at }) => kind === 'creeper' && dimension === before.dimension && Math.hypot(at.x - before.x, at.z - before.z) <= 12)
+    const about = (yield* Effect.orDie(runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema))).state.entities.filter(({ kind, dimension, feetPosition: at }) => kind === 'creeper' && dimension === player.success.state.pose.feetPosition.dimension && Math.hypot(at.x - before.x, at.z - before.z) <= 12)
     if (about.length > 0) {
       const sighted = Result.getOrElse(yield* Effect.result(creepersInSight(runtime, stores)), () => [] as ReadonlyArray<EntityId>)
       trace(`creeper ${frame.tick} walk+${tick} at ${before.x.toFixed(1)},${before.y.toFixed(1)},${before.z.toFixed(1)} supported=${supported}${about.map(({ id, feetPosition: at }) => ` ${id}:${Math.hypot(at.x - before.x, at.z - before.z).toFixed(1)}/${(at.y - before.y).toFixed(1)}${sighted.includes(id) ? ' seen' : ''}${company?.includes(id) === true ? ' met' : ''}`).join('')}`)

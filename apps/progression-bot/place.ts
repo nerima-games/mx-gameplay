@@ -94,7 +94,7 @@ export const placeHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegist
       if (type === undefined || type === 'air' || type === 'water' || type === 'lava') continue
       const dx = support.x + 0.5 - sx * 0.49 - from.x, dy = support.y + 0.5 - sy * 0.49 - (from.y + EYE_LEVEL_OFFSET), dz = support.z + 0.5 - sz * 0.49 - from.z
       const viewpoint = { yawRadians: Math.atan2(-dx, -dz), pitchRadians: Math.atan2(dy, Math.hypot(dx, dz)) }
-      const aimed = yield* Effect.result(runtime.tick({ ...idle, sneak: sneak && lean > 0, viewpoint }))
+      const aimed = yield* Effect.result(runtime.tick({ ...idle, viewpoint }))
       if (Result.isFailure(aimed)) return { _tag: 'Failed', reason: 'Blocked', cause: aimed.failure } as const
       const seen = yield* Effect.result(facing)
       if (Result.isFailure(seen)) return { _tag: 'Failed', reason: 'Unavailable', cause: seen.failure } as const
