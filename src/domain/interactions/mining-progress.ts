@@ -178,9 +178,8 @@ export const effectiveMiningSpeed = (
   if (!Number.isFinite(tool.speedMultiplier) || tool.speedMultiplier <= 0) {
     return Result.fail('invalid-speed-multiplier')
   }
-  const suitableTool = requirement.category !== 'none' &&
-    tool.category === requirement.category &&
-    satisfiesHarvestTier(requirement, tool.tier)
+  const matchingToolCategory = requirement.category !== 'none' && tool.category === requirement.category
+  const suitableTool = matchingToolCategory && satisfiesHarvestTier(requirement, tool.tier)
   const enchantments: ReadonlyArray<{ id: 'efficiency' | 'aqua_affinity'; level: EnchantmentLevelValue }> = [
     ...(tool.efficiencyLevel === undefined
       ? []
@@ -188,9 +187,9 @@ export const effectiveMiningSpeed = (
     ...(aquaAffinity ? [{ id: 'aqua_affinity' as const, level: AQUA_AFFINITY_LEVEL }] : []),
   ]
   return Result.succeed(miningSpeedWithEnchantments(
-    suitableTool ? tool.speedMultiplier : HAND_MINING_TOOL.speedMultiplier,
+    matchingToolCategory ? tool.speedMultiplier : HAND_MINING_TOOL.speedMultiplier,
     enchantments,
-    suitableTool,
+    matchingToolCategory,
     underwater,
   ))
 }
