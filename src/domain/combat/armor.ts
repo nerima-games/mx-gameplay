@@ -75,7 +75,8 @@ const protectionCategoryForCause = (cause: DeathCause): EnchantmentDamageCategor
   }
 }
 
-const enchantmentSourcesForEquipment = (equipment: Equipment): ReadonlyArray<EnchantmentSource> =>
+/** The enchantments on worn armour, in slot order. */
+export const enchantmentSourcesForEquipment = (equipment: Equipment): ReadonlyArray<EnchantmentSource> =>
   WORN_ARMOR_SLOTS.flatMap((slot) => {
     const source = equipment.slots[slot]?.components?.enchantments
     return source === undefined ? [] : [source]
@@ -149,7 +150,7 @@ export const ArmorHitResolutionSchema: Schema.ConstraintDecoder<ArmorHitResoluti
     amount: DamageAmountSchema,
     cause: Schema.Literals([
       'fall', 'lava', 'cactus', 'in_fire', 'on_fire', 'drowning', 'suffocation',
-      'starvation', 'mob', 'projectile', 'explosion', 'void', 'ender_pearl', 'poison', 'generic',
+      'starvation', 'mob', 'projectile', 'explosion', 'void', 'ender_pearl', 'poison', 'wither', 'generic',
     ]),
   }),
   durabilityWear: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),

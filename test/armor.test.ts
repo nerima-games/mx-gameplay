@@ -204,6 +204,7 @@ describe('armour mitigation by damage cause', () => {
     'void',
     'ender_pearl',
     'poison',
+    'wither',
     'on_fire',
     'generic',
   ] as const)('leaves %s damage unmitigated by full iron armour', (cause) => {
