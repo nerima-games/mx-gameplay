@@ -2301,22 +2301,47 @@ const runMobSimulation = (
   for (const entity of tickRoster.entities) {
     if (blastFaultEntityIds.has(entity.id)) faultedEntities.set(entity.id, entity)
   }
-  const blastRoster = {
+  let blastRoster = {
     ...blast.roster,
     entities: blast.roster.entities.filter(({ id }) => !blastFaultEntityIds.has(id)),
   }
-  const sensedPositions = new Map(tickRoster.entities.map(({ id, feetPosition }) => [id, feetPosition]))
+  let squidFacts = daylightFacts
+  if (movementWindow !== undefined && blastRoster.entities.some(({ kind }) => kind === 'squid')) {
+    const sensed = yield* undeadDaylightFacts(
+      { ...blastRoster, entities: blastRoster.entities.filter(({ kind }) => kind === 'squid') },
+      movementWindow, store, daytime, dimension,
+    )
+    squidFacts = sensed.facts
+    const faultIds = new Set(sensed.faults.map(({ entityId }) => entityId))
+    for (const fault of sensed.faults) {
+      if ('failure' in fault) yield* recordEntityWorldDataFault(state, 'UndeadDaylight', fault.failure, fault.entityId)
+      else yield* recordGameplayEntityStageFault(state, {
+        _tag: 'WorldDataFailure', source: 'UndeadDaylight',
+        operation: fault.operation, position: fault.position, reason: fault.reason,
+      })
+    }
+    for (const entity of tickRoster.entities) {
+      if (faultIds.has(entity.id)) faultedEntities.set(entity.id, entity)
+    }
+    blastRoster = { ...blastRoster, entities: blastRoster.entities.filter(({ id }) => !faultIds.has(id)).map((entity) => {
+      if (entity.kind !== 'squid') return entity
+      const snapshot = isHostileMobSnapshot(entity.behaviour) ? entity.behaviour : undefined
+      const behaviour = snapshot?.behaviour ?? entity.behaviour
+      if (behaviour?._tag !== 'EcosystemMob') return entity
+      const after = squidFacts.get(entity.id)
+      const before = daylightFacts.get(entity.id)
+      if (after?.inWater !== true && !(after?.inWater === false && before?.inWater === true)) return entity
+      const updated = { ...behaviour, squidDryTicks: NonNegativeTickCount(after.inWater ? 0 : 1) }
+      return { ...entity, behaviour: snapshot === undefined ? updated : { ...snapshot, behaviour: updated } }
+    }) }
+  }
   const undeadBurnHits: ReadonlyArray<MobDamageHit> = blastRoster.entities.flatMap<MobDamageHit>((entity) => {
     const behaviour = isHostileMobSnapshot(entity.behaviour) ? entity.behaviour.behaviour : entity.behaviour
     if (entity.kind === 'bee' && behaviour?._tag === 'EcosystemMob' && behaviour.beeStingTicks === 0) {
       return [{ id: entity.id, damage: { amount: Number(entity.healthPoints), cause: 'generic' } }]
     }
     if (entity.kind === 'squid' && behaviour?._tag === 'EcosystemMob' && (behaviour.squidDryTicks ?? 0) >= 300) {
-      const sensed = sensedPositions.get(entity.id)
-      const feet = entity.feetPosition
-      if (sensed !== undefined && daylightFacts.get(entity.id)?.inWater === false &&
-        Math.floor(sensed.x) === Math.floor(feet.x) && Math.floor(sensed.y) === Math.floor(feet.y) &&
-        Math.floor(sensed.z) === Math.floor(feet.z)) {
+      if (squidFacts.get(entity.id)?.inWater === false) {
         return [{ id: entity.id, damage: { amount: Number(entity.healthPoints), cause: 'generic' } }]
       }
     }
