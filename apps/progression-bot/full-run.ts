@@ -7,7 +7,7 @@ import { isNight, PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, time
 import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { Effect } from 'effect'
 import { constructShelter } from '../../scripts/balance/shelter.js'
-import { afloat, attackerInReach, decideEat, decideFetchWater, decideFlee, decidePack, decideReturnTo, decideEyes, decideTakeCover, joinedBy, leaveQuarry, decideLeaveNether, decideSparePickaxe, decideSpareSwords, decideStockMeat, decideStockNetherMeat, decideStrike, cookedMeat, FED_HUNGER, forgetStairs, isArmed, keepStairs, nearestThreat, nextElementMemory, resumeElement, resumePhases, wantsSparePickaxe, decideRetreat, turnStairs, type Chore } from '../../src/autopilot/chores.js'
+import { afloat, attackerInReach, decideEat, decideFetchWater, decideFlee, decidePack, decideReturnTo, decideEyes, decideTakeCover, joinedBy, leaveQuarry, decideLeaveNether, decideSparePickaxe, decideSpareSwords, decideIronArmor, decideStockMeat, decideStockNetherMeat, decideStrike, cookedMeat, FED_HUNGER, forgetStairs, isArmed, keepStairs, nearestThreat, nextElementMemory, resumeElement, resumePhases, wantsSparePickaxe, decideRetreat, turnStairs, type Chore } from '../../src/autopilot/chores.js'
 import { startAutopilot, type AutopilotMemory, type AutopilotObjective } from '../../src/autopilot/decide.js'
 import { HEADINGS, stairStep, type Heading } from '../../src/autopilot/dig.js'
 import { COMPANY_DISTANCE, countKill, ExplorationDistance, shunEndermen, startExploration } from '../../src/autopilot/explore.js'
@@ -23,14 +23,14 @@ import { countBlows } from './blows.js'
 import { makeBotSession, runProgressionBot, type BotSession } from './main.js'
 import { CREEPER_DISTANCE } from './walk.js'
 
-export type RunElement = GoalStageId | 'first-night' | 'stock-meat' | 'stock-nether-meat' | 'pack' | 'fetch-water' | 'spare-swords' | 'eyes' | 'leave-nether'
+export type RunElement = GoalStageId | 'first-night' | 'stock-meat' | 'stock-nether-meat' | 'pack' | 'fetch-water' | 'iron-armor' | 'spare-swords' | 'eyes' | 'leave-nether'
 
 const stage = (id: string): GoalStageId => GoalStageId(id)
 
 export const RUN_ELEMENTS: ReadonlyArray<RunElement> = [
   stage('stone-pickaxe'), stage('stone-sword'), stage('cook-meat'), 'pack',
   stage('shelter-or-bed'), 'first-night', 'stock-meat', 'pack',
-  stage('iron-pickaxe'), stage('bucket'), 'spare-swords', 'fetch-water', stage('diamond-pickaxe'), stage('obsidian'), stage('flint-and-steel'),
+  stage('iron-pickaxe'), stage('bucket'), 'iron-armor', 'spare-swords', 'fetch-water', stage('diamond-pickaxe'), stage('obsidian'), stage('flint-and-steel'),
   'stock-nether-meat', stage('enter-nether'), stage('blaze-rods'), stage('ender-pearls'), 'eyes', 'leave-nether',
   stage('insert-eye'), stage('enter-end'), stage('defeat-dragon'), stage('return-portal'),
 ]
@@ -38,7 +38,7 @@ export const RUN_ELEMENTS: ReadonlyArray<RunElement> = [
 /** What is only worth doing until the first night: wool for a bed, and wood while trees are at hand. The wood is seen to again later. */
 const EVENING: ReadonlyArray<RunElement> = ['pack', stage('shelter-or-bed')]
 
-const CHORES: Readonly<Record<string, Chore>> = { 'stock-meat': decideStockMeat, 'stock-nether-meat': decideStockNetherMeat, pack: decidePack, 'fetch-water': decideFetchWater, 'spare-swords': decideSpareSwords, eyes: decideEyes, 'leave-nether': decideLeaveNether }
+const CHORES: Readonly<Record<string, Chore>> = { 'stock-meat': decideStockMeat, 'stock-nether-meat': decideStockNetherMeat, pack: decidePack, 'fetch-water': decideFetchWater, 'iron-armor': decideIronArmor, 'spare-swords': decideSpareSwords, eyes: decideEyes, 'leave-nether': decideLeaveNether }
 
 /** The shelter has to be closed before night, and building it takes a while. */
 const SHELTER_LEAD_TICKS = 1200
@@ -275,6 +275,7 @@ export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi
       : element === 'stock-meat' || element === 'stock-nether-meat' ? meal
       : element === 'pack' ? { start: stage('logs'), end: stage('logs') }
       : element === 'fetch-water' ? { start: stage('bucket'), end: stage('bucket') }
+      : element === 'iron-armor' ? { start: stage('iron-pickaxe'), end: stage('iron-pickaxe') }
       : element === 'spare-swords' ? { start: stage('stone-sword'), end: stage('stone-sword') }
       : element === 'eyes' ? { start: stage('ender-pearls'), end: stage('ender-pearls') }
       : element === 'leave-nether' ? { start: stage('insert-eye'), end: stage('insert-eye') }
