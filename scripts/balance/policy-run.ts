@@ -12,6 +12,7 @@ import { craftWoodenPickaxe } from './crafting.js'
 import type { BalanceEffectRunner } from './simulator.js'
 import type { Observation, Trial } from './progression.js'
 import type { PolicyShard } from './shards.js'
+import type { GoalWatch } from './goal-watch.js'
 
 export const collectPolicyShard = async (
   start: number,
@@ -34,8 +35,8 @@ const emptyTrial = (seed: number, reason: string): Trial => ({
   seed, trialId: `seed-${seed}`, complete: false,
   goals: {
     'first-log': unmeasurable(reason), 'first-night': unmeasurable(reason),
-    'wooden-pickaxe': unmeasurable(reason), 'stone-tools': unmeasurable('石材の探索・採掘経路が未実装'),
-    'first-cooked-food': unmeasurable('食料・燃料の探索と調理経路が未実装'), 'first-iron': unmeasurable('鉄鉱石・燃料の探索と精錬経路が未実装'), bed: unmeasurable('羊毛の探索・取得経路が未実装'),
+    'wooden-pickaxe': unmeasurable(reason), 'stone-tools': unmeasurable(reason),
+    'first-cooked-food': unmeasurable(reason), 'first-iron': unmeasurable(reason), bed: unmeasurable(reason),
   },
   nightEndTick: unmeasurable(reason), damageBeforeDusk: unmeasurable(reason),
   shelterDeath: unavailableDeath(reason), exposedDeath: unavailableDeath(reason),
@@ -68,8 +69,11 @@ export const runWithSeedDeadline = async <A>(run: (signal: AbortSignal) => Promi
   }
 }
 
-export const measurePolicySeed = async (seed: number, policy: PolicyShard['policy'], runEffect: BalanceEffectRunner): Promise<PolicyShard['trials'][number]> => {
+export type SeedRunner = (seed: number, policy: PolicyShard['policy'], onWatch: (watch: GoalWatch) => void) => Effect.Effect<PolicyShard['trials'][number], unknown>
+
+export const measurePolicySeed = async (seed: number, policy: PolicyShard['policy'], runEffect: BalanceEffectRunner, runSeed?: SeedRunner): Promise<PolicyShard['trials'][number]> => {
   let liveRuntime: HeadlessRuntime | undefined
+  let goalWatch: GoalWatch | undefined
   let knownDamage = 0
   const interruptedTrial = async (reason: string): Promise<Trial> => {
     if (liveRuntime !== undefined) {
@@ -77,9 +81,20 @@ export const measurePolicySeed = async (seed: number, policy: PolicyShard['polic
       if (Result.isSuccess(snapshot) && snapshot.success.status === 'partial') knownDamage = Math.max(knownDamage, snapshot.success.value)
     }
     const base = emptyTrial(seed, reason)
+    if (goalWatch !== undefined) {
+      const snapshot = await runEffect(Effect.result(goalWatch.report(reason)))
+      if (Result.isSuccess(snapshot)) {
+        const damage = snapshot.success.damageBeforeDusk
+        if ((damage.status === 'observed' || damage.status === 'partial') && damage.value > 0) return { ...base, damageBeforeDusk: { status: 'partial', value: damage.value, reason } }
+      }
+    }
     return knownDamage > 0 ? { ...base, damageBeforeDusk: { status: 'partial', value: knownDamage, reason } } : base
   }
   try {
+    if (runSeed !== undefined) {
+      const outcome = await runWithSeedDeadline((signal) => runEffect(runSeed(seed, policy, (watch) => { goalWatch = watch; liveRuntime = watch.runtime }), { signal }), SEED_DEADLINE_MS)
+      return outcome.status === 'timeout' ? { seed, status: 'timeout', observation: await interruptedTrial('15 minute observation limit exceeded') } : outcome.value
+    }
     const outcome = await runWithSeedDeadline((signal) => runEffect(Effect.gen(function* () {
       const world = yield* makeGeneratedWorld<MobBehaviour>({ seed })
       const spawn = (yield* world.player.pose).feetPosition
