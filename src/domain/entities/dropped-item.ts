@@ -17,6 +17,8 @@ import {
   type TextComponent,
   isTextComponent,
   isDamageResistantComponent,
+  ResourceLocation,
+  TagLocation,
   itemStackFromUnknown,
   type DamageResistantComponent,
   type ItemType,
@@ -74,8 +76,8 @@ export type DroppedItemLavaProperties = Readonly<{
   item: ItemType
   /** null means the default component was explicitly removed. */
   damageResistant?: DamageResistantComponent | null
-  /** Resolved damage-type members, keyed by namespaced tag including '#'. */
-  damageTypeTags?: Readonly<Record<string, ReadonlyArray<string>>>
+  /** Resolved damage-type members, keyed by tag including '#'; the selected tag may not have duplicate vanilla aliases. */
+  damageTypeTags?: Readonly<Record<TagLocation, ReadonlyArray<ResourceLocation>>>
 }>
 
 const DEFAULT_LAVA_RESISTANT_ITEMS: ReadonlySet<ItemType> = new Set([
@@ -87,6 +89,7 @@ const DEFAULT_LAVA_RESISTANT_ITEMS: ReadonlySet<ItemType> = new Set([
 const lavaContactPointSchema = Schema.Struct({ x: Schema.Finite, y: Schema.Finite, z: Schema.Finite })
 const lavaContactVolumesSchema = Schema.Array(Schema.Struct({ min: lavaContactPointSchema, max: lavaContactPointSchema }))
 const damageTypeTagsSchema = Schema.Record(Schema.String, Schema.Array(Schema.String))
+const isLavaDamageType = (type: string): boolean => type === 'lava' || type === 'minecraft:lava'
 
 /** Tests the item hitbox against loaded lava volumes; unknown damage tags never produce a despawn. */
 export const droppedItemLavaContact = (
@@ -95,7 +98,7 @@ export const droppedItemLavaContact = (
   properties: DroppedItemLavaProperties,
 ): Readonly<{ _tag: 'Keep' }> | Readonly<{ _tag: 'Despawn'; reason: 'lava' }> |
   Readonly<{ _tag: 'InvalidInput'; field: 'feetPosition' | 'lavaVolumes' | 'properties' }> |
-  Readonly<{ _tag: 'UnresolvedDamageTypeTag'; tag: string }> => {
+  Readonly<{ _tag: 'UnresolvedDamageTypeTag'; tag: TagLocation }> => {
   const positionResult = Schema.decodeUnknownResult(lavaContactPointSchema)(feetPosition)
   if (Result.isFailure(positionResult)) return { _tag: 'InvalidInput', field: 'feetPosition' }
   const volumesResult = Schema.decodeUnknownResult(lavaContactVolumesSchema)(lavaVolumes)
@@ -114,6 +117,10 @@ export const droppedItemLavaContact = (
     properties.damageTypeTags === undefined ? {} : properties.damageTypeTags,
   )
   if (Result.isFailure(tagsResult)) return { _tag: 'InvalidInput', field: 'properties' }
+  if (Object.entries(tagsResult.success).some(([tag, members]) =>
+    !TagLocation.is(tag) || members.some((member) => !ResourceLocation.is(member)))) {
+    return { _tag: 'InvalidInput', field: 'properties' }
+  }
   const at = positionResult.success
   const overlaps = volumes.some(({ min, max }) =>
     at.x + 0.125 > min.x && at.x - 0.125 < max.x &&
@@ -127,14 +134,22 @@ export const droppedItemLavaContact = (
       : { _tag: 'Despawn', reason: 'lava' }
   }
   const types = properties.damageResistant.types
-  if (typeof types !== 'string') return types.some((type) => type === 'minecraft:lava')
+  if (typeof types !== 'string') return types.some(isLavaDamageType)
     ? { _tag: 'Keep' }
     : { _tag: 'Despawn', reason: 'lava' }
-  if (types === 'minecraft:lava' || types === '#minecraft:is_fire') return { _tag: 'Keep' }
-  if (!types.startsWith('#')) return { _tag: 'Despawn', reason: 'lava' }
-  const members = tagsResult.success[types]
+  if (isLavaDamageType(types) || types === '#is_fire' || types === '#minecraft:is_fire') return { _tag: 'Keep' }
+  if (!TagLocation.is(types)) return { _tag: 'Despawn', reason: 'lava' }
+  const alternate = types.startsWith('#minecraft:')
+    ? `#${types.slice('#minecraft:'.length)}`
+    : types.includes(':') ? undefined : `#minecraft:${types.slice(1)}`
+  const directMembers = tagsResult.success[types]
+  const alternateMembers = alternate === undefined ? undefined : tagsResult.success[alternate]
+  if (directMembers !== undefined && alternateMembers !== undefined) {
+    return { _tag: 'InvalidInput', field: 'properties' }
+  }
+  const members = directMembers === undefined ? alternateMembers : directMembers
   if (members === undefined) return { _tag: 'UnresolvedDamageTypeTag', tag: types }
-  return members.includes('minecraft:lava') ? { _tag: 'Keep' } : { _tag: 'Despawn', reason: 'lava' }
+  return members.some(isLavaDamageType) ? { _tag: 'Keep' } : { _tag: 'Despawn', reason: 'lava' }
 }
 
 export type DroppedItemComponentRemainder = Omit<ItemComponents, 'customName' | 'enchantments'>

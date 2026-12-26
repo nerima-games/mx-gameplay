@@ -47,7 +47,10 @@ describe('dropped item lava contact', () => {
       .toStrictEqual({ _tag: 'InvalidInput', field: 'lavaVolumes' })
     const position = { x: 0.5, y: 0, z: 0.5 }
     for (const properties of [null, { item: 'unknown' }, { item: 'stone', damageResistant: {} },
-      { item: 'stone', damageTypeTags: null }]) {
+      { item: 'stone', damageTypeTags: null },
+      { item: 'stone', damageTypeTags: { invalid: ['minecraft:lava'] } },
+      { item: 'stone', damageTypeTags: { '#example:protected': ['!invalid'] } },
+      { item: 'stone', damageTypeTags: { '#example:protected': ['#example:protected'] } }]) {
       expect(droppedItemLavaContact(position, [lava], properties as never))
         .toStrictEqual({ _tag: 'InvalidInput', field: 'properties' })
     }
@@ -64,6 +67,8 @@ describe('dropped item lava contact', () => {
     expect(DAMAGE_TYPE_DEFINITIONS.lava.kind).toBe('fire')
     const lavaOnly = Result.getOrThrow(damageResistantComponent([ResourceLocation('minecraft:lava')]))
     const directLava = Result.getOrThrow(damageResistantComponent(ResourceLocation('minecraft:lava')))
+    const shortLava = Result.getOrThrow(damageResistantComponent(ResourceLocation('lava')))
+    const shortFire = Result.getOrThrow(damageResistantComponent(TagLocation('#is_fire')))
     const otherList = Result.getOrThrow(damageResistantComponent([ResourceLocation('minecraft:fall')]))
     const explosion = Result.getOrThrow(damageResistantComponent(ResourceLocation('minecraft:explosion')))
     expect(droppedItemLavaContact(at, lava, { item: 'netherite_ingot' })).toStrictEqual({ _tag: 'Keep' })
@@ -76,6 +81,8 @@ describe('dropped item lava contact', () => {
     expect(droppedItemLavaContact(at, lava, { ...stone, damageResistant: fire })).toStrictEqual({ _tag: 'Keep' })
     expect(droppedItemLavaContact(at, lava, { ...stone, damageResistant: lavaOnly })).toStrictEqual({ _tag: 'Keep' })
     expect(droppedItemLavaContact(at, lava, { ...stone, damageResistant: directLava })).toStrictEqual({ _tag: 'Keep' })
+    expect(droppedItemLavaContact(at, lava, { ...stone, damageResistant: shortLava })).toStrictEqual({ _tag: 'Keep' })
+    expect(droppedItemLavaContact(at, lava, { ...stone, damageResistant: shortFire })).toStrictEqual({ _tag: 'Keep' })
     expect(droppedItemLavaContact(at, lava, { ...stone, damageResistant: otherList }))
       .toStrictEqual({ _tag: 'Despawn', reason: 'lava' })
     expect(droppedItemLavaContact(at, lava, { item: 'netherite_ingot', damageResistant: explosion }))
@@ -94,10 +101,35 @@ describe('dropped item lava contact', () => {
     expect(droppedItemLavaContact(at, lava, { ...stone, damageResistant: resistance }))
       .toStrictEqual({ _tag: 'UnresolvedDamageTypeTag', tag: '#example:protected' })
     expect(droppedItemLavaContact(at, lava, {
-      ...stone, damageResistant: resistance, damageTypeTags: { '#example:protected': ['minecraft:lava'] },
+      ...stone, damageResistant: resistance,
+      damageTypeTags: { [TagLocation('#example:protected')]: [ResourceLocation('minecraft:lava')] },
     })).toStrictEqual({ _tag: 'Keep' })
     expect(droppedItemLavaContact(at, lava, {
-      ...stone, damageResistant: resistance, damageTypeTags: { '#example:protected': ['minecraft:fall'] },
+      ...stone, damageResistant: resistance,
+      damageTypeTags: { [TagLocation('#example:protected')]: [ResourceLocation('lava')] },
+    })).toStrictEqual({ _tag: 'Keep' })
+    expect(droppedItemLavaContact(at, lava, {
+      ...stone, damageResistant: resistance,
+      damageTypeTags: { [TagLocation('#example:protected')]: [ResourceLocation('minecraft:fall')] },
     })).toStrictEqual({ _tag: 'Despawn', reason: 'lava' })
+    const shortTag = Result.getOrThrow(damageResistantComponent(TagLocation('#protected')))
+    const longTag = Result.getOrThrow(damageResistantComponent(TagLocation('#minecraft:protected')))
+    expect(droppedItemLavaContact(at, lava, { ...stone, damageResistant: shortTag }))
+      .toStrictEqual({ _tag: 'UnresolvedDamageTypeTag', tag: '#protected' })
+    expect(droppedItemLavaContact(at, lava, {
+      ...stone, damageResistant: shortTag,
+      damageTypeTags: { [TagLocation('#minecraft:protected')]: [ResourceLocation('lava')] },
+    })).toStrictEqual({ _tag: 'Keep' })
+    expect(droppedItemLavaContact(at, lava, {
+      ...stone, damageResistant: longTag,
+      damageTypeTags: { [TagLocation('#protected')]: [ResourceLocation('lava')] },
+    })).toStrictEqual({ _tag: 'Keep' })
+    expect(droppedItemLavaContact(at, lava, {
+      ...stone, damageResistant: shortTag,
+      damageTypeTags: {
+        [TagLocation('#protected')]: [ResourceLocation('lava')],
+        [TagLocation('#minecraft:protected')]: [ResourceLocation('fall')],
+      },
+    })).toStrictEqual({ _tag: 'InvalidInput', field: 'properties' })
   })
 })
