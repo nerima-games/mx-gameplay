@@ -7,7 +7,7 @@ import { EYE_LEVEL_OFFSET } from '../../src/domain/in-memory-player.js'
 import type { HeadlessRuntime } from '../../src/headless/runtime.js'
 import { GAMEPLAY_DROPPED_ITEMS_OWNER_ID, GAMEPLAY_ENTITIES_OWNER_ID, GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../../src/stages/gameplay-owner-registrations.js'
 import { PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, type StorageLocation } from '@nerima-games/mc-sim'
-import { selectHeadless } from '../../src/headless/inventory-move.js'
+import { equipHeadless, selectHeadless } from '../../src/headless/inventory-move.js'
 import { requestBlockMining, requestDroppedItemPickup, resolveTargetedBlock } from '../../src/stages/registration-core.js'
 import { takeMined } from '../../scripts/balance/take-mined.js'
 import { executeCraftSmelt } from './craft-smelt.js'
@@ -35,6 +35,11 @@ export const executeHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegi
     if (selection._tag !== 'Selected') return { _tag: 'Failed', reason: selection._tag } as const
     state.select(selection.location)
     return { _tag: 'Completed', selected: selection.location } as const
+  }
+  if (intent._tag === 'Equip') {
+    const equipped = yield* equipHeadless(runtime, intent.location)
+    if (equipped._tag === 'Equipped') return { _tag: 'Completed' } as const
+    return equipped._tag === 'Failed' ? { _tag: 'Failed', reason: 'Unavailable', cause: equipped.cause } as const : { _tag: 'Failed', reason: 'Unavailable' } as const
   }
   if (intent._tag === 'Craft' || intent._tag === 'Smelt') return yield* executeCraftSmelt(runtime, stores, intent)
   if (intent._tag === 'Place') return yield* placeHeadless(runtime, stores, intent, state.selected())
