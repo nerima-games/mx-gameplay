@@ -16,7 +16,11 @@ import {
   type ItemComponents,
   type TextComponent,
   isTextComponent,
+  isDamageResistantComponent,
+  ResourceLocation,
+  TagLocation,
   itemStackFromUnknown,
+  type DamageResistantComponent,
   type ItemType,
   type Position,
   type WorldRevision,
@@ -65,6 +69,88 @@ import {
 import { withoutPickupDelays } from './dropped-item-merge.js'
 
 export const DROPPED_ITEM_PICKUP_RADIUS = 1.5
+
+type LavaContactPoint = Readonly<{ x: number; y: number; z: number }>
+type LavaContactVolume = Readonly<{ min: LavaContactPoint; max: LavaContactPoint }>
+export type DroppedItemLavaProperties = Readonly<{
+  item: ItemType
+  /** null means the default component was explicitly removed. */
+  damageResistant?: DamageResistantComponent | null
+  /** Resolved damage-type members, keyed by tag including '#'; the selected tag may not have duplicate vanilla aliases. */
+  damageTypeTags?: Readonly<Record<TagLocation, ReadonlyArray<ResourceLocation>>>
+}>
+
+const DEFAULT_LAVA_RESISTANT_ITEMS: ReadonlySet<ItemType> = new Set([
+  'netherite_axe', 'netherite_boots', 'netherite_chestplate', 'netherite_helmet',
+  'netherite_hoe', 'netherite_ingot', 'netherite_leggings', 'netherite_pickaxe',
+  'netherite_scrap', 'netherite_shovel', 'netherite_sword',
+])
+
+const lavaContactPointSchema = Schema.Struct({ x: Schema.Finite, y: Schema.Finite, z: Schema.Finite })
+const lavaContactVolumesSchema = Schema.Array(Schema.Struct({ min: lavaContactPointSchema, max: lavaContactPointSchema }))
+const damageTypeTagsSchema = Schema.Record(Schema.String, Schema.Array(Schema.String))
+const isLavaDamageType = (type: string): boolean => type === 'lava' || type === 'minecraft:lava'
+
+/** Tests the item hitbox against loaded lava volumes; unknown damage tags never produce a despawn. */
+export const droppedItemLavaContact = (
+  feetPosition: LavaContactPoint,
+  lavaVolumes: ReadonlyArray<LavaContactVolume>,
+  properties: DroppedItemLavaProperties,
+): Readonly<{ _tag: 'Keep' }> | Readonly<{ _tag: 'Despawn'; reason: 'lava' }> |
+  Readonly<{ _tag: 'InvalidInput'; field: 'feetPosition' | 'lavaVolumes' | 'properties' }> |
+  Readonly<{ _tag: 'UnresolvedDamageTypeTag'; tag: TagLocation }> => {
+  const positionResult = Schema.decodeUnknownResult(lavaContactPointSchema)(feetPosition)
+  if (Result.isFailure(positionResult)) return { _tag: 'InvalidInput', field: 'feetPosition' }
+  const volumesResult = Schema.decodeUnknownResult(lavaContactVolumesSchema)(lavaVolumes)
+  if (Result.isFailure(volumesResult)) return { _tag: 'InvalidInput', field: 'lavaVolumes' }
+  const volumes = volumesResult.success
+  if (volumes.some(({ min, max }) => min.x >= max.x || min.y >= max.y || min.z >= max.z)) {
+    return { _tag: 'InvalidInput', field: 'lavaVolumes' }
+  }
+  if (typeof properties !== 'object' || properties === null ||
+    !ITEM_TYPES.some((item) => item === properties.item) ||
+    (properties.damageResistant !== undefined && properties.damageResistant !== null &&
+      !isDamageResistantComponent(properties.damageResistant))) {
+    return { _tag: 'InvalidInput', field: 'properties' }
+  }
+  const tagsResult = Schema.decodeUnknownResult(damageTypeTagsSchema)(
+    properties.damageTypeTags === undefined ? {} : properties.damageTypeTags,
+  )
+  if (Result.isFailure(tagsResult)) return { _tag: 'InvalidInput', field: 'properties' }
+  if (Object.entries(tagsResult.success).some(([tag, members]) =>
+    !TagLocation.is(tag) || members.some((member) => !ResourceLocation.is(member)))) {
+    return { _tag: 'InvalidInput', field: 'properties' }
+  }
+  const at = positionResult.success
+  const overlaps = volumes.some(({ min, max }) =>
+    at.x + 0.125 > min.x && at.x - 0.125 < max.x &&
+    at.y + 0.25 > min.y && at.y < max.y &&
+    at.z + 0.125 > min.z && at.z - 0.125 < max.z)
+  if (!overlaps) return { _tag: 'Keep' }
+  if (properties.damageResistant === null) return { _tag: 'Despawn', reason: 'lava' }
+  if (properties.damageResistant === undefined) {
+    return DEFAULT_LAVA_RESISTANT_ITEMS.has(properties.item)
+      ? { _tag: 'Keep' }
+      : { _tag: 'Despawn', reason: 'lava' }
+  }
+  const types = properties.damageResistant.types
+  if (typeof types !== 'string') return types.some(isLavaDamageType)
+    ? { _tag: 'Keep' }
+    : { _tag: 'Despawn', reason: 'lava' }
+  if (isLavaDamageType(types) || types === '#is_fire' || types === '#minecraft:is_fire') return { _tag: 'Keep' }
+  if (!TagLocation.is(types)) return { _tag: 'Despawn', reason: 'lava' }
+  const alternate = types.startsWith('#minecraft:')
+    ? `#${types.slice('#minecraft:'.length)}`
+    : types.includes(':') ? undefined : `#minecraft:${types.slice(1)}`
+  const directMembers = tagsResult.success[types]
+  const alternateMembers = alternate === undefined ? undefined : tagsResult.success[alternate]
+  if (directMembers !== undefined && alternateMembers !== undefined) {
+    return { _tag: 'InvalidInput', field: 'properties' }
+  }
+  const members = directMembers === undefined ? alternateMembers : directMembers
+  if (members === undefined) return { _tag: 'UnresolvedDamageTypeTag', tag: types }
+  return members.some(isLavaDamageType) ? { _tag: 'Keep' } : { _tag: 'Despawn', reason: 'lava' }
+}
 
 export type DroppedItemComponentRemainder = Omit<ItemComponents, 'customName' | 'enchantments'>
 
