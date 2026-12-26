@@ -100,6 +100,7 @@
     {"file":"src/domain/interactions/place-from-hotbar-slot.ts","catalogIds":["D-02","D-28"]},
     {"file":"src/domain/interactions/place-mushroom-light.ts","catalogIds":["D-02"]},
     {"file":"src/domain/interactions/place-sugar-cane-water.ts","catalogIds":["D-02"]},
+    {"file":"src/domain/interactions/place-water-plant.ts","catalogIds":["D-02"]},
     {"file":"src/domain/interactions/plant-crop.ts","catalogIds":["D-03"]},
     {"file":"src/domain/interactions/right-click-target.ts","catalogIds":["D-04"]},
     {"file":"src/domain/interactions/throw-ender-pearl.ts","catalogIds":["D-04"]},

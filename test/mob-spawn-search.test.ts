@@ -543,11 +543,14 @@ describe('the spawn ring', () => {
       expect(SPAWN_RING_RADIUS_STEPS[SPAWN_RING_RADII - 1]).toBe(MAX_SPAWN_DISTANCE_BLOCKS - SPAWN_RING_RADIUS_INSET_BLOCKS)
 
       const { found } = yield* searchIn(FLOORED_WORLD, RESIDENT_CHUNKS)
-      const rotation = rollAt(drawRolls(1, SPAWN_SEARCH_ROLLS), 0)
+      const rolls = drawRolls(1, SPAWN_SEARCH_ROLLS)
+      const rotation = rollAt(rolls, 0)
+      const first = Math.floor((rotation + rollAt(rolls, SPAWN_RING_CELLS)) % 1 * SPAWN_RING_CELLS)
 
       expect(found.attempts.length).toBe(SPAWN_RING_CELLS)
 
-      for (const [cellIndex, attempt] of found.attempts.entries()) {
+      for (const [index, attempt] of found.attempts.entries()) {
+        const cellIndex = (first + index) % SPAWN_RING_CELLS
         const angleIndex = Math.floor(cellIndex / SPAWN_RING_RADII)
         const radiusIndex = cellIndex % SPAWN_RING_RADII
         const expected = referenceRingPosition(angleIndex, radiusIndex, rotation)
@@ -1158,6 +1161,39 @@ describe('the search’s randomness', () => {
         attempts.map((attempt) => `${String(attempt.feetPosition.x)},${String(attempt.feetPosition.z)}`)
 
       expect(cellsOf(first.found.attempts)).not.toStrictEqual(cellsOf(second.found.attempts))
+    }),
+  )
+
+  it.effect.each(['hostile', 'passive'] as const)('offers a %s candidate first from every side and at every distance', (mode) =>
+    Effect.gen(function* () {
+      const searches = 400
+      const { api } = yield* makeChunkStoreDouble(FLOORED_WORLD, RESIDENT_CHUNKS)
+      const chunks = new Map<string, ReadonlyChunkWithBlockStates | undefined>()
+      const store: typeof api = {
+        ...api,
+        peek: (coord) => Effect.gen(function* () {
+          const key = `${coord.cx},${coord.cz}`
+          if (!chunks.has(key)) chunks.set(key, yield* api.peek(coord))
+          return chunks.get(key)
+        }),
+      }
+      const sides = new Map<string, number>()
+      const distances = new Map<number, number>()
+      for (let seed = 1; seed <= searches; seed += 1) {
+        const found = yield* searchSpawnCandidates(store, PLAYER, MIDNIGHT, RandomSeed(seed), 'overworld', mode)
+        const { feetPosition } = found.attempts[0]!
+        const dx = feetPosition.x - PLAYER.x, dz = feetPosition.z - PLAYER.z
+        const side = Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? 'east' : 'west') : dz > 0 ? 'south' : 'north'
+        sides.set(side, (sides.get(side) ?? 0) + 1)
+        const away = Math.hypot(dx, dz)
+        const step = SPAWN_RING_RADIUS_STEPS.reduce((best, radius, index) => Math.abs(radius - away) < Math.abs(SPAWN_RING_RADIUS_STEPS[best]! - away) ? index : best, 0)
+        distances.set(step, (distances.get(step) ?? 0) + 1)
+      }
+      // A quarter each on average; a tenth is far below what chance allows.
+      expect([...sides.keys()].sort()).toStrictEqual(['east', 'north', 'south', 'west'])
+      for (const count of sides.values()) expect(count).toBeGreaterThan(searches / 10)
+      expect([...distances.keys()].sort()).toStrictEqual([0, 1, 2, 3])
+      for (const count of distances.values()) expect(count).toBeGreaterThan(searches / 10)
     }),
   )
 

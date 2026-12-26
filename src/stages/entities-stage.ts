@@ -79,7 +79,6 @@ import {
   WorldRevisionConflict,
   addExperience,
   applyDamage as applyVitalsDamage,
-  damageAt,
   emptyPlayerStorage,
   ARROW_PROFILE,
   raycastArrowBlock,
@@ -1359,7 +1358,14 @@ const resolveMobProjectileImpactsOnce = (
         })).state
       }
       if (prepared.shield.durabilityDamage > 0) {
-        storage = damageAt(storage, { _tag: 'Equipment', slot: 'offhand' }, prepared.shield.durabilityDamage).storage
+        const wear: EquipmentWear = yield* Effect.fromResult(damageEquipmentWithUnbreaking(
+          { storage, seed: nextRewardSeed },
+          'offhand',
+          yield* Effect.fromResult(ItemDamage.result(prepared.shield.durabilityDamage)),
+          'tool',
+        ))
+        storage = wear.storage
+        nextRewardSeed = wear.seed
         if (storage.equipment.slots.offhand?.item !== 'shield') shield = null
       }
       const projectileModifiers = statusEffectModifiers(projectileStatus ?? emptyStatusEffectState())
