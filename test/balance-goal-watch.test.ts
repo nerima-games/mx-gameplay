@@ -24,7 +24,7 @@ const open = (clock = 7200, withLog = false) => Effect.gen(function* () {
   return yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
 })
 
-const storageWith = (runtime: HeadlessRuntime, item: 'oak_log' | 'wooden_pickaxe' | 'stone_pickaxe' | 'cooked_beef' | 'cooked_porkchop' | 'cooked_chicken' | 'cooked_mutton' | 'iron_ingot' | 'bed') => Effect.gen(function* () {
+const storageWith = (runtime: HeadlessRuntime, item: 'oak_log' | 'spruce_log' | 'jungle_log' | 'acacia_log' | 'wooden_pickaxe' | 'stone_pickaxe' | 'cooked_beef' | 'cooked_porkchop' | 'cooked_chicken' | 'cooked_mutton' | 'iron_ingot' | 'bed') => Effect.gen(function* () {
   const { state } = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)
   return { ...state, inventory: { ...state.inventory, slots: state.inventory.slots.map((slot, index) => index === 0 ? { item, count: 1 } as unknown as typeof slot : slot) } }
 })
@@ -50,6 +50,7 @@ const damaging = (runtime: HeadlessRuntime, events: ReadonlyArray<never>): Headl
 describe('goal watch', () => {
   const items: ReadonlyArray<readonly [TimedGoal, Parameters<typeof storageWith>[1]]> = [
     ['first-log', 'oak_log'], ['wooden-pickaxe', 'wooden_pickaxe'], ['stone-tools', 'stone_pickaxe'],
+    ['first-log', 'spruce_log'], ['first-log', 'jungle_log'], ['first-log', 'acacia_log'],
     ['first-cooked-food', 'cooked_beef'], ['first-cooked-food', 'cooked_porkchop'], ['first-cooked-food', 'cooked_chicken'], ['first-cooked-food', 'cooked_mutton'],
     ['first-iron', 'iron_ingot'], ['bed', 'bed'],
   ]
