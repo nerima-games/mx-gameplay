@@ -2989,7 +2989,8 @@ describe('entities stage owner-backed MobSimulation', () => {
     expect(roster.state.entities.find(({ id }) => id === entering.id)?.behaviour).toMatchObject({ squidDryTicks: 0 })
     expect(roster.state.entities.find(({ id }) => id === falling.id)?.healthPoints).toBe(8)
     expect(roster.state.entities.find(({ id }) => id === cow.id)?.healthPoints).toBe(10)
-    for (let tick = 0; tick < 19; tick++) await harness.run(makeDeltaTimeSecs(0.05))
+    await Effect.runPromise(Effect.forEach(Array.from({ length: 19 }), () =>
+      Effect.promise(() => harness.run(makeDeltaTimeSecs(0.05))), { concurrency: 1 }))
     expect((await Effect.runPromise(strictRoster(harness.coordinator))).state.entities.find(({ id }) => id === squid.id)?.healthPoints).toBe(8)
     await harness.run(makeDeltaTimeSecs(0.05))
     expect((await Effect.runPromise(strictRoster(harness.coordinator))).state.entities.find(({ id }) => id === squid.id)?.healthPoints).toBe(6)
@@ -3002,13 +3003,30 @@ describe('entities stage owner-backed MobSimulation', () => {
       healthPoints: EntityHealthPoints(10), dimension: 'overworld',
       behaviour: { ...initialEcosystemMobState(), squidDryTicks: NonNegativeTickCount(320) },
     }
-    const harness = await Effect.runPromise(makeHarness({ entity: squid, loadedChunks: [] }))
+    const missing: MobEntity = { ...squid, id: EntityId('test:unloaded-squid-missing-time'), behaviour: initialEcosystemMobState() }
+    const harness = await Effect.runPromise(makeHarness({ entities: [squid, missing], loadedChunks: [] }))
 
     await harness.run(makeDeltaTimeSecs(0.05))
 
     const roster = await Effect.runPromise(strictRoster(harness.coordinator))
     expect(roster.state.entities.find(({ id }) => id === squid.id)?.healthPoints).toBe(10)
     expect(roster.state.entities.find(({ id }) => id === squid.id)?.behaviour).toMatchObject({ squidDryTicks: 320 })
+    expect(roster.state.entities.find(({ id }) => id === missing.id)?.healthPoints).toBe(10)
+  })
+
+  it('keeps a squid safe when its head coordinate is outside the block grid', async () => {
+    const squid: MobEntity = {
+      id: EntityId('test:out-of-grid-squid'), kind: EntityKind('squid'),
+      feetPosition: position(PositionAxis(8), PositionAxis(Number.MAX_SAFE_INTEGER), PositionAxis(4)),
+      healthPoints: EntityHealthPoints(10), dimension: 'overworld',
+      behaviour: { ...initialEcosystemMobState(), squidDryTicks: NonNegativeTickCount(320) },
+    }
+    const harness = await Effect.runPromise(makeHarness({ entity: squid }))
+
+    await harness.run(makeDeltaTimeSecs(0.05))
+
+    const after = (await Effect.runPromise(strictRoster(harness.coordinator))).state.entities.find(({ id }) => id === squid.id)
+    expect(after?.healthPoints).toBe(10)
   })
 
   it('keeps a squid in water when knockback would push it onto land', async () => {

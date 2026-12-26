@@ -2336,9 +2336,9 @@ const runMobSimulation = (
     if (entity.kind === 'bee' && behaviour?._tag === 'EcosystemMob' && behaviour.beeStingTicks === 0) {
       return [{ id: entity.id, damage: { amount: Number(entity.healthPoints), cause: 'generic' } }]
     }
-    if (entity.kind === 'squid' && behaviour?._tag === 'EcosystemMob' &&
-      (behaviour.squidDryTicks ?? 0) >= 320 && (behaviour.squidDryTicks ?? 0) % 20 === 0) {
-      if (squidFacts.get(entity.id)?.inWater === false) {
+    if (entity.kind === 'squid' && behaviour?._tag === 'EcosystemMob') {
+      const dryTicks = behaviour.squidDryTicks ?? 0
+      if (dryTicks >= 320 && dryTicks % 20 === 0 && squidFacts.get(entity.id)?.inWater === false) {
         return [{ id: entity.id, damage: { amount: 2, cause: 'generic' } }]
       }
     }
