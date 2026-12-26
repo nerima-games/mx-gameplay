@@ -441,6 +441,14 @@ describe(`C2 shield blocking (${SHIELD_FIXTURE.source}, ${SHIELD_FIXTURE.edition
     damageState: null,
   }
 
+  it('blocks all damage from a normal front hit', () => {
+    const result = Result.getOrThrow(prepareHostileAttack(intent, hostileAttackInput))
+    expect(result.shield.blocked).toBe(true)
+    expect(result.shield.blockedAmount).toBe(3.1)
+    expect(result.appliedAmount).toBe(0)
+    expect(result.damageState).toBeNull()
+  })
+
   it('disables a blocked shield for five seconds and expires at tick 115', () => {
     const first = Result.getOrThrow(prepareHostileAttackWithShieldCooldown(intent, hostileAttackInput, null, true))
     expect(first.attack.shield.blocked).toBe(true)
