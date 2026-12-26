@@ -1,7 +1,6 @@
 import {
   blockPositionKeyOf,
   FixedDurationSecs,
-  satisfiesHarvestTier,
   type BlockId,
   propertyOfBlockId,
   type BlockPosition,
@@ -179,7 +178,6 @@ export const effectiveMiningSpeed = (
     return Result.fail('invalid-speed-multiplier')
   }
   const matchingToolCategory = requirement.category !== 'none' && tool.category === requirement.category
-  const suitableTool = matchingToolCategory && satisfiesHarvestTier(requirement, tool.tier)
   const enchantments: ReadonlyArray<{ id: 'efficiency' | 'aqua_affinity'; level: EnchantmentLevelValue }> = [
     ...(tool.efficiencyLevel === undefined
       ? []
