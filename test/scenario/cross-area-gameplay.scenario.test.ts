@@ -87,6 +87,7 @@ import { makeEntityManagerDouble } from '../support/entity-manager-double'
 import { makePlayerServiceDouble } from '../support/player-service-double'
 import { runFrame, runFrames } from '../support/frame-runner'
 import { expectTenTickPickupDelay } from '../support/pickup-delay'
+import { stepOutOfPortalAndBack } from '../support/portal-walk'
 import { blockPosition, position } from '../support/coordinate-fixtures'
 import { SAND, STONE, world } from '../support/chunk-store-double'
 import type { WeatherState } from '../../src/domain/weather'
@@ -501,6 +502,7 @@ describe('cross-area gameplay scenarios through gameplayStages', () => {
       expect(outbound.state).toMatchObject({ pose: { feetPosition: { dimension: 'nether', x: 1, y: 64, z: 1 } } })
       expect((yield* drainPortalTravels(rig.state))[0]?.plan.toDimension).toBe('nether')
 
+      yield* stepOutOfPortalAndBack(rig.commit, runFrames(rig.stages, 1, delta))
       yield* runFrames(rig.stages, probeFrames, delta)
       const cooling = yield* rig.commit.coordinator.snapshot(rig.commit.playerOwnerId, Schema.Unknown)
       expect(cooling.state).toMatchObject({ pose: { feetPosition: { dimension: 'nether', x: 1, y: 64, z: 1 } } })

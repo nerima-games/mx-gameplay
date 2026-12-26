@@ -394,7 +394,7 @@ import {
   type Dimension,
   type PortalTravelPlan,
 } from '@nerima-games/mc-worldgen'
-import { OUTSIDE_PORTAL, PORTAL_ACTIVATION_SECS, type PortalDwell, stepPortalDwell } from '../domain/portal-dwell.js'
+import { OUTSIDE_PORTAL, PORTAL_ACTIVATION_SECS, PORTAL_COOLDOWN, type PortalDwell, stepPortalDwell } from '../domain/portal-dwell.js'
 import { PlayerService, type PlayerServiceApi } from '@nerima-games/mc-sim'
 import type { GameplayBlockStateWorldApi } from './gameplay-block-state-world.js'
 import {
@@ -1404,8 +1404,8 @@ export type GameplayFrameState = {
   /** Completed End crossings waiting for destination-world materialization. */
   readonly endPortalTravels: Ref.Ref<ReadonlyArray<EndPortalTravelEvent>>
   /**
-   * How long the player has stood in a portal block, or how long until one may
-   * fire again.
+   * How long the player has stood in a portal block, whether they have yet to
+   * leave the one they arrived in, or how long until one may fire again.
    *
    * STATE, AND IT IS THIS REPOSITORY'S rather than mc-sim's, which is the
    * distinction `domain/portal-dwell.ts` draws: the four-second timer is a RULE
@@ -3153,7 +3153,7 @@ const stepPortalTravel = (
       yield* Ref.set(state.portalDwell, OUTSIDE_PORTAL)
       return
     }
-    yield* Ref.set(state.portalDwell, step.dwell)
+    yield* Ref.set(state.portalDwell, PORTAL_COOLDOWN)
 
     const sourceDimension = currentPose.feetPosition.dimension
     const isEndPortal = currentBlockId !== undefined && isEndPortalBlock(currentBlockId)
