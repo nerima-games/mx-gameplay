@@ -183,6 +183,7 @@ describe('chore decisions', () => {
       expect(given(meeting(12.5, [...passage(), cube(9, 64, 8, 'cobblestone')]))).toEqual({ _tag: 'Place', target: blockPosition(9, 65, 8) })
       // Up a staircase the first cell is the next step, and the way in is over it.
       expect(given(meeting(12.5, [...passage(), cube(9, 64, 8, 'stone'), cube(9, 65, 8, 'cobblestone')]))).toEqual({ _tag: 'Place', target: blockPosition(9, 66, 8) })
+      expect(given(meeting(12.5, [...passage(), cube(9, 65, 8, 'cobblestone')]))).toEqual({ _tag: 'Place', target: blockPosition(9, 66, 8) })
       expect(given(meeting(12.5, [...passage(), ...[64, 65, 66].map((y) => cube(9, y, 8, 'stone'))]))).toBeUndefined()
       expect(given(meeting(4.5))).toEqual({ _tag: 'Place', target: blockPosition(7, 64, 8) })
     })
@@ -226,6 +227,9 @@ describe('chore decisions', () => {
       expect(given(meeting(12.5, steps), down())).toMatchObject({ _tag: 'Walk', destination: { x: 7.5, y: 63 } })
       expect(given(meeting(12.5, [...steps, cube(6, 64, 8, 'stone')]), down(50))).toMatchObject({ _tag: 'Walk', destination: { x: 7.5, y: 63 } })
       for (const y of [66, 67]) expect(given(meeting(12.5, [...steps, cube(8, y, 8, 'stone')]), down(50))).toEqual({ _tag: 'Place', target: blockPosition(9, 64, 8) })
+      // The ground over the third step on is in sight from under the open sky.
+      expect(given(meeting(12.5, [...steps, cube(5, 63, 8, 'stone')]), down(50))).toMatchObject({ _tag: 'Walk', destination: { x: 6.5, y: 62 } })
+      expect(given(meeting(9.5, [...steps, cube(5, 63, 8, 'stone'), cube(8, 67, 8, 'stone')]), down(50))).toMatchObject({ _tag: 'Walk', destination: { x: 5.5, y: 61 } })
       // At the bottom there is only the wall in front of its head.
       expect(given(meeting(12.5, [...steps, cube(7, 65, 8, 'stone')]), down(50))).toEqual({ _tag: 'Place', target: blockPosition(9, 64, 8) })
     })
