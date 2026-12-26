@@ -260,13 +260,15 @@ import {
   ENDERMAN_TELEPORT_ATTEMPTS,
   endermanTeleportCandidateCells,
   endermanTeleportUrge,
+  ENDERMAN_STARE_TELEPORT_DISTANCE_BLOCKS,
   resolveSafeEndermanTeleport,
   type EndermanSenses,
   type EndermanTeleportCell,
   type EndermanTeleportPosition,
 } from '../mob/enderman-teleport.js'
 import { explosionDamageAt, type Explosion, type ExplosionInputFailure } from '../mob/explosion.js'
-import { CLOSED_SHELL, SHULKER_OPENING_TICKS, stepShulkerShell, type ShulkerShell } from '../mob/shulker-shell.js'
+import { CLOSED_SHELL, SHULKER_OPENING_TICKS, shulkerShellArmorPoints, stepShulkerShell, type ShulkerShell } from '../mob/shulker-shell.js'
+import { applyArmorPointsToDamage, type ArmorPoints } from '../combat/armor-mitigation.js'
 import { FRESH_PRIMED_TNT, isPrimedTnt, type PrimedTnt } from '../mob/primed-tnt.js'
 import {
   DESPAWN_DISTANCE_BLOCKS,
@@ -306,6 +308,11 @@ import {
   repairEcosystemMobState,
   repairMobMovementState,
   stepEcosystemMob,
+  propagatedPiglinProvocation,
+  ZOMBIFIED_PIGLIN_KIND,
+  SPIDER_KIND,
+  BEE_KIND,
+  PERSISTENT_MOB_KINDS,
   stepMobMeleeAttack,
   wanderHeadings,
   type EcosystemAttack,
@@ -321,6 +328,8 @@ import {
   mobMovementReadTracker,
   movementStateForGoal,
   stepMobWithoutPath,
+  stepSpiderWithoutPath,
+  swimmingMobState,
   stepVolumetricMobMovement,
 } from './mob-movement-world.js'
 import {
@@ -337,6 +346,9 @@ import {
   type MobAge,
   type MobSize,
 } from '../mob/mob-drop.js'
+
+/** Java's daytime EnderMan roll at full brightness: `nextFloat() * 30 < (1 - 0.4) * 2` per tick. */
+const ENDERMAN_DAYLIGHT_TELEPORT_CHANCE = 0.04
 
 const makeMobDropRollSequence = Brand.nominal<MobDropRollSequence>()
 
@@ -1395,8 +1407,12 @@ export type MobFrameSenses = {
   readonly dt: DeltaTimeSecsValue
   /** Additive until the world host supplies its difficulty; omitted means normal. */
   readonly difficulty?: HostileDifficulty
-  /** Stage-computed exposure facts; absence fails closed and preserves the burn timer. */
-  readonly undeadDaylight?: ReadonlyMap<EntityId, Readonly<{ exposed: boolean; inWater: boolean }>>
+  /**
+   * Stage-computed surroundings of the undead, spiders and endermen. Absence fails
+   * closed: the burn timer is preserved, a spider stays hostile and an enderman
+   * senses no water or daylight.
+   */
+  readonly undeadDaylight?: ReadonlyMap<EntityId, Readonly<{ exposed: boolean; inWater: boolean; bright?: boolean }>>
   /** Creepers with no clear sight of `target`; to their fuse it is as good as absent. */
   readonly obscuredCreepers?: ReadonlySet<EntityId>
 }
@@ -1525,13 +1541,7 @@ const makeMobFrameSweep = (senses: MobFrameSenses, seed: number): MobFrameSweep 
     // for why that is worth the mutation, and why it is safe.
     const despawnScratch: Mutable<DespawnCandidate> = {
       distanceToPlayerBlocks: undefined,
-      // A property of the roster entry, and mc-sim's `EntityState` has no flag
-      // for it — its three fields are position, health and behaviour. So nothing
-      // in this world is exempt from the distance sweep today. That is the right
-      // default (the reference exempts exactly one mob, the villager, and there
-      // are no villagers here) and the wrong place to fix it: exemption is a
-      // property of the entity, so it arrives as a field on mc-sim's entry or as
-      // a member of `MobBehaviour`, never as a list of kinds in this file.
+      // Refilled per entity from the kind and the stored behaviour.
       persistent: false,
     }
     const creeperScratch: Mutable<CreeperSenses> = { distanceToTargetBlocks: undefined }
@@ -1580,7 +1590,7 @@ const makeMobFrameSweep = (senses: MobFrameSenses, seed: number): MobFrameSweep 
         despawnScratch.distanceToPlayerBlocks = distance
         if (ageTicks === undefined) delete despawnScratch.ageTicks
         else despawnScratch.ageTicks = ageTicks
-        despawnScratch.persistent = snapshot?.persistent ?? false
+        despawnScratch.persistent = PERSISTENT_MOB_KINDS.includes(entity.kind) || (snapshot?.persistent ?? false)
         if (snapshot === undefined) {
           delete despawnScratch.named
           delete despawnScratch.tamed
@@ -1730,11 +1740,14 @@ const makeMobFrameSweep = (senses: MobFrameSenses, seed: number): MobFrameSweep 
 
 
         if (ECOSYSTEM_MOB_KINDS.includes(entity.kind) && behaviour?._tag === 'EcosystemMob') {
+          // A spider nobody has hit leaves the player alone while it stands in the light.
+          const calm = entity.kind === SPIDER_KIND && !behaviour.provoked &&
+            senses.undeadDaylight?.get(entity.id)?.bright === true
           const ecosystemStep = stepEcosystemMob(
             entity.kind,
             behaviour,
             entity.feetPosition,
-            senses.target,
+            calm ? undefined : senses.target,
             MOB_TICK_DELTA_SECS,
           )
           const state = advanceUndeadBurn(entity.kind, entity.id, ecosystemStep.state, senses)
@@ -1831,7 +1844,23 @@ const makeMobFrameSweep = (senses: MobFrameSenses, seed: number): MobFrameSweep 
           //
           // A chase requires the stored angry target to match this player.
           // Looking at the enderman pauses pursuit without clearing that target.
-          if (!struck && (target === undefined || staring)) {
+          const surroundings = senses.undeadDaylight?.get(entity.id)
+          const inWater = surroundings?.inWater === true
+          let exposedToDaylight = false
+          if (surroundings?.exposed === true && !inWater && !struck) {
+            const daylight = nextRoll(cursor)
+            if (Result.isFailure(daylight)) {
+              return {
+                transition: UNCHANGED,
+                emit: { _tag: 'MobFrameRuleFault', entityId: entity.id, failure: daylight.failure },
+              }
+            }
+            cursor = daylight.success.seed
+            exposedToDaylight = daylight.success.roll < ENDERMAN_DAYLIGHT_TELEPORT_CHANCE
+          }
+          const staredAtClose = staring && anger?.stareTicks === 5 &&
+            distance < ENDERMAN_STARE_TELEPORT_DISTANCE_BLOCKS
+          if (!struck && !inWater && !exposedToDaylight && !staredAtClose && (target === undefined || staring)) {
             return snapshot === undefined && endermanAnger === undefined && endermanEcosystem === undefined
               ? IGNORED
               : {
@@ -1845,6 +1874,9 @@ const makeMobFrameSweep = (senses: MobFrameSenses, seed: number): MobFrameSweep 
           }
 
           endermanScratch.damagedThisStep = struck
+          endermanScratch.inWater = inWater
+          endermanScratch.exposedToDaylight = exposedToDaylight
+          endermanScratch.staredAtClose = staredAtClose
           const draw = nextRoll(cursor)
           if (Result.isFailure(draw)) {
             return {
@@ -2000,7 +2032,10 @@ const ecosystemStateForMovement = (
     const provoked = snapshot?.endermanAnger?.stareTicks === 5
     return Result.succeed(ecosystem.provoked === provoked ? ecosystem : { ...ecosystem, provoked })
   }
-  if (entity.kind === CREEPER_KIND && isFuse(behaviour)) return Result.succeed(initialEcosystemMobState())
+  if (entity.kind === CREEPER_KIND && isFuse(behaviour)) {
+    // A creeper stores a fuse, not a wander phase, so its age turns its heading.
+    return Result.succeed({ ...initialEcosystemMobState(), motionPhase: snapshot?.ageTicks ?? 0 })
+  }
   const ecosystem = repairEcosystemMobState(behaviour)
   if (Result.isFailure(ecosystem)) return ecosystem
   return ecosystem
@@ -2178,6 +2213,11 @@ export type FailedMobPathSearch = Readonly<{
 
 export type FailedMobPathSearches = ReadonlyMap<EntityId, FailedMobPathSearch>
 
+const standsOnUnloadedCell = (world: MobMovementWorldAdapter, feetPosition: Position): boolean => {
+  const cell = mobMovementCell(feetPosition)
+  return cell !== undefined && Result.getOrElse(Result.map(world.cellAt(cell), ({ _tag }) => _tag === 'Unloaded'), () => false)
+}
+
 export const planMobMovementRoster = (
   roster: MobRoster,
   target: Position | undefined,
@@ -2244,7 +2284,6 @@ export const planMobMovementRoster = (
         faults.push({ _tag: 'MobMovementRosterFailure', reason: 'world-query-failed', entityId: entity.id, worldFailure: sample.failure })
         continue
       }
-      if (sample.success._tag === 'Unloaded') continue
       mode = sample.success._tag === 'Loaded' && sample.success.properties.fluid === 'water' ? 'swimmer' : 'ground'
     }
     let movement = previous === undefined || (mode !== undefined && previous.profile.kind !== mode)
@@ -2257,10 +2296,16 @@ export const planMobMovementRoster = (
         : { _tag: 'MobMovementRosterFailure', reason: 'invalid-goal', entityId: entity.id })
       continue
     }
+    // Its search could only fail, and it would still take one of the tick's few searches.
+    if (standsOnUnloadedCell(world, entity.feetPosition)) continue
     entries.push({ entity, movement, ...(snapshot === undefined ? {} : { snapshot }), ecosystem })
   }
-  const fallStep = (entityId: EntityId, movement: MobMovementState): MobMovementState | undefined => {
-    const fallen = stepMobWithoutPath(movement, world)
+  const fallStep = (
+    entityId: EntityId,
+    movement: MobMovementState,
+    step: typeof stepMobWithoutPath = stepMobWithoutPath,
+  ): MobMovementState | undefined => {
+    const fallen = step(movement, world)
     if (Result.isFailure(fallen)) {
       faults.push({ _tag: 'MobMovementRosterFailure', reason: 'step-failed', entityId,
         failure: { _tag: 'MobMovementPhysicsFailure', index: NonNegativeTickCount(0), reason: 'step-body-failed' } })
@@ -2338,6 +2383,10 @@ export const planMobMovementRoster = (
     const failed = spent ? undefined : failedSearches.get(entry.entity.id)
     // The same movement over the same chunk objects fails the same way, so the search is not repeated.
     // It still counts against this tick's budget, or mobs the budget used to stop would start moving.
+    const swimming = swimmingMobState(entry.movement, world)
+    const restoreSpeed = (moved: MobMovementState): MobMovementState => swimming === entry.movement
+      ? moved
+      : { ...moved, movementSpeed: entry.movement.movementSpeed ?? DEFAULT_MOB_MOVEMENT_SETTINGS.movementSpeed }
     const replayed = failed !== undefined && tracker !== undefined &&
       Equal.equals(failed.movement, entry.movement) && tracker.unchanged(failed.footprint)
       ? failed.step
@@ -2347,7 +2396,7 @@ export const planMobMovementRoster = (
       tracker?.restart()
     }
     const simResult = replayed ?? stepMobMovementsForTick({
-      mobs: [entry.movement],
+      mobs: [swimming],
       world,
       searchCursor: NonNegativeTickCount(0),
       settings: spent
@@ -2391,15 +2440,16 @@ export const planMobMovementRoster = (
       if (replayed === undefined && tracker !== undefined) {
         failedSearches.set(entry.entity.id, { movement: entry.movement, footprint: tracker.footprint(), step: simResult })
       }
-      const fallen = fallStep(entry.entity.id, entry.movement)
+      const pathless = entry.entity.kind === SPIDER_KIND ? stepSpiderWithoutPath : stepMobWithoutPath
+      const fallen = fallStep(entry.entity.id, swimming, pathless)
       if (fallen === undefined) continue
       if (fallen === entry.movement) {
         updated.set(entry.entity, { entry, movement: entry.movement, feet: entry.entity.feetPosition })
         continue
       }
-      next = fallen
+      next = restoreSpeed(fallen)
     } else {
-      next = outcome.state
+      next = restoreSpeed(outcome.state)
     }
     const feet = movementFeetPosition(next)
     const overlapsUnloaded = world.bodyOverlapsUnloadedCell(next)
@@ -2437,6 +2487,13 @@ export const sweepMobs = (
   return Effect.map(roster.sweep(frame.step), frame.finish)
 })
 
+/** The stored body still stands where the mob left, so its next step would take the mob back there. */
+const withoutStoredMovement = (behaviour: MobBehaviour): MobBehaviour => {
+  if (!isHostileMobSnapshot(behaviour)) return behaviour
+  const { movement: _, ...rest } = behaviour
+  return rest
+}
+
 /** Resolves planned teleports against loaded terrain, then applies only safe landings. */
 export const resolveEndermanTeleportProbes = (
   roster: EntityManagerApi<MobBehaviour>,
@@ -2455,20 +2512,13 @@ export const resolveEndermanTeleportProbes = (
             transition: changed({
               feetPosition: destination,
               healthPoints: entity.healthPoints,
-              behaviour: entity.behaviour,
+              behaviour: withoutStoredMovement(entity.behaviour),
             }),
             emit: undefined,
           }
     })
     return resolved.faults
   })
-
-/** The stored body still stands where the mob left, so its next step would take the mob back there. */
-const withoutStoredMovement = (behaviour: MobBehaviour): MobBehaviour => {
-  if (!isHostileMobSnapshot(behaviour)) return behaviour
-  const { movement: _, ...rest } = behaviour
-  return rest
-}
 
 /** Resolve teleport probes against the world, then return a roster candidate. */
 export const planEndermanTeleportRoster = (
@@ -2906,14 +2956,29 @@ export const planMobDamageRoster = (
     if (latestHit !== undefined) recentHits.set(id, latestHit)
   }
 
+  // A struck zombified piglin turns its neighbours on the player too, even when the blow kills it.
+  const blamed = new Set([...byEntity].filter(([, batch]) => batch.latestHit?.killCredit === 'player').map(([id]) => id))
+  // Positions in different dimensions are unrelated, however close their numbers are.
+  const blamedDimensions = new Set(roster.entities.filter(({ id }) => blamed.has(id)).map(({ dimension }) => dimension))
+  const alarmed = propagatedPiglinProvocation(
+    roster.entities.filter(({ dimension }) => blamedDimensions.has(dimension)), blamed)
+
   const swept = sweepRoster(roster, (entity) => {
     if (entity.kind === DROPPED_ITEM_KIND && isDroppedItemBehaviour(entity.behaviour)) return IGNORED
     const batch = byEntity.get(entity.id)
-    if (batch === undefined) return IGNORED
+    if (batch === undefined) {
+      const behaviour = alarmed.has(entity.id) ? provoke(entity.kind, entity.behaviour) : entity.behaviour
+      return behaviour === entity.behaviour
+        ? IGNORED
+        : {
+            transition: changed({ feetPosition: entity.feetPosition, healthPoints: entity.healthPoints, behaviour }),
+            emit: undefined,
+          }
+    }
 
     let vitals: Vitals = { healthPoints: entity.healthPoints, lastDeathCause: undefined }
     for (const damage of batch.damages) {
-      const applied = applyMobDamage(vitals, damage)
+      const applied = applyMobDamage(vitals, armoredDamage(entity, damage))
       if (Result.isFailure(applied)) {
         faults.push({ _tag: 'MobRosterDamageFault', entityId: entity.id, failure: applied.failure })
         return IGNORED
@@ -2938,7 +3003,9 @@ export const planMobDamageRoster = (
       transition: changed({
         feetPosition: entity.feetPosition,
         healthPoints: EntityHealthPoints(vitals.healthPoints),
-        behaviour: provokeBeeAfterPlayerHit(entity.kind, bruise(entity.behaviour, entity.kind), batch.latestHit),
+        behaviour: batch.latestHit?.killCredit === 'player' || alarmed.has(entity.id)
+          ? provoke(entity.kind, bruise(entity.behaviour, entity.kind))
+          : bruise(entity.behaviour, entity.kind),
       }),
       emit: undefined,
     }
@@ -3032,7 +3099,7 @@ export const resolveBowHits = (
       // becomes optional.
       const vitals = applyMobDamage(
         { healthPoints: entity.healthPoints, lastDeathCause: undefined },
-        { amount, cause: 'projectile' },
+        armoredDamage(entity, { amount, cause: 'projectile' }),
       )
       if (Result.isFailure(vitals)) {
         damageFailure = vitals.failure
@@ -3061,15 +3128,25 @@ export const resolveBowHits = (
 /** Melee uses the same batched entity transition as an instantaneous bow hit. */
 export const resolveMeleeHits: typeof resolveBowHits = resolveBowHits
 
-const provokeBeeAfterPlayerHit = (kind: EntityKind, behaviour: MobBehaviour, hit: RecentMobHit | undefined): MobBehaviour => {
-  if (kind !== EntityKind('bee') || hit?.killCredit !== 'player') return behaviour
+/** Kinds that hold a blow from the player against them. */
+const PROVOKABLE_KINDS: ReadonlyArray<EntityKind> = [BEE_KIND, SPIDER_KIND, ZOMBIFIED_PIGLIN_KIND]
+
+const provoke = (kind: EntityKind, behaviour: MobBehaviour): MobBehaviour => {
+  if (!PROVOKABLE_KINDS.includes(kind)) return behaviour
   if (isHostileMobSnapshot(behaviour)) {
     const state = behaviour.behaviour
     if (state?._tag !== 'EcosystemMob' || state.beeStingTicks !== undefined) return behaviour
-    return { ...behaviour, behaviour: { ...state, provoked: true } }
+    return state.provoked ? behaviour : { ...behaviour, behaviour: { ...state, provoked: true } }
   }
   if (behaviour?._tag !== 'EcosystemMob' || behaviour.beeStingTicks !== undefined) return behaviour
-  return { ...behaviour, provoked: true }
+  return behaviour.provoked ? behaviour : { ...behaviour, provoked: true }
+}
+
+/** A closed shulker shell is armour against arrows and melee. */
+const armoredDamage = (entity: Entity<MobBehaviour>, damage: Damage): Damage => {
+  if (entity.kind !== SHULKER_KIND || (damage.cause !== 'projectile' && damage.cause !== 'mob')) return damage
+  const shulker = isHostileMobSnapshot(entity.behaviour) ? entity.behaviour.shulker : undefined
+  return applyArmorPointsToDamage(damage, shulkerShellArmorPoints((shulker ?? initialShulkerState()).shell) as ArmorPoints)
 }
 
 /** Record a blow for enderman flinches and shulker shells. */
@@ -3446,18 +3523,31 @@ const spawnOfKind = (roster: EntityRoster<MobBehaviour>, kind: EntityKind, feetP
     behaviour: initialBehaviourOfKind(kind),
   })
 
+/** Where the passive census is taken: around the player, in the player's dimension. */
+export type PassiveCensusArea = Readonly<{ centre: Position; dimension: Dimension }>
+
+/** Animals that never despawn would otherwise hold their slots from anywhere in the world. */
+const passiveCensusRoster = (roster: MobRoster, area: PassiveCensusArea): MobRoster => ({
+  ...roster,
+  entities: roster.entities.filter((entity) =>
+    (entity.dimension === undefined || entity.dimension === area.dimension) &&
+    distanceBetween(entity.feetPosition, area.centre) <= DESPAWN_DISTANCE_BLOCKS),
+})
+
 /** Spawn one mob unless the population it counts against is already full. */
 const spawnWithinCap = (
   roster: EntityRoster<MobBehaviour>,
   kind: EntityKind,
   feetPosition: Position,
   difficulty: HostileDifficulty,
+  area: PassiveCensusArea | undefined,
 ): Result.Result<Readonly<{ roster: EntityRoster<MobBehaviour>; outcome: MobSpawnOutcome }>, EntitySerialExhausted> => {
   const passive = PASSIVE_MOB_KINDS.includes(kind)
   const kinds = passive ? passiveCensusKinds(kind) : HOSTILE_KINDS
+  const census = passive && area !== undefined ? passiveCensusRoster(roster, area) : roster
   let population = 0
   for (const counted of kinds) {
-    population += countOfKind(roster, counted)
+    population += countOfKind(census, counted)
   }
   const populationCap = passive ? MAX_PASSIVE_COUNT : HOSTILE_SPAWN_SETTINGS[difficulty].maxPopulation
   if (population >= populationCap) return Result.succeed({ roster, outcome: { _tag: 'AtCapacity', population } })
@@ -3485,11 +3575,15 @@ export const planSpawnerSpawnsOnRoster = (
   return Result.succeed(roster)
 }
 
-/** Apply validated spawn attempts to a roster snapshot without a stateful service. */
+/**
+ * Apply validated spawn attempts to a roster snapshot without a stateful service.
+ * With `area`, the passive cap counts only the animals within despawn range of it.
+ */
 export const planSpawnAttemptsOnRoster = (
   initial: EntityRoster<MobBehaviour>,
   attempts: ReadonlyArray<MobSpawnAttempt>,
   difficulty: HostileDifficulty = 'normal',
+  area?: PassiveCensusArea,
 ): Result.Result<MobSpawnRosterResolution, EntitySerialExhausted | HostileSpawnInputFailure> => {
   let roster = initial
   const outcomes: Array<MobSpawnOutcome> = []
@@ -3507,7 +3601,7 @@ export const planSpawnAttemptsOnRoster = (
       continue
     }
 
-    const spawned = spawnWithinCap(roster, attempt.kind, attempt.feetPosition, difficulty)
+    const spawned = spawnWithinCap(roster, attempt.kind, attempt.feetPosition, difficulty, area)
     if (Result.isFailure(spawned)) return Result.fail(spawned.failure)
     roster = spawned.success.roster
     outcomes.push(spawned.success.outcome)
