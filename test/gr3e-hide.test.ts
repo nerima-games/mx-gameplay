@@ -72,6 +72,6 @@ describe('hiding', () => {
     const runtime: HeadlessRuntime = Object.create(real, { tick: { value: tick, enumerable: true } })
     const result = yield* runFullRun(runtime, stores, RandomSeed(seed), { through: 'stock-meat', note: ({ type, element }) => { ready ||= type === 'element' && element === 'first-night' }, watch: () => { if (since > 2500 || died !== undefined) throw new Error('over') } }).pipe(Effect.catchDefect((defect) => Effect.succeed(String(defect))), Effect.catch((error) => Effect.succeed(String(error))))
     console.log(traced().slice(from).filter((line) => !line.startsWith('roster')).slice(0, 60).map((line) => `A ${line.slice(0, 260)}`).join('\n'))
-    console.log(`HIDE=${process.env['GR3E_HIDE'] ?? '0'} HEAD=${process.env['GR3E_HEAD'] ?? '0'} every=${every} seed=${seed} ticks=${since} least=${least} healed=${healed} died=${died} ${JSON.stringify(result)}`)
+    console.log(`HIDE=${process.env['GR3E_HIDE'] ?? '1'} every=${every} seed=${seed} ticks=${since} least=${least} healed=${healed} died=${died} ${JSON.stringify(result)}`)
   }))
 })

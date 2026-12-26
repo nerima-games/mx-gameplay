@@ -11,8 +11,7 @@ permissions:
 
 jobs:
   sections:
-    if: false
-    needs: types
+    needs: [types, autopilot-tests]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -124,7 +123,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0]
+        shard: [0, 1, 2]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -149,7 +148,7 @@ jobs:
 
       - name: Check
         run: |
-          node scripts/gr3-e-mutants.mjs ${{ matrix.shard }}/1 v9-,v4r-,v8-,v7-i,v7-j,v7-k
+          node scripts/gr3-e-mutants.mjs ${{ matrix.shard }}/3 v9-,v4r-,v8-,v7-i,v7-j,v7-k
 
   look:
     runs-on: ubuntu-latest
@@ -177,17 +176,15 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Leaning out sneaking
-        run: |
-          pnpm exec vitest run test/autopilot/zz-debug.test.ts test/autopilot/zz-dangers.test.ts --reporter=verbose --disable-console-intercept --testTimeout=60000
-
       - if: always()
         name: Going on hurt, or hiding first
         run: |
-          pnpm exec vitest run test/gr3e-hide.test.ts --testTimeout=600000 --disable-console-intercept
-          GR3E_HIDE=1 pnpm exec vitest run test/gr3e-hide.test.ts --testTimeout=600000 --disable-console-intercept
-          GR3E_HEAD=1 pnpm exec vitest run test/gr3e-hide.test.ts --testTimeout=600000 --disable-console-intercept
-          GR3E_HIDE=1 GR3E_HEAD=1 pnpm exec vitest run test/gr3e-hide.test.ts --testTimeout=600000 --disable-console-intercept
+          status=0
+          GR3E_HIDE=0 pnpm exec vitest run test/gr3e-hide.test.ts --testTimeout=600000 --disable-console-intercept &
+          pnpm exec vitest run test/gr3e-hide.test.ts --testTimeout=600000 --disable-console-intercept > with.log 2>&1 || status=1
+          wait $! || status=1
+          cat with.log
+          exit $status
 
   autopilot-tests:
     runs-on: ubuntu-latest

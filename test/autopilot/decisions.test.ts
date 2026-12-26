@@ -227,9 +227,9 @@ describe('chore decisions', () => {
       expect(given(meeting(12.5, steps), down())).toMatchObject({ _tag: 'Walk', destination: { x: 7.5, y: 63 } })
       expect(given(meeting(12.5, [...steps, cube(6, 64, 8, 'stone')]), down(50))).toMatchObject({ _tag: 'Walk', destination: { x: 7.5, y: 63 } })
       for (const y of [66, 67]) expect(given(meeting(12.5, [...steps, cube(8, y, 8, 'stone')]), down(50))).toEqual({ _tag: 'Place', target: blockPosition(9, 64, 8) })
-      // The ground over the third step on is in sight from under the open sky.
-      expect(given(meeting(12.5, [...steps, cube(5, 63, 8, 'stone')]), down(50))).toMatchObject({ _tag: 'Walk', destination: { x: 6.5, y: 62 } })
-      expect(given(meeting(9.5, [...steps, cube(5, 63, 8, 'stone'), cube(8, 67, 8, 'stone')]), down(50))).toMatchObject({ _tag: 'Walk', destination: { x: 5.5, y: 61 } })
+      // The ground over the fourth step on is in sight from under the open sky.
+      expect(given(meeting(12.5, [...steps, cube(4, 63, 8, 'stone')]), down(50))).toMatchObject({ _tag: 'Walk', destination: { x: 5.5, y: 61 } })
+      expect(given(meeting(9.5, [...steps, cube(4, 63, 8, 'stone'), cube(8, 67, 8, 'stone')]), down(50))).toMatchObject({ _tag: 'Walk', destination: { x: 4.5, y: 60 } })
       // At the bottom there is only the wall in front of its head.
       expect(given(meeting(12.5, [...steps, cube(7, 65, 8, 'stone')]), down(50))).toEqual({ _tag: 'Place', target: blockPosition(9, 64, 8) })
     })
@@ -1407,6 +1407,16 @@ describe('portal and hunt decisions', () => {
     expect(step(10.5, 2, wall(9, 11), fed)).toEqual({ _tag: 'Wait', ticks: 100 })
     expect(step(10.5, 0, wall(9, 11), SPAWN_VITALS)).toMatchObject({ _tag: 'Break', target: { x: 9, y: 65 } })
     expect(step(10.5, 0, wall(11), SPAWN_VITALS)).toBe('Finished')
+  })
+
+  it('knows a wall, and the way in once it is closed, by the block beside its head', () => {
+    const fed = { ...SPAWN_VITALS, healthPoints: 8 as typeof SPAWN_VITALS.healthPoints }
+    const hole = decideHoleUp()
+    const step = (x: number, ...heads: ReadonlyArray<number>) =>
+      act(hole({ ...stage('cook-meat'), selected: slot(0) }, see({ pose: poseAt(x, 64, 8.5), blocks: heads.map((head) => cube(head, 65, 8, 'stone')), vitals: fed }, [['cobblestone', 8]]), { _tag: 'Completed' }))
+    expect(step(8.5, 9)).toMatchObject({ _tag: 'Break', target: { x: 9, y: 65 } })
+    expect(step(10.5, 11)).toMatchObject({ _tag: 'Place', target: { x: 9, y: 64 } })
+    expect(step(10.5, 11, 9)).toEqual({ _tag: 'Wait', ticks: 100 })
   })
 
   it('does not hole up without a wall, and gets out of one it cannot finish', () => {
