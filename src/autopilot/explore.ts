@@ -736,10 +736,9 @@ const makeSite = (context: Context, seen: AutopilotObservation): AutopilotDecisi
 const fortressKey = ({ x, z }: Point): ExplorationKey => ExplorationKey(`region:fortress:${Math.floor(x / (FORTRESS_STRIDE * REGION_SIZE))},${Math.floor(z / (FORTRESS_STRIDE * REGION_SIZE))}`)
 const shutKey = (shut: number): ExplorationKey => ExplorationKey(`shut:${shut}`)
 
-const actOnFortress = (context: Context, { fortress, step }: FortressStep): AutopilotDecision | undefined => {
+const actOnFortress = (context: Context, { fortress, step, shuts = false }: FortressStep): AutopilotDecision | undefined => {
   if (step._tag === 'Refused') return undefined
-  const shuts = step.intent._tag === 'Place' && fortress.middle !== undefined && fortress.inside !== true
-  const key = shuts ? shutKey(fortress.shut) : targetKey(step.intent) ?? ExplorationKey(`fortress:${step.intent._tag}`)
+  const key = shuts && step.intent._tag === 'Place' ? shutKey(fortress.shut) : targetKey(step.intent) ?? ExplorationKey(`fortress:${step.intent._tag}`)
   return (context.exploration.banned[key] ?? 0) > context.observation.tick ? undefined : act({ ...context, exploration: { ...context.exploration, fortress } }, context.before, step.intent, key)
 }
 

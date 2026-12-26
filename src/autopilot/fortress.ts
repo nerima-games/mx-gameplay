@@ -46,7 +46,8 @@ export type Fortress = Readonly<{
   inside?: true
 }>
 
-export type FortressStep = Readonly<{ fortress: Fortress; step: StairStep }>
+/** `shuts` marks the block that fills the next cell of the corridors: others are put down to climb by. */
+export type FortressStep = Readonly<{ fortress: Fortress; step: StairStep; shuts?: true }>
 
 type Cells = ReadonlyMap<string, string>
 const cellKey = (x: number, y: number, z: number): string => `${x},${y},${z}`
@@ -151,7 +152,7 @@ export const enterFortress = (observation: AutopilotObservation, fortress: Fortr
     const { stand, over } = shutting(middle, fortress.shut)
     if (x !== stand.x || z !== stand.z) return { fortress, step: walk(cellAt(stand.x, y, stand.z)) }
     if (types.get(cellKey(over.x, y - 1, over.z)) !== undefined) return { fortress, step: cut(observation, selected, false, cellAt(over.x, y - 1, over.z)) }
-    return { fortress, step: fillStep(observation, selected, cellAt(over.x, y - SHUT_BELOW_ROOF, over.z)) }
+    return { fortress, step: fillStep(observation, selected, cellAt(over.x, y - SHUT_BELOW_ROOF, over.z)), shuts: true }
   }
   const hole = column(middle.x + HOLE, middle.z)
   return { fortress, step: x === hole.x && z === hole.z ? lower(observation, selected, types, x, y, z) : walk(cellAt(hole.x, y, hole.z)) }
