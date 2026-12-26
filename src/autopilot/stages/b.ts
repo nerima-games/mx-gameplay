@@ -43,7 +43,7 @@ const withoutSmeltPhase = (memory: AutopilotMemory): AutopilotMemory => {
 type Block = AutopilotObservation['blocks'][number]
 
 /** Group b, the first night: a torch, a bed from three sheep's wool, then sleep through to the first dawn. */
-export const decideGroupB = (memory: AutopilotMemory, observation: AutopilotObservation): AutopilotDecision => {
+export const decideGroupB = (memory: AutopilotMemory, observation: AutopilotObservation, requireTorch = true): AutopilotDecision => {
   const count = (item: string) => observation.storage.inventory.slots.reduce((sum, slot) => sum + (slot?.item === item ? slot.count : 0), 0)
   const feet = observation.pose.feetPosition
   const end = memory.objective.end
@@ -185,7 +185,7 @@ export const decideGroupB = (memory: AutopilotMemory, observation: AutopilotObse
 
   if (end === 'shelter-or-bed') {
     if (count('bed') > 0 || nearest('bed') !== undefined) return { _tag: 'Finished', memory }
-    if (count('torch') === 0) return prerequisite('torch')
+    if (requireTorch && count('torch') === 0) return prerequisite('torch')
     if (count('wool') < 3) return attackNearest('sheep')
     if (count('oak_planks') < 3) return logsToPlanks()
     return craftAtTable(bedGrid)
@@ -205,3 +205,5 @@ export const decideGroupB = (memory: AutopilotMemory, observation: AutopilotObse
 
   return decideOre()
 }
+
+export const decideBed = (memory: AutopilotMemory, observation: AutopilotObservation): AutopilotDecision => decideGroupB(memory, observation, false)

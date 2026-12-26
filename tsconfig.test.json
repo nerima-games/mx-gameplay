@@ -10,6 +10,7 @@
     "src/**/*.ts",
     "test/**/*.ts",
     "scripts/**/*.ts",
+    "apps/balance-simulation/seed-run.ts",
     "vitest.config.ts",
     "test-browser/**/*.ts"
   ],
