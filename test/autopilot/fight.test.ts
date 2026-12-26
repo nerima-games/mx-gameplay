@@ -10,7 +10,7 @@ import { walkHeadless } from '../../apps/progression-bot/walk.js'
 import { decideLeaveNether, decideTakeCover } from '../../src/autopilot/chores.js'
 import { startAutopilot } from '../../src/autopilot/decide.js'
 import { ExplorationKey, startExploration } from '../../src/autopilot/explore.js'
-import { hostileMobSnapshot, STEADY_ENDERMAN, type MobBehaviour } from '../../src/domain/entities/mob-frame.js'
+import { hostileMobSnapshot, initialBehaviourOfKind, STEADY_ENDERMAN, type MobBehaviour } from '../../src/domain/entities/mob-frame.js'
 import { DroppedItemOwnerSnapshotSchema } from '../../src/domain/entities/dropped-item.js'
 import { GoalStageId } from '../../src/domain/goal-catalog.js'
 import { makeInMemoryWorld } from '../../src/domain/in-memory-world.js'
@@ -236,7 +236,7 @@ describe('fighting what comes up to the player', () => {
     const items: ReadonlyArray<readonly [ItemType, number]> = [['stone_sword', 1], ['diamond_pickaxe', 1]]
     items.forEach(([item, count], index) => { slots[index] = Result.getOrThrow(itemStack(item, StackCount(count))) })
     const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,0', '-1,0', '0,-1', '-1,-1'] }, inventory: slots, spawnPose: { feetPosition: position(0.5, 64, 0.5), yawRadians: 0, pitchRadians: 0 } })
-    const mob = yield* world.entities.spawn({ kind: EntityKind(kind), feetPosition: position(0.5, 64, -1.5), healthPoints: EntityHealthPoints(20), behaviour: hostileMobSnapshot(undefined) })
+    const mob = yield* world.entities.spawn({ kind: EntityKind(kind), feetPosition: position(0.5, 64, -1.5), healthPoints: EntityHealthPoints(20), behaviour: initialBehaviourOfKind(EntityKind(kind)) })
     const stores = { forDimension: () => world.chunkStore }
     const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
     const health = Effect.map(runtime.state.survivalHunger.snapshot, ({ vitals }) => vitals.healthPoints)
@@ -253,7 +253,7 @@ describe('fighting what comes up to the player', () => {
 
   it.effect.each([
     ['a walk', { _tag: 'Walk', destination: position(0.5, 64, 0.9) }, 'TimedOut'],
-    ['digging', { _tag: 'Break', target: blockPosition(2, 65, 0) }, 'TimedOut'],
+    ['digging', { _tag: 'Break', target: blockPosition(BlockAxis(2), BlockAxis(65), BlockAxis(0)) }, 'TimedOut'],
     ['waiting', { _tag: 'Wait', ticks: 200 }, 'Completed'],
   ] as const)('ends %s once it is struck', ([name, intent, ended]) => Effect.gen(function* () {
     const { runtime, stores, health } = yield* cave('zombie', name === 'a walk' ? 2 : 16)
