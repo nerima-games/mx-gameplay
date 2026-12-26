@@ -1,11 +1,12 @@
 import { describe, expect, it } from '@effect/vitest'
-import { BlockAxis, EntityId, RandomSeed, StackCount, WorldPositionSchema, blockIdOf, blockPosition, type ItemType } from '@nerima-games/mc-kernel'
+import { BlockAxis, EntityId, NonNegativeTickCount, RandomSeed, StackCount, WorldPositionSchema, blockIdOf, blockPosition, type ItemType } from '@nerima-games/mc-kernel'
 import { EntityKind, itemStack, storageFromInventory, PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema } from '@nerima-games/mc-sim'
 import { Effect, Option, Result, Schema } from 'effect'
 import { inventoryGoals } from '../../src/stages/goal-observation.js'
 import { decideAutopilot, startAutopilot } from '../../src/autopilot/decide.js'
 import { observeForAutopilot } from '../../src/autopilot/observation.js'
 import type { MobBehaviour } from '../../src/domain/entities/mob-frame.js'
+import { initialAnimalState, initialEcosystemMobState } from '../../src/domain/mob/mob-ecosystem.js'
 import { GoalStageId } from '../../src/domain/goal-catalog.js'
 import { makeInMemoryWorld } from '../../src/domain/in-memory-world.js'
 import { makeHeadlessRuntime } from '../../src/headless/runtime.js'
@@ -65,6 +66,14 @@ describe('fighting in a crowd', () => {
     entities: mobs.map(([id, kind, x, z, y = 64]) => ({ id: EntityId(id), kind: EntityKind(kind), position: Schema.decodeUnknownSync(WorldPositionSchema)({ x, y, z, dimension: 'overworld' }) })),
   }))
   const pearls = memory('ender-pearls')
+
+  it.effect('strikes over a baby standing in front of the target', () => Effect.gen(function* () {
+    const base = yield* crowd([['cover', 'cow', 2.5, 5.9, 64.7], ['aimed', 'enderman', 2.5, 5.5]])
+    const observation = { ...base, entities: base.entities.map((entity) => entity.id === EntityId('cover')
+      ? { ...entity, behaviour: { ...initialEcosystemMobState(), animal: { ...initialAnimalState(), growthTicks: NonNegativeTickCount(1) } } }
+      : entity) }
+    expect(decideAutopilot(pearls, observation, undefined)).toMatchObject({ intent: { _tag: 'Attack', target: 'aimed' } })
+  }))
 
   it.effect('goes once around an enderman that another one covers, then strikes', () => Effect.gen(function* () {
     const covered = yield* crowd([['aimed', 'enderman', 1.36, 6.5], ['cover', 'enderman', 1.37, 6.2]])

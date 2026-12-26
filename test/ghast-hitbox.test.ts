@@ -1,9 +1,10 @@
 import { describe, expect, it } from '@effect/vitest'
-import { AttackRangeDistance, EntityHealthPoints, EntityId, EntityKind, SimulationTickSchema, DimensionIdSchema } from '@nerima-games/mc-kernel'
+import { AttackRangeDistance, EntityHealthPoints, EntityId, EntityKind, NonNegativeTickCount, SimulationTickSchema, DimensionIdSchema } from '@nerima-games/mc-kernel'
 import { Result, Schema } from 'effect'
 import { meleeTarget } from '../src/domain/interactions/melee-attack'
 import { prepareBowAction } from '../src/domain/interactions/draw-bow'
 import { prepareBowShot, shotTarget } from '../src/domain/interactions/bow-shot'
+import { initialAnimalState, initialEcosystemMobState } from '../src/domain/mob/mob-ecosystem'
 import { position } from './support/coordinate-fixtures'
 
 const ghast = {
@@ -100,6 +101,24 @@ const javaMobDimensions = [
 ] as const
 
 describe('mob body targeting', () => {
+  it('misses above or beside a baby while hitting its body', () => {
+    const calf = {
+      ...ghast,
+      kind: EntityKind('cow'),
+      feetPosition: position(0, 64, -2),
+      behaviour: { ...initialEcosystemMobState(), animal: { ...initialAnimalState(), growthTicks: NonNegativeTickCount(1) } },
+    }
+    const hit = position(0.2, 64.6, 0)
+    const above = position(0, 64.8, 0)
+    const beside = position(0.3, 64.6, 0)
+    for (const eye of [above, beside]) {
+      expect(shotTarget([calf], eye, 0, 0, -1)).toBeUndefined()
+      expect(Result.getOrThrow(meleeTarget([calf], { ...request, origin: eye }))).toBeUndefined()
+    }
+    expect(shotTarget([calf], hit, 0, 0, -1)?.id).toBe(calf.id)
+    expect(Result.getOrThrow(meleeTarget([calf], { ...request, origin: hit }))?.id).toBe(calf.id)
+  })
+
   it.each(javaMobDimensions)('hits inside the Java body of %s', (kind, width, height) => {
     const target = {
       ...ghast,
