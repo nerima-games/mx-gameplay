@@ -9,6 +9,7 @@ const sections = [
   { seed: 206, from: '', through: 'flint-and-steel', ticks: 140000, salt: 0, skip: '', kit: '' },
   { seed: 212, from: '', through: 'flint-and-steel', ticks: 140000, salt: 0, skip: '', kit: '' },
   { seed: 206, from: 'diamond-pickaxe', through: 'diamond-pickaxe', ticks: 60000, salt: 0, skip: '', kit: 'stone_pickaxe:1,stone_sword:1,crafting_table:1,oak_log:12,cobblestone:32,cooked_beef:8,torch:4,coal:4,iron_pickaxe:1,water_bucket:1' },
+  { seed: 206, from: 'iron-armor', through: 'iron-armor', ticks: 40000, salt: 0, skip: '', kit: 'stone_pickaxe:1,stone_sword:1,crafting_table:1,oak_log:12,cobblestone:32,cooked_beef:8,torch:4,coal:4,iron_pickaxe:1,water_bucket:1' },
   { seed: 206, from: 'obsidian', through: 'flint-and-steel', ticks: 60000, salt: 0, skip: '', kit: 'stone_pickaxe:1,stone_sword:1,crafting_table:1,oak_log:12,cobblestone:32,cooked_beef:8,torch:4,coal:4,iron_pickaxe:1,water_bucket:1,diamond_pickaxe:1' },
   { seed: 212, from: 'obsidian', through: 'flint-and-steel', ticks: 60000, salt: 0, skip: '', kit: 'stone_pickaxe:1,stone_sword:1,crafting_table:1,oak_log:12,cobblestone:32,cooked_beef:8,torch:4,coal:4,iron_pickaxe:1,water_bucket:1,diamond_pickaxe:1' },
   { seed: 206, from: 'enter-nether', through: 'ender-pearls', ticks: 60000, salt: 1, skip: 'blaze-rods', kit: NETHER },

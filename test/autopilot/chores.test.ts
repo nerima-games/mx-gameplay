@@ -4,7 +4,7 @@ import { damageAt, itemStack, PlayerStorageSnapshotSchema, ReplicatedPlayerPoseS
 import { Effect, Option, Result, Schema } from 'effect'
 import { interruptOf, RUN_ELEMENTS, runFullRun } from '../../apps/progression-bot/full-run.js'
 import { makeBotSession, runProgressionBot } from '../../apps/progression-bot/main.js'
-import { decideSparePickaxe, decideStockMeat, keepStairs, nextElementMemory, resumeElement } from '../../src/autopilot/chores.js'
+import { decideIronArmor, decideSparePickaxe, decideStockMeat, keepStairs, nextElementMemory, resumeElement } from '../../src/autopilot/chores.js'
 import { startAutopilot, type AutopilotMemory } from '../../src/autopilot/decide.js'
 import { ExplorationCount, ExplorationKey, startExploration } from '../../src/autopilot/explore.js'
 import type { AutopilotObservation } from '../../src/autopilot/observation.js'
@@ -66,6 +66,21 @@ describe('chores', () => {
     expect(result).toMatchObject({ _tag: 'Finished' })
     expect(yield* countOf(runtime, 'cooked_beef')).toBe(1)
     expect(calls).toBeGreaterThan(3)
+  }))
+
+  it.effect('comes to wear a whole suit of iron out of ore, wood and stone', () => Effect.gen(function* () {
+    const blocks = ground('stone')
+    for (const [x, z] of [[6, 6], [6, 8], [6, 10], [8, 6], [8, 10], [10, 6], [10, 8], [10, 10]] as const) for (let y = 63; y <= 66; y += 1) blocks.set(`${x},${y},${z}`, block('iron_ore'))
+    const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,0'] }, inventory: items([['stone_pickaxe', 1], ['crafting_table', 1], ['oak_log', 12], ['cobblestone', 16], ['coal', 8]]), spawnPose: { feetPosition: position(8.5, 64, 8.5), yawRadians: 0, pitchRadians: 0 } })
+    const stores = { forDimension: () => world.chunkStore }
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
+    const iron = { start: GoalStageId('iron-pickaxe'), end: GoalStageId('iron-pickaxe') }
+    const pose = Schema.decodeUnknownSync(ReplicatedPlayerPoseSchema)({ feetPosition: { x: 8.5, y: 64, z: 8.5, dimension: 'overworld' }, yawRadians: 0, pitchRadians: 0 })
+    const memory = { ...startAutopilot(iron, RandomSeed(1)), exploration: startExploration({ pose, tick: (yield* runtime.observe).tick }) }
+    const result = yield* runProgressionBot(runtime, stores, iron, RandomSeed(1), (seen) => seen.tick > 9000, { memory, decide: decideIronArmor })
+    expect(result).toMatchObject({ _tag: 'Finished' })
+    const { equipment } = (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)).state
+    expect(equipment.slots).toMatchObject({ head: { item: 'iron_helmet' }, chest: { item: 'iron_chestplate' }, legs: { item: 'iron_leggings' }, feet: { item: 'iron_boots' } })
   }))
 
   it.effect('keeps the staircase across an interruption, so a night underground stays ignored', () => Effect.gen(function* () {
@@ -275,6 +290,9 @@ describe('chores', () => {
     expect(at('bucket')).toBeLessThan(at('fetch-water'))
     expect(at('fetch-water')).toBeLessThan(at('obsidian'))
     expect(at('stock-nether-meat')).toBe(at('enter-nether') - 1)
+    // The climb for water is made in armor.
+    expect(at('iron-armor')).toBeGreaterThan(at('bucket'))
+    expect(at('iron-armor')).toBeLessThan(at('fetch-water'))
     // Wood is gathered on the surface, whether or not the first evening left time for it.
     expect(RUN_ELEMENTS.lastIndexOf('pack')).toBeGreaterThan(at('first-night'))
     expect(RUN_ELEMENTS.lastIndexOf('pack')).toBeLessThan(at('iron-pickaxe'))

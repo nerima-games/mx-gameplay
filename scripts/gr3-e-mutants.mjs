@@ -89,6 +89,9 @@ const every = [
   ['v7-b', 'src/autopilot/fortress.ts', 'new Map([...typesOf(observation.distant ?? { blocks: [] }), ...types])', 'types', [T('fortress')]],
   ['v7-c', 'apps/progression-bot/place.ts', 'off <= CLEAR_DISTANCE', 'off >= 0', [T('fortress')]],
   ['v7-d', 'src/autopilot/fortress.ts', '=== undefined ? walk(x, y - 1, z)', "=== 'air' ? walk(x, y - 1, z)", [T('fortress')]],
+  ['v6-a', 'src/autopilot/chores.ts', "count(observation, 'raw_iron') < short", "count(observation, 'raw_iron') < 1", [T('decisions')]],
+  ['v6-b', 'src/autopilot/chores.ts', 'const load = Math.min(count(observation, input), limit)', 'const load = count(observation, input)', [T('decisions')]],
+  ['v6-d', 'src/headless/inventory-move.ts', "if (result._tag !== 'Equipped') return { _tag: 'Unavailable' } as const", '', [T('inventory-move')]],
   ['v7-e', 'src/autopilot/fortress.ts', 'if (fortress.shut < SHUT_CELLS) {', 'if (fortress.shut < 1) {', [T('fortress')]],
 ]
 const mutants = every.filter((_, index) => index % shards === shard)
