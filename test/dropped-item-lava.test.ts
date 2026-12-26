@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@effect/vitest'
-import { damageResistantComponent, ResourceLocation, TagLocation, type ItemType } from '@nerima-games/mc-kernel'
+import { DAMAGE_TYPE_DEFINITIONS, damageResistantComponent, ResourceLocation, TagLocation, type ItemType } from '@nerima-games/mc-kernel'
 import { Result } from 'effect'
 import { droppedItemLavaContact } from '../src/index'
 
@@ -61,6 +61,7 @@ describe('dropped item lava contact', () => {
     const at = { x: 0.5, y: 0, z: 0.5 }
     const lava = [{ min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } }]
     const fire = Result.getOrThrow(damageResistantComponent(TagLocation('#minecraft:is_fire')))
+    expect(DAMAGE_TYPE_DEFINITIONS.lava.kind).toBe('fire')
     const lavaOnly = Result.getOrThrow(damageResistantComponent([ResourceLocation('minecraft:lava')]))
     const directLava = Result.getOrThrow(damageResistantComponent(ResourceLocation('minecraft:lava')))
     const otherList = Result.getOrThrow(damageResistantComponent([ResourceLocation('minecraft:fall')]))

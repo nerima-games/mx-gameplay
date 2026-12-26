@@ -3,7 +3,6 @@ import {
   EntityId,
   EntityIdSchema,
   DimensionIdSchema,
-  DAMAGE_TYPE_DEFINITIONS,
   type Dimension,
   DomainEventSchema,
   ITEM_TYPES,
@@ -131,8 +130,7 @@ export const droppedItemLavaContact = (
   if (typeof types !== 'string') return types.some((type) => type === 'minecraft:lava')
     ? { _tag: 'Keep' }
     : { _tag: 'Despawn', reason: 'lava' }
-  if (types === 'minecraft:lava' ||
-    (types === '#minecraft:is_fire' && DAMAGE_TYPE_DEFINITIONS.lava.kind === 'fire')) return { _tag: 'Keep' }
+  if (types === 'minecraft:lava' || types === '#minecraft:is_fire') return { _tag: 'Keep' }
   if (!types.startsWith('#')) return { _tag: 'Despawn', reason: 'lava' }
   const members = tagsResult.success[types]
   if (members === undefined) return { _tag: 'UnresolvedDamageTypeTag', tag: types }
