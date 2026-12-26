@@ -183,16 +183,20 @@ describe('fighting an enderman', () => {
     const [target] = (yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)).state.entities
     const hide = Effect.gen(function* () {
       const { revision, state } = yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)
-      const entities = !stays && ticks > 20 ? [] : state.entities.map((entity) => ({ ...entity, behaviour: hostileMobSnapshot(STEADY_ENDERMAN), feetPosition: position(0.5, 64, 12.5) }))
+      if (hidden === 0 && state.entities.every((entity) => entity.healthPoints === 40)) return
+      hidden += 1
+      const entities = !stays && hidden > 3 ? [] : state.entities.map((entity) => ({ ...entity, behaviour: hostileMobSnapshot(STEADY_ENDERMAN), feetPosition: position(0.5, 64, 12.5) }))
       yield* runtime.coordinator.commit({ expectedRevision: revision, expectedDimensions: [], changes: [{ ownerId: GAMEPLAY_ENTITIES_OWNER_ID, state: { ...state, entities } }] })
     })
     let ticks = 0
+    // From the blow on, whether or not that made it jump by itself.
+    let hidden = 0
     let nearest = Number.POSITIVE_INFINITY
     const tick: typeof runtime.tick = (input) => Effect.gen(function* () {
       yield* runtime.tick(input)
       ticks += 1
-      if (ticks < 15) return
       yield* Effect.orDie(hide)
+      if (hidden === 0) return
       const { x, z } = (yield* runtime.observe).pose.feetPosition
       expect(z).toBeLessThan(1)
       nearest = Math.min(nearest, Math.hypot(x - 0.5, z + 1.9))
