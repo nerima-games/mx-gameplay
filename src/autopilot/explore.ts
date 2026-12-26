@@ -879,7 +879,8 @@ export const decideExploring = (memory: AutopilotMemory, observation: AutopilotO
   if (failed && last !== undefined) {
     // The inner rules advance their phases without waiting for the result.
     current = { ...last.before, ...(current.selected === undefined ? {} : { selected: current.selected }) }
-    if (last.key !== undefined) {
+    // Whether a region can be walked to is judged by `approach`, which first looks for a way out from here.
+    if (last.key !== undefined && !(last.intent._tag === 'Walk' && last.key.startsWith('region:'))) {
       const count = (failures[last.key] ?? 0) + 1
       // A block that has nothing in sight to be put against will not have it on the next try either.
       const limit = last.intent._tag === 'Place' && (digging || last.key.startsWith('seal:')) ? 1 : ATTEMPT_LIMIT

@@ -22,6 +22,8 @@ const ANIMALS: ReadonlyArray<string> = ['cow', 'pig', 'chicken', 'sheep']
 export const MEAT_STOCK = 8
 /** What a hunt in the nether uses up, where there is no more to be had. */
 const NETHER_MEAT_STOCK = 24
+/** Down to this, it is time to eat. */
+export const EAT_HUNGER = 14
 /** Eating stops here; a fuller bar would waste the meat. */
 export const FED_HUNGER = 18
 const FLEE_DISTANCE = ExplorationDistance(8)
@@ -99,6 +101,9 @@ export type Chore = (memory: AutopilotMemory, observation: AutopilotObservation,
 const count = (observation: AutopilotObservation, item: ItemType): number => observation.storage.inventory.slots.reduce((sum, slot) => sum + (slot?.item === item ? slot.count : 0), 0)
 export type MeatCount = number & Brand.Brand<'MeatCount'>
 export const MeatCount: Brand.Constructor<MeatCount> = Brand.nominal<MeatCount>()
+/** Something to eat now: cooked meat, or what zombies leave behind. */
+const mealIn = (observation: AutopilotObservation): ItemType | undefined => ([...COOKED_MEATS, 'rotten_flesh'] as const).find((item) => count(observation, item) > 0)
+export const hasMeal = (observation: AutopilotObservation): boolean => mealIn(observation) !== undefined
 export const cookedMeat = (observation: AutopilotObservation): MeatCount => MeatCount(COOKED_MEATS.reduce((sum, item) => sum + count(observation, item), 0))
 
 /** A new objective searches afresh: regions gone through for something else may hold what it wants. */
@@ -253,11 +258,11 @@ export const decideEyes: Chore = (memory, observation) => {
 export const decideLeaveNether: Chore = (memory, observation, lastOutcome) =>
   observation.pose.feetPosition.dimension === 'overworld' ? { _tag: 'Finished', memory } : decideAutopilot(memory, observation, lastOutcome)
 
-/** Eat cooked meat until well fed. */
+/** Eat until well fed, cooked meat first. */
 export const decideEat: Chore = (memory, observation) => {
-  const meat = COOKED_MEATS.find((item) => count(observation, item) > 0)
-  if (meat === undefined || observation.vitals.hungerPoints >= FED_HUNGER) return { _tag: 'Finished', memory }
-  return holding(memory, observation, meat) ?? continueWith(memory, { _tag: 'UseItem' })
+  const meal = mealIn(observation)
+  if (meal === undefined || observation.vitals.hungerPoints >= FED_HUNGER) return { _tag: 'Finished', memory }
+  return holding(memory, observation, meal) ?? continueWith(memory, { _tag: 'UseItem' })
 }
 
 /**

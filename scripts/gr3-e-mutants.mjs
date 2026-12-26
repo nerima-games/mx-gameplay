@@ -92,6 +92,10 @@ const every = [
   ['v6-a', 'src/autopilot/chores.ts', "count(observation, 'raw_iron') < short", "count(observation, 'raw_iron') < 1", [T('decisions')]],
   ['v6-b', 'src/autopilot/chores.ts', 'const load = Math.min(count(observation, input), limit)', 'const load = count(observation, input)', [T('decisions')]],
   ['v6-d', 'src/headless/inventory-move.ts', "if (result._tag !== 'Equipped') return { _tag: 'Unavailable' } as const", '', [T('inventory-move')]],
+  ['v5-a', 'apps/progression-bot/walk.ts', 'hungerPoints > EAT_HUNGER', 'hungerPoints >= EAT_HUNGER', [T('walk')]],
+  ['v5-b', 'apps/progression-bot/walk.ts', "_tag: sprint ? 'sprint' : 'walk'", "_tag: 'sprint'", [T('walk')]],
+  ['v5-c', 'src/autopilot/chores.ts', "[...COOKED_MEATS, 'rotten_flesh']", "['rotten_flesh', ...COOKED_MEATS]", [T('decisions')]],
+  ['v5-d', 'src/autopilot/explore.ts', "&& !(last.intent._tag === 'Walk' && last.key.startsWith('region:'))", '', [T('decisions')]],
   ['v7-e', 'src/autopilot/fortress.ts', 'if (fortress.shut < SHUT_CELLS) {', 'if (fortress.shut < 1) {', [T('fortress')]],
 ]
 const mutants = every.filter((_, index) => index % shards === shard)

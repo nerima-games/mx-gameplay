@@ -2,6 +2,7 @@ import { BlockAxis, blockPosition, blockTypeOfId, type BlockId, type BlockPositi
 import { PlayerServiceSnapshotSchema } from '@nerima-games/mc-sim'
 import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { Effect, Result, Schema } from 'effect'
+import { EAT_HUNGER } from '../../src/autopilot/chores.js'
 import { ExplorationDistance } from '../../src/autopilot/explore.js'
 import type { AutopilotIntent, AutopilotOutcome } from '../../src/autopilot/intent.js'
 import { nextStep, seeFooting } from '../../src/autopilot/navigate.js'
@@ -47,6 +48,10 @@ const approach = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, inten
   let target: BlockPosition | undefined
   let company: ReadonlyArray<EntityId> | undefined
   const struck = yield* watchForBlows(runtime, 'Any')
+  const hunger = yield* Effect.result(runtime.state.survivalHunger.snapshot)
+  if (Result.isFailure(hunger)) return { _tag: 'Failed', reason: 'Unavailable', cause: hunger.failure }
+  // Sprinting costs hunger and walking does not: once hungry, what is left of it is kept.
+  const fed = hunger.success.vitals.hungerPoints > EAT_HUNGER
   let hurt = false
   for (let tick = 0; tick < WALK_TICK_LIMIT + LANDING_TICK_LIMIT; tick += 1) {
     const frame = yield* runtime.observe
@@ -92,12 +97,13 @@ const approach = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, inten
         : destination
     const dx = aim.x - before.x, dz = aim.z - before.z
     const rising = target !== undefined && target.y > here.y
+    // A sprint off a ledge carries past the landing cell.
+    const sprint = fed && !dropping && (target === undefined || target.y >= here.y)
     const stepped = yield* Effect.result(runtime.tick({
       movement: { forward: target === undefined || Math.hypot(dx, dz) < (dropping ? DROP_DISTANCE : ARRIVAL_DISTANCE) ? 0 : dropping ? Math.min(1, Math.hypot(dx, dz) / WALK_BLOCKS_PER_TICK) : 1, strafe: 0 },
       jump: swimming || (frame.grounded && rising),
       sneak: false,
-      // A sprint off a ledge carries past the landing cell.
-      sprint: !dropping && (target === undefined || target.y >= here.y),
+      sprint,
       viewpoint: { yawRadians: Math.atan2(-dx, -dz), pitchRadians: player.success.state.pose.feetPosition.dimension === 'nether' ? NETHER_PITCH : 0 },
     }))
     if (Result.isFailure(stepped)) return { _tag: 'Failed', reason: 'Blocked', cause: stepped.failure }
@@ -105,7 +111,7 @@ const approach = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, inten
     const after = (yield* runtime.observe).pose.feetPosition
     const distance = Math.hypot(after.x - before.x, after.z - before.z)
     if (distance > 0) {
-      const activity = yield* Effect.result(runtime.state.survivalHunger.submit({ _tag: 'sprint', distance }))
+      const activity = yield* Effect.result(runtime.state.survivalHunger.submit({ _tag: sprint ? 'sprint' : 'walk', distance }))
       if (Result.isFailure(activity)) return { _tag: 'Failed', reason: 'Unavailable', cause: activity.failure }
     }
   }
