@@ -7,7 +7,7 @@ import { isNight, PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, time
 import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { Effect } from 'effect'
 import { constructShelter } from '../../scripts/balance/shelter.js'
-import { afloat, attackerInReach, decideEat, decideFetchWater, decideFlee, decidePack, decideReturnTo, decideEyes, decideTakeCover, joinedBy, leaveQuarry, decideLeaveNether, decideSparePickaxe, decideSpareSwords, decideIronArmor, decideStockMeat, decideStockNetherMeat, decideStrike, cookedMeat, FED_HUNGER, forgetStairs, isArmed, keepStairs, nearestThreat, nextElementMemory, resumeElement, resumePhases, wantsSparePickaxe, decideRetreat, turnStairs, type Chore } from '../../src/autopilot/chores.js'
+import { afloat, attackerInReach, decideEat, decideFetchWater, decideFlee, decidePack, decideReturnTo, decideEyes, decideTakeCover, joinedBy, leaveQuarry, decideLeaveNether, decideSparePickaxe, decideSpareSwords, decideIronArmor, decideStockMeat, decideStockNetherMeat, decideStrike, EAT_HUNGER, FED_HUNGER, hasMeal, forgetStairs, isArmed, keepStairs, nearestThreat, nextElementMemory, resumeElement, resumePhases, wantsSparePickaxe, decideRetreat, turnStairs, type Chore } from '../../src/autopilot/chores.js'
 import { startAutopilot, type AutopilotMemory, type AutopilotObjective } from '../../src/autopilot/decide.js'
 import { HEADINGS, stairStep, type Heading } from '../../src/autopilot/dig.js'
 import { COMPANY_DISTANCE, countKill, ExplorationDistance, shunEndermen, startExploration } from '../../src/autopilot/explore.js'
@@ -43,7 +43,6 @@ const CHORES: Readonly<Record<string, Chore>> = { 'stock-meat': decideStockMeat,
 /** The shelter has to be closed before night, and building it takes a while. */
 const SHELTER_LEAD_TICKS = 1200
 const EAT_HEALTH = 12
-const EAT_HUNGER = 14
 const FLEE_HEALTH = 8
 /** Nearer than this, a creeper could light its fuse before a blow at something else is over. */
 const BLOW_CLEARANCE = ExplorationDistance(5)
@@ -134,7 +133,7 @@ const nightFalls = (observation: AutopilotObservation): boolean => {
 /** In the nether, a fight that another joins is broken off, and wounds are seen to: out of reach of an enderman whatever there is to eat, and with none near where they can heal. */
 const needsCover = (observation: AutopilotObservation, memory: AutopilotMemory): boolean =>
   observation.pose.feetPosition.dimension === 'nether'
-  && (joinedBy(memory, observation) !== undefined || (observation.vitals.healthPoints <= EAT_HEALTH && (nearestThreat(observation, ENDERMEN, COMPANY_DISTANCE) !== undefined || observation.vitals.hungerPoints >= FED_HUNGER || cookedMeat(observation) > 0)))
+  && (joinedBy(memory, observation) !== undefined || (observation.vitals.healthPoints <= EAT_HEALTH && (nearestThreat(observation, ENDERMEN, COMPANY_DISTANCE) !== undefined || observation.vitals.hungerPoints >= FED_HUNGER || hasMeal(observation))))
 
 /** What has to be seen to before the current element goes on. A half-done smelt or pour is only left to run away or strike back. */
 export const interruptOf = (observation: AutopilotObservation, memory: AutopilotMemory, resting: Resting = { flee: false, strike: false }, healthBefore: number = observation.vitals.healthPoints): Interrupt | undefined => {
@@ -145,7 +144,7 @@ export const interruptOf = (observation: AutopilotObservation, memory: Autopilot
   if (inShaft(observation, memory) && observation.vitals.hungerPoints > 0 && healthBefore - observation.vitals.healthPoints >= BLOW_DAMAGE) return 'retreat'
   if (memory.smeltPhase !== undefined || (memory.pour !== undefined && observation.tick < memory.pour.tick + DRAIN_LIMIT_TICKS)) return undefined
   const hungry = observation.vitals.healthPoints <= EAT_HEALTH || observation.vitals.hungerPoints <= EAT_HUNGER
-  if (hungry && observation.vitals.hungerPoints < FED_HUNGER && cookedMeat(observation) > 0) return 'eat'
+  if (hungry && observation.vitals.hungerPoints < FED_HUNGER && hasMeal(observation)) return 'eat'
   if (resting.tool !== true && inShaft(observation, memory) && wantsSparePickaxe(observation)) return 'tool'
   return nightFalls(observation) && !underground(observation, memory) ? 'night' : undefined
 }
