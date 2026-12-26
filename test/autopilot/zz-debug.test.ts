@@ -51,7 +51,7 @@ describe('meeting a creeper on a staircase', () => {
     }) } })
     const start = { pose: (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)).state.pose, tick: (yield* runtime.observe).tick }
     const meal = { start: GoalStageId('cook-meat'), end: GoalStageId('cook-meat') }
-    const memory = { ...startAutopilot(meal, RandomSeed(1)), exploration: { ...startExploration(start), stairs: { top: BlockAxis(64), heading: 0 as const, refused: ExplorationCount(0) } } }
+    const memory = { ...startAutopilot(meal, RandomSeed(1)), exploration: { ...startExploration(start), stairs: { top: BlockAxis(64), heading: 0 as const, refused: ExplorationCount(0) }, lowest: BlockAxis(55) } }
     let chore: Chore | undefined
     const result = yield* runProgressionBot(runtime, stores, meal, RandomSeed(1), (seen) => seen.tick > 600, { memory, distant: true, decide: (current, seen, ...rest) => { const d = (chore ??= fleeFrom(seen))(current, seen, ...rest); lines.push(`   -> ${d._tag} ${d._tag === 'Continue' ? JSON.stringify(d.intent) : ''}`); return d } })
     yield* Effect.sync(() => console.log(`STEP ${step}\n${lines.join('\n')}`))

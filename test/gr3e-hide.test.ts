@@ -4,7 +4,7 @@ import { blockIdOf, BlockIdSchema, EntityHealthPoints, EntityKind, Interpolation
 import { itemStack, PlayerStorageSnapshotSchema } from '@nerima-games/mc-sim'
 import { Effect, Option, Result } from 'effect'
 import { runFullRun } from '../apps/progression-bot/full-run.js'
-import { hostileMobSnapshot, initialBehaviourOfKind, type MobBehaviour } from '../src/domain/entities/mob-frame.js'
+import { initialBehaviourOfKind, type MobBehaviour } from '../src/domain/entities/mob-frame.js'
 import { makeInMemoryWorld } from '../src/domain/in-memory-world.js'
 import { makeHeadlessRuntime, type HeadlessRuntime } from '../src/headless/runtime.js'
 import { GAMEPLAY_ENTITIES_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID, GameplayEntityRosterSchema } from '../src/stages/gameplay-owner-registrations.js'
@@ -64,7 +64,7 @@ describe('hiding', () => {
         const { x, z } = (yield* real.observe).pose.feetPosition
         const kind = EntityKind(since % (every * 2) === 1 ? 'zombie_villager' : 'spider')
         const away = x > 0 ? -7 : 7
-        yield* enterMob(world, real, { kind, feetPosition: position(Math.floor(x) + away + 0.5, z >= 11 ? 69 : 64, Math.min(Math.floor(z), 9) + 0.5), healthPoints: EntityHealthPoints(kind === 'spider' ? 16 : 20), behaviour: hostileMobSnapshot(undefined) })
+        yield* enterMob(world, real, { kind, feetPosition: position(Math.floor(x) + away + 0.5, z >= 11 ? 69 : 64, Math.min(Math.floor(z), 9) + 0.5), healthPoints: EntityHealthPoints(kind === 'spider' ? 16 : 20), behaviour: initialBehaviourOfKind(kind) })
       }
     })
     const runtime: HeadlessRuntime = Object.create(real, { tick: { value: tick, enumerable: true } })

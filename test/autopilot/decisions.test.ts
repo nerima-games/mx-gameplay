@@ -211,6 +211,25 @@ describe('chore decisions', () => {
       expect(given(meeting(9.5, down(6)))).toMatchObject({ _tag: 'Walk', destination: { x: 4.5, y: 61 } })
     })
 
+    it('knows a passage by the walls beside its head, all it sees of them', () => {
+      const heads = [7, 9].map((z) => cube(8, 65, z, 'stone'))
+      expect(given(meeting(12.5, heads))).toEqual({ _tag: 'Place', target: blockPosition(9, 64, 8) })
+      expect(given(meeting(12.5, heads.slice(1)))).toBeUndefined()
+      expect(given(meeting(12.5, [7, 9].map((z) => cube(8, 64, z, 'stone'))))).toBeUndefined()
+    })
+
+    it('goes down its staircase until there is a roof over it, no further than the steps it has cut', () => {
+      const down = (lowest?: number) => ({ ...layered({ stairs: { top: BlockAxis(65), heading: 2, refused: ExplorationCount(0) }, ...(lowest === undefined ? {} : { lowest: BlockAxis(lowest) }) }), selected: slot(0) })
+      const steps = passage([8, 9])
+      expect(given(meeting(12.5, steps), down(50))).toMatchObject({ _tag: 'Walk', destination: { x: 4.5, y: 60 } })
+      expect(given(meeting(12.5, steps), down(62))).toMatchObject({ _tag: 'Walk', destination: { x: 6.5, y: 62 } })
+      expect(given(meeting(12.5, steps), down())).toMatchObject({ _tag: 'Walk', destination: { x: 7.5, y: 63 } })
+      expect(given(meeting(12.5, [...steps, cube(6, 64, 8, 'stone')]), down(50))).toMatchObject({ _tag: 'Walk', destination: { x: 7.5, y: 63 } })
+      for (const y of [66, 67]) expect(given(meeting(12.5, [...steps, cube(8, y, 8, 'stone')]), down(50))).toEqual({ _tag: 'Place', target: blockPosition(9, 64, 8) })
+      // At the bottom there is only the wall in front of its head.
+      expect(given(meeting(12.5, [...steps, cube(7, 65, 8, 'stone')]), down(50))).toEqual({ _tag: 'Place', target: blockPosition(9, 64, 8) })
+    })
+
     it('goes back into the staircase it has just come out of, away from the creeper', () => {
       const stairs = (heading: Heading) => ({ ...layered({ stairs: { top: BlockAxis(70), heading, refused: ExplorationCount(0) } }), selected: slot(0) })
       const open = [8, 9].map((x) => cube(x, 63, 8, 'stone'))

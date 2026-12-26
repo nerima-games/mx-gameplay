@@ -17,13 +17,12 @@ type Stacks = ReadonlyArray<readonly [Parameters<typeof itemStack>[0], number]>
 const block = (name: BlockName) => Option.getOrThrow(blockIdOf(name))
 const items = (stacks: Stacks) => stacks.map(([item, count]) => Result.getOrThrow(itemStack(item, StackCount(count))))
 const still = { movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, sprint: false }
-const start = position(8.5, 64, 8.5)
 
 /** Ground of one kind up to the feet, with one zombie to come, and count of what it does to the player before it is struck itself. */
-const encounter = (ground: BlockName, inventory: Stacks, timeOfDayAtStart?: number) => Effect.gen(function* () {
+const encounter = (ground: BlockName, inventory: Stacks, timeOfDayAtStart?: number, x = 8.5) => Effect.gen(function* () {
   const blocks = new Map<string, typeof BlockIdSchema.Type>()
-  for (let x = 0; x < 16; x += 1) for (let z = 0; z < 16; z += 1) for (let y = 54; y <= 63; y += 1) blocks.set(`${x},${y},${z}`, block(ground))
-  const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,0'] }, inventory: items(inventory), spawnPose: { feetPosition: start, yawRadians: 0, pitchRadians: 0 } })
+  for (let bx = 0; bx < 16; bx += 1) for (let bz = 0; bz < 16; bz += 1) for (let by = 54; by <= 63; by += 1) blocks.set(`${bx},${by},${bz}`, block(ground))
+  const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,0'] }, inventory: items(inventory), spawnPose: { feetPosition: position(x, 64, 8.5), yawRadians: 0, pitchRadians: 0 } })
   if (timeOfDayAtStart !== undefined) yield* world.time.setTimeOfDay(InterpolationFraction(timeOfDayAtStart))
   const stores = { forDimension: () => world.chunkStore }
   const real = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
@@ -64,16 +63,16 @@ const tools: Stacks = [['wooden_pickaxe', 1], ['crafting_table', 1], ['stick', 8
 describe('dangers met on the way', () => {
   it.effect('strikes at a zombie that comes while it goes back up a staircase', () => Effect.gen(function* () {
     const { stores, real, met, comes, watch, come } = yield* encounter('dirt', tools)
-    let since = -1
+    let lowest: number | undefined
     const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
       // Held up while the zombie is about, as by a passage still to be cut.
       yield* real.tick(come() && !met.struck ? { ...input, movement: still.movement } : input)
       yield* watch
       const { x, y, z } = (yield* real.observe).pose.feetPosition
-      if (since < 0 && y < 60.5) {
-        since = 0
-        yield* Effect.orDie(real.state.survivalHunger.damage({ amount: 3, cause: 'generic' }))
-      } else if (since >= 0 && (since += 1) === 4) yield* comes({ x: x - 1, y: y + 1, z })
+      if (lowest === undefined && y < 60.5) yield* Effect.orDie(real.state.survivalHunger.damage({ amount: 3, cause: 'generic' }))
+      if (lowest !== undefined || y < 60.5) lowest = Math.min(lowest ?? y, y)
+      // Only on its first step back up does it meet the zombie, on the next.
+      if (!come() && lowest !== undefined && y > lowest + 0.4) yield* comes({ x: x - 1, y: Math.round(lowest) + 1, z })
       if (met.struck && !given) { given = true; yield* give(real, ['cobblestone', 3]) }
     })
     let given = false
@@ -83,20 +82,21 @@ describe('dangers met on the way', () => {
     expect(met.blows).toBeLessThanOrEqual(1)
   }))
 
-  it.effect('strikes again as soon as one it could not hit has come round the corner', () => Effect.gen(function* () {
-    const { world, stores, real, met, comes, watch } = yield* encounter('stone', tools)
-    const corner = [64, 65].map((y) => blockPosition(BlockAxis(9), BlockAxis(y), BlockAxis(8)))
-    for (const cell of corner) yield* world.chunkStore.setBlock(cell, block('obsidian'))
-    yield* comes({ x: 10.5, y: 64, z: 8.5 })
+  it.effect('strikes again as soon as one it saw but could not hit has come nearer', () => Effect.gen(function* () {
+    const { world, stores, real, met, comes, watch } = yield* encounter('stone', tools, undefined, 8.1)
+    // Under this the feet of the zombie are in sight, and the rest of it cannot be hit.
+    const lintel = blockPosition(BlockAxis(9), BlockAxis(65), BlockAxis(8))
+    yield* world.chunkStore.setBlock(lintel, block('obsidian'))
+    yield* comes({ x: 10.4, y: 64, z: 8.5 })
     const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
       yield* real.tick(met.struck ? input : { ...input, movement: still.movement })
       yield* watch
-      if (met.ticks === 5) for (const cell of corner) yield* Effect.orDie(world.chunkStore.setBlock(cell, BlockId(0)))
+      if (met.ticks === 10) yield* Effect.orDie(world.chunkStore.setBlock(lintel, BlockId(0)))
     })
     const runtime: HeadlessRuntime = Object.create(real, { tick: { value: tick, enumerable: true } })
     expect(yield* runFullRun(runtime, stores, RandomSeed(1), { through })).toEqual({ _tag: 'Finished' })
     expect(met.struck).toBe(true)
-    expect(met.ticks).toBeGreaterThan(5)
+    expect(met.ticks).toBeGreaterThan(10)
     expect(met.ticks).toBeLessThan(40)
   }))
 
