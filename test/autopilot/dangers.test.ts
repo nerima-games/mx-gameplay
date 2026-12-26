@@ -57,6 +57,18 @@ const give = (runtime: HeadlessRuntime, stack: Stacks[number]) => Effect.orDie(E
   yield* runtime.coordinator.commit({ expectedRevision: revision, expectedDimensions: [], changes: [{ ownerId: GAMEPLAY_PLAYER_STORAGE_OWNER_ID, state: { ...state, inventory: { ...state.inventory, slots } } }] })
 }))
 
+const vitalsOf = (runtime: HeadlessRuntime) => Effect.map(runtime.state.survivalHunger.snapshot, (hunger) => hunger.vitals)
+
+/** Hungry and hurt, so that it eats before anything else. Sprinting empties the saturation and then the hunger bar. */
+const wear = (runtime: HeadlessRuntime) => Effect.gen(function* () {
+  for (let report = 0; report < 40 && (yield* vitalsOf(runtime)).hungerPoints > 15; report += 1) {
+    yield* runtime.state.survivalHunger.submit({ _tag: 'sprint', distance: 40 })
+    for (let tick = 0; tick < 10; tick += 1) yield* runtime.tick(still)
+  }
+  yield* runtime.state.survivalHunger.damage({ amount: 9, cause: 'generic' })
+  expect(yield* vitalsOf(runtime)).toMatchObject({ hungerPoints: 15, healthPoints: 11 })
+})
+
 const through = GoalStageId('stone-pickaxe')
 const tools: Stacks = [['wooden_pickaxe', 1], ['crafting_table', 1], ['stick', 8], ['stone_sword', 1]]
 
@@ -121,17 +133,29 @@ describe('dangers met on the way', () => {
 
   it.effect('eats the raw meat it carries when hurt too much to heal without', () => Effect.gen(function* () {
     const { stores, real } = yield* encounter('stone', [['stone_pickaxe', 1], ['chicken', 1], ['beef', 3], ['mutton', 1]])
-    const vitals = Effect.map(real.state.survivalHunger.snapshot, (hunger) => hunger.vitals)
-    // Sprinting empties the saturation and then the hunger bar.
-    for (let report = 0; report < 40 && (yield* vitals).hungerPoints > 15; report += 1) {
-      yield* real.state.survivalHunger.submit({ _tag: 'sprint', distance: 40 })
-      for (let tick = 0; tick < 10; tick += 1) yield* real.tick(still)
-    }
-    yield* real.state.survivalHunger.damage({ amount: 9, cause: 'generic' })
-    expect(yield* vitals).toMatchObject({ hungerPoints: 15, healthPoints: 11 })
+    const vitals = vitalsOf(real)
+    yield* wear(real)
     expect(yield* runFullRun(real, stores, RandomSeed(1), { through })).toEqual({ _tag: 'Finished' })
     expect((yield* vitals).hungerPoints).toBeGreaterThanOrEqual(18)
     const { state } = yield* real.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)
     expect(state.inventory.slots.flatMap((slot) => slot === undefined ? [] : [[slot.item, slot.count]])).toEqual(expect.arrayContaining([['chicken', 1], ['beef', 2], ['mutton', 1]]))
+  }))
+
+  for (const walled of [true, false]) it.effect(walled ? 'hides in the rock beside it until it has healed before it goes on' : 'goes on once it has eaten where there is no rock to hide in', () => Effect.gen(function* () {
+    const { world, stores, real } = yield* encounter('stone', [['stone_pickaxe', 1], ['cooked_beef', 6], ['cobblestone', 8]])
+    const cell = (y: number, z: number) => blockPosition(BlockAxis(8), BlockAxis(y), BlockAxis(z))
+    if (walled) for (let x = 5; x <= 11; x += 1) for (let z = 9; z <= 13; z += 1) for (let y = 64; y <= 67; y += 1) yield* world.chunkStore.setBlock(blockPosition(BlockAxis(x), BlockAxis(y), BlockAxis(z)), block('stone'))
+    yield* wear(real)
+    const shut: Array<number> = []
+    const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
+      yield* real.tick(input)
+      if ((yield* real.observe).pose.feetPosition.z < 10) return
+      const way = yield* Effect.orDie(Effect.forEach([64, 65], (y) => world.chunkStore.getBlock(cell(y, 9))))
+      if (way.every((found) => found === block('cobblestone'))) shut.push((yield* vitalsOf(real)).healthPoints)
+    })
+    const runtime: HeadlessRuntime = Object.create(real, { tick: { value: tick, enumerable: true } })
+    expect(yield* runFullRun(runtime, stores, RandomSeed(1), { through })).toEqual({ _tag: 'Finished' })
+    if (walled) expect(shut.at(-1)).toBeGreaterThanOrEqual(18)
+    else expect((yield* vitalsOf(real)).healthPoints).toBeLessThan(18)
   }))
 })

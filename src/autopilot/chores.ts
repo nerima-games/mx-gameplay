@@ -386,8 +386,9 @@ export const decideHoleUp = (stay: NonNegativeTickCount = NonNegativeTickCount(0
     const x = Math.floor(feet.x), y = Math.floor(feet.y), z = Math.floor(feet.z)
     const selected = memory.selected?._tag === 'Inventory' ? observation.storage.inventory.slots[memory.selected.slotIndex]?.item : undefined
     const solid = (cx: number, cy: number, cz: number) => observation.blocks.some(({ position: at }) => at.x === cx && at.y === cy && at.z === cz)
+    // A block beside the feet is out of sight behind the one beside the head.
     if (hole === undefined) {
-      const heading = HEADINGS.findIndex(([dx, dz], index) => solid(x + dx, y, z + dz) && solid(x + dx, y + 1, z + dz) && tunnelStep(observation, index as Heading, selected)._tag === 'Act')
+      const heading = HEADINGS.findIndex(([dx, dz], index) => solid(x + dx, y + 1, z + dz) && tunnelStep(observation, index as Heading, selected)._tag === 'Act')
       if (heading < 0 || FILL.reduce((sum, item) => sum + count(observation, item), 0) < DOORWAY_BLOCKS) return { _tag: 'Finished', memory }
       hole = { x, z, heading: heading as Heading }
     }
@@ -404,7 +405,7 @@ export const decideHoleUp = (stay: NonNegativeTickCount = NonNegativeTickCount(0
       phase = 'close'
     }
     if (phase === 'close') {
-      const open = [y, y + 1].find((cy) => !solid(x - dx, cy, z - dz))
+      const open = solid(x - dx, y + 1, z - dz) ? undefined : [y, y + 1].find((cy) => !solid(x - dx, cy, z - dz))
       const step = open === undefined || (filling && failed) ? undefined : fillStep(observation, selected, blockPosition(BlockAxis(x - dx), BlockAxis(open), BlockAxis(z - dz)), true)
       filling = true
       if (step?._tag === 'Act') return next(step.intent)
