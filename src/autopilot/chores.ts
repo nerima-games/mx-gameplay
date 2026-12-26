@@ -70,6 +70,8 @@ const ARRIVED = 1
 const RETURN_WALKS = 16
 /** Blocks laid and steps back taken to shut a passage before running after all. */
 const SHUT_ACTIONS = 12
+/** Steps back taken in one go: stopping on each, the player would have a creeper at its heels all the way to the end. */
+const BACK_STEPS = 4
 /** Half the width of a mob and of a cell together: nearer the middle of a cell than this, a mob is partly in it. */
 const CELL_CLEARANCE = 0.8
 /** Actions spent on getting away up a staircase; one already cut takes a single action a step. */
@@ -531,8 +533,15 @@ export const decideShutOut = (threats: ReadonlyArray<EntityKind>): ((...seen: Pa
     const crowded = Math.abs(threat.position.x - x - dx - 0.5) < CELL_CLEARANCE && Math.abs(threat.position.z - z - dz - 0.5) < CELL_CLEARANCE
     const failed = lastOutcome !== undefined && lastOutcome._tag !== 'Completed'
     if (!walled || crowded || failed) {
-      const level = [y - 1, y, y + 1].find((cy) => !solid(x - dx, cy, z - dz) && !solid(x - dx, cy + 1, z - dz))
-      return level === undefined ? undefined : continueWith(memory, { _tag: 'Walk', destination: position(PositionAxis(x - dx + 0.5), PositionAxis(level), PositionAxis(z - dz + 0.5)) })
+      const back: Array<number> = []
+      for (let steps = 1; steps <= BACK_STEPS; steps += 1) {
+        const from = back.at(-1) ?? y, cx = x - dx * steps, cz = z - dz * steps
+        const level = [from - 1, from, from + 1].find((cy) => !solid(cx, cy, cz) && !solid(cx, cy + 1, cz) && (steps === 1 || solid(cx, cy - 1, cz)))
+        if (level === undefined) break
+        back.push(level)
+      }
+      const level = back.at(-1)
+      return level === undefined ? undefined : continueWith(memory, { _tag: 'Walk', destination: position(PositionAxis(x - dx * back.length + 0.5), PositionAxis(level), PositionAxis(z - dz * back.length + 0.5)) })
     }
     const selected = memory.selected?._tag === 'Inventory' ? observation.storage.inventory.slots[memory.selected.slotIndex]?.item : undefined
     const sill = solid(x + dx, y, z + dz) ? y + 1 : y
