@@ -1,6 +1,7 @@
 import { PlayerStorageSnapshotSchema, isNight, timeOfDay } from '@nerima-games/mc-sim'
 import { Effect, Ref, Result } from 'effect'
 import type { AutopilotObservation } from '../../src/autopilot/observation.js'
+import { LOG_TYPES } from '../../src/autopilot/logs.js'
 import { dayPhase } from '../../src/domain/day-night.js'
 import type { HeadlessRuntime } from '../../src/headless/runtime.js'
 import { GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../../src/stages/gameplay-owner-registrations.js'
@@ -10,7 +11,7 @@ import type { Observation, TimedGoal, Trial } from './progression.js'
 type ItemGoal = Exclude<TimedGoal, 'first-night'>
 
 const GOAL_ITEMS: Readonly<Record<ItemGoal, ReadonlyArray<string>>> = {
-  'first-log': ['oak_log'],
+  'first-log': LOG_TYPES,
   'wooden-pickaxe': ['wooden_pickaxe'],
   'stone-tools': ['stone_pickaxe'],
   'first-cooked-food': ['cooked_beef', 'cooked_porkchop', 'cooked_chicken', 'cooked_mutton'],

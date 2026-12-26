@@ -15,6 +15,7 @@ import { cuttable, DIG_FLOOR_Y, HEADINGS, cellBefore, fillStep, gatherStep, head
 import { enterFortress, FORTRESS_STOCK, FortressCount, fortressStock, leaveFortress, type Fortress, type FortressStep } from './fortress.js'
 import type { AutopilotIntent, AutopilotOutcome } from './intent.js'
 import type { AutopilotObservation } from './observation.js'
+import { LOG_TYPES } from './logs.js'
 
 /** Side of the square cells the surface search visits one by one. */
 const REGION_SIZE = 16
@@ -780,7 +781,7 @@ const toFortress = (context: Context, seen: AutopilotObservation): AutopilotDeci
 const search = (context: Context, seen: AutopilotObservation, reason: GaveUpReason, gaveUp: AutopilotDecision): AutopilotDecision => {
   const { before, observation } = context
   switch (reason) {
-    case 'NoVisibleLog': return searchSurface(context, seen, { blocks: ['oak_log'] })
+    case 'NoVisibleLog': return searchSurface(context, seen, { blocks: LOG_TYPES })
     case 'NoVisibleAnimal': {
       // Only wool is wanted for a bed; any of them will do for meat.
       const end = before.objective.end

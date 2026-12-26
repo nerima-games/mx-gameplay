@@ -205,8 +205,8 @@ type BonusDropLine = {
  * yields WHEAT_SEEDS from both tall grass and ferns. All four item types are in
  * the pinned kernel roster, so the reference rows are represented directly:
  *
- *   `apple`, `stick`, `sapling` from oak leaves. Kernel 0.14.0 has no
- *   `dark_oak_leaves` block ID, so only oak leaves can currently be keyed here.
+ *   `apple`, `stick`, `sapling` from oak leaves.
+ *   `stick` from spruce, jungle, and acacia leaves.
  *   `wheat_seeds` from tall grass and ferns
  */
 const BONUS_DROPS: ReadonlyMap<BlockType, ReadonlyArray<BonusDropLine>> = new Map<
@@ -225,6 +225,9 @@ const BONUS_DROPS: ReadonlyMap<BlockType, ReadonlyArray<BonusDropLine>> = new Ma
       },
     ],
   ],
+  ['spruce_leaves', [{ item: 'stick', chance: LEAF_STICK_DROP_CHANCE, maxCount: 2 }]],
+  ['jungle_leaves', [{ item: 'stick', chance: LEAF_STICK_DROP_CHANCE, maxCount: 2 }]],
+  ['acacia_leaves', [{ item: 'stick', chance: LEAF_STICK_DROP_CHANCE, maxCount: 2 }]],
   ['tall_grass', [{ item: 'wheat_seeds', chance: GRASS_SEED_DROP_CHANCE }]],
   ['fern', [{ item: 'wheat_seeds', chance: GRASS_SEED_DROP_CHANCE }]],
 ])
