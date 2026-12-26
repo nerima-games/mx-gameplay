@@ -1,0 +1,102 @@
+import { RandomSeed } from '@nerima-games/mc-kernel'
+import { timeOfDay } from '@nerima-games/mc-sim'
+import { ChunkCapacity, NoiseSeed } from '@nerima-games/mc-worldgen'
+import { Effect, Result } from 'effect'
+import { makeGoalWatch, type GoalWatch } from '../../scripts/balance/goal-watch.js'
+import type { Observation, TimedGoal, Trial } from '../../scripts/balance/progression.js'
+import type { PolicyShard } from '../../scripts/balance/shards.js'
+import { keepStairs, nextElementMemory } from '../../src/autopilot/chores.js'
+import { startAutopilot, type AutopilotMemory } from '../../src/autopilot/decide.js'
+import { startExploration } from '../../src/autopilot/explore.js'
+import { decideBed } from '../../src/autopilot/stages/b.js'
+import { dayPhase } from '../../src/domain/day-night.js'
+import type { MobBehaviour } from '../../src/domain/entities/mob-frame.js'
+import { GoalStageId } from '../../src/domain/goal-catalog.js'
+import { makeGeneratedWorld } from '../../src/domain/in-memory-world.js'
+import { makeHeadlessRuntime, type HeadlessRuntime } from '../../src/headless/runtime.js'
+import { ChunkRadius, loadTerrainAround, withTerrainStreaming } from '../../src/headless/streaming.js'
+import { makeBotSession, runProgressionBot } from '../progression-bot/main.js'
+import { forkOrigin, runExposedPolicy, runShelterPolicy } from '../progression-bot/night-branches.js'
+
+const idle = { movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, sprint: false }
+const SHEEP_LIMIT = 7000
+const DECISION_LIMIT = 20_000
+class StopPrefix {}
+
+export const runBalanceSeed = (seed: number, policy: PolicyShard['policy'], onWatch: (watch: GoalWatch) => void = () => {}) => Effect.gen(function* () {
+  const random = RandomSeed(seed)
+  const noise = Result.getOrThrow(NoiseSeed.result(seed))
+  const world = yield* makeGeneratedWorld<MobBehaviour>({ seed, chunkCapacity: ChunkCapacity(4096) })
+  const stores = { forDimension: () => world.chunkStore }
+  const radius = ChunkRadius(3)
+  yield* loadTerrainAround(world.chunkStore, (yield* world.player.pose).feetPosition, radius)
+  const streaming = withTerrainStreaming(yield* makeHeadlessRuntime(world, random, stores, { worldSeed: noise }), stores, { radius })
+  const watch = yield* makeGoalWatch(streaming)
+  onWatch(watch)
+  const initial = yield* watch.runtime.observe
+  const first = GoalStageId('stone-pickaxe')
+  let memory: AutopilotMemory = { ...startAutopilot({ start: first, end: first }, random), exploration: startExploration({ pose: initial.pose, tick: initial.tick }) }
+  const session = makeBotSession()
+  let sheepDeadline = false
+  const reasons: Partial<Record<TimedGoal, string>> = {}
+  const cut: HeadlessRuntime = Object.create(watch.runtime, {
+    tick: { value: (input: Parameters<HeadlessRuntime['tick']>[0]) => Effect.gen(function* () {
+      yield* watch.runtime.tick(input)
+      const frame = yield* watch.runtime.observe
+      const phase = Result.getOrThrow(dayPhase(timeOfDay(frame.time)))
+      const hp = (yield* watch.runtime.state.survivalHunger.snapshot).vitals.healthPoints
+      if (hp <= 0 || phase === 'dusk' || phase === 'night' || (sheepDeadline && frame.tick >= SHEEP_LIMIT)) return yield* Effect.die(new StopPrefix())
+    }), enumerable: true },
+  })
+  const atDusk = () => Effect.map(watch.runtime.observe, (frame) => {
+    const phase = Result.getOrThrow(dayPhase(timeOfDay(frame.time)))
+    return phase === 'dusk' || phase === 'night'
+  })
+  const alive = () => Effect.map(watch.runtime.state.survivalHunger.snapshot, ({ vitals }) => vitals.healthPoints > 0)
+  const stage = (name: string, goal: TimedGoal, untilSheep: boolean) => Effect.gen(function* () {
+    if (!(yield* alive()) || (yield* atDusk())) return
+    const objective = { start: GoalStageId(name), end: GoalStageId(name) }
+    memory = keepStairs(memory, nextElementMemory(memory, objective))
+    sheepDeadline = untilSheep
+    let decisions = 0
+    const result = yield* runProgressionBot(cut, stores, objective, random, (observation) => {
+      watch.observe(observation)
+      decisions += 1
+      return decisions > DECISION_LIMIT || (untilSheep && observation.tick >= SHEEP_LIMIT)
+    }, { memory, session, onAction: (current) => { memory = current }, ...(name === 'shelter-or-bed' ? { decide: decideBed } : {}) }).pipe(
+      Effect.catchDefect((defect) => defect instanceof StopPrefix ? Effect.succeed(undefined) : Effect.die(defect)),
+    )
+    sheepDeadline = false
+    if (result !== undefined) {
+      memory = result.memory
+      if (result._tag !== 'Finished') reasons[goal] = `${name}: ${result._tag === 'GaveUp' ? result.reason : 'decision or sheep search limit'}`
+    } else reasons[goal] = `${name}: interrupted at dusk, death, or sheep search limit`
+  })
+  yield* stage('stone-pickaxe', 'stone-tools', false)
+  yield* stage('cook-meat', 'first-cooked-food', false)
+  yield* stage('shelter-or-bed', 'bed', true)
+  yield* stage('smelt-iron', 'first-iron', false)
+  yield* stage('shelter-or-bed', 'bed', false)
+  yield* Effect.gen(function* () {
+    while ((yield* alive()) && !(yield* atDusk())) yield* cut.tick(idle)
+  }).pipe(Effect.catchDefect((defect) => defect instanceof StopPrefix ? Effect.void : Effect.die(defect)))
+  const origin = yield* forkOrigin(random, watch.runtime, memory)
+  const unavailable = (reason: string): Observation<boolean> => ({ status: 'unobserved', reason })
+  const survivedPrefix = yield* alive()
+  const branch = survivedPrefix ? yield* (policy === 'shelter' ? runShelterPolicy({ runtime: watch.runtime, stores, store: world.chunkStore }) : runExposedPolicy({ runtime: watch.runtime, stores, store: world.chunkStore })) : undefined
+  const report = yield* watch.report('daytime goals stopped at dusk')
+  const goals = Object.fromEntries(Object.entries(report.goals).map(([goal, value]) => [goal, value.status === 'exploration-failed' && reasons[goal as TimedGoal] !== undefined ? { ...value, reason: reasons[goal as TimedGoal] } : value])) as Trial['goals']
+  const died = !survivedPrefix || (branch?.operations.some((operation) => operation.result === 'dead') ?? false)
+  const end = branch?.nightEnd ?? (policy === 'exposed' && branch?.death.status === 'observed' && !branch.death.value
+    ? { status: 'observed' as const, value: (yield* watch.runtime.observe).tick }
+    : { status: 'unobserved' as const, reason: 'night end not observed' })
+  const brokenAt = branch?.shelter?.brokenAt
+  const operations = (branch?.operations ?? []).flatMap((operation) => operation.tick === brokenAt ? [operation, { ...operation, intent: 'shelter-seal', result: 'broken' }] : [operation])
+  return { seed, status: died ? 'dead' as const : end.status === 'observed' || branch?.death.status === 'observed' ? 'measured' as const : 'partial' as const, observation: {
+    seed, trialId: `seed-${seed}`, complete: died || end.status === 'observed' || branch?.death.status === 'observed', goals,
+    nightEndTick: end, damageBeforeDusk: report.damageBeforeDusk,
+    shelterDeath: policy === 'shelter' ? branch?.death ?? unavailable('player died before dusk') : unavailable('not shelter policy'),
+    exposedDeath: policy === 'exposed' ? branch?.death ?? unavailable('player died before dusk') : unavailable('not exposed policy'),
+    shelterOrigin: origin, exposedOrigin: origin, operations,
+  } }
+})
