@@ -46,6 +46,7 @@ export type ShotCandidate = {
   readonly id: EntityId
   readonly kind: EntityKind
   readonly feetPosition: Position
+  readonly behaviour?: unknown
 }
 
 /**
@@ -187,7 +188,7 @@ const shotTargetWithCandidateAtReach = <Candidate extends ShotCandidate>(
   for (const candidate of candidates) {
     const { x, y, z } = candidate.feetPosition
     if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue
-    const { width, height } = entityHitboxDimensionsOf(candidate.kind)
+    const { width, height } = entityHitboxDimensionsOf(candidate.kind, candidate.behaviour)
     const halfWidth = width / 2
     let entry = 0
     let exit = reach

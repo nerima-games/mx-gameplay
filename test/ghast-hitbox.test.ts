@@ -5,6 +5,7 @@ import { meleeTarget } from '../src/domain/interactions/melee-attack'
 import { prepareBowAction } from '../src/domain/interactions/draw-bow'
 import { prepareBowShot, shotTarget } from '../src/domain/interactions/bow-shot'
 import { initialAnimalState, initialEcosystemMobState } from '../src/domain/mob/mob-ecosystem'
+import { hostileMobSnapshot } from '../src/domain/entities/mob-frame'
 import { position } from './support/coordinate-fixtures'
 
 const ghast = {
@@ -111,12 +112,14 @@ describe('mob body targeting', () => {
     const hit = position(0.2, 64.6, 0)
     const above = position(0, 64.8, 0)
     const beside = position(0.3, 64.6, 0)
-    for (const eye of [above, beside]) {
-      expect(shotTarget([calf], eye, 0, 0, -1)).toBeUndefined()
-      expect(Result.getOrThrow(meleeTarget([calf], { ...request, origin: eye }))).toBeUndefined()
+    for (const target of [calf, { ...calf, behaviour: hostileMobSnapshot(calf.behaviour) }]) {
+      for (const eye of [above, beside]) {
+        expect(shotTarget([target], eye, 0, 0, -1)).toBeUndefined()
+        expect(Result.getOrThrow(meleeTarget([target], { ...request, origin: eye }))).toBeUndefined()
+      }
+      expect(shotTarget([target], hit, 0, 0, -1)?.id).toBe(target.id)
+      expect(Result.getOrThrow(meleeTarget([target], { ...request, origin: hit }))?.id).toBe(target.id)
     }
-    expect(shotTarget([calf], hit, 0, 0, -1)?.id).toBe(calf.id)
-    expect(Result.getOrThrow(meleeTarget([calf], { ...request, origin: hit }))?.id).toBe(calf.id)
   })
 
   it.each(javaMobDimensions)('hits inside the Java body of %s', (kind, width, height) => {

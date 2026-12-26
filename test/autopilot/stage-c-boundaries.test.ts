@@ -4,7 +4,7 @@ import { EntityKind, itemStack, storageFromInventory, PlayerServiceSnapshotSchem
 import { Effect, Option, Result, Schema } from 'effect'
 import { inventoryGoals } from '../../src/stages/goal-observation.js'
 import { decideAutopilot, startAutopilot } from '../../src/autopilot/decide.js'
-import { observeForAutopilot } from '../../src/autopilot/observation.js'
+import { AutopilotObservationSchema, observeForAutopilot } from '../../src/autopilot/observation.js'
 import type { MobBehaviour } from '../../src/domain/entities/mob-frame.js'
 import { initialAnimalState, initialEcosystemMobState } from '../../src/domain/mob/mob-ecosystem.js'
 import { GoalStageId } from '../../src/domain/goal-catalog.js'
@@ -72,7 +72,8 @@ describe('fighting in a crowd', () => {
     const observation = { ...base, entities: base.entities.map((entity) => entity.id === EntityId('cover')
       ? { ...entity, behaviour: { ...initialEcosystemMobState(), animal: { ...initialAnimalState(), growthTicks: NonNegativeTickCount(1) } } }
       : entity) }
-    expect(decideAutopilot(pearls, observation, undefined)).toMatchObject({ intent: { _tag: 'Attack', target: 'aimed' } })
+    const decoded = Schema.decodeUnknownSync(AutopilotObservationSchema)(observation)
+    expect(decideAutopilot(pearls, decoded, undefined)).toMatchObject({ intent: { _tag: 'Attack', target: 'aimed' } })
   }))
 
   it.effect('goes once around an enderman that another one covers, then strikes', () => Effect.gen(function* () {
