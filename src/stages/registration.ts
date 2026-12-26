@@ -155,6 +155,8 @@ export {
   restoreWeatherGameplay,
   requestFireExtinguish,
   drainMobDrops,
+  drainPlayerDeathDrops,
+  type PlayerDeathDropsEvent,
   drainMobExperience,
   requestDroppedItemPickup,
   drainDroppedItemPickupExecutions,

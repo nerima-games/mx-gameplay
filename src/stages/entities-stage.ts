@@ -3587,7 +3587,13 @@ const runPlayerDeathDrops = (context: GameplayStageContext): Effect.Effect<void>
         requestId: 'player-death-drops',
         error: committed.failure,
       })
+      return
     }
+    yield* Ref.update(state.playerDeathDrops, (events) => [...events, {
+      position: feetPosition,
+      dimension: feetPosition.dimension,
+      drops: drops.map(({ item, count }) => ({ item, count })),
+    }])
   })
 
 type DroppedItemMotionFailure = Extract<import('./registration-core.js').GameplayStageOperationFailure['error'], {
