@@ -18,10 +18,11 @@
  * reach the mushroom, sugar-cane and cactus gates through real held items.
  */
 import { describe, expect, it } from '@effect/vitest'
-import { Effect, Option, Result } from 'effect'
+import { Effect, Option, Result, Schema } from 'effect'
 import {
   AIR_BLOCK_ID,
   BLOCK_TYPES,
+  DimensionRevisionSchema,
   PLACEABLE_ITEM_TYPES,
   blockIdOf,
   horizontalBlockNeighbours,
@@ -31,7 +32,7 @@ import {
   type BlockPosition,
   type PlaceableItemType,
 } from '@nerima-games/mc-kernel'
-import type { BlockReading } from '@nerima-games/mc-worldgen'
+import type { BlockReading, BlockStateValues, ChunkStoreApi } from '@nerima-games/mc-worldgen'
 import {
   MAX_MUSHROOM_PLACEMENT_LIGHT,
   isMushroomBlock,
@@ -50,7 +51,8 @@ import {
   cactusSidesObjection,
 } from '../src/domain/interactions/place-cactus-sides'
 import { doorUpperBreakCell, doorUpperCell, isDoorBlock } from '../src/domain/interactions/place-door-upper'
-import { placeBlock } from '../src/domain/interactions/place-block'
+import { waterPlantObjection } from '../src/domain/interactions/place-water-plant'
+import { placeBlock, planPlaceBlock } from '../src/domain/interactions/place-block'
 import { lightWorld, makeChunkStoreDouble, world, STONE, WATER } from './support/chunk-store-double'
 import { blockPosition } from './support/coordinate-fixtures'
 
@@ -320,6 +322,80 @@ describe('cactus needs four clear sides', () => {
       expect(yield* cactusSidesObjection(store.api, CACTUS, edge)).toStrictEqual({
         _tag: 'SidesBlocked',
       })
+    }),
+  )
+})
+
+describe('kelp and seagrass need a water source', () => {
+  const plants = ['kelp', 'seagrass'] as const
+  const dimensionRevision = Schema.decodeUnknownSync(DimensionRevisionSchema)(0)
+  const holding = (blockId: BlockId, state?: BlockStateValues): Pick<ChunkStoreApi, 'getBlockWithState'> => ({
+    getBlockWithState: () =>
+      Effect.succeed({ _tag: 'Block', block: blockId, dimensionRevision, ...(state === undefined ? {} : { state }) }),
+  })
+
+  it.effect('accepts a source, whether or not its level is stored', () =>
+    Effect.gen(function* () {
+      const store = yield* makeChunkStoreDouble(world([]), ['0,0'])
+      for (const plant of plants) {
+        for (const cell of [holding(WATER, { level: 0 }), holding(WATER)]) {
+          expect(yield* waterPlantObjection({ ...store.api, ...cell }, id(plant), target)).toBeUndefined()
+        }
+      }
+    }),
+  )
+
+  it.effect('refuses flowing and falling water, lava, dry cells and cells nobody can read', () =>
+    Effect.gen(function* () {
+      const store = yield* makeChunkStoreDouble(world([]), ['0,0'])
+      const cells: ReadonlyArray<Pick<ChunkStoreApi, 'getBlockWithState'>> = [
+        holding(WATER, { level: 1 }),
+        holding(WATER, { level: 8 }),
+        holding(id('lava'), { level: 0 }),
+        holding(AIR_BLOCK_ID),
+        { getBlockWithState: () => Effect.succeed({ _tag: 'ChunkNotLoaded', dimensionRevision }) },
+        { getBlockWithState: () => Effect.succeed({ _tag: 'OutOfWorld', dimensionRevision }) },
+      ]
+      for (const plant of plants) {
+        for (const cell of cells) {
+          expect(yield* waterPlantObjection({ ...store.api, ...cell }, id(plant), target)).toStrictEqual({
+            _tag: 'NotInWaterSource',
+          })
+        }
+      }
+    }),
+  )
+
+  it.effect('reads nothing for another block', () =>
+    Effect.gen(function* () {
+      const store = yield* makeChunkStoreDouble(world([]), ['0,0'])
+      const unread = { ...store.api, getBlockWithState: () => Effect.die('read a state for stone') }
+
+      expect(yield* waterPlantObjection(unread, STONE, target)).toBeUndefined()
+    }),
+  )
+
+  it.effect('decides both placeBlock and planPlaceBlock', () =>
+    Effect.gen(function* () {
+      for (const heldItem of plants) {
+        const land = yield* makeChunkStoreDouble(world([[supportCell, SAND]]), ['0,0'])
+        const dry = { ...land.api, ...holding(AIR_BLOCK_ID) }
+        expect(yield* placeBlock(dry, { position: target, heldItem })).toStrictEqual({ _tag: 'NotInWaterSource' })
+        expect(yield* planPlaceBlock(dry, { position: target, heldItem })).toStrictEqual({
+          outcome: { _tag: 'NotInWaterSource' },
+          edits: [],
+        })
+        expect((yield* land.calls).writes).toBe(0)
+
+        const pond = yield* makeChunkStoreDouble(world([[supportCell, SAND], [target, WATER]]), ['0,0'])
+        const wet = { ...pond.api, ...holding(WATER, { level: 0 }) }
+        expect(yield* planPlaceBlock(wet, { position: target, heldItem })).toMatchObject({
+          outcome: { _tag: 'Placed' },
+          edits: [{ position: target, block: id(heldItem) }],
+        })
+        expect((yield* placeBlock(wet, { position: target, heldItem }))._tag).toBe('Placed')
+        expect(yield* pond.blockAt(target)).toBe(id(heldItem))
+      }
     }),
   )
 })
