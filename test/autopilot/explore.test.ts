@@ -3,6 +3,7 @@ import { blockIdOf, BlockIdSchema, EntityId, NonNegativeTickCount, RandomSeed, S
 import { EntityKind, itemStack, PlayerStorageSnapshotSchema, ReplicatedPlayerPoseSchema, SPAWN_VITALS } from '@nerima-games/mc-sim'
 import { Effect, Option, Result, Schema } from 'effect'
 import { runProgressionBot } from '../../apps/progression-bot/main.js'
+import { nextElementMemory, resumeElement, resumePhases } from '../../src/autopilot/chores.js'
 import { startAutopilot, type AutopilotDecision, type AutopilotMemory } from '../../src/autopilot/decide.js'
 import { decideExploring, startExploration } from '../../src/autopilot/explore.js'
 import { observeDistant, type AutopilotObservation } from '../../src/autopilot/observation.js'
@@ -66,6 +67,20 @@ describe('exploring layer', () => {
     const again = continued(decideExploring(fuel.memory, smelting(102), failed))
     expect(again.intent).toEqual(fuel.intent)
     expect(again.memory.smeltPhase).toBe('wait')
+  })
+
+  it('waits out the rest of a load when the wait for it was cut short, after a detour as well', () => {
+    const input = continued(decideExploring(cookMeat(), smelting(100), undefined))
+    const fuel = continued(decideExploring(input.memory, smelting(101), completed))
+    const wait = continued(decideExploring(fuel.memory, smelting(102), completed))
+    expect(wait.intent).toEqual({ _tag: 'Wait', ticks: 201 })
+    const rest = continued(decideExploring(wait.memory, smelting(150), completed))
+    expect(rest.intent).toEqual({ _tag: 'Wait', ticks: 153 })
+    const detour = nextElementMemory(rest.memory, { start: GoalStageId('stone-sword'), end: GoalStageId('stone-sword') })
+    const back = resumePhases(rest.memory, resumeElement(rest.memory, detour), false)
+    expect(continued(decideExploring(back, smelting(200), undefined)).intent).toEqual({ _tag: 'Wait', ticks: 103 })
+    const done = continued(decideExploring(rest.memory, smelting(303), completed))
+    expect(done.intent).toMatchObject({ _tag: 'Smelt', operation: { _tag: 'CollectOutput' } })
   })
 
   it('leaves a target alone for a while after it has failed three times', () => {

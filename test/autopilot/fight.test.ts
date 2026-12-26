@@ -4,12 +4,13 @@ import { EntityKind, itemStack } from '@nerima-games/mc-sim'
 import { Effect, Option, Result } from 'effect'
 import { attackHeadless } from '../../apps/progression-bot/attack.js'
 import { countBlows } from '../../apps/progression-bot/blows.js'
+import { executeHeadless } from '../../apps/progression-bot/headless-executor.js'
 import { runProgressionBot } from '../../apps/progression-bot/main.js'
 import { walkHeadless } from '../../apps/progression-bot/walk.js'
 import { decideLeaveNether, decideTakeCover } from '../../src/autopilot/chores.js'
 import { startAutopilot } from '../../src/autopilot/decide.js'
 import { ExplorationKey, startExploration } from '../../src/autopilot/explore.js'
-import { hostileMobSnapshot, STEADY_ENDERMAN, type MobBehaviour } from '../../src/domain/entities/mob-frame.js'
+import { hostileMobSnapshot, initialBehaviourOfKind, STEADY_ENDERMAN, type MobBehaviour } from '../../src/domain/entities/mob-frame.js'
 import { DroppedItemOwnerSnapshotSchema } from '../../src/domain/entities/dropped-item.js'
 import { GoalStageId } from '../../src/domain/goal-catalog.js'
 import { makeInMemoryWorld } from '../../src/domain/in-memory-world.js'
@@ -237,6 +238,46 @@ describe('fighting an enderman', () => {
     const [enderman] = (yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)).state.entities
     expect(enderman?.feetPosition).toMatchObject({ x: 0.5, z: -15.5 })
     expect(enderman?.behaviour).not.toHaveProperty('endermanAnger')
+  }))
+})
+
+describe('fighting what comes up to the player', () => {
+  /** A cave with a floor of 32 by 32 blocks, a rock wall from `wall` on, and one of the kind given two blocks away. */
+  const cave = (kind: string, wall = 16) => Effect.gen(function* () {
+    const blocks = new Map<string, BlockId>()
+    const rock = Option.getOrThrow(blockIdOf('stone')), hard = Option.getOrThrow(blockIdOf('obsidian'))
+    for (let x = -16; x < 16; x += 1) for (let z = -16; z < 16; z += 1) for (let y = 63; y <= 68; y += 1) if (y === 63 || y === 68 || z >= wall) blocks.set(`${x},${y},${z}`, rock)
+    blocks.set('2,65,0', hard)
+    const slots = [...emptySlots()]
+    const items: ReadonlyArray<readonly [ItemType, number]> = [['stone_sword', 1], ['diamond_pickaxe', 1]]
+    items.forEach(([item, count], index) => { slots[index] = Result.getOrThrow(itemStack(item, StackCount(count))) })
+    const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,0', '-1,0', '0,-1', '-1,-1'] }, inventory: slots, spawnPose: { feetPosition: position(0.5, 64, 0.5), yawRadians: 0, pitchRadians: 0 } })
+    const mob = yield* world.entities.spawn({ kind: EntityKind(kind), feetPosition: position(0.5, 64, -1.5), healthPoints: EntityHealthPoints(20), behaviour: initialBehaviourOfKind(EntityKind(kind)) })
+    const stores = { forDimension: () => world.chunkStore }
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
+    const health = Effect.map(runtime.state.survivalHunger.snapshot, ({ vitals }) => vitals.healthPoints)
+    const alive = Effect.map(runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema), ({ state }) => state.entities.some((entity) => entity.id === mob.id))
+    return { runtime, stores, mob, health, alive }
+  })
+
+  it.effect.each([['zombie', 16, 17], ['zombie_villager', 16, 17], ['zombie', 1, 11]] as const)('strikes a %s down before it does much harm, with a wall from %d on', ([kind, wall, least]) => Effect.gen(function* () {
+    const { runtime, stores, mob, health, alive } = yield* cave(kind, wall)
+    for (let blow = 0; blow < 8 && (yield* alive); blow += 1) yield* attackHeadless(runtime, stores, { _tag: 'Attack', target: mob.id }, { _tag: 'Inventory', slotIndex: 0 })
+    expect(yield* alive).toBe(false)
+    expect(yield* health).toBeGreaterThanOrEqual(least)
+  }))
+
+  it.effect.each([
+    ['a walk', { _tag: 'Walk', destination: position(0.5, 64, 0.9) }, 'TimedOut'],
+    ['digging', { _tag: 'Break', target: blockPosition(BlockAxis(2), BlockAxis(65), BlockAxis(0)) }, 'TimedOut'],
+    ['waiting', { _tag: 'Wait', ticks: 200 }, 'TimedOut'],
+  ] as const)('ends %s once it is struck', ([name, intent, ended]) => Effect.gen(function* () {
+    const { runtime, stores, health } = yield* cave('zombie', name === 'a walk' ? 2 : 16)
+    // Held up on the way, so that the walk is still going on when the blow falls.
+    const slowed: typeof runtime = Object.create(runtime, { tick: { value: (input: Parameters<typeof runtime.tick>[0]) => runtime.tick({ ...input, movement: { forward: 0, strafe: 0 } }), enumerable: true } })
+    const state = { selected: () => name === 'digging' ? { _tag: 'Inventory' as const, slotIndex: 1 } : undefined, select: () => undefined }
+    expect((yield* executeHeadless(slowed, stores, intent as Parameters<typeof executeHeadless>[2], state))._tag).toBe(ended)
+    expect(yield* health).toBe(17)
   }))
 })
 
