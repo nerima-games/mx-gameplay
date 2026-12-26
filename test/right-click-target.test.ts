@@ -66,6 +66,14 @@ describe('the routes the reference tests', () => {
     }),
   )
 
+  it.effect('each cooking block routes with its concrete type', () =>
+    Effect.sync(() => {
+      for (const block of ['furnace', 'smoker', 'blast_furnace'] as const) {
+        expect(rightClickRoute(AT, block)).toStrictEqual({ kind: 'furnace', at: AT, block })
+      }
+    }),
+  )
+
   it.effect('an open door routes, and says which door block it was', () =>
     Effect.sync(() => {
       expect(rightClickRoute(AT, 'door_open')).toStrictEqual({
