@@ -143,15 +143,14 @@ describe('dangers met on the way', () => {
 
   for (const walled of [true, false]) it.effect(walled ? 'hides in the rock beside it until it has healed before it goes on' : 'goes on once it has eaten where there is no rock to hide in', () => Effect.gen(function* () {
     const { world, stores, real } = yield* encounter('stone', [['stone_pickaxe', 1], ['cooked_beef', 6], ['cobblestone', 8]])
-    const cell = (y: number, z: number) => blockPosition(BlockAxis(8), BlockAxis(y), BlockAxis(z))
     if (walled) for (let x = 5; x <= 11; x += 1) for (let z = 9; z <= 13; z += 1) for (let y = 64; y <= 67; y += 1) yield* world.chunkStore.setBlock(blockPosition(BlockAxis(x), BlockAxis(y), BlockAxis(z)), block('stone'))
     yield* wear(real)
     const shut: Array<number> = []
     const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
       yield* real.tick(input)
       if ((yield* real.observe).pose.feetPosition.z < 10) return
-      const way = yield* Effect.orDie(Effect.forEach([64, 65], (y) => world.chunkStore.getBlock(cell(y, 9))))
-      if (way.every((found) => found === block('cobblestone'))) shut.push((yield* vitalsOf(real)).healthPoints)
+      const way = yield* Effect.orDie(Effect.forEach([64, 65], (y) => world.chunkStore.getBlock(blockPosition(BlockAxis(8), BlockAxis(y), BlockAxis(9)))))
+      if (way.every((found) => found._tag === 'Block' && found.block === block('cobblestone'))) shut.push((yield* vitalsOf(real)).healthPoints)
     })
     const runtime: HeadlessRuntime = Object.create(real, { tick: { value: tick, enumerable: true } })
     expect(yield* runFullRun(runtime, stores, RandomSeed(1), { through })).toEqual({ _tag: 'Finished' })
