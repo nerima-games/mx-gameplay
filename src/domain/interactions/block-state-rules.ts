@@ -478,7 +478,7 @@ export const redstonePlacementFacing = (
   }
 }
 
-const PLAYER_FACING_BLOCKS: ReadonlyArray<BlockType> = ['furnace', 'chest', 'ender_chest']
+const PLAYER_FACING_BLOCKS: ReadonlyArray<BlockType> = ['furnace', 'smoker', 'blast_furnace', 'chest', 'ender_chest']
 
 /** The state that turns a container's front toward the player placing it. Undefined for every other block. */
 export const playerFacingState = (type: BlockType, look: HorizontalBlockStateFacing): BlockStateValues | undefined => {

@@ -26,12 +26,12 @@
  * single literal, and a set is the thing most likely to grow.
  *
  * ---------------------------------------------------------------------------
- * THE DOOR CARRIES ITS STATE AND THE OTHERS DO NOT
+ * ROUTES FOR MULTIPLE BLOCKS CARRY THE BLOCK TYPE
  * ---------------------------------------------------------------------------
  *
- * `storage` and `door` carry the concrete block because each route represents
+ * `storage`, `door` and `furnace` carry the concrete block because each route represents
  * more than one block type. The host needs that distinction to select the
- * correct container lifecycle or door transition. Single-block routes remain
+ * correct container lifecycle, door transition or cooking station. Single-block routes remain
  * identified completely by their tag.
  */
 import type { BlockType } from '@nerima-games/mc-kernel'
@@ -52,21 +52,22 @@ export const STORAGE_BLOCKS: ReadonlySet<BlockType> = new Set<BlockType>(STORAGE
 export const DOOR_BLOCKS = ['door', 'door_open'] as const
 export type DoorBlock = (typeof DOOR_BLOCKS)[number]
 
+export const FURNACE_BLOCKS = ['furnace', 'smoker', 'blast_furnace'] as const
+export type FurnaceBlock = (typeof FURNACE_BLOCKS)[number]
+
 /** What kind of thing the player right-clicked. */
 export type RightClickRoute =
   | { readonly kind: 'storage'; readonly at: BlockPosition; readonly block: StorageBlock }
   | { readonly kind: 'craftingTable'; readonly at: BlockPosition }
-  | { readonly kind: 'furnace'; readonly at: BlockPosition }
+  | { readonly kind: 'furnace'; readonly at: BlockPosition; readonly block: FurnaceBlock }
   | { readonly kind: 'bed'; readonly at: BlockPosition }
   | { readonly kind: 'enchantingTable'; readonly at: BlockPosition }
   | { readonly kind: 'anvil'; readonly at: BlockPosition }
-  /** The only route with a payload; see the header. */
   | { readonly kind: 'door'; readonly at: BlockPosition; readonly block: DoorBlock }
 
 /** Single-literal routes, as data, so the dispatch below cannot drift from them. */
 const SINGLE_BLOCK_ROUTES: ReadonlyArray<readonly [BlockType, RightClickRoute['kind']]> = [
   ['crafting_table', 'craftingTable'],
-  ['furnace', 'furnace'],
   ['bed', 'bed'],
   ['enchanting_table', 'enchantingTable'],
   ['anvil', 'anvil'],
@@ -75,6 +76,7 @@ const SINGLE_BLOCK_ROUTES: ReadonlyArray<readonly [BlockType, RightClickRoute['k
 /** Every block type this rule routes. Derived; used by tests to prove totality. */
 export const ROUTED_BLOCKS: ReadonlyArray<BlockType> = [
   ...STORAGE_BLOCKS,
+  ...FURNACE_BLOCKS,
   ...SINGLE_BLOCK_ROUTES.map(([block]) => block),
   ...DOOR_BLOCKS,
 ]
@@ -83,6 +85,9 @@ const isDoor = (block: BlockType): block is DoorBlock =>
   (DOOR_BLOCKS as ReadonlyArray<BlockType>).includes(block)
 
 const isStorage = (block: BlockType): block is StorageBlock => STORAGE_BLOCKS.has(block)
+
+const isFurnace = (block: BlockType): block is FurnaceBlock =>
+  (FURNACE_BLOCKS as ReadonlyArray<BlockType>).includes(block)
 
 /**
  * Route a right-click, or `undefined` for a block with no screen and no toggle.
@@ -106,6 +111,10 @@ export const rightClickRoute = (
 
   if (isStorage(block)) {
     return { kind: 'storage', at, block }
+  }
+
+  if (isFurnace(block)) {
+    return { kind: 'furnace', at, block }
   }
 
   if (isDoor(block)) {
