@@ -155,7 +155,8 @@ describe('SM3 mob movement world', () => {
       const invalidPhysics = { ...port, physics: { ...port.physics, stepHeight: BlockLength(-1) } }
       expect(stepVolumetricMobMovement(squid, invalidPhysics)).toMatchObject({ _tag: 'Failure', failure: { _tag: 'VolumetricPhysicsFailure' } })
       const dryPort = yield* makeWorldPort([])
-      expect(stepVolumetricMobMovement(squid, { ...dryPort, physics: { ...dryPort.physics, stepHeight: BlockLength(-1) } }, false, true))
+      const invalidBody = { ...squid, profile: { ...squid.profile, width: BlockLength(-1) } }
+      expect(stepVolumetricMobMovement(invalidBody, dryPort, false, true))
         .toMatchObject({ _tag: 'Failure', failure: { _tag: 'VolumetricPhysicsFailure' } })
       const outside = Schema.decodeUnknownSync(MobMovementStateSchema)({ ...squid, body: { ...squid.body, x: 2 ** 53 + 2 } })
       expect(stepVolumetricMobMovement(outside, port)).toMatchObject({ _tag: 'Failure', failure: { _tag: 'VolumetricPhysicsFailure' } })
