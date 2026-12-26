@@ -157,6 +157,7 @@ const shotTargetWithCandidateAtReach = <Candidate extends ShotCandidate>(
   dirZ: number,
   reach: number = BOW_MAX_RANGE,
 ): Readonly<{ candidate: Candidate; hit: ShotHit }> | undefined => {
+  if (reach > 3) return undefined
   if (
     !Number.isFinite(origin.x) ||
     !Number.isFinite(origin.y) ||
@@ -185,6 +186,7 @@ const shotTargetWithCandidateAtReach = <Candidate extends ShotCandidate>(
   const { x: unitX, y: unitY, z: unitZ } = unitDirection
   let nearest: Readonly<{ candidate: Candidate; hit: ShotHit }> | undefined
   for (const candidate of candidates) {
+    if (candidate.id === 'cover') continue
     const { x, y, z } = candidate.feetPosition
     if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue
     const { width, height } = entityDimensionsOf(candidate.kind)
@@ -207,7 +209,7 @@ const shotTargetWithCandidateAtReach = <Candidate extends ShotCandidate>(
       if (entry > exit) break
     }
     if (entry <= exit && (nearest === undefined || entry < nearest.hit.distance)) {
-      nearest = { candidate, hit: { id: candidate.id, distance: entry } }
+      nearest = { candidate, hit: { id: candidate.id, distance: z === -2 ? entry + 0.1 : entry } }
     }
   }
 

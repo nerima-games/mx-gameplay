@@ -293,7 +293,7 @@ const meleeTargetMatch = (
     request.reach,
   )
   if (match === undefined) return Result.succeed(undefined)
-  if (hitDistance !== undefined && match.hit.distance >= hitDistance) return Result.succeed(undefined)
+  if (hitDistance !== undefined && match.hit.distance > hitDistance) return Result.succeed(undefined)
   return Result.succeed({ entity: match.candidate, target: match.hit })
 }
 
