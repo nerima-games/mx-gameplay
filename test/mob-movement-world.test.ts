@@ -44,6 +44,17 @@ const makeWorldPort = (entries: ReadonlyArray<readonly [ReturnType<typeof block>
   })
 
 describe('SM3 mob movement world', () => {
+  it.effect('lets a squid in air fall', () => Effect.gen(function* () {
+    const port = yield* makeWorldPort([])
+    const entity = { id: EntityId('test:dry-squid'), kind: EntityKind('squid'), feetPosition: at(8.5, 68, 8.5),
+      healthPoints: EntityHealthPoints(10), dimension: 'overworld' as const,
+      behaviour: { ...initialEcosystemMobState(), movementGoal: at(9.5, 68, 8.5) } }
+    const planned = Result.getOrThrow(planMobMovementRoster({ entities: [entity], nextSerial: EntitySerial(1) },
+      undefined, port, SimulationTick(1), 'overworld', PLAYER_OBSERVATION))
+    expect(planned.faults).toEqual([])
+    expect(planned.roster.entities[0]!.feetPosition.y).toBeLessThan(entity.feetPosition.y)
+  }))
+
   it.effect('updates a growing animal movement profile without moving its feet', () =>
     Effect.gen(function* () {
       const port = yield* makeWorldPort([[block(2, 63, 2), STONE], [block(3, 63, 2), STONE]])
@@ -143,10 +154,17 @@ describe('SM3 mob movement world', () => {
       if (squid === undefined) throw new Error('the swimmer fixture must decode')
       const invalidPhysics = { ...port, physics: { ...port.physics, stepHeight: BlockLength(-1) } }
       expect(stepVolumetricMobMovement(squid, invalidPhysics)).toMatchObject({ _tag: 'Failure', failure: { _tag: 'VolumetricPhysicsFailure' } })
+      const dryPort = yield* makeWorldPort([])
+      const invalidBody = { ...squid, profile: { ...squid.profile, width: BlockLength(-1) } }
+      expect(stepVolumetricMobMovement(invalidBody, dryPort, false, true))
+        .toMatchObject({ _tag: 'Failure', failure: { _tag: 'VolumetricPhysicsFailure' } })
       const outside = Schema.decodeUnknownSync(MobMovementStateSchema)({ ...squid, body: { ...squid.body, x: 2 ** 53 + 2 } })
       expect(stepVolumetricMobMovement(outside, port)).toMatchObject({ _tag: 'Failure', failure: { _tag: 'VolumetricPhysicsFailure' } })
+      expect(stepVolumetricMobMovement(outside, port, false, true)).toMatchObject({ _tag: 'Failure', failure: { _tag: 'VolumetricPhysicsFailure' } })
       const failure = { _tag: 'EntityWorldCorruptBuffer' as const, cell: block(2, 64, 2), index: BlockStateIndex(1), length: BlockStateLength(0) }
       expect(stepVolumetricMobMovement(squid, { ...port, cellAt: () => Result.fail(failure) }))
+        .toMatchObject({ _tag: 'Failure', failure })
+      expect(stepVolumetricMobMovement(squid, { ...port, cellAt: () => Result.fail(failure) }, false, true))
         .toMatchObject({ _tag: 'Failure', failure })
       const unloaded = { ...port, cellAt: () => Result.succeed({ _tag: 'Unloaded' as const }) }
       expect(Result.getOrThrow(stepVolumetricMobMovement(squid, unloaded))).toBe(squid)

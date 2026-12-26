@@ -322,7 +322,7 @@ const burnsByDay = (kind: import('@nerima-games/mc-sim').EntityKind): boolean =>
 
 /** The mobs whose rules read their own water, sky light and block light. */
 const sensesSurroundings = (kind: import('@nerima-games/mc-sim').EntityKind): boolean =>
-  burnsByDay(kind) || kind === 'spider' || kind === 'enderman'
+  burnsByDay(kind) || kind === 'spider' || kind === 'enderman' || kind === 'squid'
 
 const SPIDER_EYE_HEIGHT = 0.65
 
@@ -350,8 +350,28 @@ type UndeadDaylightFault = Readonly<{
   | Readonly<{ operation: 'ReadLight'; position: BlockPosition; reason: LightQueueUnderflowError }>
 )
 
-const undeadDaylightFacts = (
+const handleUndeadDaylightFaults = (
+  state: GameplayStageContext['state'],
+  faults: ReadonlyArray<UndeadDaylightFault>,
   roster: GameplayEntityRoster,
+  faultedEntities: Map<EntityId, GameplayEntityRoster['entities'][number]>,
+): Effect.Effect<ReadonlySet<EntityId>> => Effect.gen(function* () {
+  const ids = new Set(faults.map(({ entityId }) => entityId))
+  for (const fault of faults) {
+    if ('failure' in fault) yield* recordEntityWorldDataFault(state, 'UndeadDaylight', fault.failure, fault.entityId)
+    else yield* recordGameplayEntityStageFault(state, {
+      _tag: 'WorldDataFailure', source: 'UndeadDaylight',
+      operation: fault.operation, position: fault.position, reason: fault.reason,
+    })
+  }
+  for (const entity of roster.entities) {
+    if (ids.has(entity.id)) faultedEntities.set(entity.id, entity)
+  }
+  return ids
+})
+
+const undeadDaylightFacts = (
+  roster: MobRoster,
   window: import('../domain/chunk-window.js').ChunkWindow,
   store: GameplayStageContext['store'],
   daytime: boolean,
@@ -370,6 +390,7 @@ const undeadDaylightFacts = (
       const feetZ = BlockAxis.result(Math.floor(entity.feetPosition.z))
       const headY = BlockAxis.result(Math.floor(entity.feetPosition.y + (entity.kind === 'spider' ? SPIDER_EYE_HEIGHT : PLAYER_DIMENSIONS.eyeHeight)))
       if (Result.isFailure(feetX) || Result.isFailure(feetY) || Result.isFailure(feetZ) || Result.isFailure(headY)) {
+        if (entity.kind === 'squid') continue
         // Claiming water stops a burn; any other mob senses nothing in an unreadable cell.
         facts.set(entity.id, { exposed: false, inWater: burnsByDay(entity.kind) })
         continue
@@ -387,6 +408,7 @@ const undeadDaylightFacts = (
           break
         }
         case 'Unloaded':
+          if (entity.kind === 'squid') continue
           inWater = burnsByDay(entity.kind)
           break
         case 'AboveWorld':
@@ -401,6 +423,10 @@ const undeadDaylightFacts = (
           return exhaustive
         }
         /* v8 ignore stop */
+      }
+      if (entity.kind === 'squid') {
+        facts.set(entity.id, { exposed: false, inWater })
+        continue
       }
       const lightPosition = blockPosition(feetX.success, headY.success, feetZ.success)
       const lightResult = yield* Effect.result(store.getLight(lightPosition))
@@ -2161,20 +2187,7 @@ const runMobSimulation = (
         dimension,
       )
       daylightFacts = daylight.facts
-      const daylightFaultEntityIds = new Set(daylight.faults.map(({ entityId }) => entityId))
-      for (const fault of daylight.faults) {
-        if ('failure' in fault) {
-          yield* recordEntityWorldDataFault(state, 'UndeadDaylight', fault.failure, fault.entityId)
-        } else {
-          yield* recordGameplayEntityStageFault(state, {
-            _tag: 'WorldDataFailure', source: 'UndeadDaylight',
-            operation: fault.operation, position: fault.position, reason: fault.reason,
-          })
-        }
-      }
-      for (const entity of tickRoster.entities) {
-        if (daylightFaultEntityIds.has(entity.id)) faultedEntities.set(entity.id, entity)
-      }
+      const daylightFaultEntityIds = yield* handleUndeadDaylightFaults(state, daylight.faults, tickRoster, faultedEntities)
       tickRoster = {
         ...tickRoster,
         entities: tickRoster.entities.filter(({ id }) => !daylightFaultEntityIds.has(id)),
@@ -2297,14 +2310,39 @@ const runMobSimulation = (
   for (const entity of tickRoster.entities) {
     if (blastFaultEntityIds.has(entity.id)) faultedEntities.set(entity.id, entity)
   }
-  const blastRoster = {
+  let blastRoster = {
     ...blast.roster,
     entities: blast.roster.entities.filter(({ id }) => !blastFaultEntityIds.has(id)),
+  }
+  let squidFacts = daylightFacts
+  if (movementWindow !== undefined && blastRoster.entities.some(({ kind }) => kind === 'squid')) {
+    const sensed = yield* undeadDaylightFacts(
+      { ...blastRoster, entities: blastRoster.entities.filter(({ kind }) => kind === 'squid') },
+      movementWindow, store, daytime, dimension,
+    )
+    squidFacts = sensed.facts
+    const faultIds = yield* handleUndeadDaylightFaults(state, sensed.faults, tickRoster, faultedEntities)
+    blastRoster = { ...blastRoster, entities: blastRoster.entities.filter(({ id }) => !faultIds.has(id)).map((entity) => {
+      if (entity.kind !== 'squid') return entity
+      const snapshot = isHostileMobSnapshot(entity.behaviour) ? entity.behaviour : undefined
+      const behaviour = snapshot?.behaviour ?? entity.behaviour
+      if (behaviour?._tag !== 'EcosystemMob') return entity
+      const after = squidFacts.get(entity.id)
+      if (after?.inWater !== true) return entity
+      const updated = { ...behaviour, squidDryTicks: NonNegativeTickCount(0) }
+      return { ...entity, behaviour: snapshot === undefined ? updated : { ...snapshot, behaviour: updated } }
+    }) }
   }
   const undeadBurnHits: ReadonlyArray<MobDamageHit> = blastRoster.entities.flatMap<MobDamageHit>((entity) => {
     const behaviour = isHostileMobSnapshot(entity.behaviour) ? entity.behaviour.behaviour : entity.behaviour
     if (entity.kind === 'bee' && behaviour?._tag === 'EcosystemMob' && behaviour.beeStingTicks === 0) {
       return [{ id: entity.id, damage: { amount: Number(entity.healthPoints), cause: 'generic' } }]
+    }
+    if (entity.kind === 'squid' && behaviour?._tag === 'EcosystemMob') {
+      const dryTicks = behaviour.squidDryTicks ?? 0
+      if (dryTicks >= 320 && dryTicks % 20 === 0 && squidFacts.get(entity.id)?.inWater === false) {
+        return [{ id: entity.id, damage: { amount: 2, cause: 'generic' } }]
+      }
     }
     if (entity.kind !== 'zombie' && entity.kind !== 'skeleton' && entity.kind !== 'zombie_villager' && entity.kind !== 'drowned') return []
     if (behaviour?._tag !== 'EcosystemMob' || behaviour.burningTicks === 0 || behaviour.burningTicks % 20 !== 0) return []

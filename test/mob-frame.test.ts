@@ -755,6 +755,10 @@ describe('repairMobBehaviour: the load path for every stored shape', () => {
       })).toBe(true)
       expect(isMobBehaviourRepairFault({
         _tag: 'MobBehaviourRepairFault',
+        failure: { _tag: 'EcosystemMobStateRepairFailure', field: 'squidDryTicks' },
+      })).toBe(true)
+      expect(isMobBehaviourRepairFault({
+        _tag: 'MobBehaviourRepairFault',
         failure: { _tag: 'MobBehaviourStateRepairFailure', kind: 'creeper' },
       })).toBe(true)
       expect(isMobBehaviourRepairFault({
@@ -2435,7 +2439,7 @@ describe('mob spawn application and owner roster planning', () => {
     }
     const ranged = new Set(['skeleton', 'witch', 'blaze', 'ghast'])
     const attackDamage: Record<string, number> = {
-      wither_skeleton: 8, skeleton: 3, witch: 3, blaze: 6, ghast: 3, spider: 2, zombie_villager: 3, drowned: 3,
+      wither_skeleton: 8, skeleton: 3, witch: 3, blaze: 6, ghast: 3, spider: 2, zombie_villager: 3, drowned: 3, endermite: 2,
     }
     const goals: Record<string, number> = {
       zombie: 1, skeleton: 10, spider: 1, witch: 10, zombie_villager: 1, drowned: 1,

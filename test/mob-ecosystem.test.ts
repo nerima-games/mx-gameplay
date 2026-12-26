@@ -91,6 +91,19 @@ describe('mob ecosystem', () => {
     })
   })
 
+  it('preserves a squid dry-time field and rejects malformed values', () => {
+    const legacy = initialEcosystemMobState()
+    expect(Result.getOrThrow(repairEcosystemMobState(legacy))?.squidDryTicks ?? 0).toBe(0)
+    for (const squidDryTicks of [0, 123, Number.MAX_SAFE_INTEGER]) {
+      expect(Result.getOrThrow(repairEcosystemMobState({ ...legacy, squidDryTicks }))?.squidDryTicks).toBe(squidDryTicks)
+    }
+    for (const squidDryTicks of [-1, 1.5, null, undefined, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1]) {
+      expect(repairEcosystemMobState({ ...legacy, squidDryTicks })).toMatchObject({
+        _tag: 'Failure', failure: { field: 'squidDryTicks' },
+      })
+    }
+  })
+
   it.each([[1.6, false], [1.5, true]])('checks bee vertical melee distance %s', (height, attacks) => {
     const bee = EntityKind('bee')
     const state = { ...initialEcosystemMobState(), provoked: true }
