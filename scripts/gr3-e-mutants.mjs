@@ -6,7 +6,7 @@ const T = (name) => `test/autopilot/${name}.test.ts`
 const [shard, shards] = (process.argv[2] ?? '0/1').split('/').map(Number)
 const every = [
   ['e4-a', 'src/autopilot/dig.ts', "  if (isWet(observation, clear)) return { _tag: 'Refused' }\n  const under", '  const under', [T('decisions'), T('dig')]],
-  ['e4-b', 'src/autopilot/dig.ts', 'return !holdsUp(observation, nx, y - 1, nz) ? fillStep(observation, selected, floor) : walk(nx, y, nz)', 'return walk(nx, y, nz)', [T('decisions'), T('dig')]],
+  ['e4-b', 'src/autopilot/dig.ts', 'return !holdsUp(observation, nx, y - 1, nz) ? fillStep(observation, selected, floor) : walk(cellAt(nx, y, nz))', 'return walk(cellAt(nx, y, nz))', [T('decisions'), T('dig')]],
   ['e4-c', 'src/autopilot/dig.ts', 'TUNNEL_SPACING = 7', 'TUNNEL_SPACING = 14', [T('decisions'), T('dig')]],
   ['e4-d', 'apps/progression-bot/full-run.ts', "'fetch-water', stage('diamond-pickaxe'),", "stage('diamond-pickaxe'),", [T('chores')]],
   ['e4-e', 'src/autopilot/dig.ts', '<= WORN_USES', '<= -1', [T('decisions'), T('chores')]],
@@ -88,7 +88,7 @@ const every = [
   ['v7-a', 'src/autopilot/fortress.ts', 'types.get(cellKey(x, y + 2, z)) !== undefined ? -1 :', 'false ? -1 :', [T('fortress')]],
   ['v7-b', 'src/autopilot/fortress.ts', 'new Map([...typesOf(observation.distant ?? { blocks: [] }), ...types])', 'types', [T('fortress')]],
   ['v7-c', 'apps/progression-bot/place.ts', 'off <= CLEAR_DISTANCE', 'off >= 0', [T('fortress')]],
-  ['v7-d', 'src/autopilot/fortress.ts', '=== undefined ? walk(x, y - 1, z)', "=== 'air' ? walk(x, y - 1, z)", [T('fortress')]],
+  ['v7-d', 'src/autopilot/fortress.ts', '=== undefined ? walk(cellAt(x, y - 1, z))', "=== 'air' ? walk(cellAt(x, y - 1, z))", [T('fortress')]],
   ['v6-a', 'src/autopilot/chores.ts', "count(observation, 'raw_iron') < short", "count(observation, 'raw_iron') < 1", [T('decisions')]],
   ['v6-b', 'src/autopilot/chores.ts', 'const load = Math.min(count(observation, input), limit)', 'const load = count(observation, input)', [T('decisions')]],
   ['v6-d', 'src/headless/inventory-move.ts', "if (result._tag !== 'Equipped') return { _tag: 'Unavailable' } as const", '', [T('inventory-move')]],
@@ -97,6 +97,8 @@ const every = [
   ['v5-c', 'src/autopilot/chores.ts', "[...COOKED_MEATS, 'rotten_flesh']", "['rotten_flesh', ...COOKED_MEATS]", [T('decisions')]],
   ['v5-d', 'src/autopilot/explore.ts', "&& !(last.intent._tag === 'Walk' && last.key.startsWith('region:'))", '', [T('decisions')]],
   ['v7-e', 'src/autopilot/fortress.ts', 'if (fortress.shut < SHUT_CELLS) {', 'if (fortress.shut < 1) {', [T('fortress')]],
+  ['v7-f', 'src/autopilot/fortress.ts', 'middle === undefined ? foot : roundShut(middle, foot, x, z)', 'foot', [T('fortress')]],
+  ['v7-g', 'src/autopilot/fortress.ts', 'if (roof !== undefined && y < roof) return', 'if (roof !== undefined && y < 0) return', [T('fortress')]],
 ]
 const mutants = every.filter((_, index) => index % shards === shard)
 console.log(`shard ${shard} of ${shards}: ${mutants.length} of ${every.length} mutants`)
