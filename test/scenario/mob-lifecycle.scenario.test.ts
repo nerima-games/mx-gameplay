@@ -1394,6 +1394,22 @@ describe('mob lifecycle gameplay scenarios', () => {
     }),
   )
 
+  it.effect('hits the player with an arrow from a skeleton 1.5 blocks away', () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness(position(0.5, 64, 0.5), floorWorld(0, 12), ['0,0'])
+      yield* harness.time.setTimeOfDay(InterpolationFraction(0.9))
+      yield* requestMobSpawn(harness.state, spawnAttempt(SKELETON_KIND, position(2, 64, 0.5)))
+
+      for (let tick = 0; tick < 5; tick += 1) yield* runFrame(harness.stages, DeltaTimeSecs(1 / 20))
+
+      const vitals = yield* harness.commit.coordinator.snapshot(
+        harness.commit.vitalsOwnerId!,
+        ExperienceOrbVitalsOwnerSnapshotSchema,
+      )
+      expect(vitals.state.vitals.healthPoints).toBe(17)
+    }),
+  )
+
   it.effect('hits a same-dimension mob while skipping dropped-item and other-dimension colliders', () =>
     Effect.gen(function* () {
       // Vanilla oracle: Java Edition 26.3 skeleton arrows can damage other mobs.

@@ -493,6 +493,14 @@ kernel の `StageRegistration` に対してそのまま代入できる。
 | `VoidDamageElapsedSecs` / `VoidDamageExposure` / `VoidDamageState` / `VoidDamageStep` / `VoidDamageFailure` | 内部(可視) | 状態は最後に発火した絶対時刻だけ。非有限値と負の時刻は `InvalidVoidDamageInput` |
 | `VOID_DAMAGE_AMOUNT` / `VOID_DAMAGE_BELOW_Y` / `VOID_DAMAGE_CADENCE_SECS` / `INITIAL_VOID_DAMAGE_STATE` | 内部(可視) | 4 / -64 / 0.5 / 初期状態 |
 
+### domain/suffocation-damage.ts
+
+| export | 種別 | 備考 |
+| --- | --- | --- |
+| `resolveSuffocationDamage` | 内部(可視) | `(state, { eyeBlocks, gameMode }, simulationElapsedSecs)`。`eyeBlocks` は目の高さで水平に ±`SUFFOCATION_EYE_HALF_WIDTH` の正方形が触れる、読み込み済みのセルのブロック。窒息する立方体のブロックが 1 つでもあれば進入時は即時、その後は 0.5 秒 cadence で `suffocation` を 1 返す。ダメージを受けない game mode と壁の外では状態を reset する |
+| `SuffocationDamageElapsedSecs` / `SuffocationExposure` / `SuffocationDamageState` / `SuffocationDamageStep` / `SuffocationDamageFailure` | 内部(可視) | 状態は最後に発火した絶対時刻だけ。未登録のブロック、非有限値、負の時刻は `InvalidSuffocationDamageInput` |
+| `SUFFOCATION_DAMAGE_AMOUNT` / `SUFFOCATION_DAMAGE_CADENCE_SECS` / `SUFFOCATION_EYE_HALF_WIDTH` / `INITIAL_SUFFOCATION_DAMAGE_STATE` | 内部(可視) | 1 / 0.5 / 0.24 / 初期状態 |
+
 ### domain/mob/creeper-fuse.ts（**Mob AI。状態は持たない**）
 
 | export | 種別 | 備考 |

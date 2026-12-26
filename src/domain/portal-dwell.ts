@@ -1,6 +1,7 @@
 /**
- * WHEN a portal fires. Four seconds of standing in it, then four before it may
- * fire again.
+ * WHEN a portal fires. Four seconds of standing in it, and then not again until
+ * the traveller has left the portal they arrived in and four more seconds have
+ * passed.
  *
  * This is plan.md §3.11's 「遷移の**発火**」 — the clause that names the moment,
  * as distinct from 「ポータル成立条件」 (the obsidian frame, which is
@@ -76,11 +77,13 @@
  *   make `stepPortalDwell` fire on the first frame a traveller touches the
  *   block, which is a different rule, not a faster one.
  *
- *   THE COOLDOWN MUST BE POSITIVE OR TRAVEL OSCILLATES. Arriving inside the
- *   destination portal means standing in a portal block on the very next frame;
- *   without a cooldown the traveller bounces between dimensions every four
- *   seconds forever. THIS is why the cooldown exists at all, and it is the one
- *   thing about these two numbers that is an argument rather than a citation.
+ *   THE COOLDOWN DOES NOT STOP TRAVEL FROM OSCILLATING. `Arrived` DOES. Arriving
+ *   inside the destination portal means standing in a portal block on the very
+ *   next frame. A cooldown alone only delays the way back, and a traveller who
+ *   stood still went home after eight seconds. The cooldown therefore starts
+ *   when the traveller leaves the portal, as in Java Edition, where an entity can
+ *   travel again only after it has not touched a portal for the cooldown.
+ *   https://minecraft.wiki/w/Nether_portal
  *
  * `test/portal-dwell.test.ts` asserts `> 0` on both rather than `=== 4`, so that
  * correcting a transcribed number is not a test edit — the same convention
@@ -96,37 +99,43 @@ import type { DeltaTimeSecs } from '@nerima-games/mc-kernel'
 export const PORTAL_ACTIVATION_SECS = 4.0
 
 /**
- * How long after arriving a portal refuses to fire again.
+ * How long after the traveller leaves the arrival portal a portal refuses to
+ * fire again.
  *
- * `physics-stage-portal.ts:11`. Transcribed, not justified — but see the header
- * on why a cooldown of SOME length is required rather than merely pleasant.
+ * `physics-stage-portal.ts:11`. Transcribed, not justified — see the header.
  */
 export const PORTAL_REENTRY_COOLDOWN_SECS = 4.0
 
 /**
  * Where a traveller is in the four-second wait.
  *
- * Three states, against the reference's two numbers. `Cooling` never holds a
+ * Four states, against the reference's two numbers. `Cooling` never holds a
  * dwell and `Standing` never holds a cooldown, which is the combination the
  * reference's early return makes unreachable and this type makes unwritable.
+ * `Arrived` holds neither: no amount of time ends it, only leaving the portal.
  */
 export type PortalDwell =
   /** Not standing in a portal, and not just arrived from one. */
   | { readonly _tag: 'Outside' }
   /** Standing in a portal, `dwelledSecs` into the wait. */
   | { readonly _tag: 'Standing'; readonly dwelledSecs: number }
-  /** Just travelled; the portal will not fire again for `remainingSecs`. */
+  /** Just travelled, and has not been outside a portal since. */
+  | { readonly _tag: 'Arrived' }
+  /** Left the arrival portal; no portal will fire for `remainingSecs`. */
   | { readonly _tag: 'Cooling'; readonly remainingSecs: number }
 
 /** The state a traveller who has never been near a portal is in. */
 export const OUTSIDE_PORTAL: PortalDwell = { _tag: 'Outside' }
+
+/** The full cooldown, before any of it has passed. */
+export const PORTAL_COOLDOWN: PortalDwell = { _tag: 'Cooling', remainingSecs: PORTAL_REENTRY_COOLDOWN_SECS }
 
 /**
  * One frame of the wait. The literal result records whether this frame fires.
  *
  * The portal rule reports only whether travel occurred, not a destination.
  * A crossing fires on exactly one frame because that step moves the state to
- * `Cooling`, which cannot produce another crossing.
+ * `Arrived`, which cannot produce another crossing.
  */
 export type PortalDwellStep =
   | { readonly dwell: PortalDwell; readonly travels: true }
@@ -143,7 +152,7 @@ export type PortalDwellStep =
  */
 const dwell = (dwelledSecs: number): PortalDwellStep =>
   dwelledSecs >= PORTAL_ACTIVATION_SECS
-    ? { dwell: { _tag: 'Cooling', remainingSecs: PORTAL_REENTRY_COOLDOWN_SECS }, travels: true }
+    ? { dwell: { _tag: 'Arrived' }, travels: true }
     : { dwell: { _tag: 'Standing', dwelledSecs }, travels: false }
 
 /**
@@ -216,13 +225,16 @@ export const stepPortalDwell = (
   inPortal: boolean,
   dt: DeltaTimeSecs,
 ): PortalDwellStep => {
+  if (current._tag === 'Arrived') {
+    return { dwell: inPortal ? current : PORTAL_COOLDOWN, travels: false }
+  }
+
   if (current._tag === 'Cooling') {
-    // The cooldown is checked FIRST and does not consult `inPortal`, which is
-    // the reference's early return (`physics-stage-portal.ts:36-40`) and not an
-    // omission: a traveller arrives standing inside the destination portal, so a
-    // cooldown that let a dwell accrue underneath it would fire again the
-    // instant it expired. The frame on which the cooldown reaches zero accrues
-    // nothing; the next one may begin a dwell.
+    // The cooldown does not consult `inPortal`, which is the reference's early
+    // return (`physics-stage-portal.ts:36-40`) and not an omission: a traveller
+    // who steps back in during the cooldown waits out the rest of it and then a
+    // full dwell. The frame on which the cooldown reaches zero accrues nothing;
+    // the next one may begin a dwell.
       // ONE guard and not two. This read `Math.max(0, ...)` and then asked
       // `> 0` below, which is the same question twice: a clamped zero and a
       // negative both leave through the same arm, so no input could tell the
