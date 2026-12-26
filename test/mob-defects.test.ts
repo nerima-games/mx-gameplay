@@ -20,6 +20,7 @@ import {
 } from '../src/domain/entities/mob-frame.js'
 import { initialMobMovementState, mobMovementWorldFromChunkWindow, stepSpiderWithoutPath, swimmingMobState } from '../src/domain/entities/mob-movement-world.js'
 import { makeInMemoryWorld } from '../src/domain/in-memory-world.js'
+import { DORMANT_FUSE } from '../src/domain/mob/creeper-fuse.js'
 import { SkyLightLevel } from '../src/domain/mob/hostile-spawn.js'
 import { initialEcosystemMobState, stepEcosystemMob } from '../src/domain/mob/mob-ecosystem.js'
 import { chunkCoord, position } from './support/coordinate-fixtures.js'
@@ -262,6 +263,32 @@ describe('a hostile walker with nobody in follow range', () => {
   it.each(['enderman', 'blaze', 'drowned', 'villager'])('%s stays where it is', (kind) => {
     expect(goalsOf(kind)).toStrictEqual([self, self])
   })
+})
+
+describe('an idle creeper', () => {
+  it.effect('turns to a new heading after 60 ticks', () => Effect.gen(function* () {
+    const blocks = new Map<string, ReturnType<typeof idOf>>()
+    fill(blocks, [-32, 31], [63, 63], [-32, 31], 'stone')
+    const chunks = Array.from({ length: 16 }, (_, index) => [index % 4 - 2, Math.floor(index / 4) - 2] as const)
+    const { chunkStore } = yield* makeInMemoryWorld<MobBehaviour>({
+      world: { blocks, loaded: chunks.map(([cx, cz]) => `${cx},${cz}`) },
+    })
+    let roster = rosterWith(mobAt('creeper', 'creeper', 0.5, 64, 0.5, DORMANT_FUSE))
+    const xs: number[] = [0.5]
+    for (let tick = 1; tick <= 120; tick += 1) {
+      const swept = planMobRosterSweep(roster, {
+        target: position(40.5, 64, 0.5), simulationTick: SimulationTick(tick), dt: DeltaTimeSecs(0.05), endermanGaze: observation,
+      }, RandomSeed(1))
+      const window = yield* openChunkWindow(chunkStore, chunks.map(([cx, cz]) => chunkCoord(cx, cz)))
+      roster = Result.getOrThrow(planMobMovementRoster(swept.roster, position(40.5, 64, 0.5),
+        mobMovementWorldFromChunkWindow(window), SimulationTick(tick), 'overworld', observation)).roster
+      xs.push(roster.entities[0]!.feetPosition.x)
+    }
+
+    // East for the first 60 ticks, then the next heading, which points west.
+    expect(xs[60]!).toBeGreaterThan(xs[0]!)
+    expect(xs[120]!).toBeLessThan(xs[65]!)
+  }))
 })
 
 const waterWorld = (blocks: Map<string, ReturnType<typeof idOf>>) =>

@@ -2032,7 +2032,10 @@ const ecosystemStateForMovement = (
     const provoked = snapshot?.endermanAnger?.stareTicks === 5
     return Result.succeed(ecosystem.provoked === provoked ? ecosystem : { ...ecosystem, provoked })
   }
-  if (entity.kind === CREEPER_KIND && isFuse(behaviour)) return Result.succeed(initialEcosystemMobState())
+  if (entity.kind === CREEPER_KIND && isFuse(behaviour)) {
+    // A creeper stores a fuse, not a wander phase, so its age turns its heading.
+    return Result.succeed({ ...initialEcosystemMobState(), motionPhase: snapshot?.ageTicks ?? 0 })
+  }
   const ecosystem = repairEcosystemMobState(behaviour)
   if (Result.isFailure(ecosystem)) return ecosystem
   return ecosystem
