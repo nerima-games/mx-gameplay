@@ -11,7 +11,7 @@ import { DEFAULT_MELEE_REACH } from '../domain/interactions/melee-attack.js'
 import { betterWeapon } from './stages/a.js'
 import { ENDER_EYE_GOAL } from './stages/d.js'
 import { decideAutopilot, type AutopilotDecision, type AutopilotMemory } from './decide.js'
-import { cuttable, DIG_FLOOR_Y, HEADINGS, cellBefore, fillStep, gatherStep, headingTowards, oppositeHeading, poolCellOf, roomStep, stairStep, tunnelEnds, tunnelStep, type Column, type Heading } from './dig.js'
+import { cut, cuttable, DIG_FLOOR_Y, HEADINGS, cellBefore, fillStep, gatherStep, headingTowards, floods, oppositeHeading, poolCellOf, roomStep, stairStep, tunnelEnds, tunnelStep, type Column, type Heading } from './dig.js'
 import { enterFortress, FORTRESS_STOCK, FortressCount, fortressStock, leaveFortress, type Fortress, type FortressStep } from './fortress.js'
 import type { AutopilotIntent, AutopilotOutcome } from './intent.js'
 import type { AutopilotObservation } from './observation.js'
@@ -45,6 +45,9 @@ const BLOCK_STANDOFF = 2
 
 /** Stretches along the level one staircase may take to get past what it cannot cut. */
 const SHIFT_LIMIT = 16
+/** After that many it is begun again this far off to one side, and so many times at one level before it is given up. */
+const RECUT_DISTANCE = 32
+export const RECUT_LIMIT = 3
 /** Each stretch is a step longer than the last, up to this: a cave may be wide, and looking under every step breaks the floor. */
 const STRETCH_LIMIT = 8
 /** Pool squares tunnelled through before the search for ore, or for lava, ends. */
@@ -143,7 +146,7 @@ export type AutopilotExploration = Readonly<{
   /** When something was last newly gathered, visited or dug, and the most held of each item: handling the same blocks again is no headway. After an interruption, also when the last decision before it was made. In the nether, also how often each region has been come to, the one the player is in and how many endermen were killed. */
   progress: Readonly<{ mark: ExplorationKey; tick: SimulationTick; most?: Readonly<Record<ExplorationKey, ExplorationCount>>; left?: SimulationTick; arrivals?: Readonly<Record<ExplorationKey, ExplorationCount>>; region?: ExplorationKey; kills?: ExplorationCount }>
   /** The staircase in use: the level it was begun on, the way it goes down and the steps left along the level. One cut to escape a hollow only goes up to its top. */
-  stairs?: Readonly<{ top: BlockAxis; heading: Heading; refused: ExplorationCount; shifts?: ExplorationCount; ahead?: ExplorationCount; escape?: true }>
+  stairs?: Readonly<{ top: BlockAxis; heading: Heading; refused: ExplorationCount; shifts?: ExplorationCount; recuts?: ExplorationCount; ahead?: ExplorationCount; escape?: true }>
   lowest?: BlockAxis
   /** The highest level since the lowest one was reached, so that climbing out counts as getting somewhere. */
   highest?: BlockAxis
@@ -316,7 +319,7 @@ const standoff = (feet: Point, target: Point, distance: number): Point => {
 }
 
 /** Whether a staircase is being turned, or has gone along the level to get further down: its heading is then its own. */
-const underWay = ({ refused, shifts = ExplorationCount(0) }: NonNullable<AutopilotExploration['stairs']>): boolean => refused > 0 || shifts > 0
+const underWay = ({ refused, shifts = ExplorationCount(0), ahead = ExplorationCount(0) }: NonNullable<AutopilotExploration['stairs']>): boolean => refused > 0 || shifts > 0 || ahead > 0
 
 /** Cut or take one step of a staircase, turning when this heading will not do. */
 const takeStairs = (context: Context, direction: 'down' | 'up', { ahead = ExplorationCount(0), ...stairs }: NonNullable<AutopilotExploration['stairs']>, keep = false): AutopilotDecision => {
@@ -346,8 +349,13 @@ const takeStairs = (context: Context, direction: 'down' | 'up', { ahead = Explor
   }
   // Nothing goes this way from here, so go on from a little further along, turning back only at a dead end.
   const shifts = stairs.shifts ?? 0
+  const recuts = stairs.recuts ?? 0
   // Bedrock lies under the whole world, so there is no way past it to look for; and in the open a hollow is already behind.
   const turns = stairs.escape === true || observation.blocks.some((block) => typeOf(block) === 'bedrock') ? [] : [0, 1, 3, 2]
+  if (direction === 'down' && shifts >= SHIFT_LIMIT && recuts < RECUT_LIMIT && turns.length > 0) {
+    const aside = [1, 3, 2, 0].map((turn) => ((heading + turn) % HEADINGS.length) as Heading).find((side) => tunnelStep(observation, side, selected)._tag === 'Act')
+    if (aside !== undefined) return takeStairs(context, direction, { ...stairs, heading: aside, refused: ExplorationCount(0), shifts: ExplorationCount(0), recuts: ExplorationCount(recuts + 1), ahead: ExplorationCount(RECUT_DISTANCE) }, keep)
+  }
   for (const turn of turns) {
     const along = ((heading + turn) % HEADINGS.length) as Heading
     const step = tunnelStep(observation, along, selected)
@@ -695,8 +703,11 @@ const makeRoom = (context: Context, seen: AutopilotObservation): AutopilotDecisi
   const { observation, exploration } = context
   const feet = observation.pose.feetPosition
   const x = Math.floor(feet.x), y = Math.floor(feet.y), z = Math.floor(feet.z)
-  const wall = cuttable(seen.blocks).find((block) => block.position.y === y && Math.abs(block.position.x - x) + Math.abs(block.position.z - z) === 1)
-  if (wall !== undefined) return act(context, context.before, { _tag: 'Break', target: wall.position })
+  // Behind a wall put up against lava there still is some, though it is out of sight.
+  const dry = ({ position: at }: Block) => !floods(observation, at) && (exploration.banned[columnKey('tunnel', at)] ?? 0) <= observation.tick
+  const walls = cuttable(seen.blocks).filter((block) => block.position.y === y && Math.abs(block.position.x - x) + Math.abs(block.position.z - z) === 1 && dry(block))
+  const step = walls.map((wall) => cut(observation, inHand(context), false, wall.position)).find(({ _tag }) => _tag === 'Act')
+  if (step?._tag === 'Act') return act(context, context.before, step.intent)
   const [dx, dz] = HEADINGS[exploration.visited.length % HEADINGS.length]!
   const key = ExplorationKey(`room:${x},${z}`)
   // On a ledge there is nowhere to walk to, but a floor can be laid.
@@ -905,7 +916,7 @@ export const decideExploring = (memory: AutopilotMemory, observation: AutopilotO
   const highest = BlockAxis(level < deepest ? level : Math.max(exploration.highest ?? level, level))
   // A step down that was taken clears the headings refused before it, and the stretches gone to find it.
   if (stairs !== undefined && lowest < deepest) {
-    const { shifts: _shifts, ...deeper } = stairs
+    const { shifts: _shifts, recuts: _recuts, ...deeper } = stairs
     stairs = { ...deeper, refused: ExplorationCount(0) }
   }
   const held: Record<string, number> = {}

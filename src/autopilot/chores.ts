@@ -15,6 +15,8 @@ import type { AutopilotIntent, AutopilotOutcome } from './intent.js'
 import type { AutopilotObservation } from './observation.js'
 
 const RAW_MEATS = ['beef', 'porkchop', 'chicken', 'mutton'] as const
+/** Raw chicken may upset the stomach, so it comes last. */
+const EMERGENCY_MEATS = ['beef', 'porkchop', 'mutton', 'chicken'] as const
 const COOKED_MEATS = ['cooked_beef', 'cooked_porkchop', 'cooked_chicken', 'cooked_mutton'] as const
 const ANIMALS: ReadonlyArray<string> = ['cow', 'pig', 'chicken', 'sheep']
 /** Cooked meat to have in hand before going underground. */
@@ -23,6 +25,8 @@ export const MEAT_STOCK = 8
 const NETHER_MEAT_STOCK = 24
 /** Down to this, it is time to eat. */
 export const EAT_HUNGER = 14
+/** Hurt this much, it is time to eat as well, whatever there is. */
+export const EAT_HEALTH = 12
 /** Eating stops here; a fuller bar would waste the meat. */
 export const FED_HUNGER = 18
 const FLEE_DISTANCE = ExplorationDistance(8)
@@ -104,8 +108,11 @@ export type Chore = (memory: AutopilotMemory, observation: AutopilotObservation,
 const count = (observation: AutopilotObservation, item: ItemType): number => observation.storage.inventory.slots.reduce((sum, slot) => sum + (slot?.item === item ? slot.count : 0), 0)
 export type MeatCount = number & Brand.Brand<'MeatCount'>
 export const MeatCount: Brand.Constructor<MeatCount> = Brand.nominal<MeatCount>()
-/** Something to eat now: cooked meat, or what zombies leave behind. */
-const mealIn = (observation: AutopilotObservation): ItemType | undefined => ([...COOKED_MEATS, 'rotten_flesh'] as const).find((item) => count(observation, item) > 0)
+/** Something to eat now: cooked meat, raw meat rather than none while hurt, or what zombies leave behind. */
+const mealIn = (observation: AutopilotObservation): ItemType | undefined => {
+  const raw = observation.vitals.healthPoints <= EAT_HEALTH ? EMERGENCY_MEATS : []
+  return [...COOKED_MEATS, ...raw, 'rotten_flesh' as const].find((item) => count(observation, item) > 0)
+}
 export const hasMeal = (observation: AutopilotObservation): boolean => mealIn(observation) !== undefined
 export const cookedMeat = (observation: AutopilotObservation): MeatCount => MeatCount(COOKED_MEATS.reduce((sum, item) => sum + count(observation, item), 0))
 
