@@ -1523,6 +1523,12 @@ const advanceUndeadBurn = (
   state: EcosystemMobState,
   senses: MobFrameSenses,
 ): EcosystemMobState => {
+  if (kind === EntityKind('squid')) {
+    const exposure = senses.undeadDaylight?.get(id)
+    if (exposure === undefined) return state
+    const ticks = exposure.inWater ? 0 : Math.min(Number.MAX_SAFE_INTEGER, (state.squidDryTicks ?? 0) + 1)
+    return { ...state, squidDryTicks: NonNegativeTickCount(ticks) }
+  }
   if (kind !== ZOMBIE_KIND && kind !== SKELETON_KIND && kind !== EntityKind('zombie_villager') && kind !== EntityKind('drowned')) return state
   const exposure = senses.undeadDaylight?.get(id)
   if (exposure === undefined) return state
@@ -2088,7 +2094,7 @@ export const hasMobMovementCandidates = (
   const snapshot = isHostileMobSnapshot(entity.behaviour) ? entity.behaviour : undefined
   if (ecosystem === undefined) return unfinishedFallOf(entity.kind, snapshot) !== undefined
   const previous = snapshot?.movement ?? ecosystem.movement
-  return movementGoalDiffers(entity, movementGoalFor(entity, ecosystem, target)) || movementHasMomentum(previous)
+  return entity.kind === 'squid' || movementGoalDiffers(entity, movementGoalFor(entity, ecosystem, target)) || movementHasMomentum(previous)
 })
 
 /** mc-sim's default of 256 is too small for hostiles that spawn up to 40 blocks away on uneven ground. */
@@ -2263,7 +2269,7 @@ export const planMobMovementRoster = (
     }
     const previous = snapshot?.movement ?? ecosystem.movement
     const wanted = movementGoalFor(entity, ecosystem, target)
-    if (!movementGoalDiffers(entity, wanted) && !movementHasMomentum(previous)) continue
+    if (entity.kind !== 'squid' && !movementGoalDiffers(entity, wanted) && !movementHasMomentum(previous)) continue
     world.resetQueryFailure()
     // A world that throws here is left to mc-sim, which rejects it and names the failure.
     const goal = Result.getOrElse(Result.try(() => standingGoalFor(entity, ecosystem, wanted, world)), () => wanted)

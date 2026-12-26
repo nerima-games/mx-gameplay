@@ -184,6 +184,16 @@ export const stepVolumetricMobMovement = (
   world: MobMovementWorldAdapter,
   amphibious = false,
 ): Result.Result<MobMovementState, MobMovementWorldFailure | Readonly<{ _tag: 'VolumetricPhysicsFailure' }>> => {
+  if (state.profile.kind === 'swimmer' && !amphibious) {
+    const feet = movementFeetPosition(state)
+    const cell = Result.all({ x: BlockAxis.result(Math.floor(feet.x)), y: BlockAxis.result(Math.floor(feet.y)), z: BlockAxis.result(Math.floor(feet.z)) })
+    if (Result.isFailure(cell)) return Result.fail({ _tag: 'VolumetricPhysicsFailure' })
+    const sample = world.cellAt(cell.success)
+    if (Result.isFailure(sample)) return sample
+    if (sample.success._tag === 'AboveWorld' || (sample.success._tag === 'Loaded' && sample.success.properties.fluid !== 'water')) {
+      return Result.mapError(stepMobWithoutPath(state, world), () => ({ _tag: 'VolumetricPhysicsFailure' as const }))
+    }
+  }
   const target = {
     x: state.goal.x + 0.5,
     y: state.goal.y + state.profile.height / 2,

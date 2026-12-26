@@ -321,7 +321,7 @@ const burnsByDay = (kind: import('@nerima-games/mc-sim').EntityKind): boolean =>
 
 /** The mobs whose rules read their own water, sky light and block light. */
 const sensesSurroundings = (kind: import('@nerima-games/mc-sim').EntityKind): boolean =>
-  burnsByDay(kind) || kind === 'spider' || kind === 'enderman'
+  burnsByDay(kind) || kind === 'spider' || kind === 'enderman' || kind === 'squid'
 
 const SPIDER_EYE_HEIGHT = 0.65
 
@@ -369,6 +369,7 @@ const undeadDaylightFacts = (
       const feetZ = BlockAxis.result(Math.floor(entity.feetPosition.z))
       const headY = BlockAxis.result(Math.floor(entity.feetPosition.y + (entity.kind === 'spider' ? SPIDER_EYE_HEIGHT : PLAYER_DIMENSIONS.eyeHeight)))
       if (Result.isFailure(feetX) || Result.isFailure(feetY) || Result.isFailure(feetZ) || Result.isFailure(headY)) {
+        if (entity.kind === 'squid') continue
         // Claiming water stops a burn; any other mob senses nothing in an unreadable cell.
         facts.set(entity.id, { exposed: false, inWater: burnsByDay(entity.kind) })
         continue
@@ -386,6 +387,7 @@ const undeadDaylightFacts = (
           break
         }
         case 'Unloaded':
+          if (entity.kind === 'squid') continue
           inWater = burnsByDay(entity.kind)
           break
         case 'AboveWorld':
@@ -400,6 +402,10 @@ const undeadDaylightFacts = (
           return exhaustive
         }
         /* v8 ignore stop */
+      }
+      if (entity.kind === 'squid') {
+        facts.set(entity.id, { exposed: false, inWater })
+        continue
       }
       const lightPosition = blockPosition(feetX.success, headY.success, feetZ.success)
       const lightResult = yield* Effect.result(store.getLight(lightPosition))
