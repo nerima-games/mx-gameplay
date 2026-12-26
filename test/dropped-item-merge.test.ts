@@ -74,6 +74,13 @@ describe('mergeNearbyDroppedItems', () => {
     expect(counts(items)).toEqual([[EntityId('a'), 8]])
   })
 
+  it('reports the source, target, and whether a partial source remains', () => {
+    const full = merge(record('old', [0, 64, 0], 3), record('death', [0.5, 64, 0], 5))
+    expect(full?.merges).toEqual([{ sourceId: EntityId('death'), targetId: EntityId('old'), sourceRemaining: false }])
+    const partial = merge(record('old', [0, 64, 0], 63), record('death', [0.5, 64, 0], 5))
+    expect(partial?.merges).toEqual([{ sourceId: EntityId('death'), targetId: EntityId('old'), sourceRemaining: true }])
+  })
+
   it('returns undefined when nothing merged', () => {
     expect(merge()).toBeUndefined()
     expect(merge(record('a', [0, 64, 0], 1))).toBeUndefined()

@@ -23,6 +23,7 @@ import { ChunkStore, type Dimension } from '@nerima-games/mc-worldgen'
 import {
   drainDroppedItemPickupExecutions,
   drainDroppedItemMotionEvents,
+  drainDroppedItemMergeEvents,
   makeGameplayFrameStateForOwner,
   requestDropSelectedItem,
   requestDroppedItemPickup,
@@ -1155,6 +1156,23 @@ const totalCount = (items: DroppedItemOwnerSnapshot['items']): number =>
   items.reduce((sum, { behaviour }) => sum + behaviour.count, 0)
 
 describe('dropped item merge pass', () => {
+  it.effect('publishes merge identities only after a successful commit', () => Effect.gen(function* () {
+    const drops = { items: [stationaryRecord('old', position(8, 65, 8), 63), stationaryRecord('death', position(8.1, 65, 8), 5)] }
+    const success = yield* makeSlice({ drops })
+    yield* success.step(0)
+    expect(yield* drainDroppedItemMergeEvents(success.state)).toEqual([
+      { sourceId: EntityId('death'), targetId: EntityId('old'), sourceRemaining: true },
+    ])
+    expect(yield* drainDroppedItemMergeEvents(success.state)).toEqual([])
+    const failed = yield* makeSlice({ drops, coordinator: (coordinator) => ({
+      ...coordinator,
+      commit: (request) => coordinator.commit({ ...request, expectedRevision: Schema.decodeUnknownSync(WorldRevisionSchema)(999) }),
+    }) })
+    yield* failed.step(0)
+    expect(yield* drainDroppedItemMergeEvents(failed.state)).toEqual([])
+    expect((yield* failed.snapshot()).state.items).toEqual(drops.items)
+  }))
+
   it.effect('REGRESSION: two identical drops 0.5 blocks apart merge in one tick instead of piling up', () =>
     Effect.gen(function* () {
       const first = stationaryRecord('merge-a', position(8, 65, 8), 3)

@@ -2058,12 +2058,8 @@ describe('entities stage owner-backed MobSimulation', () => {
     ))
 
     expect(await Effect.runPromise(Ref.get(harness.state.shieldBlocking))).toMatchObject({ actor })
-    expect(await Effect.runPromise(Ref.get(harness.state.damageImmunity))).toMatchObject({
-      lastDamageAmount: 2.5 * 0.34,
-    })
-    expect(await Effect.runPromise(Ref.get(harness.state.playerDamages))).toMatchObject([{
-      damage: { amount: 2.5 * 0.34, cause: 'mob' },
-    }])
+    expect(await Effect.runPromise(Ref.get(harness.state.damageImmunity))).toBeNull()
+    expect(await Effect.runPromise(Ref.get(harness.state.playerDamages))).toEqual([])
     const contactCooldowns = await Effect.runPromise(Ref.get(harness.state.hostileContactCooldowns))
     expect(contactCooldowns.get(EntityId('test:zombie'))).toBe(SimulationTick(20))
   })

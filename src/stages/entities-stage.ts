@@ -3831,8 +3831,9 @@ const mergeDroppedItemStacks = (
     operation = 'WorldCommit'
     yield* commit.coordinator.commit({
       expectedRevision: snapshot.revision, expectedDimensions: [],
-      changes: [{ ownerId: owner, state: merged }],
+      changes: [{ ownerId: owner, state: { items: merged.items } }],
     })
+    yield* Ref.update(state.droppedItemMergeEvents, (pending) => [...pending, ...merged.merges])
   }))
   if (Result.isFailure(attempted)) yield* recordGameplayStageFailure(state, {
     _tag: 'Failed', operation, subject: 'DroppedItem', requestId: String(owner), error: attempted.failure,

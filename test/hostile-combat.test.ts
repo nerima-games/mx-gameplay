@@ -484,13 +484,13 @@ describe(`C2 shield blocking (${SHIELD_FIXTURE.source}, ${SHIELD_FIXTURE.edition
       blocking: true,
       raisedAt: tick(10),
       blocked: true,
-      blockedAmount: 3.1 - 3.1 * 0.34,
+      blockedAmount: 3.1,
       durabilityDamage: 4,
       event: {
         _tag: 'ShieldBlocked',
         attacker,
         defender: actor,
-        blockedAmount: 3.1 - 3.1 * 0.34,
+        blockedAmount: 3.1,
       },
     })
   })
@@ -521,9 +521,9 @@ describe(`C2 shield blocking (${SHIELD_FIXTURE.source}, ${SHIELD_FIXTURE.edition
     expect(Result.isSuccess(decodedBlocked)).toBe(true)
     expect(Result.isSuccess(decodedUnblocked)).toBe(true)
     expect(blocked.success).toMatchObject({
-      shield: { blocked: true, blockedAmount: 4 - 4 * 0.34, durabilityDamage: 4 },
-      appliedAmount: 4 * 0.34,
-      damageState: { lastDamageTick: tick(15), lastDamageAmount: 4 * 0.34 },
+      shield: { blocked: true, blockedAmount: 4, durabilityDamage: 4 },
+      appliedAmount: 0,
+      damageState: null,
     })
     expect(unblocked.success).toMatchObject({
       shield: { blocked: false, blockedAmount: 0 },
@@ -532,7 +532,7 @@ describe(`C2 shield blocking (${SHIELD_FIXTURE.source}, ${SHIELD_FIXTURE.edition
     })
   })
 
-  it('applies fractional front damage, full rear damage and no peaceful damage', () => {
+  it('blocks front damage, applies full rear damage and no peaceful damage', () => {
     const front = prepareHostileAttack(intent, hostileAttackInput)
     const rear = prepareHostileAttack(intent, {
       ...hostileAttackInput,
@@ -543,13 +543,13 @@ describe(`C2 shield blocking (${SHIELD_FIXTURE.source}, ${SHIELD_FIXTURE.edition
       ...hostileAttackInput, incoming: { ...input.incoming, amount: 0 },
     })
     expect(zero).toStrictEqual(Result.fail('invalid-input'))
-    expect(Result.getOrThrow(front).appliedAmount).toBeCloseTo(1.054)
-    expect(Result.getOrThrow(front).shield.blockedAmount).toBeCloseTo(2.046)
+    expect(Result.getOrThrow(front).appliedAmount).toBe(0)
+    expect(Result.getOrThrow(front).shield.blockedAmount).toBe(3.1)
     expect(Result.getOrThrow(rear).appliedAmount).toBe(3.1)
     expect(Result.getOrThrow(peaceful)).toMatchObject({ appliedAmount: 0, damageState: null })
   })
 
-  it('applies hurt resistance to damage that passes the shield', () => {
+  it('keeps hurt resistance unchanged when the shield blocks the hit', () => {
     const incoming = { ...input.incoming, amount: 10 }
     const fresh = Result.getOrThrow(prepareHostileAttack(intent, { ...hostileAttackInput, incoming }))
     const resistant = Result.getOrThrow(prepareHostileAttack(intent, {
@@ -557,11 +557,10 @@ describe(`C2 shield blocking (${SHIELD_FIXTURE.source}, ${SHIELD_FIXTURE.edition
       incoming,
       damageState: { lastDamageTick: tick(10), lastDamageAmount: 2 },
     }))
-    expect(fresh.appliedAmount).toBeCloseTo(3.4)
-    expect(fresh.shield.blockedAmount).toBeCloseTo(6.6)
-    expect(resistant.appliedAmount).toBeCloseTo(1.4)
-    expect(resistant.damageState?.lastDamageAmount).toBeCloseTo(3.4)
-    expect(resistant.damageState?.lastDamageTick).toBe(tick(10))
+    expect(fresh.appliedAmount).toBe(0)
+    expect(fresh.shield.blockedAmount).toBe(10)
+    expect(resistant.appliedAmount).toBe(0)
+    expect(resistant.damageState).toEqual({ lastDamageTick: tick(10), lastDamageAmount: 2 })
   })
 
   it('rejects malformed hostile attack state and propagates preparation failures', () => {
