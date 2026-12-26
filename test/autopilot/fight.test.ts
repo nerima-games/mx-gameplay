@@ -188,6 +188,22 @@ describe('fighting an enderman', () => {
     expect(ticks).toBeLessThan(90)
   }))
 
+  it.effect('goes nearer to one that another stands in front of', () => Effect.gen(function* () {
+    const { runtime, stores } = yield* field([0.5, 64, 0.5], [{ x: 0.5, z: -1.9 }, { x: 0.5, z: 0.1 }])
+    const { entities: standing } = (yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)).state
+    const [target] = standing
+    const hold = Effect.gen(function* () {
+      const { revision, state } = yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)
+      if (state.entities.some((entity) => entity.healthPoints < 40)) return
+      yield* runtime.coordinator.commit({ expectedRevision: revision, expectedDimensions: [], changes: [{ ownerId: GAMEPLAY_ENTITIES_OWNER_ID, state: { ...state, entities: standing } }] })
+    })
+    const tick: typeof runtime.tick = (input) => Effect.andThen(runtime.tick(input), Effect.orDie(hold))
+    const held: typeof runtime = Object.create(runtime, { tick: { value: tick, enumerable: true } })
+    expect(yield* attackHeadless(held, stores, { _tag: 'Attack', target: target!.id }, undefined)).toEqual({ _tag: 'Completed' })
+    const { entities: left } = (yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)).state
+    expect(left.map(({ healthPoints }) => healthPoints < 40)).toEqual([true, false])
+  }))
+
   it.effect('does not take a blow that an enderman lives through for its end', () => Effect.gen(function* () {
     const { runtime, stores } = yield* field([0.5, 64, 0.5], [{ x: 0.5, z: -1.9 }])
     const [target] = (yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)).state.entities
@@ -203,6 +219,41 @@ describe('fighting an enderman', () => {
     const [enderman] = (yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)).state.entities
     expect(enderman?.feetPosition).toMatchObject({ x: 0.5, z: -15.5 })
     expect(enderman?.behaviour).not.toHaveProperty('endermanAnger')
+  }))
+})
+
+describe('walking with a creeper about', () => {
+  const meadow = (wall: boolean) => Effect.gen(function* () {
+    const blocks = new Map<string, BlockId>()
+    const stone = Option.getOrThrow(blockIdOf('stone'))
+    for (let x = -16; x < 16; x += 1) for (let z = -16; z < 16; z += 1) blocks.set(`${x},63,${z}`, stone)
+    for (let x = -16; wall && x < 16; x += 1) for (let y = 64; y < 68; y += 1) blocks.set(`${x},${y},-3`, stone)
+    const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,0', '-1,0', '0,-1', '-1,-1'] }, spawnPose: { feetPosition: position(0.5, 64, 6.5), yawRadians: 0, pitchRadians: 0 } })
+    const creeper = yield* world.entities.spawn({ kind: EntityKind('creeper'), feetPosition: position(0.5, 64, -6.5), healthPoints: EntityHealthPoints(20), behaviour: hostileMobSnapshot(undefined) })
+    const stores = { forDimension: () => world.chunkStore }
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
+    const away = Effect.gen(function* () {
+      const feet = (yield* runtime.observe).pose.feetPosition
+      const other = (yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)).state.entities.find(({ id }) => id === creeper.id)!.feetPosition
+      return Math.hypot(other.x - feet.x, other.z - feet.z)
+    })
+    return { walk: (z: number) => walkHeadless(runtime, stores, { _tag: 'Walk', destination: position(0.5, 64, z) }), away }
+  })
+
+  it.effect('stops for one that comes near on the way, but not on the way from it', () => Effect.gen(function* () {
+    const { walk, away } = yield* meadow(false)
+    expect(yield* walk(-5.5)).toEqual({ _tag: 'TimedOut' })
+    const met = yield* away
+    expect(met).toBeGreaterThan(5)
+    expect(met).toBeLessThanOrEqual(8)
+    expect(yield* walk(13.5)).toEqual({ _tag: 'Completed' })
+    expect(yield* away).toBeGreaterThan(met)
+  }))
+
+  it.effect('takes no notice of one it cannot see', () => Effect.gen(function* () {
+    const { walk, away } = yield* meadow(true)
+    expect(yield* walk(-0.5)).toEqual({ _tag: 'Completed' })
+    expect(yield* away).toBeLessThanOrEqual(8)
   }))
 })
 

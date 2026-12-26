@@ -134,6 +134,14 @@ describe('chore decisions', () => {
     expect(act(flee(stage('cook-meat'), see({ entities: [entity('zombie', 8.5, 8.5)] }), undefined))).toMatchObject({ destination: { x: 8.5, z: 8.5 } })
   })
 
+  it('runs from a creeper until it no longer follows, and from the others only a little way', () => {
+    const seeing = (kind: string, away: number) => see({ entities: [entity(kind, 8.5 + away, 8.5)] })
+    const from = (kind: string) => (away: number) => fleeFrom(seeing(kind, 6))(stage('cook-meat'), seeing(kind, away), undefined)._tag
+    expect([6, 12, 16.5, 17.5].map(from('creeper'))).toEqual(['Continue', 'Continue', 'Continue', 'Finished'])
+    expect([6, 12].map(from('zombie'))).toEqual(['Continue', 'Finished'])
+    expect(fleeFrom(seeing('creeper', 9))(stage('cook-meat'), seeing('creeper', 9), undefined)._tag).toBe('Finished')
+  })
+
   it('walks away from one it has given up attacking, but not for ever where the way is barred', () => {
     const zombies = [EntityKind('zombie')]
     const beside = see({ vitals: { ...SPAWN_VITALS, healthPoints: 8 as typeof SPAWN_VITALS.healthPoints }, entities: [entity('zombie', 9.5, 8.5, 'near')] })
@@ -825,6 +833,14 @@ describe('digging decisions', () => {
     expect(up([cube(12, 66, 8, 'stone')])).toMatchObject({ memory: { exploration: { last: { key: expect.stringMatching(/^stairs:/) } } } })
     expect(up([cube(40, 66, 8, 'stone')]).memory.exploration?.stairs).toBeUndefined()
     expect(up([cube(12, 66, 8, 'stone')], [cube(8, 60, 8, 'bedrock')]).memory.exploration?.stairs).toBeUndefined()
+  })
+
+  it('leaves a staircase begun on a hill once it is out below, with nothing to climb', () => {
+    const stairs = { top: BlockAxis(92), heading: 0 as const, refused: ExplorationCount(0) }
+    const out = (far: number) => lacking('NoVisibleGravel', see({ pose: poseAt(8.5, 64, 8.5), blocks: [cube(8, 60, 8, 'bedrock')], distant: { blocks: [cube(8 + far, 66, 8, 'stone')], entities: [] } }, pick), deep({ stairs }))
+    expect(act(out(12))).toBe('SearchExhausted')
+    expect(out(40).memory.exploration?.stairs).toBeUndefined()
+    expect(act(out(40))).toMatchObject({ _tag: 'Walk' })
   })
 
   it('climbs back to a station above, and forgets one too far off', () => {

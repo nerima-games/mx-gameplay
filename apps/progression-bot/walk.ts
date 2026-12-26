@@ -1,12 +1,14 @@
-import { BlockAxis, blockPosition, blockTypeOfId, type BlockId, type BlockPosition, type BlockPositionKey, EntityId, SimulationTick } from '@nerima-games/mc-kernel'
+import { BlockAxis, blockPosition, blockTypeOfId, type BlockId, type BlockPosition, type BlockPositionKey, EntityId, SimulationTick, WorldPositionSchema } from '@nerima-games/mc-kernel'
 import { PlayerServiceSnapshotSchema } from '@nerima-games/mc-sim'
 import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
-import { Effect, Result } from 'effect'
+import { Effect, Result, Schema } from 'effect'
+import { ExplorationDistance } from '../../src/autopilot/explore.js'
 import type { AutopilotIntent, AutopilotOutcome } from '../../src/autopilot/intent.js'
 import { nextStep, seeFooting } from '../../src/autopilot/navigate.js'
+import { observeDistant } from '../../src/autopilot/observation.js'
 import type { HeadlessRuntime } from '../../src/headless/runtime.js'
 import { requestDroppedItemPickup } from '../../src/stages/registration-core.js'
-import { GAMEPLAY_PLAYER_OWNER_ID } from '../../src/stages/gameplay-owner-registrations.js'
+import { GAMEPLAY_ENTITIES_OWNER_ID, GAMEPLAY_PLAYER_OWNER_ID, GameplayEntityRosterSchema } from '../../src/stages/gameplay-owner-registrations.js'
 import { watchForBlows } from './blows.js'
 
 const ARRIVAL_DISTANCE = 0.35
@@ -21,6 +23,21 @@ const NETHER_PITCH = -Math.PI / 3
 /** Extra ticks to finish a fall that is under way when the walk's ticks run out. */
 const LANDING_TICK_LIMIT = 200
 
+/** A creeper is kept further off than it can light its fuse from, however healthy the player. */
+export const CREEPER_DISTANCE: ExplorationDistance = ExplorationDistance(8)
+/** In this time a creeper and a walker come less than two blocks nearer each other. */
+const LOOKOUT_TICKS = 5
+
+const creepersInSight = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi) => Effect.gen(function* () {
+  const { pose } = (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)).state
+  const feet = pose.feetPosition
+  const near = (yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)).state.entities
+    .filter(({ kind, dimension, feetPosition: at }) => kind === 'creeper' && dimension === feet.dimension && Math.hypot(at.x - feet.x, at.z - feet.z) <= CREEPER_DISTANCE)
+  if (near.length === 0) return []
+  const entities = yield* Effect.forEach(near, ({ id, kind, dimension, feetPosition }) => Effect.map(Schema.decodeUnknownEffect(WorldPositionSchema)({ ...feetPosition, dimension }), (position) => ({ id, kind, position })))
+  return (yield* observeDistant({ pose, entities, getBlock: stores.forDimension(feet.dimension).getBlock, blocks: [] })).entities.map(({ id }) => id)
+})
+
 /** Walk to the destination one seen cell at a time, and report completion only once standing or swimming there. */
 const approach = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, intent: Extract<AutopilotIntent, { readonly _tag: 'Walk' }>): Effect.Effect<AutopilotOutcome> => Effect.gen(function* () {
   const known = new Map<BlockPositionKey, BlockId>()
@@ -28,6 +45,7 @@ const approach = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, inten
   const { destination } = intent
   const goal = { x: Math.floor(destination.x), z: Math.floor(destination.z) }
   let target: BlockPosition | undefined
+  let company: ReadonlyArray<EntityId> | undefined
   const struck = yield* watchForBlows(runtime)
   let hurt = false
   for (let tick = 0; tick < WALK_TICK_LIMIT + LANDING_TICK_LIMIT; tick += 1) {
@@ -44,6 +62,14 @@ const approach = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, inten
     const below = yield* store.getBlock(blockPosition(BlockAxis(goal.x), BlockAxis(here.y - 1), BlockAxis(goal.z)))
     const dropping = Math.floor(destination.y) < here.y && below._tag === 'Block' && below.block === 0
     if (!dropping && supported && Math.hypot(destination.x - before.x, destination.z - before.z) < ARRIVAL_DISTANCE) return { _tag: 'Completed' }
+    if (supported && tick % LOOKOUT_TICKS === 0) {
+      const creepers = yield* Effect.result(creepersInSight(runtime, stores))
+      if (Result.isFailure(creepers)) return { _tag: 'Failed', reason: 'Unavailable', cause: creepers.failure }
+      const met = company ?? creepers.success
+      company = met
+      // One that has come near since the walk began is to be seen to first.
+      if (creepers.success.some((id) => !met.includes(id))) return { _tag: 'TimedOut' }
+    }
     // Stopping in mid-air would leave the next walk with no cell to steer the fall into.
     if (supported && (hurt || tick >= WALK_TICK_LIMIT)) break
 

@@ -21,6 +21,7 @@ import type { HeadlessRuntime } from '../../src/headless/runtime.js'
 import { GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../../src/stages/gameplay-owner-registrations.js'
 import { countBlows } from './blows.js'
 import { makeBotSession, runProgressionBot, type BotSession } from './main.js'
+import { CREEPER_DISTANCE } from './walk.js'
 
 export type RunElement = GoalStageId | 'first-night' | 'stock-meat' | 'stock-nether-meat' | 'pack' | 'fetch-water' | 'spare-swords' | 'eyes' | 'leave-nether'
 
@@ -44,8 +45,8 @@ const SHELTER_LEAD_TICKS = 1200
 const EAT_HEALTH = 12
 const EAT_HUNGER = 14
 const FLEE_HEALTH = 8
-/** A creeper is kept further off than it can light its fuse from, however healthy the player. */
-const CREEPER_DISTANCE = ExplorationDistance(8)
+/** A creeper follows a player up to 16 blocks off. */
+const SHAKEN_OFF_DISTANCE = ExplorationDistance(17)
 /** A flight that got nowhere is not tried again for this long. */
 const FLEE_REST_TICKS = 100
 /** A blow that could not land is not tried again for this long. */
@@ -95,8 +96,9 @@ const threatened = (observation: AutopilotObservation): boolean =>
 
 const enderman = (observation: AutopilotObservation): boolean => nearestThreat(observation, HOSTILE_KINDS, COMPANY_DISTANCE)?.kind === 'enderman'
 
-/** An enderman follows further than the others and has to be left further behind. */
+/** Creepers are run from until they no longer follow, and endermen until they are further behind than the others. */
 export const fleeFrom = (observation: AutopilotObservation): Chore => {
+  if (nearestThreat(observation, CREEPERS, CREEPER_DISTANCE) !== undefined) return decideFlee(CREEPERS, SHAKEN_OFF_DISTANCE)
   const clear = decideFlee(HOSTILE_KINDS)
   if (!enderman(observation)) return clear
   const further = decideFlee(ENDERMEN, COMPANY_DISTANCE)
@@ -204,9 +206,12 @@ export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi
     const next = resumed === undefined ? restarted : resumePhases(resumed.memory, restarted, resumed.failed)
     const { exploration, ...plain } = next
     let interrupt: Interrupt | undefined
+    /** Whether there was still something to run from at the last look. */
+    let menaced = false
     const result = yield* runProgressionBot(runtime, stores, objective, seed, (observation, current) => {
       options.watch?.(observation)
       swimming = afloat(observation)
+      menaced = threatened(observation)
       if (!swimming) ashore = observation.pose.feetPosition
       interrupt = interruptible ? interruptOf(observation, current, { flee: observation.tick < rested, strike: observation.tick < struckOut, tool: observation.tick < retooled, cover: observation.tick < covered }, health) : undefined
       health = observation.vitals.healthPoints
@@ -214,7 +219,7 @@ export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi
     }, { memory: exploring ? next : plain, session, distant: true, ...(chore === undefined ? {} : { decide: chore }) })
     // Without the layer, what was learnt before is kept as it was.
     memory = exploring || exploration === undefined ? result.memory : { ...result.memory, exploration }
-    return { result, interrupt }
+    return { result, interrupt, menaced }
   })
 
   const meal = { start: stage('cook-meat'), end: stage('cook-meat') }
@@ -292,7 +297,8 @@ export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi
         memory = resumeElement(interrupted, memory)
       } else if (interrupt === 'flee' && result._tag === 'Stopped') {
         const fled = yield* attempt(meal, fleeFrom(result.observation), false)
-        if (fled.result._tag === 'GaveUp') rested = (yield* runtime.observe).tick + FLEE_REST_TICKS
+        // Cornered out of a creeper's reach, it runs again as soon as the creeper comes near.
+        if (fled.result._tag === 'GaveUp' && fled.menaced) rested = (yield* runtime.observe).tick + FLEE_REST_TICKS
         memory = resumeFromFlight(interrupted, memory, result.observation, (yield* runtime.observe).tick)
       } else if (interrupt === 'strike') {
         const struck = yield* attempt(objective, decideStrike(ATTACKERS), false, false)
