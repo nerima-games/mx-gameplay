@@ -18,7 +18,10 @@ describe('dropped item lava contact', () => {
     const lava = [{ min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } }]
     expect(droppedItemLavaContact({ x: 2, y: 0, z: 0 }, lava, stone)).toStrictEqual({ _tag: 'Keep' })
     expect(droppedItemLavaContact({ x: 1.125, y: 0, z: 0.5 }, lava, stone)).toStrictEqual({ _tag: 'Keep' })
+    expect(droppedItemLavaContact({ x: -0.125, y: 0, z: 0.5 }, lava, stone)).toStrictEqual({ _tag: 'Keep' })
     expect(droppedItemLavaContact({ x: 0.5, y: 1, z: 0.5 }, lava, stone)).toStrictEqual({ _tag: 'Keep' })
+    expect(droppedItemLavaContact({ x: 0.5, y: 0, z: -0.125 }, lava, stone)).toStrictEqual({ _tag: 'Keep' })
+    expect(droppedItemLavaContact({ x: 0.5, y: 0, z: 1.125 }, lava, stone)).toStrictEqual({ _tag: 'Keep' })
     expect(droppedItemLavaContact({ x: 0.5, y: 0, z: 0.5 }, [], stone)).toStrictEqual({ _tag: 'Keep' })
   })
 
@@ -42,6 +45,16 @@ describe('dropped item lava contact', () => {
       .toStrictEqual({ _tag: 'InvalidInput', field: 'lavaVolumes' })
     expect(droppedItemLavaContact({ x: 0, y: 0, z: 0 }, null as never, stone))
       .toStrictEqual({ _tag: 'InvalidInput', field: 'lavaVolumes' })
+    const position = { x: 0.5, y: 0, z: 0.5 }
+    for (const properties of [null, { item: 'unknown' }, { item: 'stone', damageResistant: {} },
+      { item: 'stone', damageTypeTags: null }]) {
+      expect(droppedItemLavaContact(position, [lava], properties as never))
+        .toStrictEqual({ _tag: 'InvalidInput', field: 'properties' })
+    }
+    for (const max of [{ x: 1, y: 0, z: 1 }, { x: 1, y: 1, z: 0 }]) {
+      expect(droppedItemLavaContact(position, [{ ...lava, max }], stone))
+        .toStrictEqual({ _tag: 'InvalidInput', field: 'lavaVolumes' })
+    }
   })
 
   it('uses item defaults and explicit damage resistance', () => {
@@ -49,6 +62,8 @@ describe('dropped item lava contact', () => {
     const lava = [{ min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } }]
     const fire = Result.getOrThrow(damageResistantComponent(TagLocation('#minecraft:is_fire')))
     const lavaOnly = Result.getOrThrow(damageResistantComponent([ResourceLocation('minecraft:lava')]))
+    const directLava = Result.getOrThrow(damageResistantComponent(ResourceLocation('minecraft:lava')))
+    const otherList = Result.getOrThrow(damageResistantComponent([ResourceLocation('minecraft:fall')]))
     const explosion = Result.getOrThrow(damageResistantComponent(ResourceLocation('minecraft:explosion')))
     expect(droppedItemLavaContact(at, lava, { item: 'netherite_ingot' })).toStrictEqual({ _tag: 'Keep' })
     const resistantItems: ReadonlyArray<ItemType> = [
@@ -59,6 +74,9 @@ describe('dropped item lava contact', () => {
     for (const item of resistantItems) expect(droppedItemLavaContact(at, lava, { item })).toStrictEqual({ _tag: 'Keep' })
     expect(droppedItemLavaContact(at, lava, { ...stone, damageResistant: fire })).toStrictEqual({ _tag: 'Keep' })
     expect(droppedItemLavaContact(at, lava, { ...stone, damageResistant: lavaOnly })).toStrictEqual({ _tag: 'Keep' })
+    expect(droppedItemLavaContact(at, lava, { ...stone, damageResistant: directLava })).toStrictEqual({ _tag: 'Keep' })
+    expect(droppedItemLavaContact(at, lava, { ...stone, damageResistant: otherList }))
+      .toStrictEqual({ _tag: 'Despawn', reason: 'lava' })
     expect(droppedItemLavaContact(at, lava, { item: 'netherite_ingot', damageResistant: explosion }))
       .toStrictEqual({ _tag: 'Despawn', reason: 'lava' })
     expect(droppedItemLavaContact(at, lava, { item: 'netherite_ingot', damageResistant: null }))
