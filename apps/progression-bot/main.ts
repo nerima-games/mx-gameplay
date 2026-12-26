@@ -1,7 +1,7 @@
-import { EntityId, EntityKind, NonNegativeTickCount, RandomSeed, WorldPositionSchema } from '@nerima-games/mc-kernel'
+import { BlockAxis, blockPosition, blockTypeOfId, EntityId, EntityKind, NonNegativeTickCount, RandomSeed, WorldPositionSchema } from '@nerima-games/mc-kernel'
 import { PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, type WorldCommitCoordinatorError } from '@nerima-games/mc-sim'
 import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
-import { Effect, Schema } from 'effect'
+import { Effect, Result, Schema } from 'effect'
 import { decideAutopilot, startAutopilot, type AutopilotDecision, type AutopilotMemory, type AutopilotObjective } from '../../src/autopilot/decide.js'
 import { decideExploring } from '../../src/autopilot/explore.js'
 import type { AutopilotOutcome } from '../../src/autopilot/intent.js'
@@ -97,6 +97,13 @@ export const runProgressionBot = (runtime: HeadlessRuntime, stores: ChunkStoreRe
     }
     const { intent } = decision
     trace(`start ${frame.tick} ${JSON.stringify(intent).replaceAll('"', '')}`)
+    const body = player.state.pose.feetPosition
+    const pillar: Array<string> = []
+    for (let up = -1; up <= 7; up += 1) {
+      const cell = yield* getBlock(blockPosition(BlockAxis(Math.floor(body.x)), BlockAxis(Math.floor(body.y + 0.001) + up), BlockAxis(Math.floor(body.z))))
+      pillar.push(cell._tag === 'Block' ? cell.block === 0 ? '-' : String(Result.getOrThrow(blockTypeOfId(cell.block))) : '?')
+    }
+    if (pillar[1] !== '-' && pillar[1] !== 'water' || pillar[2] !== '-' && pillar[2] !== 'water' || pillar.slice(3).some((name) => name === 'sand' || name === 'gravel')) trace(`pillar ${frame.tick} ${[body.x, body.y, body.z].map((value) => value.toFixed(3)).join()} ${pillar.join()} sees=${observation.blocks.length} at=${observation.blocks.filter(({ position: at }) => at.x === Math.floor(body.x) && at.z === Math.floor(body.z)).map(({ position: at, block }) => `${at.y}:${String(Result.getOrThrow(blockTypeOfId(block)))}`).join('/')}`)
     const outcome = yield* executeHeadless(runtime, stores, intent, session.executor)
     const cutShort = intent._tag === 'Wait' && outcome._tag === 'TimedOut'
     // A blow is no failure of the wait: the rules look again, and what is in the furnace still needs its time.

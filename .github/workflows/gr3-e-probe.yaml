@@ -37,10 +37,7 @@ jobs:
 
       - name: Run
         run: |
-          node scripts/gr3-e-sections.mjs traces crash &
-          node node_modules/tsx/dist/cli.mjs scripts/gr3-e-stand.mts
-          wait $! || true
-          cat traces/*/out.jsonl
+          node scripts/gr3-e-sections.mjs traces sand
 
       - name: Upload traces
         if: always()

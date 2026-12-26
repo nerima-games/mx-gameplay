@@ -25,7 +25,7 @@ const sections = [
 const directory = process.argv[2] ?? 'traces'
 // The whole way from nothing, twice over: the two have to come out the same.
 const WHOLE = { seed: 206, from: '', through: 'return-portal', ticks: 240000, salt: 0, skip: '', kit: '' }
-const chosen = process.argv[3] === 'crash' ? sections.filter(({ seed, from }) => seed === 212 && (from === 'obsidian' || from === '')) : process.argv[3] === 'full' ? [{ ...WHOLE, copy: 1 }, { ...WHOLE, copy: 2 }] : process.argv[3] === 'ground' ? sections.filter(({ from }) => from !== 'enter-nether' && from !== 'insert-eye') : sections
+const chosen = process.argv[3] === 'sand' ? sections.filter(({ seed, from }) => seed === 206 && from === 'obsidian') : process.argv[3] === 'crash' ? sections.filter(({ seed, from }) => seed === 212 && (from === 'obsidian' || from === '')) : process.argv[3] === 'full' ? [{ ...WHOLE, copy: 1 }, { ...WHOLE, copy: 2 }] : process.argv[3] === 'ground' ? sections.filter(({ from }) => from !== 'enter-nether' && from !== 'insert-eye') : sections
 const WALL_CLOCK_MS = 60 * 60 * 1000
 const nameOf = ({ seed, from, through, salt, rulesFrom, night, copy }) => `${copy === undefined ? '' : `full-${copy}-`}trace-${seed}-${from}-${through}-${salt}${rulesFrom === undefined ? '' : `-from-${rulesFrom}`}${night === true ? '-night' : ''}`
 
