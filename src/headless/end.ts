@@ -1,8 +1,8 @@
-import { BlockAxis, DimensionIdSchema, EntityId, PositionAxis, blockPosition, chunkCoordOfBlock, position as worldPosition, type BlockId, type BlockPosition, type DeltaTimeSecs, type Dimension, type ItemType } from '@nerima-games/mc-kernel'
+import { BlockAxis, DimensionIdSchema, EntityId, PositionAxis, blockPosition, chunkCoordOfBlock, position as worldPosition, resolvedBlockOfId, type BlockId, type BlockPosition, type DeltaTimeSecs, type Dimension, type ItemType } from '@nerima-games/mc-kernel'
 import { ExperienceDelta, PlayerStorageSnapshotSchema, addExperience, removeItemAt, withInventory, type PlayerServiceApi, type StorageLocation, type WorldCommitCoordinatorApi } from '@nerima-games/mc-sim'
-import { END_PORTAL_BLOCK, END_PORTAL_FRAME_OFFSETS, detectCompletedEndPortal, endPortalCenterForStronghold, nearestStrongholdSite, type ChunkStoreRegistryApi, type NoiseSeed } from '@nerima-games/mc-worldgen'
+import { CHUNK_HEIGHT, END_PORTAL_BLOCK, END_PORTAL_FRAME_OFFSETS, detectCompletedEndPortal, endPortalCenterForStronghold, nearestStrongholdSite, type ChunkStoreRegistryApi, type NoiseSeed } from '@nerima-games/mc-worldgen'
 import { Effect, Option, Ref, Result, Schema } from 'effect'
-import { END_ARRIVAL_ORIGIN, applyEndPortalTravel } from '../domain/end-portal-travel.js'
+import { END_ARRIVAL_ORIGIN, OVERWORLD_RETURN_POSITION, applyEndPortalTravel } from '../domain/end-portal-travel.js'
 import { GOAL_CATALOG, updateGoalProgress } from '../domain/goal-catalog.js'
 import { appendDroppedItemSpawns, DroppedItemOwnerSnapshotSchema } from '../domain/entities/dropped-item.js'
 import { ExperienceOrbVitalsOwnerSnapshotSchema } from '../domain/entities/xp-orb.js'
@@ -112,12 +112,28 @@ export const makeHeadlessEndPort = ({ coordinator, stores, player, state, worldS
     yield* recordGoalFact(state, 'EyeInserted')
     return completed
   })
+  /** On top of the return column: over its highest block that is solid or fluid, where nothing is left above. */
+  const returnPosition = Effect.gen(function* () {
+    const { x, y, z } = OVERWORLD_RETURN_POSITION
+    const store = stores.forDimension('overworld')
+    yield* Effect.orDie(store.load(chunkCoordOfBlock(OVERWORLD_RETURN_POSITION)))
+    let ground: number = y - 1
+    for (let level = CHUNK_HEIGHT - 1; level >= 0; level -= 1) {
+      const reading = yield* store.getBlock(cell(x, level, z))
+      const properties = reading._tag === 'Block' ? Result.getOrThrow(resolvedBlockOfId(reading.block))?.properties : undefined
+      if (properties === undefined || (properties.collisionShape === 'none' && properties.fluid === 'none')) continue
+      ground = level
+      break
+    }
+    return worldPosition(PositionAxis(x + 0.5), PositionAxis(ground + 1), PositionAxis(z + 0.5))
+  })
   const usePortal: HeadlessEndPort['usePortal'] = (target) => Effect.gen(function* () {
     const dimension = yield* player.dimension
     if (dimension !== 'overworld' && dimension !== 'end') return failed('Unavailable')
     const reading = yield* stores.forDimension(dimension).getBlock(target)
     if (reading._tag !== 'Block' || reading.block !== END_PORTAL_BLOCK.PORTAL || (dimension === 'end' && !exitReady)) return failed('Blocked')
     const travel = yield* Effect.orDie(applyEndPortalTravel(player, target))
+    if (travel.toDimension === 'overworld') yield* Effect.orDie(player.moveTo(yield* returnPosition))
     yield* Ref.update(state.goalProgress, (progress) => updateGoalProgress(GOAL_CATALOG, progress, dimension === 'end' ? { returnedFromEnd: 1 } : { arrivedInEnd: 1 }))
     if (travel.arrival !== undefined) yield* write('end', [...travel.arrival.platform.map(({ at, block }) => ({ position: at, block })), ...travel.arrival.clear.map((position) => ({ position, block: 0 as BlockId }))])
     return completed

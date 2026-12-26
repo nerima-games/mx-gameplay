@@ -23,7 +23,7 @@ import {
 import { makeChunkStoreDouble, world } from '../support/chunk-store-double'
 import { chunkCoordsAround } from '../../src/domain/chunk-window'
 import { PORTAL_WINDOW_RADIUS, ignitePortal } from '../../src/domain/interactions/ignite-portal'
-import { applyEndPortalTravel } from '../../src/domain/end-portal-travel'
+import { END_ARRIVAL_ORIGIN, applyEndPortalTravel } from '../../src/domain/end-portal-travel'
 import {
   advanceEyeOfEnder,
   EYE_OF_ENDER_ARC_HEIGHT,
@@ -213,7 +213,7 @@ describe('portal travel properties', () => {
 
             if (sourceDimension === 'overworld') {
               expect(result.event.toDimension).toBe('end')
-              const endArrival = atBlockPosition(0, 61, 0)
+              const endArrival = atBlockPosition(0, END_ARRIVAL_ORIGIN.y + 1, 0)
               expect(result.event.destination).toStrictEqual(endArrival)
               expect(result.event.arrival?.spawn).toStrictEqual(endArrival)
             } else {

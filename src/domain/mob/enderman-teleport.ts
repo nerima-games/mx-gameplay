@@ -135,6 +135,12 @@ export const ENDERMAN_DAMAGE_TELEPORT_CHANCE = 0.3
 export const ENDERMAN_CHASE_TELEPORT_CHANCE = 0.05
 
 /**
+ * Java teleports a stared-at enderman whose watcher is under 16 blocks squared away.
+ * https://github.com/mahtomedi/minecraft/blob/main/src/main/java/net/minecraft/world/entity/monster/EnderMan.java
+ */
+export const ENDERMAN_STARE_TELEPORT_DISTANCE_BLOCKS = 4
+
+/**
  * Frames of being stuck after which it teleports unconditionally.
  * `enderman-teleport.ts:9`, and the comparison is STRICTLY GREATER (:55) — its
  * oracle pins 40 as no and 41 as yes (`test/enderman-teleport.test.ts:56-59`).
@@ -167,6 +173,7 @@ export type TeleportReason =
   | 'stuck'
   /** Nothing in particular — the per-frame chase roll. `:56`. */
   | 'restless'
+  | 'stared'
   /** Water harms endermen, so an immersed one immediately seeks dry ground. */
   | 'water'
   /** Direct daylight is another environmental escape trigger. */
@@ -201,6 +208,8 @@ export type EndermanSenses = {
   /** Optional world senses; omitted by hosts that cannot observe the environment. */
   readonly inWater?: boolean
   readonly exposedToDaylight?: boolean
+  /** The player it is angry at is looking at it from within `ENDERMAN_STARE_TELEPORT_DISTANCE_BLOCKS`. */
+  readonly staredAtClose?: boolean
 }
 
 /**
@@ -233,6 +242,10 @@ export const endermanTeleportUrge = (senses: EndermanSenses): EndermanTeleportUr
 
   if (senses.exposedToDaylight === true) {
     return { _tag: 'Teleport', reason: 'daylight', anchor: 'self' }
+  }
+
+  if (senses.staredAtClose === true) {
+    return { _tag: 'Teleport', reason: 'stared', anchor: 'self' }
   }
 
   if (senses.stuckTicks > ENDERMAN_STUCK_TELEPORT_TICKS) {

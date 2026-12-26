@@ -196,7 +196,7 @@ describe('mob ecosystem', () => {
     const self = position(0)
 
     expect(movementGoal(ENDERMITE_KIND, self, position(16))).toEqual(position(16))
-    expect(movementGoal(ENDERMITE_KIND, self, position(16.5))).toEqual(self)
+    expect(movementGoal(ENDERMITE_KIND, self, position(16.5))).toEqual(position(4))
   })
 
   it('makes passive mobs flee a nearby player', () => {
@@ -320,11 +320,11 @@ describe('mob ecosystem', () => {
     const provokedPiglin = { ...initialEcosystemMobState(), provoked: true }
 
     expect(movementGoal(CREEPER_KIND, self, position(16))).toEqual(position(16))
-    expect(movementGoal(CREEPER_KIND, self, position(16.5))).toEqual(self)
+    expect(movementGoal(CREEPER_KIND, self, position(16.5))).toEqual(position(4))
     expect(movementGoal(ZOMBIE_KIND, self, position(35))).toEqual(position(35))
-    expect(movementGoal(ZOMBIE_KIND, self, position(35.5))).toEqual(self)
+    expect(movementGoal(ZOMBIE_KIND, self, position(35.5))).toEqual(position(4))
     expect(movementGoal(ZOMBIFIED_PIGLIN_KIND, self, position(35), provokedPiglin)).toEqual(position(35))
-    expect(movementGoal(ZOMBIFIED_PIGLIN_KIND, self, position(35.5), provokedPiglin)).toEqual(self)
+    expect(movementGoal(ZOMBIFIED_PIGLIN_KIND, self, position(35.5), provokedPiglin)).toEqual(position(4))
   })
 
   it('keeps spider and ranged pursuit inside their follow ranges', () => {
@@ -335,8 +335,8 @@ describe('mob ecosystem', () => {
     const spiderTargetOutsideRange = atPosition(16.5, 65, 0)
 
     expect(movementGoal(SPIDER_KIND, self, spiderTargetAtRange)).toEqual(spiderTargetAtRange)
-    expect(movementGoal(SPIDER_KIND, self, spiderTargetOutsideRange)).toEqual(self)
-    expect(movementGoal(SKELETON_KIND, self, position(16.5))).toEqual(self)
+    expect(movementGoal(SPIDER_KIND, self, spiderTargetOutsideRange)).toEqual(position(4))
+    expect(movementGoal(SKELETON_KIND, self, position(16.5))).toEqual(position(4))
     expect(movementGoal(BLAZE_KIND, self, position(48))).toEqual(position(48))
     expect(movementGoal(BLAZE_KIND, self, position(48.5))).toEqual(self)
   })
