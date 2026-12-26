@@ -9,6 +9,7 @@ import { makeInMemoryWorld } from '../../src/domain/in-memory-world.js'
 import { makeHeadlessRuntime, type HeadlessRuntime } from '../../src/headless/runtime.js'
 import { GAMEPLAY_ENTITIES_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID, GameplayEntityRosterSchema } from '../../src/stages/gameplay-owner-registrations.js'
 import { position } from '../support/coordinate-fixtures.js'
+import { enterMob } from '../support/late-mob.js'
 
 type BlockName = Parameters<typeof blockIdOf>[0]
 type Stacks = ReadonlyArray<readonly [Parameters<typeof itemStack>[0], number]>
@@ -30,7 +31,7 @@ const encounter = (ground: BlockName, inventory: Stacks, timeOfDayAtStart?: numb
   let zombie: Readonly<{ id: string; health: number }> | undefined
   let health = 20
   const comes = (at: Readonly<{ x: number; y: number; z: number }>) => Effect.gen(function* () {
-    const { id } = yield* world.entities.spawn({ kind: EntityKind('zombie'), feetPosition: position(at.x, at.y, at.z), healthPoints: EntityHealthPoints(20), behaviour: hostileMobSnapshot(undefined) })
+    const id = yield* enterMob(world, real, { kind: EntityKind('zombie'), feetPosition: position(at.x, at.y, at.z), healthPoints: EntityHealthPoints(20), behaviour: hostileMobSnapshot(undefined) })
     zombie = { id, health: 20 }
     health = (yield* real.state.survivalHunger.snapshot).vitals.healthPoints
   })
