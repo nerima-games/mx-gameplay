@@ -5,10 +5,11 @@
  * The executor only walks onto a floor it has seen and never next to lava, so a
  * step that turns out to have no floor fails there and another heading is tried.
  */
-import { BlockAxis, PositionAxis, blockPosition, blockTypeOfId, position, resolvedBlockOfId, type BlockPosition, type ItemType } from '@nerima-games/mc-kernel'
+import { BlockAxis, PositionAxis, blockPosition, blockTypeOfId, position, propertyOfBlockId, resolvedBlockOfId, satisfiesHarvestTier, type BlockId, type BlockPosition, type ItemType } from '@nerima-games/mc-kernel'
 import { Result } from 'effect'
 import { EYE_LEVEL_OFFSET } from '../domain/in-memory-player.js'
 import { withinBlockReach } from '../domain/interactions/block-reach.js'
+import { miningDurationSecsForBlock, miningToolForItem } from '../domain/interactions/mining-progress.js'
 import type { AutopilotIntent } from './intent.js'
 import type { AutopilotObservation } from './observation.js'
 
@@ -69,8 +70,12 @@ const isWet = (observation: AutopilotObservation, cells: ReadonlyArray<readonly 
 const usesLeft = (observation: AutopilotObservation, slotIndex: number): number =>
   observation.storage.inventoryDurability[slotIndex]?.current ?? Number.POSITIVE_INFINITY
 
-const usablePickaxes = (observation: AutopilotObservation) => PICKAXES.flatMap(({ item, reserve }) =>
-  observation.storage.inventory.slots.flatMap((slot, slotIndex) => slot?.item === item && usesLeft(observation, slotIndex) > reserve ? [{ item, slotIndex, uses: usesLeft(observation, slotIndex) - reserve }] : []))
+const pickaxesOf = (observation: AutopilotObservation, kept: boolean) => PICKAXES.flatMap(({ item, reserve }) =>
+  observation.storage.inventory.slots.flatMap((slot, slotIndex) => {
+    const uses = usesLeft(observation, slotIndex) - (kept ? reserve : 0)
+    return slot?.item === item && uses > 0 ? [{ item, slotIndex, uses }] : []
+  }))
+const usablePickaxes = (observation: AutopilotObservation) => pickaxesOf(observation, true)
 
 /** With this few blocks left to cut, a new pickaxe is made while the old one still can. */
 const WORN_USES = 10
@@ -80,9 +85,24 @@ export const pickaxesWorn = (observation: AutopilotObservation): boolean => usab
 
 const select = (slotIndex: number): StairStep => ({ _tag: 'Act', intent: { _tag: 'Select', location: { _tag: 'Inventory', slotIndex } } })
 
-/** Take a pickaxe in hand before cutting, so that the block drops and the cut is quick. With `keep`, any pickaxe already in hand will do. */
+/** A block that takes this long to cut is given up before it breaks. */
+const CUT_LIMIT_SECS = 20
+
+const mines = (item: ItemType, block: BlockId): boolean =>
+  satisfiesHarvestTier(Result.getOrThrow(propertyOfBlockId(block, 'harvestTool')), miningToolForItem(item).tier)
+
+/**
+ * Take a pickaxe in hand before cutting, so that the block drops and the cut is
+ * quick. With `keep`, any pickaxe already in hand that can mine the block will
+ * do. Ore that only a pickaxe with little wear left can mine is cut with that
+ * one, and refused where there is none.
+ */
 export const cut = (observation: AutopilotObservation, selected: ItemType | undefined, keep: boolean, target: BlockPosition): StairStep => {
-  const pickaxes = usablePickaxes(observation)
+  const block = blockAt(observation, target.x, target.y, target.z)!
+  const usable = usablePickaxes(observation)
+  const fit = [usable, pickaxesOf(observation, false)].map((held) => held.filter(({ item }) => mines(item, block))).find((held) => held.length > 0)
+  if (fit === undefined && miningDurationSecsForBlock(block, usable[0]?.item ?? null) >= CUT_LIMIT_SECS) return { _tag: 'Refused' }
+  const pickaxes = fit ?? usable
   const best = pickaxes[0]
   if (best !== undefined && selected !== best.item && !(keep && pickaxes.some(({ item }) => item === selected))) return select(best.slotIndex)
   return { _tag: 'Act', intent: { _tag: 'Break', target } }

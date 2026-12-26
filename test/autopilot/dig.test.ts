@@ -1,7 +1,7 @@
 import { describe, expect, it } from '@effect/vitest'
 import { BlockAxis, blockIdOf, BlockIdSchema, blockTypeOfId, RandomSeed, StackCount } from '@nerima-games/mc-kernel'
 import { itemStack, PlayerStorageSnapshotSchema } from '@nerima-games/mc-sim'
-import { Effect, Option, Result } from 'effect'
+import { Effect, Option, Result, Schema } from 'effect'
 import { executeHeadless, makeExecutorState } from '../../apps/progression-bot/headless-executor.js'
 import { runProgressionBot } from '../../apps/progression-bot/main.js'
 import { startAutopilot, type AutopilotDecision, type AutopilotMemory } from '../../src/autopilot/decide.js'
@@ -83,6 +83,29 @@ describe('staircase', () => {
     expect(stairStep(yield* observe, 'down', 0, 'stone_pickaxe')).toEqual({ _tag: 'Refused' })
     const stone = yield* world.chunkStore.getBlock(blockPosition(5, 63, 8))
     expect(stone._tag === 'Block' && Result.getOrThrow(blockTypeOfId(stone.block))).toBe('stone')
+  }))
+
+  it.effect('cuts ore with the pickaxe that can mine it, however worn, and goes back to stone for the rock', () => Effect.gen(function* () {
+    const { observe } = yield* quarry([['5,63,8', 'deepslate_gold_ore']])
+    const seen = yield* observe
+    const holding = (...held: ReadonlyArray<readonly [Parameters<typeof itemStack>[0], number, number]>): typeof seen => ({
+      ...seen,
+      storage: Schema.decodeUnknownSync(PlayerStorageSnapshotSchema)({
+        ...seen.storage,
+        inventory: { slots: seen.storage.inventory.slots.map((_, index) => held[index] === undefined ? undefined : Result.getOrThrow(itemStack(held[index][0], StackCount(1)))) },
+        inventoryDurability: seen.storage.inventory.slots.map((_, index) => held[index] === undefined ? null : { current: held[index][1], max: held[index][2] }),
+      }),
+    })
+    const take = (slotIndex: number) => ({ _tag: 'Act', intent: { _tag: 'Select', location: { _tag: 'Inventory', slotIndex } } })
+    const ore = { _tag: 'Act', intent: { _tag: 'Break', target: blockPosition(5, 63, 8) } }
+    const both = holding(['stone_pickaxe', 100, 131], ['iron_pickaxe', 40, 250])
+    expect(stairStep(both, 'down', 0, 'stone_pickaxe')).toEqual(take(1))
+    expect(stairStep(both, 'down', 0, 'stone_pickaxe', true)).toEqual(take(1))
+    expect(stairStep(both, 'down', 0, 'iron_pickaxe')).toEqual(ore)
+    expect(stairStep(both, 'down', 1, 'iron_pickaxe')).toEqual(take(0))
+    expect(stairStep(holding(['stone_pickaxe', 100, 131]), 'down', 0, 'stone_pickaxe')).toEqual({ _tag: 'Refused' })
+    expect(stairStep(holding(), 'down', 0, undefined)).toEqual({ _tag: 'Refused' })
+    expect(stairStep(holding(), 'down', 1, undefined)).toEqual({ _tag: 'Act', intent: { _tag: 'Break', target: blockPosition(4, 63, 9) } })
   }))
 })
 
