@@ -1,8 +1,8 @@
 import { describe, expect, it } from '@effect/vitest'
 import { blockIdOf, BlockAxis, EntityId, NonNegativeTickCount, RandomSeed, SimulationTick, StackCount, WorldPositionSchema } from '@nerima-games/mc-kernel'
-import { craftGrid, EntityKind, itemStack, PlayerStorageSnapshotSchema, ReplicatedPlayerPoseSchema, SPAWN_VITALS } from '@nerima-games/mc-sim'
+import { craftGrid, EntityKind, equipmentItem, itemStack, PlayerStorageSnapshotSchema, ReplicatedPlayerPoseSchema, SPAWN_VITALS } from '@nerima-games/mc-sim'
 import { Effect, Option, Result, Schema } from 'effect'
-import { attackerInReach, cookedMeat, afloat, decideEat, decideFetchWater, decideFlee, decideEyes, decideHoleUp, decideLeaveNether, decideTakeCover, joinedBy, leaveQuarry, decidePack, decideReturnTo, decideSparePickaxe, decideSpareSwords, decideStockMeat, decideStockNetherMeat, decideStrike, forgetStairs, keepStairs, nextElementMemory, resumeElement, resumePhases, decideRetreat, turnStairs, wantsSparePickaxe } from '../../src/autopilot/chores.js'
+import { attackerInReach, cookedMeat, afloat, decideEat, decideFetchWater, decideFlee, decideEyes, decideHoleUp, decideIronArmor, decideLeaveNether, decideTakeCover, joinedBy, leaveQuarry, decidePack, decideReturnTo, decideSparePickaxe, decideSpareSwords, decideStockMeat, decideStockNetherMeat, decideStrike, forgetStairs, keepStairs, nextElementMemory, resumeElement, resumePhases, decideRetreat, turnStairs, wantsSparePickaxe } from '../../src/autopilot/chores.js'
 import { startAutopilot, type AutopilotDecision, type AutopilotMemory } from '../../src/autopilot/decide.js'
 import { cellBefore, gatherStep, HEADINGS, headingTowards, poolCellOf, roomStep, stairStep, tunnelEnds, tunnelStep, type Column, type Heading } from '../../src/autopilot/dig.js'
 import { countKill, crossingOf, decideExploring, ExplorationCount, ExplorationDistance, ExplorationKey, shunEndermen, startExploration, type AutopilotExploration } from '../../src/autopilot/explore.js'
@@ -57,6 +57,16 @@ describe('chore decisions', () => {
     expect(act(decideEat(stage('cook-meat'), meal, undefined))).toMatchObject({ _tag: 'Select' })
     expect(act(decideEat({ ...stage('cook-meat'), selected: slot(0) }, meal, undefined))).toEqual({ _tag: 'UseItem' })
     expect(cookedMeat(meal)).toBe(1)
+  })
+
+  it('eats rotten flesh once there is no cooked meat left', () => {
+    const both = see({ vitals: hungry }, [['rotten_flesh', 2], ['cooked_beef', 1]])
+    expect(act(decideEat(stage('cook-meat'), both, undefined))).toMatchObject({ _tag: 'Select', location: slot(1) })
+    const flesh = see({ vitals: hungry }, [['rotten_flesh', 2]])
+    expect(act(decideEat({ ...stage('cook-meat'), selected: slot(0) }, flesh, undefined))).toEqual({ _tag: 'UseItem' })
+    expect(interruptOf(flesh, layered())).toBe('eat')
+    // It is no stock to go underground with.
+    expect(cookedMeat(flesh)).toBe(0)
   })
 
   it('hunts the nearest animal, with a sword when it has one', () => {
@@ -794,6 +804,9 @@ describe('digging decisions', () => {
     const out = stuck(layered())
     expect(out.exploration).toMatchObject({ banned: {}, stairs: { top: 72, escape: true } })
     expect(run(104, out).intent).toMatchObject({ _tag: expect.stringMatching(/^(Select|Break)$/) })
+    // Walks that find no first step to take come to the same.
+    const barred = [100, 101, 102, 103].reduce((carried, tick) => decideExploring(carried, see({ blocks: hollow, tick: SimulationTick(tick) }, pick), tick === 100 ? undefined : { _tag: 'Failed', reason: 'Blocked' }, (inner) => ({ _tag: 'GaveUp', memory: inner, reason: 'NoVisibleLog' })).memory, layered())
+    expect(barred.exploration).toMatchObject({ banned: {}, stairs: { top: 72, escape: true } })
     // In the open again, the search goes on; a region that is no nearer after that is given up.
     const again = run(104, out, []).memory
     expect(again.exploration?.stairs).toBeUndefined()
@@ -1104,6 +1117,36 @@ describe('portal and hunt decisions', () => {
     expect(run([['stone_sword', 1], ['cobblestone', 1]])).toBe('NoVisibleStone')
     expect(run([['stone_sword', 1], ['cobblestone', 2], ['oak_planks', 2]])).toMatchObject({ _tag: 'Craft', grid: { width: 1, height: 2 } })
     expect(run([['stone_sword', 1], ['cobblestone', 2], ['stick', 1]], [cube(9, 64, 8, 'crafting_table')])).toMatchObject({ _tag: 'Craft', grid: { width: 1, height: 3 }, station: { x: 9 } })
+  })
+
+  it('mines, smelts and makes armor two pieces at a time, and puts each on', () => {
+    const wearing = (...slots: ReadonlyArray<'head' | 'chest' | 'legs' | 'feet'>) => {
+      const piece = Result.getOrThrow(equipmentItem(Result.getOrThrow(itemStack('iron_helmet', StackCount(1)))))
+      return { ...empty.equipment, slots: { ...empty.equipment.slots, ...Object.fromEntries(slots.map((name) => [name, piece])) } }
+    }
+    const run = (items: Stacks, blocks: AutopilotObservation['blocks'] = [], memory: AutopilotMemory = stage('iron-pickaxe'), equipment = empty.equipment) =>
+      act(decideIronArmor(memory, see({ blocks, storage: { ...inventory(items), equipment } }), undefined))
+    const iron = (height: number, cells: string) => Result.getOrThrow(craftGrid(3, height, [...cells].map((cell) => cell === 'I' ? 'iron_ingot' : undefined)))
+    const ores = [cube(12, 64, 8, 'iron_ore'), cube(10, 64, 8, 'deepslate_iron_ore')]
+    const table = cube(9, 64, 8, 'crafting_table'), furnace = cube(9, 64, 8, 'furnace')
+    expect(run([])).toBe('NoVisibleOre')
+    expect(run([['iron_pickaxe', 1], ['stone_pickaxe', 1]], ores)).toEqual({ _tag: 'Select', location: slot(1) })
+    expect(run([['iron_pickaxe', 1]], ores)).toEqual({ _tag: 'Select', location: slot(0) })
+    expect(run([['iron_pickaxe', 1], ['raw_iron', 14]], ores, { ...stage('iron-pickaxe'), selected: slot(0) })).toMatchObject({ _tag: 'Break', target: { x: 10 } })
+    expect(run([['raw_iron', 15], ['cobblestone', 7]], [table])).toBe('NoVisibleStone')
+    expect(run([['raw_iron', 15], ['cobblestone', 8], ['oak_planks', 4]])).toMatchObject({ _tag: 'Craft', grid: { width: 2, height: 2 } })
+    expect(run([['raw_iron', 15], ['cobblestone', 8]], [table])).toMatchObject({ _tag: 'Craft', grid: { width: 3, height: 3 }, station: { x: 9 } })
+    expect(run([['raw_iron', 15], ['cobblestone', 8], ['furnace', 1]])).toBe('NoPlacementSpace')
+    expect(run([['raw_iron', 20], ['iron_ingot', 2]], [furnace])).toMatchObject({ _tag: 'Smelt', operation: { _tag: 'InsertInput', item: 'raw_iron', count: 13 } })
+    expect(run([['coal', 2]], [furnace], { ...stage('iron-pickaxe'), smeltPhase: 'fuel' })).toMatchObject({ operation: { _tag: 'InsertFuel', item: 'coal', count: 2 } })
+    expect(run([], [furnace], { ...layered({ batch: ExplorationCount(15) }, 'iron-pickaxe'), smeltPhase: 'wait' })).toEqual({ _tag: 'Wait', ticks: 3001 })
+    expect(run([['iron_ingot', 15]], [table])).toMatchObject({ _tag: 'Craft', grid: iron(3, 'I IIIIIII') })
+    expect(run([['iron_ingot', 7], ['iron_chestplate', 1]], [table])).toEqual({ _tag: 'Equip', location: slot(1) })
+    expect(run([['iron_ingot', 7]], [table], undefined, wearing('chest'))).toMatchObject({ _tag: 'Craft', grid: iron(3, 'IIII II I') })
+    expect(run([['iron_ingot', 9]], [table], undefined, wearing('chest', 'legs'))).toMatchObject({ _tag: 'Craft', grid: iron(2, 'IIII I') })
+    expect(run([['iron_ingot', 4]], [table], undefined, wearing('chest', 'legs', 'head'))).toMatchObject({ _tag: 'Craft', grid: iron(2, 'I II I') })
+    expect(run([['iron_ingot', 3]], [table], undefined, wearing('chest', 'legs', 'head'))).toBe('NoVisibleOre')
+    expect(run([], [], undefined, wearing('chest', 'legs', 'head', 'feet'))).toBe('Finished')
   })
 
   it('makes fourteen eyes, hunting for the pearls still short', () => {

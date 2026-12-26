@@ -13,6 +13,8 @@ export type AutopilotIntent =
   | { readonly _tag: 'Craft'; readonly grid: CraftGrid; readonly station?: BlockPosition }
   | { readonly _tag: 'Smelt'; readonly station: BlockPosition; readonly operation: SmeltOperation }
   | { readonly _tag: 'Select'; readonly location: StorageLocation }
+  /** Put on the piece of armor held there. Nothing is taken off for it. */
+  | { readonly _tag: 'Equip'; readonly location: StorageLocation }
   | { readonly _tag: 'Wait'; readonly ticks: NonNegativeTickCount }
 
 /** Furnace transfers use the player's inventory; advancement occurs only during runtime ticks. */
