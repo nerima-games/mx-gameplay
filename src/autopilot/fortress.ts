@@ -4,7 +4,7 @@
  * from above, and a hole down to where the blazes come out. A blaze shoots
  * nobody this close, so a fight in there costs little.
  */
-import { BlockAxis, NonNegativeTickCount, blockPosition, blockTypeOfId, type ItemType } from '@nerima-games/mc-kernel'
+import { BlockAxis, NonNegativeTickCount, blockPosition, blockTypeOfId, type BlockPosition, type ItemType } from '@nerima-games/mc-kernel'
 import { Brand, Result } from 'effect'
 import { cut, FILL, fillStep, HEADINGS, oppositeHeading, walk, type Column, type Heading, type StairStep } from './dig.js'
 import type { AutopilotObservation } from './observation.js'
@@ -51,6 +51,7 @@ export type FortressStep = Readonly<{ fortress: Fortress; step: StairStep }>
 type Cells = ReadonlyMap<string, string>
 const cellKey = (x: number, y: number, z: number): string => `${x},${y},${z}`
 const column = (x: number, z: number): Column => ({ x: BlockAxis(x), z: BlockAxis(z) })
+const cellAt = (x: number, y: number, z: number): BlockPosition => blockPosition(BlockAxis(x), BlockAxis(y), BlockAxis(z))
 const wait: StairStep = { _tag: 'Act', intent: { _tag: 'Wait', ticks: NonNegativeTickCount(SPAWN_WAIT_TICKS) } }
 
 const typesOf = ({ blocks }: Pick<AutopilotObservation, 'blocks'>): Cells =>
@@ -66,12 +67,12 @@ const isRoof = (types: Cells, x: number, y: number, z: number): boolean =>
 /** Up by one: cut what is overhead, or else jump and lay a block underfoot. */
 const rise = (observation: AutopilotObservation, selected: ItemType | undefined, types: Cells, x: number, y: number, z: number): StairStep =>
   types.get(cellKey(x, y + 2, z)) === undefined
-    ? fillStep(observation, selected, blockPosition(BlockAxis(x), BlockAxis(y), BlockAxis(z)))
-    : cut(observation, selected, false, x, y + 2, z)
+    ? fillStep(observation, selected, cellAt(x, y, z))
+    : cut(observation, selected, false, cellAt(x, y + 2, z))
 
 /** Down by one: cut what is underfoot, or once that is gone, off the edge that still holds the body up. */
 const lower = (observation: AutopilotObservation, selected: ItemType | undefined, types: Cells, x: number, y: number, z: number): StairStep =>
-  types.get(cellKey(x, y - 1, z)) === undefined ? walk(x, y - 1, z) : cut(observation, selected, false, x, y - 1, z)
+  types.get(cellKey(x, y - 1, z)) === undefined ? walk(cellAt(x, y - 1, z)) : cut(observation, selected, false, cellAt(x, y - 1, z))
 
 /** The crossing not far from a column of the roof: corridors run off all four ways, and nothing lies between them. */
 const crossingNear = (types: Cells, x: number, y: number, z: number): Column | undefined => {
@@ -103,12 +104,12 @@ const alongRoof = (fortress: Fortress, types: Cells, x: number, y: number, z: nu
   const [dx, dz] = HEADINGS[heading]
   if (before + after === WALL * 2 && before !== after) {
     const aside = Math.sign(after - before)
-    return { fortress: { ...fortress, heading }, step: walk(x + (dx === 0 ? aside : 0), y, z + (dz === 0 ? aside : 0)) }
+    return { fortress: { ...fortress, heading }, step: walk(cellAt(x + (dx === 0 ? aside : 0), y, z + (dz === 0 ? aside : 0))) }
   }
-  if (types.get(cellKey(x + dx, y - 1, z + dz)) === 'nether_brick') return { fortress: { ...fortress, heading }, step: walk(x + dx, y, z + dz) }
+  if (types.get(cellKey(x + dx, y - 1, z + dz)) === 'nether_brick') return { fortress: { ...fortress, heading }, step: walk(cellAt(x + dx, y, z + dz)) }
   if (fortress.turned === true) return { fortress, step: { _tag: 'Refused' } }
   const back = oppositeHeading(heading)
-  return { fortress: { ...fortress, heading: back, turned: true }, step: walk(x + HEADINGS[back][0], y, z + HEADINGS[back][1]) }
+  return { fortress: { ...fortress, heading: back, turned: true }, step: walk(cellAt(x + HEADINGS[back][0], y, z + HEADINGS[back][1])) }
 }
 
 /** The next cell of the corridors to be filled, and where on the roof that is done from. */
@@ -136,7 +137,7 @@ export const enterFortress = (observation: AutopilotObservation, fortress: Fortr
     const heading = types.get(cellKey(x, y + 2, z)) !== undefined ? -1 : HEADINGS.findIndex(([dx, dz]) => isRoof(types, x + dx, y, z + dz))
     if (heading < 0) return { fortress: risen, step: rise(observation, selected, types, x, y, z) }
     const [dx, dz] = HEADINGS[heading]!
-    return { fortress: { ...risen, roof: BlockAxis(y), heading: heading as Heading }, step: walk(x + dx, y, z + dz) }
+    return { fortress: { ...risen, roof: BlockAxis(y), heading: heading as Heading }, step: walk(cellAt(x + dx, y, z + dz)) }
   }
   if (fortress.middle === undefined) {
     // Close by, the edge of each block of a level roof hides the one past the next.
@@ -145,15 +146,27 @@ export const enterFortress = (observation: AutopilotObservation, fortress: Fortr
     return middle === undefined ? alongRoof(fortress, roofs, x, y, z) : enterFortress(observation, { ...fortress, middle }, selected)
   }
   const { middle } = fortress
-  if (fortress.inside === true) return { fortress, step: about ? wait : walk(middle.x + 1, y, middle.z + 1) }
+  if (fortress.inside === true) return { fortress, step: about ? wait : walk(cellAt(middle.x + 1, y, middle.z + 1)) }
   if (fortress.shut < SHUT_CELLS) {
     const { stand, over } = shutting(middle, fortress.shut)
-    if (x !== stand.x || z !== stand.z) return { fortress, step: walk(stand.x, y, stand.z) }
-    if (types.get(cellKey(over.x, y - 1, over.z)) !== undefined) return { fortress, step: cut(observation, selected, false, over.x, y - 1, over.z) }
-    return { fortress, step: fillStep(observation, selected, blockPosition(over.x, BlockAxis(y - SHUT_BELOW_ROOF), over.z)) }
+    if (x !== stand.x || z !== stand.z) return { fortress, step: walk(cellAt(stand.x, y, stand.z)) }
+    if (types.get(cellKey(over.x, y - 1, over.z)) !== undefined) return { fortress, step: cut(observation, selected, false, cellAt(over.x, y - 1, over.z)) }
+    return { fortress, step: fillStep(observation, selected, cellAt(over.x, y - SHUT_BELOW_ROOF, over.z)) }
   }
   const hole = column(middle.x + HOLE, middle.z)
-  return { fortress, step: x === hole.x && z === hole.z ? lower(observation, selected, types, x, y, z) : walk(hole.x, y, hole.z) }
+  return { fortress, step: x === hole.x && z === hole.z ? lower(observation, selected, types, x, y, z) : walk(cellAt(hole.x, y, hole.z)) }
+}
+
+/** The next column on the way along the roof to the pillar: by the edge of its corridor, which was left whole where the corridor was shut. */
+const roundShut = (middle: Column, foot: Column, x: number, z: number): Column => {
+  const east = foot.x - middle.x, south = foot.z - middle.z
+  const alongX = Math.abs(east) > Math.abs(south)
+  const out = Math.sign(alongX ? east : south), edge = (alongX ? south : east) < 0 ? -WALL : WALL
+  const [along, across] = alongX ? [(x - middle.x) * out, z - middle.z] : [(z - middle.z) * out, x - middle.x]
+  const past = Math.min(SHUT_AT + 1, Math.abs(alongX ? east : south))
+  if (along > SHUT_AT || across === edge && along >= past) return foot
+  const next = across === edge ? past : Math.max(-HOLE, Math.min(HOLE, along))
+  return alongX ? column(middle.x + next * out, middle.z + edge) : column(middle.x + edge, middle.z + next * out)
 }
 
 /** One step of getting back to the ground outside, the way in. Undefined once there. */
@@ -165,8 +178,12 @@ export const leaveFortress = (observation: AutopilotObservation, fortress: Fortr
   const types = typesOf(observation)
   if (fortress.inside === true && roof !== undefined && middle !== undefined && y < roof) {
     const hole = column(middle.x + HOLE, middle.z)
-    return { fortress, step: x === hole.x && z === hole.z ? rise(observation, selected, types, x, y, z) : walk(hole.x, y, hole.z) }
+    return { fortress, step: x === hole.x && z === hole.z ? rise(observation, selected, types, x, y, z) : walk(cellAt(hole.x, y, hole.z)) }
   }
   const { inside: _inside, ...outside } = fortress
-  return { fortress: outside, step: x === foot.x && z === foot.z ? lower(observation, selected, types, x, y, z) : walk(foot.x, y, foot.z) }
+  if (x === foot.x && z === foot.z) return { fortress: outside, step: lower(observation, selected, types, x, y, z) }
+  // Fallen in where a corridor was shut.
+  if (roof !== undefined && y < roof) return { fortress: outside, step: rise(observation, selected, types, x, y, z) }
+  const next = middle === undefined ? foot : roundShut(middle, foot, x, z)
+  return { fortress: outside, step: walk(cellAt(next.x, y, next.z)) }
 }
