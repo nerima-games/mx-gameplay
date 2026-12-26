@@ -2181,7 +2181,7 @@ describe('stage behaviour', () => {
       }
       const targetEntity = target.entities[0]!
       expect(shotTarget(
-        [{ id: targetEntity.id, feetPosition: targetEntity.feetPosition }],
+        [{ id: targetEntity.id, kind: targetEntity.kind, feetPosition: targetEntity.feetPosition }],
         fixturePosition(0, 64, 0),
         0,
         0,
@@ -2270,7 +2270,7 @@ describe('stage behaviour', () => {
       }
       const targetEntity = target.entities[0]!
       expect(shotTarget(
-        [{ id: targetEntity.id, feetPosition: targetEntity.feetPosition }],
+        [{ id: targetEntity.id, kind: targetEntity.kind, feetPosition: targetEntity.feetPosition }],
         fixturePosition(0, 64, 0),
         0,
         0,

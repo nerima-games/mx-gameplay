@@ -114,6 +114,7 @@ const KNOCKBACK_PARITY_FIXTURE = {
 /** A candidate standing at `(x, y, z)`, feet origin. */
 const standing = (id: string, x: number, y: number, z: number): ShotCandidate => ({
   id: EntityId(id),
+  kind: EntityKind('zombie'),
   feetPosition: atPosition(x, y, z),
 })
 

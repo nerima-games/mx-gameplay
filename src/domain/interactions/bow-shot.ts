@@ -53,7 +53,7 @@
  */
 import { AttackRangeDistance, PositionAxis, position } from '@nerima-games/mc-kernel'
 import type { Dimension, Position, SimulationTick } from '@nerima-games/mc-kernel'
-import type { EntityId } from '@nerima-games/mc-sim'
+import type { EntityId, EntityKind } from '@nerima-games/mc-sim'
 import {
   EntityIdSchema,
   DomainEventSchema,
@@ -63,6 +63,8 @@ import {
 import { EYE_LEVEL_OFFSET, IntentPayloadSchema, type Direction3, type IntentPayload, type PlayerPose } from '@nerima-games/mc-sim'
 import { Result, Schema } from 'effect'
 import { directionComponent, normalizeDirection3 } from '../math/direction.js'
+import { entityDimensionsOf } from '../entities/entity-dimensions.js'
+import { playerLookVector } from '../player-look-vector.js'
 import { BowChargePreparationSchema, type BowChargePreparation } from './draw-bow.js'
 import { BOW_MAX_RANGE } from './draw-bow.js'
 
@@ -122,6 +124,7 @@ export const BOW_AIM_EPSILON_SQUARED = 1e-18
  */
 export type ShotCandidate = {
   readonly id: EntityId
+  readonly kind: EntityKind
   readonly feetPosition: Position
 }
 
@@ -261,32 +264,31 @@ const shotTargetWithCandidateAtReach = <Candidate extends ShotCandidate>(
     unitDirection,
   )
   const { x: unitX, y: unitY, z: unitZ } = unitDirection
-  const radiusSquared = BOW_TARGET_RADIUS * BOW_TARGET_RADIUS
-
   let nearest: Readonly<{ candidate: Candidate; hit: ShotHit }> | undefined
   for (const candidate of candidates) {
-    const toX = candidate.feetPosition.x - origin.x
-    const toY = candidate.feetPosition.y + BOW_TARGET_CENTER_Y_OFFSET - origin.y
-    const toZ = candidate.feetPosition.z - origin.z
-
-    // Scalar projection rather than a vector one, which is the reference's own
-    // optimisation (`attack-targeting.ts:30-31`) and its stated reason: this
-    // runs per entity on every shot and a temporary per candidate is a
-    // per-shot allocation proportional to the roster.
-    const alongRay = toX * unitX + toY * unitY + toZ * unitZ
-    // Behind the player, or past the reach. `alongRay < 0` is the half of this
-    // that is easy to drop, and dropping it lets a bow shoot backwards.
-    if (!(alongRay >= 0) || alongRay > reach) {
-      continue
+    const { x, y, z } = candidate.feetPosition
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue
+    const { width, height } = entityDimensionsOf(candidate.kind)
+    const halfWidth = width / 2
+    let entry = 0
+    let exit = reach
+    for (const [start, direction, min, max] of [
+      [origin.x, unitX, x - halfWidth, x + halfWidth],
+      [origin.y, unitY, y, y + height],
+      [origin.z, unitZ, z - halfWidth, z + halfWidth],
+    ] as const) {
+      if (direction === 0) {
+        if (start < min || start > max) exit = -1
+      } else {
+        const first = (min - start) / direction
+        const second = (max - start) / direction
+        entry = Math.max(entry, Math.min(first, second))
+        exit = Math.min(exit, Math.max(first, second))
+      }
+      if (entry > exit) break
     }
-
-    const perpendicularSquared = Math.max(0, toX * toX + toY * toY + toZ * toZ - alongRay * alongRay)
-    if (!(perpendicularSquared <= radiusSquared)) {
-      continue
-    }
-
-    if (nearest === undefined || alongRay < nearest.hit.distance) {
-      nearest = { candidate, hit: { id: candidate.id, distance: alongRay } }
+    if (entry <= exit && (nearest === undefined || entry < nearest.hit.distance)) {
+      nearest = { candidate, hit: { id: candidate.id, distance: entry } }
     }
   }
 
@@ -476,11 +478,7 @@ export const prepareBowShot = (
   if (Result.isFailure(decodedCharge) || !decodedCharge.success.fired) return Result.fail('invalid-charge')
 
 
-  const aim = decodedIntent.success.aimDirection ?? {
-    x: -Math.sin(pose.yawRadians) * Math.cos(pose.pitchRadians),
-    y: -Math.sin(pose.pitchRadians),
-    z: Math.cos(pose.yawRadians) * Math.cos(pose.pitchRadians),
-  }
+  const aim = decodedIntent.success.aimDirection ?? playerLookVector(pose.yawRadians, pose.pitchRadians)
   const origin = Result.getOrThrow(Schema.decodeUnknownResult(WorldPositionSchema)({
     dimension,
     x: pose.feetPosition.x,

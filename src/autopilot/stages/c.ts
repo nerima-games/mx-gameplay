@@ -73,7 +73,7 @@ export const decideGroupC = (memory: AutopilotMemory, observation: AutopilotObse
   const distanceTo = (mob: Mob) => Math.hypot(mob.position.x - feet.x, mob.position.z - feet.z)
   /** The mob a blow aimed at this one lands on: a nearer one in the line of the blow takes it. */
   const struckBy = (mob: Mob) => shotTargetWithCandidate(
-    observation.entities.map(({ id, position: feetPosition }) => ({ id, feetPosition })),
+    observation.entities.map(({ id, kind, position: feetPosition }) => ({ id, kind, feetPosition })),
     position(feet.x, PositionAxis(feet.y + EYE_LEVEL_OFFSET), feet.z),
     { x: mob.position.x - feet.x, y: mob.position.y + entityDimensionsOf(mob.kind).height / 2 - feet.y - EYE_LEVEL_OFFSET, z: mob.position.z - feet.z },
     DEFAULT_MELEE_REACH,
