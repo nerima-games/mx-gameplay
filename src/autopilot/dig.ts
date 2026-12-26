@@ -102,7 +102,8 @@ const mines = (item: ItemType, block: BlockId): boolean =>
  * Take a pickaxe in hand before cutting, so that the block drops and the cut is
  * quick. With `keep`, any pickaxe already in hand that can mine the block will
  * do. Ore that only a pickaxe with little wear left can mine is cut with that
- * one, and refused where there is none.
+ * one, and with any other where there is none. What would take too long to cut
+ * with what is at hand is refused.
  */
 export const cut = (observation: AutopilotObservation, selected: ItemType | undefined, keep: boolean, target: BlockPosition): StairStep => {
   const block = blockAt(observation, target.x, target.y, target.z)!
