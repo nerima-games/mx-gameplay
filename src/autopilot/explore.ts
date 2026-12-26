@@ -153,6 +153,8 @@ export type AutopilotExploration = Readonly<{
   stronghold?: Readonly<{ first: Sighting; second?: true; center?: Column; dug?: true }>
   /** How many items the furnace was given in one go. */
   batch?: ExplorationCount
+  /** When the load in the furnace is done; a wait for it may be cut short. */
+  ready?: SimulationTick
 }>
 
 export const startExploration = (observation: Pick<AutopilotObservation, 'pose' | 'tick'>): AutopilotExploration => ({
@@ -880,6 +882,9 @@ export const decideExploring = (memory: AutopilotMemory, observation: AutopilotO
     return act({ ...context, exploration: unburdened }, current, { _tag: 'Walk', destination: at }, ExplorationKey(`drop:${quarry.id}`))
   }
   if (aboveGateLevel(context)) return dig(context, ORE_CELLS)
+  if (current.smeltPhase === 'collect' && updated.ready !== undefined && observation.tick < updated.ready) {
+    return act(context, current, { _tag: 'Wait', ticks: NonNegativeTickCount(updated.ready - observation.tick) })
+  }
   const seen = apart(observation, seenBy(observation, updated))
   const remembered: AutopilotMemory = { ...current, exploration: updated }
   let decision = inner(remembered, seen, undefined, observation)
@@ -891,6 +896,11 @@ export const decideExploring = (memory: AutopilotMemory, observation: AutopilotO
   const { exploration: chosen = updated, ...next } = decision.memory
   const after: Context = { ...context, exploration: chosen }
   if (decision._tag === 'Finished') return { _tag: 'Finished', memory: { ...next, exploration: chosen } }
-  if (decision._tag === 'Continue') return reachable(after, seen, next, decision.intent)
+  if (decision._tag === 'Continue') {
+    const loaded = decision.intent._tag === 'Wait' && next.smeltPhase === 'collect'
+      ? { ...after, exploration: { ...chosen, ready: SimulationTick(observation.tick + decision.intent.ticks) } }
+      : after
+    return reachable(loaded, seen, next, decision.intent)
+  }
   return search(after, seen, decision.reason, { ...decision, memory: { ...decision.memory, exploration: chosen } })
 }

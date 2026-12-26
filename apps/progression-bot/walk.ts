@@ -46,7 +46,7 @@ const approach = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, inten
   const goal = { x: Math.floor(destination.x), z: Math.floor(destination.z) }
   let target: BlockPosition | undefined
   let company: ReadonlyArray<EntityId> | undefined
-  const struck = yield* watchForBlows(runtime)
+  const struck = yield* watchForBlows(runtime, 'Any')
   let hurt = false
   for (let tick = 0; tick < WALK_TICK_LIMIT + LANDING_TICK_LIMIT; tick += 1) {
     const frame = yield* runtime.observe

@@ -390,6 +390,9 @@ export const attackerInReach = (observation: AutopilotObservation, attackers: Re
   return nearestThreat({ ...observation, entities: level, distant: { blocks: [], entities: [] } }, attackers, STRIKE_DISTANCE)
 }
 
+/** Whether there is a sword to strike with. */
+export const isArmed = (observation: AutopilotObservation): boolean => SWORDS.some((item) => count(observation, item) > 0)
+
 /** Strike the nearest attacker once, with the best sword in hand; whether to strike again is for the run to say. */
 export const decideStrike = (attackers: ReadonlyArray<EntityKind>): Chore => {
   let struck = false

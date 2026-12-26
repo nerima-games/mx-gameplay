@@ -13,6 +13,7 @@ import { takeMined } from '../../scripts/balance/take-mined.js'
 import { executeCraftSmelt } from './craft-smelt.js'
 import { placeHeadless } from './place.js'
 import { attackHeadless } from './attack.js'
+import { watchForBlows } from './blows.js'
 import { eatHeadless } from './food.js'
 import { useBlockHeadless } from './use-block.js'
 import { walkHeadless } from './walk.js'
@@ -52,10 +53,13 @@ export const executeHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegi
   }
   if (intent._tag === 'Walk') return yield* walkHeadless(runtime, stores, intent)
   if (intent._tag === 'UseBlock') return yield* useBlockHeadless(runtime, stores, intent, state.selected())
+  // Whatever strikes is to be seen to before the work goes on.
+  const struck = yield* watchForBlows(runtime, 'Any')
   if (intent._tag === 'Wait') {
     for (let tick = 0; tick < intent.ticks; tick += 1) {
       const waited = yield* Effect.result(runtime.tick(idle))
       if (Result.isFailure(waited)) return { _tag: 'Failed', reason: 'Blocked', cause: waited.failure } as const
+      if (yield* struck) break
     }
     return { _tag: 'Completed' } as const
   }
@@ -98,6 +102,7 @@ export const executeHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegi
       }
       return { _tag: 'Completed' } as const
     }
+    if (yield* struck) break
   }
   return { _tag: 'TimedOut' } as const
 })
