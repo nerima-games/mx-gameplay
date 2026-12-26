@@ -1,8 +1,12 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { fork, spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { once } from 'node:events'
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { arch, availableParallelism, platform, tmpdir } from 'node:os'
+import { delimiter, join } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { aggregateCampaign, openCampaign, readOperations, readRun, runCampaign, saveRun, type CampaignMetadata, type Job, type RunMetrics, type TrialEntry } from '../scripts/balance/campaign.js'
+import { workerPool } from '../scripts/balance/campaign-cli.js'
 
 const metadata: CampaignMetadata = {
   schemaVersion: 1, start: 5, end: 9, commit: 'a'.repeat(40), version: '1.0.0', lockfileSha256: 'b', dependencies: { effect: '4.0.5' }, nodeVersion: 'v24.0.0', platform: 'linux', arch: 'x64', cpus: 4,
@@ -143,4 +147,114 @@ it('starts no further runs once the campaign itself fails', async () => {
   // Long enough for a worker that was not stopped to take the remaining jobs.
   await new Promise((resolve) => { setTimeout(resolve, 500) })
   expect(started).toHaveLength(2)
+})
+
+it('reuses a worker and replaces it after a crash', async () => {
+  const script = join(root, 'worker.cjs')
+  const log = join(root, 'workers')
+  await writeFile(script, `const fs = require('node:fs');
+process.on('message', job => {
+  fs.appendFileSync(process.argv[4], process.pid + ':' + job.seed + '\\n');
+  if (job.seed === 7) process.exit(1);
+  if (job.seed === 9) return;
+  process.send('done');
+});`)
+  const pool = workerPool(script, log, 1)
+  try {
+    await pool.execute({ policy: 'shelter', seed: 5 }, signal)
+    await pool.execute({ policy: 'exposed', seed: 6 }, signal)
+    await expect(pool.execute({ policy: 'shelter', seed: 7 }, signal)).rejects.toThrow('seed worker ended')
+    await pool.execute({ policy: 'shelter', seed: 7 + 1 }, signal)
+    const rows = (await readFile(log, 'utf8')).trim().split('\n').map((row) => row.split(':'))
+    expect(rows.map((row) => row[1])).toEqual(['5', '6', '7', '8'])
+    expect(rows[0]?.[0]).toBe(rows[1]?.[0])
+    expect(rows[1]?.[0]).toBe(rows[2]?.[0])
+    expect(rows[3]?.[0]).not.toBe(rows[2]?.[0])
+    const controller = new AbortController()
+    const interrupted = pool.execute({ policy: 'exposed', seed: 9 }, controller.signal)
+    controller.abort()
+    await expect(interrupted).rejects.toThrow('campaign interrupted')
+    await Array.from({ length: 41 }, (_, index) => index + 10).reduce<Promise<void>>(
+      (previous, seed) => previous.then(() => pool.execute({ policy: 'shelter', seed }, signal)), Promise.resolve(),
+    )
+    const later = (await readFile(log, 'utf8')).trim().split('\n').slice(-41).map((row) => row.split(':')[0])
+    expect(new Set(later.slice(0, 40)).size).toBe(1)
+    expect(later[40]).not.toBe(later[39])
+  } finally {
+    pool.close()
+  }
+})
+
+it('matches isolated seed processes through the real worker branch and reports worker errors', async () => {
+  const project = join(root, 'project')
+  const bin = join(root, 'bin')
+  const script = join(root, 'entry.mjs')
+  await mkdir(project)
+  await mkdir(bin)
+  await writeFile(join(project, 'package.json'), JSON.stringify({ version: '1.0.0', dependencies: {} }))
+  await writeFile(join(project, 'pnpm-lock.yaml'), 'lock')
+  await writeFile(join(bin, 'git'), `#!/bin/sh\ncase "$4" in\n  --show-toplevel) printf '%s\\n' "$G3_TEST_ROOT" ;;\n  HEAD) printf '%s\\n' '${'a'.repeat(40)}' ;;\nesac\n`)
+  await chmod(join(bin, 'git'), 0o755)
+  const cli = new URL('../scripts/balance/campaign-cli.ts', import.meta.url).href
+  const loader = import.meta.resolve('tsx/esm/api')
+  const effect = import.meta.resolve('effect')
+  await writeFile(script, `import { register } from ${JSON.stringify(loader)};
+register();
+const { runCampaignCli } = await import(${JSON.stringify(cli)});
+const { Effect } = await import(${JSON.stringify(effect)});
+const template = ${JSON.stringify(entry({ seed: 5, policy: 'shelter' }))};
+const runner = (seed, policy) => {
+  const result = structuredClone(template);
+  result.seed = seed;
+  result.observation.seed = seed;
+  result.observation.trialId = 'seed-' + seed;
+  result.observation.operations[0].tick = seed;
+  result.observation.operations[0].result = policy;
+  return Effect.succeed(result);
+};
+runCampaignCli(${JSON.stringify(script)}, ${JSON.stringify(project)}, process.argv.slice(2), runner).then(code => { process.exitCode = code; });`)
+  const identity: CampaignMetadata = {
+    ...metadata, dependencies: {}, lockfileSha256: createHash('sha256').update('lock').digest('hex'),
+    nodeVersion: process.version, platform: platform(), arch: arch(), cpus: availableParallelism(),
+  }
+  const isolated = join(root, 'isolated')
+  const reused = join(root, 'reused')
+  await openCampaign(isolated, identity)
+  await openCampaign(reused, identity)
+  const previousPath = process.env['PATH']
+  const previousRoot = process.env['G3_TEST_ROOT']
+  process.env['PATH'] = `${bin}${delimiter}${previousPath ?? ''}`
+  process.env['G3_TEST_ROOT'] = project
+  const pool = workerPool(script, reused, 1)
+  try {
+    const jobs: Job[] = [{ seed: 5, policy: 'shelter' }, { seed: 5, policy: 'exposed' }]
+    await Promise.all(jobs.map(async (job) => {
+      const child = spawn(process.execPath, [script, 'seed', '--out', isolated, '--jobs', '1', '--seed', String(job.seed), '--policy', job.policy], { stdio: 'ignore' })
+      const [code] = await once(child, 'exit')
+      expect(code).toBe(0)
+    }))
+    await [...jobs].reverse().reduce<Promise<void>>((previous, job) => previous.then(() => pool.execute(job, signal)), Promise.resolve())
+    const hashes = await Promise.all(jobs.map(async (job) => {
+      const single = await readRun(isolated, job)
+      const shared = await readRun(reused, job)
+      expect(shared?.outputSha256).toBe(single?.outputSha256)
+      expect(shared?.operationsSha256).toBe(single?.operationsSha256)
+      expect(single).toBeDefined()
+      return single?.operationsSha256
+    }))
+    expect(new Set(hashes).size).toBe(jobs.length)
+    const failed = fork(script, ['worker', '--out', join(root, 'missing'), '--jobs', '1'], { stdio: ['ignore', 'ignore', 'pipe', 'ipc'] })
+    let stderr = ''
+    failed.stderr?.on('data', (chunk: Buffer) => { stderr += chunk.toString() })
+    failed.send({ seed: 5, policy: 'shelter' })
+    const [code] = await once(failed, 'close')
+    expect(code).toBe(1)
+    expect(stderr).toContain('no campaign.json in the output directory')
+  } finally {
+    pool.close()
+    if (previousPath === undefined) delete process.env['PATH']
+    else process.env['PATH'] = previousPath
+    if (previousRoot === undefined) delete process.env['G3_TEST_ROOT']
+    else process.env['G3_TEST_ROOT'] = previousRoot
+  }
 })

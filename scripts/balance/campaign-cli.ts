@@ -1,4 +1,4 @@
-import { execFile, spawn } from 'node:child_process'
+import { execFile, fork, type ChildProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFile, realpath } from 'node:fs/promises'
 import { arch, availableParallelism, loadavg, platform, release, totalmem } from 'node:os'
@@ -53,7 +53,6 @@ const readCodeIdentity = async (root: string): Promise<CodeIdentity> => {
 }
 
 const measure = async (root: string, out: string, { policy, seed }: Job, jobs: number, seedRunner: SeedRunner): Promise<void> => {
-  // Read right after this process loaded the sources, so it describes the code that measures.
   const code = await readCodeIdentity(root)
   // saveRun checks again; this one avoids measuring a run that would be refused.
   await assertCampaignCode(out, code, `not measuring ${policy} seed ${seed}`)
@@ -65,19 +64,60 @@ const measure = async (root: string, out: string, { policy, seed }: Job, jobs: n
     startedAt,
     finishedAt: new Date().toISOString(),
     durationMs: Math.round(performance.now() - started),
-    // One process per run, so the process peak is the run's peak. Node reports KiB.
+    // The process peak includes previous runs handled by this worker. Node reports KiB.
     maxRssBytes: process.resourceUsage().maxRSS * 1024,
     loadAverage: { start: loadStart, end: loadavg() },
     jobs,
   })
 }
 
-const spawnSeed = (script: string, out: string, jobs: number) => (job: Job, signal: AbortSignal): Promise<void> => new Promise((done, fail) => {
-  const args = [...process.execArgv, script, 'seed', '--out', out, '--policy', job.policy, '--seed', String(job.seed), '--jobs', String(jobs)]
-  const child = spawn(process.execPath, args, { stdio: ['ignore', 'inherit', 'inherit'], signal })
-  child.once('error', fail)
-  child.once('exit', (code, killedBy) => code === 0 ? done() : fail(new Error(`seed process ended with ${killedBy ?? `exit code ${code}`}`)))
-})
+export const workerPool = (script: string, out: string, jobs: number): Readonly<{
+  execute: (job: Job, signal: AbortSignal) => Promise<void>
+  close: () => void
+}> => {
+  const idle: ChildProcess[] = []
+  const children = new Set<ChildProcess>()
+  const completed = new WeakMap<ChildProcess, number>()
+  const start = (): ChildProcess => {
+    const child = fork(script, ['worker', '--out', out, '--jobs', String(jobs)], { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] })
+    children.add(child)
+    child.once('close', () => {
+      children.delete(child)
+      const index = idle.indexOf(child)
+      if (index >= 0) idle.splice(index, 1)
+    })
+    return child
+  }
+  const execute = (job: Job, signal: AbortSignal): Promise<void> => new Promise((done, fail) => {
+    const child = idle.pop() ?? start()
+    let failure: Error | undefined
+    const cleanup = (): void => { child.off('message', message); child.off('close', close); child.off('error', error); signal.removeEventListener('abort', abort) }
+    const error = (cause: Error): void => { failure = cause; child.kill() }
+    const close = (code: number | null, killedBy: NodeJS.Signals | null): void => {
+      cleanup(); children.delete(child)
+      fail(failure ?? new Error(`seed worker ended with ${killedBy ?? `exit code ${code}`}`))
+    }
+    const abort = (): void => error(new Error('campaign interrupted'))
+    const message = (value: unknown): void => {
+      if (value !== 'done') return error(new Error('seed worker failed'))
+      cleanup()
+      const count = (completed.get(child) ?? 0) + 1
+      completed.set(child, count)
+      if (count === 40) {
+        child.once('close', () => done())
+        child.kill()
+      } else {
+        idle.push(child)
+        done()
+      }
+    }
+    child.once('message', message); child.once('close', close); child.once('error', error)
+    signal.addEventListener('abort', abort, { once: true })
+    if (signal.aborted) abort()
+    else child.send(job, (cause) => { if (cause) error(cause) })
+  })
+  return { execute, close: (): void => { for (const child of children) child.kill() } }
+}
 
 const policyOf = (value: string | undefined): Policy => {
   if (value !== 'shelter' && value !== 'exposed') throw new Error('--policy must be shelter or exposed')
@@ -94,6 +134,19 @@ const run = async (script: string, root: string, argv: ReadonlyArray<string>, se
     },
   })
   const out = resolve(required('--out', values.out))
+  if (positionals[0] === 'worker') {
+    const jobs = integer('--jobs', values.jobs)
+    if (process.send === undefined) throw new Error('worker requires an IPC channel')
+    process.on('message', (value: unknown) => {
+      if (typeof value !== 'object' || value === null || !('policy' in value) || !('seed' in value)) throw new Error('invalid worker job')
+      const job = value as { policy: string; seed: number }
+      void measure(root, out, { policy: policyOf(job.policy), seed: integer('--seed', String(job.seed)) }, jobs, seedRunner)
+        .then(() => process.send?.('done'), (error: unknown) => {
+          process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`, () => process.exit(1))
+        })
+    })
+    return 0
+  }
   if (positionals[0] === 'seed') {
     await measure(root, out, { policy: policyOf(values.policy), seed: integer('--seed', values.seed) }, integer('--jobs', values.jobs), seedRunner)
     return 0
@@ -122,7 +175,15 @@ const run = async (script: string, root: string, argv: ReadonlyArray<string>, se
   const abort = (): void => controller.abort()
   process.once('SIGINT', abort)
   process.once('SIGTERM', abort)
-  const outcome = await runCampaign(out, { start, end }, jobs, spawnSeed(script, out, jobs), controller.signal)
+  const pool = workerPool(script, out, jobs)
+  let outcome: Awaited<ReturnType<typeof runCampaign>>
+  try {
+    outcome = await runCampaign(out, { start, end }, jobs, pool.execute, controller.signal)
+  } finally {
+    pool.close()
+    process.off('SIGINT', abort)
+    process.off('SIGTERM', abort)
+  }
   process.stdout.write(`${JSON.stringify(outcome)}\n`)
   if (outcome.interrupted) return 130
   return outcome.crashed.length === 0 ? 0 : 1
