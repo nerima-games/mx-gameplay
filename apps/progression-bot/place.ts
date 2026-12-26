@@ -41,7 +41,9 @@ export const placeHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegist
   const facing = Effect.map(resolveTargetedBlock(store, context), Option.exists(({ adjacentPosition: at }) => Number(at.x) === intent.target.x && Number(at.y) === intent.target.y && Number(at.z) === intent.target.z))
   const inOwnCell = intent.target.x === Math.floor(feet.x) && intent.target.y === Math.floor(feet.y) && intent.target.z === Math.floor(feet.z)
   const ground = yield* store.getBlock(blockPosition(BlockAxis(Math.floor(feet.x)), BlockAxis(Math.floor(feet.y) - 1), BlockAxis(Math.floor(feet.z))))
-  const onRoof = ground._tag === 'Block' && Result.getOrUndefined(blockTypeOfId(ground.block)) === 'nether_brick' && intent.target.y < Math.floor(feet.y) - 1
+  // Whoever has climbed back up through a roof stands on their own block in it.
+  const roof = yield* Effect.forEach([[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]] as const, ([dx, dz]) => store.getBlock(blockPosition(BlockAxis(Math.floor(feet.x) + dx), BlockAxis(Math.floor(feet.y) - 1), BlockAxis(Math.floor(feet.z) + dz))))
+  const onRoof = intent.target.y < Math.floor(feet.y) - 1 && roof.some((reading) => reading._tag === 'Block' && Result.getOrUndefined(blockTypeOfId(reading.block)) === 'nether_brick')
   const leans = onRoof ? LEAN_DISTANCES.length : 0
   let found = false
   if (inOwnCell) {
