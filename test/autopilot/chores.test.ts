@@ -68,10 +68,13 @@ describe('chores', () => {
     expect(calls).toBeGreaterThan(3)
   }))
 
-  it.effect('comes to wear a whole suit of iron out of ore, wood and stone', () => Effect.gen(function* () {
+  it.effect.each([
+    { makes: 'the chestplate and leggings', carried: ['iron_helmet', 'iron_boots'] },
+    { makes: 'the helmet and boots', carried: ['iron_chestplate', 'iron_leggings'] },
+  ] as const)('comes to wear a whole suit of iron, making $makes out of ore, wood and stone', ({ carried }) => Effect.gen(function* () {
     const blocks = ground('stone')
     for (const [x, z] of [[6, 6], [6, 8], [6, 10], [8, 6], [8, 10], [10, 6], [10, 8], [10, 10]] as const) for (let y = 63; y <= 66; y += 1) blocks.set(`${x},${y},${z}`, block('iron_ore'))
-    const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,0'] }, inventory: items([['stone_pickaxe', 1], ['crafting_table', 1], ['oak_log', 12], ['cobblestone', 16], ['coal', 8]]), spawnPose: { feetPosition: position(8.5, 64, 8.5), yawRadians: 0, pitchRadians: 0 } })
+    const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,0'] }, inventory: items([['stone_pickaxe', 1], ['crafting_table', 1], ['oak_log', 12], ['cobblestone', 16], ['coal', 8], [carried[0], 1], [carried[1], 1]]), spawnPose: { feetPosition: position(8.5, 64, 8.5), yawRadians: 0, pitchRadians: 0 } })
     const stores = { forDimension: () => world.chunkStore }
     const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
     const iron = { start: GoalStageId('iron-pickaxe'), end: GoalStageId('iron-pickaxe') }

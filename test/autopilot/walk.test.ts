@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@effect/vitest'
 import { blockIdOf, BlockIdSchema, RandomSeed } from '@nerima-games/mc-kernel'
-import { HungerPoints } from '@nerima-games/mc-sim'
+import { FoodSaturation, HungerPoints } from '@nerima-games/mc-sim'
 import { Effect, Option } from 'effect'
 import { walkHeadless } from '../../apps/progression-bot/walk.js'
 import type { MobBehaviour } from '../../src/domain/entities/mob-frame.js'
@@ -21,7 +21,7 @@ const walk = (edit: (blocks: Map<string, typeof BlockIdSchema.Type>) => void, de
   yield* runtime.tick({ movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, sprint: false })
   const { survivalHunger } = runtime.state
   const before = yield* survivalHunger.snapshot
-  yield* survivalHunger.restore({ ...before, vitals: { ...before.vitals, hungerPoints: HungerPoints(hungerPoints) } })
+  yield* survivalHunger.restore({ ...before, vitals: { ...before.vitals, hungerPoints: HungerPoints(hungerPoints), saturation: FoodSaturation(0) } })
   const outcome = yield* walkHeadless(runtime, stores, { _tag: 'Walk', destination })
   return { outcome: outcome._tag, feet: (yield* runtime.observe).pose.feetPosition, exhaustion: (yield* survivalHunger.snapshot).vitals.exhaustion }
 })
