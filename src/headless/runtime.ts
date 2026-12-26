@@ -141,6 +141,7 @@ export const makeHeadlessRuntime = (world: InMemoryWorld<MobBehaviour>, seed: Ra
     yield* Ref.set(swimming, swimmingTick.state)
     yield* Ref.set(sim.movementIntent, swimmingTick.state.active ? { forward: 0, strafe: 0 } : movement)
     yield* Ref.set(sim.jumpIntent, input.jump)
+    yield* Ref.set(sim.sneakIntent, input.sneak)
     const speed = input.sprint && movement.forward > 0 ? 5.612 : PLAYER_WALK_SPEED
     yield* Ref.set(sim.physicsConfig, dead || swimmingTick.state.active ? Option.none() : Option.some({ ...physics, walkSpeed: speed * multiplier }))
     yield* Ref.set(state.timeOfDay, yield* world.time.timeOfDay)
