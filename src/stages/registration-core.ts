@@ -1472,6 +1472,7 @@ export type GameplayFrameState = {
   readonly failedPathSearches: Ref.Ref<import('../domain/entities/mob-frame.js').FailedMobPathSearches>
   readonly meleeLastAttackTick: Ref.Ref<SimulationTick | null>
   readonly meleeTargetDamageStates: Ref.Ref<ReadonlyMap<EntityId, DamageImmunityState>>
+  readonly playerDeathDrops: Ref.Ref<ReadonlyArray<PlayerDeathDropsEvent>>
   readonly mobDrops: Ref.Ref<ReadonlyArray<MobDropEvent>>
   readonly mobExperience: Ref.Ref<ReadonlyArray<MobExperienceEvent>>
   readonly villagerTradeResults: Ref.Ref<ReadonlyArray<VillagerTradeResult>>
@@ -2944,6 +2945,7 @@ const makeGameplayFrameStateWithOptions = (
   const failedPathSearches = yield* Ref.make<import('../domain/entities/mob-frame.js').FailedMobPathSearches>(new Map())
   const meleeLastAttackTick = yield* Ref.make<SimulationTick | null>(null)
   const meleeTargetDamageStates = yield* Ref.make<ReadonlyMap<EntityId, DamageImmunityState>>(new Map())
+  const playerDeathDrops = yield* Ref.make<ReadonlyArray<PlayerDeathDropsEvent>>([])
   const mobDrops = yield* Ref.make<ReadonlyArray<MobDropEvent>>([])
   const mobExperience = yield* Ref.make<ReadonlyArray<MobExperienceEvent>>([])
   const villagerTradeResults = yield* Ref.make<ReadonlyArray<VillagerTradeResult>>([])
@@ -3055,6 +3057,7 @@ const makeGameplayFrameStateWithOptions = (
     failedPathSearches,
     meleeLastAttackTick,
     meleeTargetDamageStates,
+    playerDeathDrops,
     mobDrops,
     mobExperience,
     villagerTradeResults,
@@ -5200,6 +5203,17 @@ const stepFireLifecycle = (
       }
     }
   })
+
+export type PlayerDeathDropsEvent = Readonly<{
+  position: Position
+  dimension: Dimension
+  drops: ReadonlyArray<Pick<import('../domain/entities/dropped-item.js').PlayerDeathDropSpawn, 'item' | 'count'>>
+}>
+
+/** Drain player death drops after their world commit succeeds. */
+export const drainPlayerDeathDrops = (
+  state: GameplayFrameState,
+): Effect.Effect<ReadonlyArray<PlayerDeathDropsEvent>> => Ref.getAndSet(state.playerDeathDrops, [])
 
 /** Drain mob drops emitted by casualties during the entities stage. */
 export const drainMobDrops = (
