@@ -105,7 +105,7 @@ const WALKERS = ['zombie', 'zombie_villager', 'drowned', 'zombified_piglin', 'wi
 
 it.effect('lets a spider reach a player standing near the back wall', () => Effect.gen(function* () {
   const room = rock(63, 68, (x, y, z) => x >= 7 && x <= 9 && z >= 3 && z <= 7 && y >= 64 && y <= 67)
-  expect(yield* hitsOn('spider', [8.5, 64, 4.5], [8.5, 64, 6.5], room)).toBeGreaterThan(0)
+  expect(yield* hitsOn('spider', [8.5, 64, 3.3], [8.5, 64, 6.5], room)).toBeGreaterThan(0)
 }))
 
 describe('mobs that hunt a player at another height', () => {
