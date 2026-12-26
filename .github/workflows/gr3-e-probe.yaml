@@ -11,6 +11,7 @@ permissions:
 
 jobs:
   sections:
+    if: false
     needs: types
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -148,10 +149,9 @@ jobs:
 
       - name: Check
         run: |
-          node scripts/gr3-e-mutants.mjs ${{ matrix.shard }}/1 v8-,v7-,v6-,e6c-
+          node scripts/gr3-e-mutants.mjs ${{ matrix.shard }}/1 v9-,v4r-,v8-
 
   look:
-    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -177,16 +177,10 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Fortress
-        run: node node_modules/tsx/dist/cli.mjs scripts/gr3e/fort.mts 6000 | cut -c1-400
-
-      - name: Pearls, tick by tick
-        if: always()
-        run: node node_modules/tsx/dist/cli.mjs scripts/gr3e/tally.mts "$PWD"
-
-      - name: Fights within the usual limit
-        if: always()
-        run: pnpm exec vitest run test/autopilot/fight.test.ts test/autopilot/nether.test.ts test/autopilot/fortress.test.ts --reporter=verbose
+      - name: Going on hurt, or hiding first
+        run: |
+          pnpm exec vitest run test/gr3e-hide.test.ts --testTimeout=600000 --disable-console-intercept
+          GR3E_HIDE=1 pnpm exec vitest run test/gr3e-hide.test.ts --testTimeout=600000 --disable-console-intercept
 
   autopilot-tests:
     runs-on: ubuntu-latest

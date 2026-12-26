@@ -1,4 +1,4 @@
-import { EntityId, EntityKind, RandomSeed, WorldPositionSchema } from '@nerima-games/mc-kernel'
+import { EntityId, EntityKind, NonNegativeTickCount, RandomSeed, WorldPositionSchema } from '@nerima-games/mc-kernel'
 import { PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, type WorldCommitCoordinatorError } from '@nerima-games/mc-sim'
 import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { Effect, Schema } from 'effect'
@@ -42,6 +42,8 @@ export type BotOptions = Readonly<{
 export const runProgressionBot = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, objective: AutopilotObjective, seed: RandomSeed, until?: (observation: AutopilotObservation, memory: AutopilotMemory) => boolean, options: BotOptions = {}): Effect.Effect<Exclude<AutopilotDecision, { readonly _tag: 'Continue' }> | { readonly _tag: 'Stopped'; readonly memory: AutopilotMemory; readonly observation: AutopilotObservation; readonly lastOutcome: AutopilotOutcome | undefined }, WorldCommitCoordinatorError | Schema.SchemaError | Effect.Error<HeadlessRuntime["state"]["survivalHunger"]["snapshot"]>> => Effect.gen(function* () {
   let memory = options.memory ?? startAutopilot(objective, seed)
   let lastOutcome: AutopilotOutcome | undefined
+  /** A furnace wait cut short by a blow; the exploring layer keeps its own. */
+  let cooking: Readonly<{ before: AutopilotMemory; done: number }> | undefined
   const session = options.session ?? makeBotSession()
   const decide = options.decide ?? decideAutopilot
   let rosterAt = 0
@@ -73,10 +75,11 @@ export const runProgressionBot = (runtime: HeadlessRuntime, stores: ChunkStoreRe
       if (!fresh) session.distant = { dimension, x, z, tick: frame.tick, blocks: distant.blocks }
       observation = { ...near, distant }
     }
-    if (until?.(observation, memory)) return { _tag: 'Stopped', memory, observation, lastOutcome }
+    if (until?.(observation, memory)) return { _tag: 'Stopped', memory: cooking?.before ?? memory, observation, lastOutcome }
     // A chore does not take the slot over from the outcome as the stage rules do.
     if (lastOutcome?._tag === 'Completed' && lastOutcome.selected !== undefined) memory = { ...memory, selected: lastOutcome.selected }
-    const decision = memory.exploration === undefined ? decide(memory, observation, lastOutcome) : decideExploring(memory, observation, lastOutcome, decide)
+    const decision: AutopilotDecision = cooking !== undefined ? { _tag: 'Continue', memory, intent: { _tag: 'Wait', ticks: NonNegativeTickCount(cooking.done - frame.tick) } } : memory.exploration === undefined ? decide(memory, observation, lastOutcome) : decideExploring(memory, observation, lastOutcome, decide)
+    const before = cooking?.before ?? memory
     memory = decision.memory
     const at = player.state.pose.feetPosition
     const head = `${frame.tick} ${objective.end} ${at.dimension[0]}(${at.x.toFixed(1)},${at.y.toFixed(1)},${at.z.toFixed(1)}) hp${vitals.healthPoints} f${vitals.hungerPoints}${(observation.distant?.entities ?? []).filter((entity) => !['cow', 'pig', 'chicken', 'sheep'].includes(entity.kind) && Math.hypot(entity.position.x - at.x, entity.position.z - at.z) < 16).map((entity) => ` ${entity.kind}@${Math.hypot(entity.position.x - at.x, entity.position.z - at.z).toFixed(0)}`).join('')}`
@@ -92,7 +95,12 @@ export const runProgressionBot = (runtime: HeadlessRuntime, stores: ChunkStoreRe
       trace(`${head} ${decision._tag} ${JSON.stringify({ ...decision, memory: { ...decision.memory, exploration: { ...decision.memory.exploration, visited: decision.memory.exploration?.visited.length, last: undefined, banned: Object.keys(decision.memory.exploration?.banned ?? {}).length } } })} held=${storage.state.inventory.slots.flatMap((slot) => slot === undefined ? [] : [`${slot.item}=${slot.count}`]).join()}`)
       return decision
     }
-    lastOutcome = yield* executeHeadless(runtime, stores, decision.intent, session.executor)
-    trace(`${head} ${JSON.stringify(decision.intent).replaceAll('"', '')} -> ${lastOutcome._tag === 'Failed' ? `Failed ${lastOutcome.reason}` : lastOutcome._tag}`)
+    const { intent } = decision
+    const outcome = yield* executeHeadless(runtime, stores, intent, session.executor)
+    const cutShort = intent._tag === 'Wait' && outcome._tag === 'TimedOut'
+    // A blow is no failure of the wait: the rules look again, and what is in the furnace still needs its time.
+    lastOutcome = cutShort ? undefined : outcome
+    cooking = cutShort && memory.exploration === undefined && memory.smeltPhase === 'collect' ? { before, done: frame.tick + intent.ticks } : undefined
+    trace(`${head} ${JSON.stringify(intent).replaceAll('"', '')} -> ${outcome._tag === 'Failed' ? `Failed ${outcome.reason}` : outcome._tag}`)
   }
 })

@@ -68,6 +68,8 @@ const isFluid = (type: string | undefined): boolean => type === 'water' || type 
 const isWet = (observation: AutopilotObservation, cells: ReadonlyArray<readonly [number, number, number]>): boolean =>
   cells.some(([cx, cy, cz]) => [[0, 0, 0], [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, 0, 1], [0, 0, -1]].some(([ox, oy, oz]) => isFluid(typeAt(observation, cx + ox!, cy + oy!, cz + oz!))))
 
+export const floods = (observation: AutopilotObservation, { x, y, z }: BlockPosition): boolean => isWet(observation, [[x, y, z]])
+
 /** Blocks a slot's tool still cuts; one whose wear is not tracked never runs out. */
 const usesLeft = (observation: AutopilotObservation, slotIndex: number): number =>
   observation.storage.inventoryDurability[slotIndex]?.current ?? Number.POSITIVE_INFINITY
@@ -138,7 +140,7 @@ export const gatherStep = (observation: AutopilotObservation, selected: ItemType
   const y = Math.floor(feet.y)
   const away = ({ position: at }: AutopilotObservation['blocks'][number]) => Math.hypot(at.x + 0.5 - feet.x, at.y + 0.5 - feet.y - EYE_LEVEL_OFFSET, at.z + 0.5 - feet.z)
   const wall = observation.blocks
-    .filter(({ block, position: at }) => Result.getOrUndefined(blockTypeOfId(block)) === 'netherrack' && (at.y === y || at.y === y + 1 || ground && at.y === y - 1 && (at.x !== Math.floor(feet.x) || at.z !== Math.floor(feet.z))) && withinBlockReach(feet, at) && allowed(at) && !isWet(observation, [[at.x, at.y, at.z]]))
+    .filter(({ block, position: at }) => Result.getOrUndefined(blockTypeOfId(block)) === 'netherrack' && (at.y === y || at.y === y + 1 || ground && at.y === y - 1 && (at.x !== Math.floor(feet.x) || at.z !== Math.floor(feet.z))) && withinBlockReach(feet, at) && allowed(at) && !floods(observation, at))
     .sort((a, b) => away(a) - away(b))[0]?.position
   return wall === undefined ? { _tag: 'Refused' } : cut(observation, selected, true, wall)
 }
