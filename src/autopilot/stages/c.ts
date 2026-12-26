@@ -1,7 +1,7 @@
 import { BlockAxis, NonNegativeTickCount, PositionAxis, blockPosition, blockTypeOfId, position, type BlockPosition } from '@nerima-games/mc-kernel'
 import { craftGrid } from '@nerima-games/mc-sim'
 import { Result } from 'effect'
-import { entityDimensionsOf } from '../../domain/entities/entity-dimensions.js'
+import { entityHitboxDimensionsOf } from '../../domain/entities/entity-dimensions.js'
 import { GoalStageId } from '../../domain/goal-catalog.js'
 import { EYE_LEVEL_OFFSET } from '../../domain/in-memory-player.js'
 import { shotTargetWithCandidate } from '../../domain/interactions/bow-shot.js'
@@ -75,7 +75,7 @@ export const decideGroupC = (memory: AutopilotMemory, observation: AutopilotObse
   const struckBy = (mob: Mob) => shotTargetWithCandidate(
     observation.entities.map(({ id, kind, position: feetPosition }) => ({ id, kind, feetPosition })),
     position(feet.x, PositionAxis(feet.y + EYE_LEVEL_OFFSET), feet.z),
-    { x: mob.position.x - feet.x, y: mob.position.y + entityDimensionsOf(mob.kind).height / 2 - feet.y - EYE_LEVEL_OFFSET, z: mob.position.z - feet.z },
+    { x: mob.position.x - feet.x, y: mob.position.y + entityHitboxDimensionsOf(mob.kind).height / 2 - feet.y - EYE_LEVEL_OFFSET, z: mob.position.z - feet.z },
     DEFAULT_MELEE_REACH,
   )?.candidate
   const fightNearest = (kind: 'blaze' | 'enderman'): AutopilotDecision => {

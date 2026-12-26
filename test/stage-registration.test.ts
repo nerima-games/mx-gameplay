@@ -52,7 +52,7 @@ import {
   makeReplicatedOwnerId,
 } from '@nerima-games/mc-sim'
 import { shotTarget } from '../src/domain/interactions/bow-shot'
-import { entityDimensionsOf } from '../src/domain/entities/entity-dimensions'
+import { entityHitboxDimensionsOf } from '../src/domain/entities/entity-dimensions'
 import { BOW_FULL_CHARGE_SECS, BOW_MIN_CHARGE_SECS } from '../src/domain/interactions/draw-bow'
 import {
   ENDER_DRAGON_DEATH_XP,
@@ -2053,7 +2053,7 @@ describe('stage behaviour', () => {
         const entity = {
           id: EntityId(`melee-death-${fixture.kind}`),
           kind: EntityKind(fixture.kind),
-          feetPosition: fixturePosition(0, 65.62 - entityDimensionsOf(EntityKind(fixture.kind)).height / 2, -2),
+          feetPosition: fixturePosition(0, 65.62 - entityHitboxDimensionsOf(EntityKind(fixture.kind)).height / 2, -2),
           healthPoints: EntityHealthPoints(1),
         }
         const { state, commit, stages } = yield* builtStagesInWorld(

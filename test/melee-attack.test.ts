@@ -34,7 +34,7 @@ import {
   type MeleeAttackRequest,
 } from '../src/domain/interactions/melee-attack'
 import type { MobBehaviour } from '../src/domain/entities/mob-frame'
-import { entityDimensionsOf } from '../src/domain/entities/entity-dimensions'
+import { entityHitboxDimensionsOf } from '../src/domain/entities/entity-dimensions'
 
 const MELEE_PARITY_FIXTURE = {
   source: 'https://minecraft.wiki/w/Melee_attack',
@@ -224,7 +224,7 @@ describe('C2 melee preparation', () => {
     ]))
     for (const kind of mobKinds) {
       const entityKind = EntityKind(kind)
-      const candidate = { ...zombie, id: EntityId(`melee-target-${kind}`), kind: entityKind, feetPosition: atPosition(0, request.origin.y - entityDimensionsOf(entityKind).height / 2, -2.5) }
+      const candidate = { ...zombie, id: EntityId(`melee-target-${kind}`), kind: entityKind, feetPosition: atPosition(0, request.origin.y - entityHitboxDimensionsOf(entityKind).height / 2, -2.5) }
       const target = meleeTarget([candidate], request)
       expect(Result.isSuccess(target) && target.success?.id).toBe(candidate.id)
     }

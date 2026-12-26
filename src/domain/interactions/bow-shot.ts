@@ -10,7 +10,7 @@ import {
 import { EYE_LEVEL_OFFSET, IntentPayloadSchema, type Direction3, type IntentPayload, type PlayerPose } from '@nerima-games/mc-sim'
 import { Result, Schema } from 'effect'
 import { directionComponent, normalizeDirection3 } from '../math/direction.js'
-import { entityDimensionsOf } from '../entities/entity-dimensions.js'
+import { entityHitboxDimensionsOf } from '../entities/entity-dimensions.js'
 import { BowChargePreparationSchema, type BowChargePreparation } from './draw-bow.js'
 import { BOW_MAX_RANGE } from './draw-bow.js'
 
@@ -187,7 +187,7 @@ const shotTargetWithCandidateAtReach = <Candidate extends ShotCandidate>(
   for (const candidate of candidates) {
     const { x, y, z } = candidate.feetPosition
     if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue
-    const { width, height } = entityDimensionsOf(candidate.kind)
+    const { width, height } = entityHitboxDimensionsOf(candidate.kind)
     const halfWidth = width / 2
     let entry = 0
     let exit = reach
