@@ -5,7 +5,7 @@ import { Effect, Option, Result, Schema } from 'effect'
 import { runProgressionBot } from '../../apps/progression-bot/main.js'
 import { nextElementMemory, resumeElement, resumePhases } from '../../src/autopilot/chores.js'
 import { startAutopilot, type AutopilotDecision, type AutopilotMemory } from '../../src/autopilot/decide.js'
-import { decideExploring, startExploration } from '../../src/autopilot/explore.js'
+import { decideExploring, gateKey, startExploration } from '../../src/autopilot/explore.js'
 import { observeDistant, type AutopilotObservation } from '../../src/autopilot/observation.js'
 import type { MobBehaviour } from '../../src/domain/entities/mob-frame.js'
 import { GoalStageId } from '../../src/domain/goal-catalog.js'
@@ -123,7 +123,7 @@ describe('exploring layer', () => {
     pose: Schema.decodeUnknownSync(ReplicatedPlayerPoseSchema)({ feetPosition: { x, y: 36, z, dimension: 'nether' }, yawRadians: 0, pitchRadians: 0 }),
     distant: { blocks, entities: [] },
   })
-  const hunting = (end: string) => ({ ...startAutopilot({ start: GoalStageId(end), end: GoalStageId(end) }, RandomSeed(1)), exploration: startExploration(inNether(8.5, 8.5, 100)) })
+  const hunting = (end: string) => ({ ...startAutopilot({ start: GoalStageId(end), end: GoalStageId(end) }, RandomSeed(1)), exploration: { ...startExploration(inNether(8.5, 8.5, 100)), places: { [gateKey('nether')]: blockPosition(8, 36, 8) } } })
 
   it('looks for blazes once in the middle of every square a fortress can stand in', () => {
     const middles = new Map<string, readonly [number, number]>()
