@@ -161,4 +161,26 @@ describe('taking a fortress', () => {
     expect(vitals.healthPoints).toBe(20)
     expect((yield* runtime.observe).pose.feetPosition.y).toBe(GROUND + 1)
   }))
+
+  it.effect('shuts every cell still to be shut after it has built its way back up from a corridor', () => Effect.gen(function* () {
+    const slots = [...emptySlots()]
+    const items: ReadonlyArray<readonly [ItemType, number]> = [['stone_sword', 1], ['stone_pickaxe', 1], ['stone_pickaxe', 1], ['cobblestone', 64]]
+    items.forEach(([item, count], index) => { slots[index] = Result.getOrThrow(itemStack(item, StackCount(count))) })
+    const loaded = [-2, -1, 0, 1].flatMap((cx) => [-2, -1, 0, 1].map((cz) => `${cx},${cz}`))
+    // Three corridors are done with, and it has fallen through the roof over the last.
+    const world = yield* makeInMemoryWorld<MobBehaviour>({ dimension: 'nether', world: { blocks: fortressBlocks(), loaded }, inventory: slots, spawnPose: { feetPosition: position(0.5, FLOOR + 1, -3.5), yawRadians: 0, pitchRadians: 0 } })
+    const stores = { forDimension: () => world.chunkStore }
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
+    const { state: { pose } } = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)
+    const { tick } = yield* runtime.observe
+    const rods = { start: GoalStageId('blaze-rods'), end: GoalStageId('blaze-rods') }
+    const memory = { ...startAutopilot(rods, RandomSeed(1)), exploration: { ...startExploration({ pose, tick }), fortress: { ...shutFrom(14, 3), shut: FortressCount(9) } } }
+    const entered = yield* runProgressionBot(runtime, stores, rods, RandomSeed(1), (seen, { exploration }) =>
+      exploration?.fortress?.inside === true && seen.pose.feetPosition.y === FLOOR + 1 || seen.tick > 3_000, { memory })
+    expect(entered.memory.exploration?.fortress).toMatchObject({ inside: true, shut: 12 })
+    for (const across of [-1, 0, 1]) {
+      const cell = yield* world.chunkStore.getBlock(blockPosition(BlockAxis(across), BlockAxis(FLOOR + 2), BlockAxis(-5)))
+      expect(cell, `${across}`).toMatchObject({ _tag: 'Block', block: Option.getOrThrow(blockIdOf('cobblestone')) })
+    }
+  }))
 })
