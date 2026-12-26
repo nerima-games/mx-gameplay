@@ -349,6 +349,26 @@ type UndeadDaylightFault = Readonly<{
   | Readonly<{ operation: 'ReadLight'; position: BlockPosition; reason: LightQueueUnderflowError }>
 )
 
+const handleUndeadDaylightFaults = (
+  state: GameplayStageContext['state'],
+  faults: ReadonlyArray<UndeadDaylightFault>,
+  roster: GameplayEntityRoster,
+  faultedEntities: Map<EntityId, GameplayEntityRoster['entities'][number]>,
+): Effect.Effect<ReadonlySet<EntityId>> => Effect.gen(function* () {
+  const ids = new Set(faults.map(({ entityId }) => entityId))
+  for (const fault of faults) {
+    if ('failure' in fault) yield* recordEntityWorldDataFault(state, 'UndeadDaylight', fault.failure, fault.entityId)
+    else yield* recordGameplayEntityStageFault(state, {
+      _tag: 'WorldDataFailure', source: 'UndeadDaylight',
+      operation: fault.operation, position: fault.position, reason: fault.reason,
+    })
+  }
+  for (const entity of roster.entities) {
+    if (ids.has(entity.id)) faultedEntities.set(entity.id, entity)
+  }
+  return ids
+})
+
 const undeadDaylightFacts = (
   roster: MobRoster,
   window: import('../domain/chunk-window.js').ChunkWindow,
@@ -2165,20 +2185,7 @@ const runMobSimulation = (
         dimension,
       )
       daylightFacts = daylight.facts
-      const daylightFaultEntityIds = new Set(daylight.faults.map(({ entityId }) => entityId))
-      for (const fault of daylight.faults) {
-        if ('failure' in fault) {
-          yield* recordEntityWorldDataFault(state, 'UndeadDaylight', fault.failure, fault.entityId)
-        } else {
-          yield* recordGameplayEntityStageFault(state, {
-            _tag: 'WorldDataFailure', source: 'UndeadDaylight',
-            operation: fault.operation, position: fault.position, reason: fault.reason,
-          })
-        }
-      }
-      for (const entity of tickRoster.entities) {
-        if (daylightFaultEntityIds.has(entity.id)) faultedEntities.set(entity.id, entity)
-      }
+      const daylightFaultEntityIds = yield* handleUndeadDaylightFaults(state, daylight.faults, tickRoster, faultedEntities)
       tickRoster = {
         ...tickRoster,
         entities: tickRoster.entities.filter(({ id }) => !daylightFaultEntityIds.has(id)),
@@ -2312,17 +2319,7 @@ const runMobSimulation = (
       movementWindow, store, daytime, dimension,
     )
     squidFacts = sensed.facts
-    const faultIds = new Set(sensed.faults.map(({ entityId }) => entityId))
-    for (const fault of sensed.faults) {
-      if ('failure' in fault) yield* recordEntityWorldDataFault(state, 'UndeadDaylight', fault.failure, fault.entityId)
-      else yield* recordGameplayEntityStageFault(state, {
-        _tag: 'WorldDataFailure', source: 'UndeadDaylight',
-        operation: fault.operation, position: fault.position, reason: fault.reason,
-      })
-    }
-    for (const entity of tickRoster.entities) {
-      if (faultIds.has(entity.id)) faultedEntities.set(entity.id, entity)
-    }
+    const faultIds = yield* handleUndeadDaylightFaults(state, sensed.faults, tickRoster, faultedEntities)
     blastRoster = { ...blastRoster, entities: blastRoster.entities.filter(({ id }) => !faultIds.has(id)).map((entity) => {
       if (entity.kind !== 'squid') return entity
       const snapshot = isHostileMobSnapshot(entity.behaviour) ? entity.behaviour : undefined

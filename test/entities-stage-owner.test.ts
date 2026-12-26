@@ -2960,14 +2960,18 @@ describe('entities stage owner-backed MobSimulation', () => {
       behaviour: { ...initialEcosystemMobState(), squidDryTicks: NonNegativeTickCount(299) },
     }
     const wet: MobEntity = { ...squid, id: EntityId('test:wet-squid'), feetPosition: position(PositionAxis(4), PositionAxis(64), PositionAxis(4)) }
+    const wrappedWet: MobEntity = { ...wet, id: EntityId('test:wrapped-wet-squid'),
+      feetPosition: position(PositionAxis(6), PositionAxis(64), PositionAxis(4)),
+      behaviour: hostileMobSnapshot({ ...initialEcosystemMobState(), squidDryTicks: NonNegativeTickCount(299) }) }
     const entering: MobEntity = { ...squid, id: EntityId('test:entering-squid'), feetPosition: position(PositionAxis(12), PositionAxis(64), PositionAxis(4)) }
     const falling: MobEntity = { ...squid, id: EntityId('test:falling-squid'), feetPosition: position(PositionAxis(14), PositionAxis(64), PositionAxis(4)) }
     const cow: MobEntity = { ...squid, id: EntityId('test:nearby-cow'), kind: EntityKind('cow'),
       feetPosition: position(PositionAxis(2), PositionAxis(64), PositionAxis(4)), behaviour: initialEcosystemMobState() }
     const harness = await Effect.runPromise(makeHarness({
-      entities: [squid, wet, entering, falling, cow], blocks: [
+      entities: [squid, wet, wrappedWet, entering, falling, cow], blocks: [
         [blockPosition(BlockAxis(8), BlockAxis(63), BlockAxis(4)), Option.getOrThrow(blockIdOf('stone'))],
         [blockPosition(BlockAxis(4), BlockAxis(64), BlockAxis(4)), Option.getOrThrow(blockIdOf('water'))],
+        [blockPosition(BlockAxis(6), BlockAxis(64), BlockAxis(4)), Option.getOrThrow(blockIdOf('water'))],
         [blockPosition(BlockAxis(12), BlockAxis(63), BlockAxis(4)), Option.getOrThrow(blockIdOf('water'))],
       ],
     }))
@@ -2978,6 +2982,7 @@ describe('entities stage owner-backed MobSimulation', () => {
     const remaining = roster.state.entities.find(({ id }) => id === squid.id)
     expect(remaining === undefined ? 0 : remaining.healthPoints).toBeLessThan(10)
     expect(roster.state.entities.find(({ id }) => id === wet.id)?.healthPoints).toBe(10)
+    expect(roster.state.entities.find(({ id }) => id === wrappedWet.id)?.behaviour).toMatchObject({ behaviour: { squidDryTicks: 0 } })
     expect(roster.state.entities.find(({ id }) => id === entering.id)?.healthPoints).toBe(10)
     expect(roster.state.entities.find(({ id }) => id === entering.id)?.behaviour).toMatchObject({ squidDryTicks: 0 })
     const fallingRemaining = roster.state.entities.find(({ id }) => id === falling.id)
