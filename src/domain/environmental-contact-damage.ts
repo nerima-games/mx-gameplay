@@ -1,3 +1,4 @@
+import { DamageCadenceSecs, withinDamageCadence } from './damage-cadence.js'
 import type { Damage } from './death-cause.js'
 import { Result } from 'effect'
 
@@ -99,13 +100,7 @@ export const resolveEnvironmentalContactDamage = (
     return Result.succeed({ state: INITIAL_ENVIRONMENTAL_CONTACT_DAMAGE_STATE, damages: [] })
   }
 
-  const contactStarted = lastDamageElapsedSecs === undefined
-  const clockRewound = lastDamageElapsedSecs !== undefined && simulationElapsedSecs < lastDamageElapsedSecs
-  const cadenceElapsed =
-    lastDamageElapsedSecs !== undefined &&
-    simulationElapsedSecs - lastDamageElapsedSecs >= ENVIRONMENTAL_CONTACT_DAMAGE_CADENCE_SECS
-
-  if (!contactStarted && !clockRewound && !cadenceElapsed) {
+  if (withinDamageCadence(lastDamageElapsedSecs, simulationElapsedSecs, DamageCadenceSecs(ENVIRONMENTAL_CONTACT_DAMAGE_CADENCE_SECS))) {
     return Result.succeed({ state, damages: [] })
   }
 

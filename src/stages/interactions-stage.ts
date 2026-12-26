@@ -226,6 +226,7 @@ import {
   playerFacingState,
   redstonePlacementFacing,
 } from '../domain/interactions/block-state-rules.js'
+import { enchantmentSourcesForEquipment } from '../domain/combat/armor.js'
 import { cropDrops } from '../domain/interactions/crop-drops.js'
 import { useVillagerOffer } from '../domain/villager-trade.js'
 import {
@@ -255,6 +256,7 @@ import {
   bowDamageWithEnchantments,
   durabilityWearWithEnchantments,
   enchantmentLevel,
+  enchantmentProtectionFactor,
   fireAspectDurationTicks,
   flameDurationTicks,
   infinityPreventsArrowConsumption,
@@ -3299,10 +3301,10 @@ const processEnderPearlThrow = (
     let damage: { readonly amount: number; readonly cause: 'ender_pearl' } | undefined
     let pearlStatus: ValidatedStatusEffectState | undefined
     if (request.inventory.mode === 'survival') {
-      const absorbed = absorbStatusEffectDamage(
-        statusSnapshot?.success.state ?? emptyStatusEffectState(),
-        vitalsSnapshot.success.state.vitals.healthPoints > 0 ? ENDER_PEARL_DAMAGE : 0,
-      )
+      const status = statusSnapshot?.success.state ?? emptyStatusEffectState()
+      const amount = ENDER_PEARL_DAMAGE * statusEffectModifiers(status).damageTakenMultiplier *
+        enchantmentProtectionFactor(enchantmentSourcesForEquipment(storageSnapshot.success.state.equipment), 'fall')
+      const absorbed = absorbStatusEffectDamage(status, vitalsSnapshot.success.state.vitals.healthPoints > 0 ? amount : 0)
       if (statusSnapshot !== undefined && context.statusEffectsOwnerId !== undefined && !Equal.equals(statusSnapshot.success.state, absorbed.state)) {
         pearlStatus = absorbed.state
         changes.push({ ownerId: context.statusEffectsOwnerId, state: absorbed.state })
@@ -3315,7 +3317,7 @@ const processEnderPearlThrow = (
         vitals: nextVitals,
       })
       changes.push({ ownerId: context.vitalsOwnerId, state: decodedVitals })
-      damage = { amount: ENDER_PEARL_DAMAGE, cause: 'ender_pearl' }
+      damage = { amount, cause: 'ender_pearl' }
     } else {
       changes.push({ ownerId: context.vitalsOwnerId, state: vitalsSnapshot.success.state })
     }

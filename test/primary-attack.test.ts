@@ -142,7 +142,7 @@ describe('targeted primary attack', () => {
   it.effect('keeps block priority at the exact resolver distance boundary without enqueueing', () =>
     Effect.gen(function* () {
       const context = yield* makeContext(4)
-      yield* spawnHostile(context.roster, context.targeting, 5)
+      yield* spawnHostile(context.roster, context.targeting, 4.7)
 
       const resolution = yield* Effect.orDie(resolveTargetedPrimaryAttack(
         context.store.api,
@@ -413,7 +413,7 @@ describe('targeted primary attack', () => {
   it.effect('prefers a block when the nearest hostile is exactly as far as the wall', () =>
     Effect.gen(function* () {
       const context = yield* makeContext(4)
-      yield* spawnHostile(context.roster, context.targeting, 5)
+      yield* spawnHostile(context.roster, context.targeting, 4.7)
 
       const result = yield* Effect.orDie(requestTargetedPrimaryAttack(
         context.state,
