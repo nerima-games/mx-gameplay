@@ -6,7 +6,7 @@ import type { AutopilotObservation } from './observation.js'
 export const LOG_TYPES = ['oak_log', 'spruce_log', 'jungle_log', 'acacia_log'] as const
 export type LogType = (typeof LOG_TYPES)[number]
 type LogCount = number & Brand.Brand<'LogCount'>
-const LogCount = Brand.nominal<LogCount>()
+const LogCount: Brand.Constructor<LogCount> = Brand.nominal<LogCount>()
 
 export const isLog = (type: BlockType | ItemType | undefined): type is LogType =>
   type !== undefined && LOG_TYPES.some((log) => log === type)
