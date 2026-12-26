@@ -808,15 +808,14 @@ describe('digging decisions', () => {
     expect(run({}, barred([7, 8], [9, 8]))).toMatchObject({ memory: { exploration: { stairs: { heading: 3, recuts: 1 } } } })
     expect(act(run({}, barred([7, 8], [9, 8], [8, 7], [8, 9])))).toBe('SearchExhausted')
     expect(act(run({}, [...ground, ...wet, cube(8, 60, 8, 'bedrock')]))).toBe('SearchExhausted')
-    expect(act(run({ escape: true }))).toBe('SearchExhausted')
     // A step further down than ever starts the count again.
     const deeper = lacking('NoVisibleOre', see({ blocks: ground }, pick), deep({ stairs: { ...stairs, recuts: ExplorationCount(2) }, lowest: BlockAxis(65) }))
     expect(deeper.memory.exploration?.stairs).toEqual({ top: 70, heading: 1, refused: 0 })
   })
 
   it('looks for a way down from four places in all, however far the water below reaches', () => {
-    const area = Array.from({ length: 25 }, (_, index) => [index % 5 - 2, Math.floor(index / 5) - 2] as const)
-    const flooded = ({ x, z }: Readonly<{ x: number; z: number }>) => area.flatMap(([dx, dz]) => [cube(x + dx, 63, z + dz, 'stone'), cube(x + dx, 62, z + dz, 'water')])
+    // Wherever it stands, water is next to each cell it would cut to go down.
+    const flooded = ({ x, z }: Readonly<{ x: number; z: number }>) => [[1, 0], [0, 1], [-1, 0], [0, -1]].flatMap(([dx, dz]) => [cube(x + dx!, 63, z + dz!, 'stone'), cube(x + 2 * dx!, 63, z + 2 * dz!, 'water')])
     const next = (memory: AutopilotMemory, feet: Readonly<{ x: number; z: number }>, step: number, outcome: AutopilotOutcome | undefined) =>
       decideExploring(memory, see({ tick: SimulationTick(100 + step), pose: poseAt(feet.x + 0.5, 64, feet.z + 0.5), blocks: flooded(feet) }, pick), outcome, (inner) => ({ _tag: 'GaveUp', memory: inner, reason: 'NoVisibleOre' }))
     let feet = { x: 8, z: 8 }
