@@ -66,6 +66,14 @@ import { withoutPickupDelays } from './dropped-item-merge.js'
 
 export const DROPPED_ITEM_PICKUP_RADIUS = 1.5
 
+type LavaContactPoint = Readonly<{ x: number; y: number; z: number }>
+type LavaContactVolume = Readonly<{ min: LavaContactPoint; max: LavaContactPoint }>
+
+export const droppedItemLavaContact = (
+  _feetPosition: LavaContactPoint,
+  _lavaVolumes: ReadonlyArray<LavaContactVolume>,
+): Readonly<{ _tag: 'Keep' }> | Readonly<{ _tag: 'Despawn'; reason: 'lava' }> => ({ _tag: 'Keep' })
+
 export type DroppedItemComponentRemainder = Omit<ItemComponents, 'customName' | 'enchantments'>
 
 export type DroppedItemSpawn = {
