@@ -2952,12 +2952,12 @@ describe('entities stage owner-backed MobSimulation', () => {
     expect(roster.state.entities.find(({ id }) => id === wet.id)?.behaviour).toMatchObject({ squidDryTicks: 0 })
   })
 
-  it('damages a squid that has been out of water for 300 ticks', async () => {
+  it('damages a dry squid by two at 320 ticks and every 20 ticks thereafter', async () => {
     const squid: MobEntity = {
       id: EntityId('test:dry-squid'), kind: EntityKind('squid'),
       feetPosition: position(PositionAxis(8), PositionAxis(64), PositionAxis(4)),
       healthPoints: EntityHealthPoints(10), dimension: 'overworld',
-      behaviour: { ...initialEcosystemMobState(), squidDryTicks: NonNegativeTickCount(299) },
+      behaviour: { ...initialEcosystemMobState(), squidDryTicks: NonNegativeTickCount(318) },
     }
     const wet: MobEntity = { ...squid, id: EntityId('test:wet-squid'), feetPosition: position(PositionAxis(4), PositionAxis(64), PositionAxis(4)) }
     const wrappedWet: MobEntity = { ...wet, id: EntityId('test:wrapped-wet-squid'),
@@ -2978,16 +2978,21 @@ describe('entities stage owner-backed MobSimulation', () => {
 
     await harness.run(makeDeltaTimeSecs(0.05))
 
+    expect((await Effect.runPromise(strictRoster(harness.coordinator))).state.entities.find(({ id }) => id === squid.id)?.healthPoints).toBe(10)
+    await harness.run(makeDeltaTimeSecs(0.05))
+
     const roster = await Effect.runPromise(strictRoster(harness.coordinator))
-    const remaining = roster.state.entities.find(({ id }) => id === squid.id)
-    expect(remaining === undefined ? 0 : remaining.healthPoints).toBeLessThan(10)
+    expect(roster.state.entities.find(({ id }) => id === squid.id)?.healthPoints).toBe(8)
     expect(roster.state.entities.find(({ id }) => id === wet.id)?.healthPoints).toBe(10)
     expect(roster.state.entities.find(({ id }) => id === wrappedWet.id)?.behaviour).toMatchObject({ behaviour: { squidDryTicks: 0 } })
     expect(roster.state.entities.find(({ id }) => id === entering.id)?.healthPoints).toBe(10)
     expect(roster.state.entities.find(({ id }) => id === entering.id)?.behaviour).toMatchObject({ squidDryTicks: 0 })
-    const fallingRemaining = roster.state.entities.find(({ id }) => id === falling.id)
-    expect(fallingRemaining === undefined ? 0 : fallingRemaining.healthPoints).toBeLessThan(10)
+    expect(roster.state.entities.find(({ id }) => id === falling.id)?.healthPoints).toBe(8)
     expect(roster.state.entities.find(({ id }) => id === cow.id)?.healthPoints).toBe(10)
+    for (let tick = 0; tick < 19; tick++) await harness.run(makeDeltaTimeSecs(0.05))
+    expect((await Effect.runPromise(strictRoster(harness.coordinator))).state.entities.find(({ id }) => id === squid.id)?.healthPoints).toBe(8)
+    await harness.run(makeDeltaTimeSecs(0.05))
+    expect((await Effect.runPromise(strictRoster(harness.coordinator))).state.entities.find(({ id }) => id === squid.id)?.healthPoints).toBe(6)
   })
 
   it('does not damage a dry squid when its chunk is unavailable', async () => {
@@ -3006,7 +3011,7 @@ describe('entities stage owner-backed MobSimulation', () => {
     expect(roster.state.entities.find(({ id }) => id === squid.id)?.behaviour).toMatchObject({ squidDryTicks: 300 })
   })
 
-  it('starts dry time when knockback moves a squid out of water', async () => {
+  it('keeps a squid in water when knockback would push it onto land', async () => {
     const squid: MobEntity = {
       id: EntityId('test:knocked-squid'), kind: EntityKind('squid'),
       feetPosition: position(PositionAxis(8.5), PositionAxis(64), PositionAxis(4.5)),
@@ -3023,9 +3028,10 @@ describe('entities stage owner-backed MobSimulation', () => {
     await harness.run(makeDeltaTimeSecs(0.05))
 
     const after = (await Effect.runPromise(strictRoster(harness.coordinator))).state.entities.find(({ id }) => id === squid.id)
-    expect(after?.feetPosition.x).toBeGreaterThan(10)
+    expect(after?.feetPosition.x).toBeGreaterThanOrEqual(8)
+    expect(after?.feetPosition.x).toBeLessThan(9)
     expect(after?.healthPoints).toBe(10)
-    expect(after?.behaviour).toMatchObject({ squidDryTicks: 1 })
+    expect(after?.behaviour).toMatchObject({ squidDryTicks: 0 })
   })
 
   it('keeps a squid with dormant behaviour when sensing water', async () => {
