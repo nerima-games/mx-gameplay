@@ -1,59 +1,6 @@
-/**
- * ONE RULE, ONE FILE (DN-GP-9): what a loosed arrow hits.
- *
- * Ported from `<reference-impl>/packages/app/application/frame/stages/attack-targeting.ts`
- * (the search) and `interaction-bow-handler.ts:67-94` (the terrain check), which
- * is where the reference's bow does its aiming. `./draw-bow` is how hard the shot
- * lands; this is whether it lands at all.
- *
- * ---------------------------------------------------------------------------
- * A CYLINDER AROUND THE CROSSHAIR, WHICH IS NOT WHAT THE COMMENTS SAY
- * ---------------------------------------------------------------------------
- *
- * The search is `attack-targeting.ts:29-46` unchanged: project each entity onto
- * the aim ray, reject anything behind the player or past the reach, reject
- * anything further than a fixed radius from the ray, and keep the nearest of what
- * is left. That is a CYLINDER of radius `BOW_TARGET_RADIUS` and length
- * `BOW_MAX_RANGE`, capped at each end — not a cone, so a mob 40 blocks away is
- * hit only within 0.9 blocks of the line, which at that distance is a far finer
- * aim than the crosshair suggests.
- *
- * NO BOUNDING BOX IS CONSULTED, by the reference or here. An entity is a point
- * plus `BOW_TARGET_CENTER_Y_OFFSET`, so a shot passes through a creeper's shoulder
- * and hits the skeleton behind it. mc-sim's `EntityState` carries no extent to do
- * better with (`@nerima-games/mc-sim`: `feetPosition` / `healthPoints` /
- * `behaviour`), so this is a limit of the roster rather than of the rule, and it
- * is recorded rather than guessed around.
- *
- * ---------------------------------------------------------------------------
- * `BOW_ATTACK_RADIUS = 0.9` IS DEAD IN THE REFERENCE, AND ITS DEATH IS INVISIBLE
- * ---------------------------------------------------------------------------
- *
- * `<reference-impl>/packages/entity/domain/bow.config.ts:6` declares
- *
- *     export const BOW_ATTACK_RADIUS = 0.9 // cylinder radius for crosshair targeting
- *
- * and **nothing reads it.** The bow's own handler calls `findAttackableEntity`,
- * which closes over `PLAYER_ATTACK_RADIUS` (`attack-targeting.ts:25`) — the MELEE
- * radius, from a different config file. The bow's radius is passed nowhere and the
- * function takes no parameter for it.
- *
- * The reason nobody noticed is that both constants are `0.9`
- * (`frame-handler.config.ts:62` and `bow.config.ts:6`), so the dead one and the
- * live one agree and the defect has no symptom whatever. Change either and the
- * bow keeps the melee number.
- *
- * This is the same shape as `../mob/enderman-teleport.ts`'s
- * `ENDERMAN_DAMAGE_TELEPORT_CHANCE` — a constant that documents an intention
- * rather than a behaviour, because its only would-be caller bypasses it — and it
- * is the second one found in the reference. The name below is `BOW_TARGET_RADIUS`
- * rather than either of the reference's, because it is neither: it is the number
- * the bow ACTUALLY uses, cited to the line that supplies it, and `test/bow.test.ts`
- * pins that this repository's bow and melee radii are free to differ.
- */
 import { AttackRangeDistance, PositionAxis, position } from '@nerima-games/mc-kernel'
 import type { Dimension, Position, SimulationTick } from '@nerima-games/mc-kernel'
-import type { EntityId } from '@nerima-games/mc-sim'
+import type { EntityId, EntityKind } from '@nerima-games/mc-sim'
 import {
   EntityIdSchema,
   DomainEventSchema,
@@ -63,39 +10,14 @@ import {
 import { EYE_LEVEL_OFFSET, IntentPayloadSchema, type Direction3, type IntentPayload, type PlayerPose } from '@nerima-games/mc-sim'
 import { Result, Schema } from 'effect'
 import { directionComponent, normalizeDirection3 } from '../math/direction.js'
+import { entityHitboxDimensionsOf } from '../entities/entity-dimensions.js'
 import { BowChargePreparationSchema, type BowChargePreparation } from './draw-bow.js'
 import { BOW_MAX_RANGE } from './draw-bow.js'
 
 const DEFAULT_BOW_REACH = AttackRangeDistance(BOW_MAX_RANGE)
 
-/**
- * Radius of the targeting cylinder, in blocks.
- *
- * `<reference-impl>/packages/app/application/frame-handler.config.ts:62`
- * (`PLAYER_ATTACK_RADIUS`), which is the value the bow's search actually closes
- * over — NOT `bow.config.ts:6`'s identically-valued `BOW_ATTACK_RADIUS`, which
- * nothing reads. See the module header.
- *
- * TRANSCRIBED, NOT JUSTIFIED. Neither declaration carries a measurement.
- */
+/** Radius used by the point-sized projectile projection helper. */
 export const BOW_TARGET_RADIUS = 0.9
-
-/**
- * How far above its feet an entity is aimed at, in blocks.
- *
- * `<reference-impl>/packages/app/application/frame-handler.config.ts:64`
- * (`ENTITY_CENTER_Y_OFFSET`). TRANSCRIBED.
- *
- * THE REFERENCE DECLARES THIS THREE TIMES — the config above, plus private copies
- * at `interaction-bow-handler.ts:63` and `redstone-dispenser-world-effects.ts:28`,
- * all `0.9`. Three declarations of one number is three places for it to drift, and
- * this file is the one place it exists here.
- *
- * IT IS NOT `BOW_TARGET_RADIUS`, although both are `0.9`. One is a height above
- * the feet and the other is a distance from a line; they are equal by coincidence
- * and giving them one name would make a change to either a change to both.
- */
-export const BOW_TARGET_CENTER_Y_OFFSET = 0.9
 
 /**
  * The least an aim direction may measure before it is no direction at all.
@@ -122,7 +44,9 @@ export const BOW_AIM_EPSILON_SQUARED = 1e-18
  */
 export type ShotCandidate = {
   readonly id: EntityId
+  readonly kind: EntityKind
   readonly feetPosition: Position
+  readonly behaviour?: unknown
 }
 
 /**
@@ -158,8 +82,7 @@ export type ShotHit = {
  * Returns where a moving arrow first reaches a point-sized target, or misses it.
  *
  * The returned value is the normalized position on the segment: `0` at `from`,
- * `1` at `to`. Keeping this collision rule beside targeting gives every bow path
- * the same radius and makes the server an adapter rather than a second ruleset.
+ * `1` at `to`.
  */
 export const arrowHitProjection = (
   from: Position,
@@ -261,32 +184,31 @@ const shotTargetWithCandidateAtReach = <Candidate extends ShotCandidate>(
     unitDirection,
   )
   const { x: unitX, y: unitY, z: unitZ } = unitDirection
-  const radiusSquared = BOW_TARGET_RADIUS * BOW_TARGET_RADIUS
-
   let nearest: Readonly<{ candidate: Candidate; hit: ShotHit }> | undefined
   for (const candidate of candidates) {
-    const toX = candidate.feetPosition.x - origin.x
-    const toY = candidate.feetPosition.y + BOW_TARGET_CENTER_Y_OFFSET - origin.y
-    const toZ = candidate.feetPosition.z - origin.z
-
-    // Scalar projection rather than a vector one, which is the reference's own
-    // optimisation (`attack-targeting.ts:30-31`) and its stated reason: this
-    // runs per entity on every shot and a temporary per candidate is a
-    // per-shot allocation proportional to the roster.
-    const alongRay = toX * unitX + toY * unitY + toZ * unitZ
-    // Behind the player, or past the reach. `alongRay < 0` is the half of this
-    // that is easy to drop, and dropping it lets a bow shoot backwards.
-    if (!(alongRay >= 0) || alongRay > reach) {
-      continue
+    const { x, y, z } = candidate.feetPosition
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue
+    const { width, height } = entityHitboxDimensionsOf(candidate.kind, candidate.behaviour)
+    const halfWidth = width / 2
+    let entry = 0
+    let exit = reach
+    for (const [start, direction, min, max] of [
+      [origin.x, unitX, x - halfWidth, x + halfWidth],
+      [origin.y, unitY, y, y + height],
+      [origin.z, unitZ, z - halfWidth, z + halfWidth],
+    ] as const) {
+      if (direction === 0) {
+        if (start < min || start > max) exit = -1
+      } else {
+        const first = (min - start) / direction
+        const second = (max - start) / direction
+        entry = Math.max(entry, Math.min(first, second))
+        exit = Math.min(exit, Math.max(first, second))
+      }
+      if (entry > exit) break
     }
-
-    const perpendicularSquared = Math.max(0, toX * toX + toY * toY + toZ * toZ - alongRay * alongRay)
-    if (!(perpendicularSquared <= radiusSquared)) {
-      continue
-    }
-
-    if (nearest === undefined || alongRay < nearest.hit.distance) {
-      nearest = { candidate, hit: { id: candidate.id, distance: alongRay } }
+    if (entry <= exit && (nearest === undefined || entry < nearest.hit.distance)) {
+      nearest = { candidate, hit: { id: candidate.id, distance: entry } }
     }
   }
 
@@ -479,7 +401,7 @@ export const prepareBowShot = (
   const aim = decodedIntent.success.aimDirection ?? {
     x: -Math.sin(pose.yawRadians) * Math.cos(pose.pitchRadians),
     y: -Math.sin(pose.pitchRadians),
-    z: Math.cos(pose.yawRadians) * Math.cos(pose.pitchRadians),
+    z: -Math.cos(pose.yawRadians) * Math.cos(pose.pitchRadians),
   }
   const origin = Result.getOrThrow(Schema.decodeUnknownResult(WorldPositionSchema)({
     dimension,

@@ -489,10 +489,10 @@ describe('browser debug Site contract', () => {
           skyLight: SkyLightLevel(0),
           biome: 'PLAINS',
           timeOfDay: 0.9,
-          distanceToPlayerBlocksXZ: Math.hypot(0.5, z + 0.5),
+          distanceToPlayerBlocksXZ: Math.abs(z + 0.5),
         },
         kind: CREEPER_KIND,
-        feetPosition: position(PositionAxis(0.5), PositionAxis(64), PositionAxis(z + 0.5)),
+        feetPosition: position(PositionAxis(0), PositionAxis(64), PositionAxis(z + 0.5)),
       })
       const mount = mountScenario('contract-targeted-melee', mobWorld)
       yield* requestMobSpawn(mount.site.state, attemptAt(-25))

@@ -157,7 +157,7 @@ describe('item use and combat through gameplay stages', () => {
       expect(yield* drainMeleeAttackResults(slice.state)).toMatchObject([{
         requestId: 'melee-front-target',
         success: true,
-        target: { id: target.id, distance: 2 },
+        target: { id: target.id, distance: 1.7 },
       }])
       expect(yield* drainMeleeAttackResults(slice.state)).toStrictEqual([])
       const updated = yield* slice.commit.coordinator.snapshot(

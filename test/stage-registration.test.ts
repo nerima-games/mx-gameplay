@@ -51,7 +51,8 @@ import {
   type Slot,
   makeReplicatedOwnerId,
 } from '@nerima-games/mc-sim'
-import { BOW_TARGET_CENTER_Y_OFFSET, shotTarget } from '../src/domain/interactions/bow-shot'
+import { shotTarget } from '../src/domain/interactions/bow-shot'
+import { entityHitboxDimensionsOf } from '../src/domain/entities/entity-dimensions'
 import { BOW_FULL_CHARGE_SECS, BOW_MIN_CHARGE_SECS } from '../src/domain/interactions/draw-bow'
 import {
   ENDER_DRAGON_DEATH_XP,
@@ -2098,7 +2099,7 @@ describe('stage behaviour', () => {
       expect(results[0]).toStrictEqual({
         requestId: 'hit',
         success: true,
-        target: { id: target.id, distance: 2 },
+        target: { id: target.id, distance: 1.7 },
       })
       expect(results[1]).toStrictEqual({ requestId: 'weak-follow-up', success: false })
       expect(yield* drainMeleeAttackResults(state)).toStrictEqual([])
@@ -2113,7 +2114,7 @@ describe('stage behaviour', () => {
       const target = {
         id: EntityId('melee-zero-damage-target'),
         kind: CREEPER_KIND,
-        feetPosition: fixturePosition(0, 64 - BOW_TARGET_CENTER_Y_OFFSET, 2),
+        feetPosition: fixturePosition(0, 64 - 0.9, 2),
         healthPoints: EntityHealthPoints(20),
       }
       const harness = yield* builtStagesInWorld(
@@ -2287,7 +2288,7 @@ describe('stage behaviour', () => {
         const entity = {
           id: EntityId(`melee-death-${fixture.kind}`),
           kind: EntityKind(fixture.kind),
-          feetPosition: fixturePosition(0, 64.72, -2),
+          feetPosition: fixturePosition(0, 65.62 - entityHitboxDimensionsOf(EntityKind(fixture.kind)).height / 2, -2),
           healthPoints: EntityHealthPoints(1),
         }
         const { state, commit, stages } = yield* builtStagesInWorld(
@@ -2407,7 +2408,7 @@ describe('stage behaviour', () => {
           {
             id: EntityId('target-behind-wall'),
             kind: EntityKind('creeper'),
-            feetPosition: fixturePosition(0, 64 - BOW_TARGET_CENTER_Y_OFFSET, 10 ),
+            feetPosition: fixturePosition(0, 64 - 0.9, 10 ),
             healthPoints: EntityHealthPoints(20),
             behaviour: undefined,
           },
@@ -2416,7 +2417,7 @@ describe('stage behaviour', () => {
       }
       const targetEntity = target.entities[0]!
       expect(shotTarget(
-        [{ id: targetEntity.id, feetPosition: targetEntity.feetPosition }],
+        [{ id: targetEntity.id, kind: targetEntity.kind, feetPosition: targetEntity.feetPosition }],
         fixturePosition(0, 64, 0),
         0,
         0,
@@ -2452,7 +2453,7 @@ describe('stage behaviour', () => {
         entities: [{
           id: EntityId('target-behind-unregistered-block'),
           kind: EntityKind('creeper'),
-          feetPosition: fixturePosition(0, 64 - BOW_TARGET_CENTER_Y_OFFSET, 10),
+          feetPosition: fixturePosition(0, 64 - 0.9, 10),
           healthPoints: EntityHealthPoints(20),
           behaviour: undefined,
         }],
@@ -2496,7 +2497,7 @@ describe('stage behaviour', () => {
           {
             id: EntityId('target-beyond-resident-chunk'),
             kind: EntityKind('creeper'),
-            feetPosition: fixturePosition(0, 64 - BOW_TARGET_CENTER_Y_OFFSET, 20),
+            feetPosition: fixturePosition(0, 64 - 0.9, 20),
             healthPoints: EntityHealthPoints(20),
             behaviour: undefined,
           },
@@ -2505,7 +2506,7 @@ describe('stage behaviour', () => {
       }
       const targetEntity = target.entities[0]!
       expect(shotTarget(
-        [{ id: targetEntity.id, feetPosition: targetEntity.feetPosition }],
+        [{ id: targetEntity.id, kind: targetEntity.kind, feetPosition: targetEntity.feetPosition }],
         fixturePosition(0, 64, 0),
         0,
         0,
@@ -2543,7 +2544,7 @@ describe('stage behaviour', () => {
       const target = {
         id: EntityId('bow-overflow-target'),
         kind: CREEPER_KIND,
-        feetPosition: fixturePosition(0, 64 - BOW_TARGET_CENTER_Y_OFFSET, 2),
+        feetPosition: fixturePosition(0, 64 - 0.9, 2),
         healthPoints: EntityHealthPoints(20),
       }
       const harness = yield* builtStagesInWorld(
@@ -2585,7 +2586,7 @@ describe('stage behaviour', () => {
       const target = {
         id: EntityId('bow-overflow-target'),
         kind: CREEPER_KIND,
-        feetPosition: fixturePosition(0, 64 - BOW_TARGET_CENTER_Y_OFFSET, 2),
+        feetPosition: fixturePosition(0, 64 - 0.9, 2),
         healthPoints: EntityHealthPoints(20),
       }
       const harness = yield* builtStagesInWorld(
@@ -9574,7 +9575,7 @@ describe('interaction stages surface owner snapshot failures and preserve retrya
       const target = {
         id: EntityId('melee-player-snapshot-target'),
         kind: CREEPER_KIND,
-        feetPosition: fixturePosition(0, 64 - BOW_TARGET_CENTER_Y_OFFSET, 2),
+        feetPosition: fixturePosition(0, 64 - 0.9, 2),
         healthPoints: EntityHealthPoints(20),
       }
       const harness = yield* builtStagesInWorld(
