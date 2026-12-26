@@ -1,0 +1,40 @@
+name: G3 S3 mutation probe
+on:
+  push:
+    branches: [takeokunn-g3-s3-mutation]
+permissions:
+  contents: read
+  packages: read
+jobs:
+  mutation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '26'
+      - uses: ./.github/actions/nix-setup
+        with:
+          cachix-cache: ${{ vars.CACHIX_CACHE }}
+          cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
+      - name: Install
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          pnpm config set --location=global //npm.pkg.github.com/:_authToken "$NODE_AUTH_TOKEN"
+          nix develop --command pnpm install --frozen-lockfile
+      - name: Check worker test and mutation
+        shell: bash
+        run: |
+          nix develop --command pnpm exec vitest run test/balance-campaign.test.ts -t 'matches isolated seed processes'
+          node -e "const fs = require('fs'); const p = 'scripts/balance/campaign-cli.ts'; const s = fs.readFileSync(p, 'utf8'); const a = 'policy: policyOf(job.policy)'; if (s.split(a).length !== 2) throw Error('mutation target is not unique'); fs.writeFileSync(p, s.replace(a, \"policy: policyOf('shelter')\"));"
+          if nix develop --command pnpm exec vitest run test/balance-campaign.test.ts -t 'matches isolated seed processes' > "$RUNNER_TEMP/mutation.log" 2>&1; then
+            cat "$RUNNER_TEMP/mutation.log"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/mutation.log"
+          grep -F 'AssertionError' "$RUNNER_TEMP/mutation.log"
