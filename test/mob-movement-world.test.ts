@@ -44,6 +44,17 @@ const makeWorldPort = (entries: ReadonlyArray<readonly [ReturnType<typeof block>
   })
 
 describe('SM3 mob movement world', () => {
+  it.effect('lets a squid in air fall', () => Effect.gen(function* () {
+    const port = yield* makeWorldPort([])
+    const entity = { id: EntityId('test:dry-squid'), kind: EntityKind('squid'), feetPosition: at(8.5, 68, 8.5),
+      healthPoints: EntityHealthPoints(10), dimension: 'overworld' as const,
+      behaviour: { ...initialEcosystemMobState(), movementGoal: at(9.5, 68, 8.5) } }
+    const planned = Result.getOrThrow(planMobMovementRoster({ entities: [entity], nextSerial: EntitySerial(1) },
+      undefined, port, SimulationTick(1), 'overworld', PLAYER_OBSERVATION))
+    expect(planned.faults).toEqual([])
+    expect(planned.roster.entities[0]!.feetPosition.y).toBeLessThan(entity.feetPosition.y)
+  }))
+
   it.effect('updates a growing animal movement profile without moving its feet', () =>
     Effect.gen(function* () {
       const port = yield* makeWorldPort([[block(2, 63, 2), STONE], [block(3, 63, 2), STONE]])
