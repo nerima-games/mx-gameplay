@@ -4,6 +4,7 @@ import { itemStack, type TimeServiceApi } from '@nerima-games/mc-sim'
 import { END_PORTAL_BLOCK, resolveNetherTravel, type ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { Effect, Option, Ref, Result } from 'effect'
 import { parseRunSeedArgs, reportRun } from '../apps/progression-bot/entrypoints/run-seed.js'
+import { END_ARRIVAL_ORIGIN } from '../src/domain/end-portal-travel.js'
 import type { MobBehaviour } from '../src/domain/entities/mob-frame.js'
 import { GoalStageId } from '../src/domain/goal-catalog.js'
 import { makeInMemoryWorld } from '../src/domain/in-memory-world.js'
@@ -124,7 +125,7 @@ describe('seed run report', () => {
   }))
 
   it.effect('reports return-portal when the run ends by stepping through the exit portal', () => Effect.gen(function* () {
-    const end = yield* makeInMemoryWorld<MobBehaviour>({ dimension: 'end', world: { blocks: new Map([['2,60,0', stone]]), loaded: ['-1,-1', '-1,0', '0,-1', '0,0'] }, spawnPose: { feetPosition: position(2.5, 61, 0.5), yawRadians: 0, pitchRadians: 0 } })
+    const end = yield* makeInMemoryWorld<MobBehaviour>({ dimension: 'end', world: { blocks: new Map([[`2,${END_ARRIVAL_ORIGIN.y},0`, stone]]), loaded: ['-1,-1', '-1,0', '0,-1', '0,0'] }, spawnPose: { feetPosition: position(2.5, END_ARRIVAL_ORIGIN.y + 1, 0.5), yawRadians: 0, pitchRadians: 0 } })
     const overworld = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks: new Map([['0,63,0', stone]]), loaded: ['0,0'] } })
     const stores = { forDimension: (dimension: string) => dimension === 'end' ? end.chunkStore : overworld.chunkStore }
     const runtime = yield* makeHeadlessRuntime(end, RandomSeed(42), stores)

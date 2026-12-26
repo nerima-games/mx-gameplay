@@ -14,9 +14,9 @@ import {
 import { Effect } from 'effect'
 import type { PlayerServiceApi, PlayerServiceInputError } from '@nerima-games/mc-sim'
 
-/** Deterministic End arrival origin until worldgen supplies a world spawn. */
+/** Deterministic End arrival origin until worldgen supplies a world spawn; the platform lies clear of the main island's ground. */
 export const END_ARRIVAL_ORIGIN: ReturnType<typeof kernelBlockPosition> =
-  kernelBlockPosition(BlockAxis(0), BlockAxis(60), BlockAxis(0))
+  kernelBlockPosition(BlockAxis(0), BlockAxis(76), BlockAxis(0))
 
 /** Deterministic return position until mc-sim exposes the Overworld spawn. */
 export const OVERWORLD_RETURN_POSITION: BlockPosition =

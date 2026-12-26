@@ -4,6 +4,7 @@ import { makeTimeService, PlayerServiceSnapshotSchema } from '@nerima-games/mc-s
 import { Effect, Option, Ref } from 'effect'
 import { BlockAxis, BlockId, blockPosition as makeBlockPosition, type BlockPosition, type Position } from '@nerima-games/mc-kernel'
 import {
+  END_ARRIVAL_ORIGIN,
   OVERWORLD_RETURN_POSITION,
   applyEndPortalTravel,
 } from '../src/domain/end-portal-travel'
@@ -375,12 +376,12 @@ describe('REACHABILITY: the interactions stage performs the crossing', () => {
       yield* runFrames(stages, 300, DeltaTimeSecs(0.016))
 
       const player = yield* commit.coordinator.snapshot(commit.playerOwnerId, PlayerServiceSnapshotSchema)
-      expect(player.state.pose.feetPosition).toStrictEqual({ dimension: 'end', x: 0, y: 61, z: 0 })
+      expect(player.state.pose.feetPosition).toStrictEqual({ dimension: 'end', x: 0, y: END_ARRIVAL_ORIGIN.y + 1, z: 0 })
 
       const [completed] = yield* drainEndPortalTravels(state)
       expect(completed?.sourceDimension).toBe('overworld')
       expect(completed?.toDimension).toBe('end')
-      expect(completed?.destination).toStrictEqual({ x: 0, y: 61, z: 0 })
+      expect(completed?.destination).toStrictEqual({ x: 0, y: END_ARRIVAL_ORIGIN.y + 1, z: 0 })
       expect(completed?.arrival?.platform).toHaveLength(25)
       expect(completed?.arrival?.clear).toHaveLength(27)
       expect(yield* drainEndPortalTravels(state)).toStrictEqual([])
