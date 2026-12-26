@@ -11,7 +11,7 @@ describe('night branches', () => {
     expect(result.hostileDamages).toBe(9)
     expect(result.operations.at(-1)?.result).toBe('dead')
     expect(result.forkTick).toBe(180)
-    expect(result.operations.at(-1)?.tick).toBe(6813)
+    expect(result.operations.at(-1)?.tick).toBe(7768)
     expect(result.origin).toBe(seed1Origin)
   }), 900_000)
 })

@@ -2439,7 +2439,7 @@ describe('mob spawn application and owner roster planning', () => {
     }
     const goals: Record<string, number> = {
       zombie: 1, skeleton: 10, spider: 1, witch: 10, zombie_villager: 1, drowned: 1,
-      zombified_piglin: 1, blaze: 10, ghast: 10, cow: 9, pig: 9, sheep: 9, chicken: 9,
+      zombified_piglin: 5, blaze: 10, ghast: 10, cow: 9, pig: 9, sheep: 9, chicken: 9,
       squid: 9, bat: 9, bee: 5, endermite: 1, wither_skeleton: 1,
     }
     expect(kinds.length).toBeGreaterThan(0)
