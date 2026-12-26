@@ -45,7 +45,7 @@ export type MobStateRepairFailure =
   | Readonly<{ _tag: 'MobBehaviourStateRepairFailure'; kind: EntityKind | 'creeper' | 'enderman' | 'zombie' | 'primed-tnt' | 'dropped-item' }>
   | Readonly<{
       _tag: 'EcosystemMobStateRepairFailure'
-      field: '_tag' | 'attackCooldownTicks' | 'attackCooldownSecs' | 'motionPhase' | 'provoked' | 'movementGoal' | 'movement' | 'hasHeadProtection' | 'burningTicks' | 'beeStingTicks' | 'animal'
+      field: '_tag' | 'attackCooldownTicks' | 'attackCooldownSecs' | 'motionPhase' | 'provoked' | 'movementGoal' | 'movement' | 'hasHeadProtection' | 'burningTicks' | 'beeStingTicks' | 'squidDryTicks' | 'animal'
     }>
 
 const migrateLegacyEcosystemMobFields = (state: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> => ({
@@ -209,6 +209,7 @@ export type EcosystemMobState = {
   readonly hasHeadProtection: boolean
   readonly burningTicks: NonNegativeTickCount
   readonly beeStingTicks?: NonNegativeTickCount
+  readonly squidDryTicks?: NonNegativeTickCount
   readonly animal?: AnimalState
 }
 
@@ -288,6 +289,11 @@ export const repairEcosystemMobState = (
     (typeof beeStingTicks !== 'number' || !Number.isSafeInteger(beeStingTicks) || beeStingTicks < 0 || beeStingTicks > 1200)) {
     return Result.fail({ _tag: 'EcosystemMobStateRepairFailure', field: 'beeStingTicks' })
   }
+  const squidDryTicks = state['squidDryTicks']
+  if (Object.hasOwn(state, 'squidDryTicks') &&
+    (typeof squidDryTicks !== 'number' || !Number.isSafeInteger(squidDryTicks) || squidDryTicks < 0)) {
+    return Result.fail({ _tag: 'EcosystemMobStateRepairFailure', field: 'squidDryTicks' })
+  }
   const animal = Object.hasOwn(state, 'animal') ? repairAnimalState(state['animal']) : undefined
   if (Object.hasOwn(state, 'animal') && animal === undefined) {
     return Result.fail({ _tag: 'EcosystemMobStateRepairFailure', field: 'animal' })
@@ -321,6 +327,7 @@ export const repairEcosystemMobState = (
     hasHeadProtection,
     burningTicks: NonNegativeTickCount(burningTicks),
     ...(typeof beeStingTicks === 'number' ? { beeStingTicks: NonNegativeTickCount(beeStingTicks) } : {}),
+    ...(typeof squidDryTicks === 'number' ? { squidDryTicks: NonNegativeTickCount(squidDryTicks) } : {}),
     ...(animal === undefined ? {} : { animal }),
   })
 }
@@ -434,6 +441,7 @@ export const movementGoalForEcosystemMob = (
 
 const MOB_MELEE_DAMAGE: ReadonlyMap<EntityKind, number> = new Map([
   [SPIDER_KIND, SPIDER_ATTACK_DAMAGE],
+  [ENDERMITE_KIND, 2],
   [ZOMBIE_KIND, 3],
   [ZOMBIE_VILLAGER_KIND, 3],
   [DROWNED_KIND, 3],

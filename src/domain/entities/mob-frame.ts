@@ -521,7 +521,7 @@ export const isMobBehaviourRepairFault = (value: unknown): value is MobBehaviour
   if (tag !== 'EcosystemMobStateRepairFailure') return false
   const field = (failure as { readonly field?: unknown }).field
   return field === '_tag' || field === 'attackCooldownTicks' || field === 'attackCooldownSecs' ||
-    field === 'motionPhase' || field === 'provoked' || field === 'beeStingTicks' || field === 'animal' || field === 'movementGoal' ||
+    field === 'motionPhase' || field === 'provoked' || field === 'beeStingTicks' || field === 'squidDryTicks' || field === 'animal' || field === 'movementGoal' ||
     field === 'movement' || field === 'hasHeadProtection' || field === 'burningTicks'
 }
 
@@ -1523,6 +1523,13 @@ const advanceUndeadBurn = (
   state: EcosystemMobState,
   senses: MobFrameSenses,
 ): EcosystemMobState => {
+  if (kind === EntityKind('squid')) {
+    const exposure = senses.undeadDaylight?.get(id)
+    if (exposure === undefined) return state
+    const previous = state.squidDryTicks ?? 0
+    const ticks = exposure.inWater ? 0 : previous === Number.MAX_SAFE_INTEGER ? previous - 19 : previous + 1
+    return { ...state, squidDryTicks: NonNegativeTickCount(ticks) }
+  }
   if (kind !== ZOMBIE_KIND && kind !== SKELETON_KIND && kind !== EntityKind('zombie_villager') && kind !== EntityKind('drowned')) return state
   const exposure = senses.undeadDaylight?.get(id)
   if (exposure === undefined) return state
@@ -2088,7 +2095,7 @@ export const hasMobMovementCandidates = (
   const snapshot = isHostileMobSnapshot(entity.behaviour) ? entity.behaviour : undefined
   if (ecosystem === undefined) return unfinishedFallOf(entity.kind, snapshot) !== undefined
   const previous = snapshot?.movement ?? ecosystem.movement
-  return movementGoalDiffers(entity, movementGoalFor(entity, ecosystem, target)) || movementHasMomentum(previous)
+  return entity.kind === 'squid' || movementGoalDiffers(entity, movementGoalFor(entity, ecosystem, target)) || movementHasMomentum(previous)
 })
 
 /** mc-sim's default of 256 is too small for hostiles that spawn up to 40 blocks away on uneven ground. */
@@ -2263,7 +2270,7 @@ export const planMobMovementRoster = (
     }
     const previous = snapshot?.movement ?? ecosystem.movement
     const wanted = movementGoalFor(entity, ecosystem, target)
-    if (!movementGoalDiffers(entity, wanted) && !movementHasMomentum(previous)) continue
+    if (entity.kind !== 'squid' && !movementGoalDiffers(entity, wanted) && !movementHasMomentum(previous)) continue
     world.resetQueryFailure()
     // A world that throws here is left to mc-sim, which rejects it and names the failure.
     const goal = Result.getOrElse(Result.try(() => standingGoalFor(entity, ecosystem, wanted, world)), () => wanted)
@@ -2352,7 +2359,7 @@ export const planMobMovementRoster = (
   for (const entry of orderedEntries) {
     world.resetQueryFailure()
     if (entry.movement.profile.kind === 'swimmer' || entry.movement.profile.kind === 'flyer') {
-      const moved = stepVolumetricMobMovement(entry.movement, world, entry.entity.kind === 'drowned')
+      const moved = stepVolumetricMobMovement(entry.movement, world, entry.entity.kind === 'drowned', entry.entity.kind === 'squid')
       if (Result.isFailure(moved)) {
         if (moved.failure._tag === 'VolumetricPhysicsFailure') {
           faults.push({ _tag: 'MobMovementRosterFailure', reason: 'step-failed', entityId: entry.entity.id,

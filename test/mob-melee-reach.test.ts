@@ -17,6 +17,15 @@ const MOB = position(0, 64, 0)
 const provoked = (): EcosystemMobState => ({ ...initialEcosystemMobState(), provoked: true })
 const NO_GAZE = { target: undefined, looking: new Set<EntityId>(), visible: new Set<EntityId>() }
 
+it('lets an endermite strike for two damage within reach and observes its cooldown', () => {
+  const kind = EntityKind('endermite')
+  const target = position(1.5, 64, 0)
+  const first = stepEcosystemMob(kind, initialEcosystemMobState(), MOB, target, 0.05)
+  expect(first.attack).toMatchObject({ attackerKind: kind, mode: 'melee', damage: 2 })
+  expect(stepEcosystemMob(kind, first.state, MOB, target, 0.05).attack).toBeUndefined()
+  expect(stepEcosystemMob(kind, initialEcosystemMobState(), MOB, position(1.6, 64, 0), 0.05).attack).toBeUndefined()
+})
+
 describe.each(MELEE_KINDS)('%s melee reach', (name) => {
   const kind = EntityKind(name)
 
@@ -93,6 +102,11 @@ const hitsOn = (name: string, player: Cell, start: Cell, blocks: Map<string, typ
 })
 
 const WALKERS = ['zombie', 'zombie_villager', 'drowned', 'zombified_piglin', 'wither_skeleton'] as const
+
+it.effect('lets a spider reach a player standing near the back wall', () => Effect.gen(function* () {
+  const room = rock(63, 68, (x, y, z) => x >= 7 && x <= 9 && z >= 3 && z <= 7 && y >= 64 && y <= 67)
+  expect(yield* hitsOn('spider', [8.5, 64, 4.5], [8.5, 64, 6.5], room)).toBeGreaterThan(0)
+}))
 
 describe('mobs that hunt a player at another height', () => {
   it.effect.each(WALKERS)('lets a %s climb one block and hit', (name) => Effect.gen(function* () {
