@@ -2305,10 +2305,20 @@ const runMobSimulation = (
     ...blast.roster,
     entities: blast.roster.entities.filter(({ id }) => !blastFaultEntityIds.has(id)),
   }
+  const sensedPositions = new Map(tickRoster.entities.map(({ id, feetPosition }) => [id, feetPosition]))
   const undeadBurnHits: ReadonlyArray<MobDamageHit> = blastRoster.entities.flatMap<MobDamageHit>((entity) => {
     const behaviour = isHostileMobSnapshot(entity.behaviour) ? entity.behaviour.behaviour : entity.behaviour
     if (entity.kind === 'bee' && behaviour?._tag === 'EcosystemMob' && behaviour.beeStingTicks === 0) {
       return [{ id: entity.id, damage: { amount: Number(entity.healthPoints), cause: 'generic' } }]
+    }
+    if (entity.kind === 'squid' && behaviour?._tag === 'EcosystemMob' && (behaviour.squidDryTicks ?? 0) >= 300) {
+      const sensed = sensedPositions.get(entity.id)
+      const feet = entity.feetPosition
+      if (sensed !== undefined && daylightFacts.get(entity.id)?.inWater === false &&
+        Math.floor(sensed.x) === Math.floor(feet.x) && Math.floor(sensed.y) === Math.floor(feet.y) &&
+        Math.floor(sensed.z) === Math.floor(feet.z)) {
+        return [{ id: entity.id, damage: { amount: Number(entity.healthPoints), cause: 'generic' } }]
+      }
     }
     if (entity.kind !== 'zombie' && entity.kind !== 'skeleton' && entity.kind !== 'zombie_villager' && entity.kind !== 'drowned') return []
     if (behaviour?._tag !== 'EcosystemMob' || behaviour.burningTicks === 0 || behaviour.burningTicks % 20 !== 0) return []

@@ -2358,7 +2358,7 @@ export const planMobMovementRoster = (
   for (const entry of orderedEntries) {
     world.resetQueryFailure()
     if (entry.movement.profile.kind === 'swimmer' || entry.movement.profile.kind === 'flyer') {
-      const moved = stepVolumetricMobMovement(entry.movement, world, entry.entity.kind === 'drowned')
+      const moved = stepVolumetricMobMovement(entry.movement, world, entry.entity.kind === 'drowned', entry.entity.kind === 'squid')
       if (Result.isFailure(moved)) {
         if (moved.failure._tag === 'VolumetricPhysicsFailure') {
           faults.push({ _tag: 'MobMovementRosterFailure', reason: 'step-failed', entityId: entry.entity.id,
