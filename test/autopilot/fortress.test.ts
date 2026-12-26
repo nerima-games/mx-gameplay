@@ -95,6 +95,11 @@ describe('taking a fortress', () => {
     expect(step).toEqual({ _tag: 'Act', intent: { _tag: 'Break', target: blockPosition(BlockAxis(14), BlockAxis(GROUND + 3), BlockAxis(3)) } })
   })
 
+  it('cuts on through a wall before it steps onto the roof beside it', () => {
+    const { step } = enterFortress(seenFrom(14, ROOF, 3, [brickAt(14, ROOF + 2, 3), brickAt(13, ROOF - 1, 3)]), { wall: column(14, 3), shut: FortressCount(0) }, undefined)
+    expect(step).toEqual({ _tag: 'Act', intent: { _tag: 'Break', target: blockPosition(BlockAxis(14), BlockAxis(ROOF + 2), BlockAxis(3)) } })
+  })
+
   it('keeps the pillar outside as the way down after a fall into a corridor, and starts another after a fall to the ground', () => {
     const { heading: _heading, middle: _middle, ...up } = { ...shutFrom(14, 3), heading: 0 as const }
     expect(enterFortress(seenFrom(8, FLOOR + 1, 0), up, 'cobblestone').fortress).toMatchObject({ foot: column(14, 3), ground: GROUND + 1 })
