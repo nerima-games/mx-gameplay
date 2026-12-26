@@ -26,7 +26,8 @@ export const getGoalProgressView = (state: GameplayFrameState, input: unknown): 
   })
 
 const itemSignals = {
-  oak_log: 'logs', oak_planks: 'planks', crafting_table: 'craftingTable', stick: 'sticks',
+  oak_log: 'logs', spruce_log: 'logs', jungle_log: 'logs', acacia_log: 'logs',
+  oak_planks: 'planks', crafting_table: 'craftingTable', stick: 'sticks',
   wooden_pickaxe: 'woodenPickaxe', cobblestone: 'cobblestone', stone_pickaxe: 'stonePickaxe',
   stone_sword: 'stoneSword', furnace: 'furnace', torch: 'torch', bed: 'bed',
   beef: 'rawMeat', porkchop: 'rawMeat', chicken: 'rawMeat', mutton: 'rawMeat',
