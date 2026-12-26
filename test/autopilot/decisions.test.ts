@@ -3,7 +3,7 @@ import { blockIdOf, BlockAxis, EntityId, NonNegativeTickCount, RandomSeed, Simul
 import { craftGrid, EntityKind, itemStack, PlayerStorageSnapshotSchema, ReplicatedPlayerPoseSchema, SPAWN_VITALS } from '@nerima-games/mc-sim'
 import { Effect, Option, Result, Schema } from 'effect'
 import { attackerInReach, cookedMeat, afloat, decideEat, decideFetchWater, decideFlee, decideEyes, decideHoleUp, decideLeaveNether, decideTakeCover, joinedBy, leaveQuarry, decidePack, decideReturnTo, decideSparePickaxe, decideSpareSwords, decideStockMeat, decideStockNetherMeat, decideStrike, forgetStairs, keepStairs, nextElementMemory, resumeElement, resumePhases, decideRetreat, turnStairs, wantsSparePickaxe } from '../../src/autopilot/chores.js'
-import { startAutopilot, type AutopilotDecision, type AutopilotMemory } from '../../src/autopilot/decide.js'
+import { decideAutopilot, startAutopilot, type AutopilotDecision, type AutopilotMemory } from '../../src/autopilot/decide.js'
 import { cellBefore, gatherStep, HEADINGS, headingTowards, poolCellOf, roomStep, stairStep, tunnelEnds, tunnelStep, type Column, type Heading } from '../../src/autopilot/dig.js'
 import { countKill, crossingOf, decideExploring, ExplorationCount, ExplorationDistance, ExplorationKey, shunEndermen, startExploration, type AutopilotExploration } from '../../src/autopilot/explore.js'
 import type { AutopilotIntent, AutopilotOutcome } from '../../src/autopilot/intent.js'
@@ -50,6 +50,12 @@ const intending = (intent: AutopilotIntent, observation = see(), memory = layere
   decideExploring(memory, observation, undefined, (inner) => ({ _tag: 'Continue', memory: inner, intent }))
 
 describe('chore decisions', () => {
+  it('finds and crafts with each new log species', () => {
+    for (const log of ['spruce_log', 'jungle_log', 'acacia_log'] as const) {
+      expect(act(decideAutopilot(stage('logs'), see({ blocks: [cube(9, 64, 8, log)] }), undefined))).toMatchObject({ _tag: 'Break', target: { x: 9, y: 64, z: 8 } })
+      expect(act(decidePack(stage('wooden-pickaxe'), see({}, [[log, 2]]), undefined))).toEqual({ _tag: 'Craft', grid: Result.getOrThrow(craftGrid(1, 1, [log])) })
+    }
+  })
   it('eats only while hungry and holding meat', () => {
     expect(decideEat(stage('cook-meat'), see({ vitals: hungry }), undefined)._tag).toBe('Finished')
     expect(decideEat(stage('cook-meat'), see({}, [['cooked_beef', 1]]), undefined)._tag).toBe('Finished')

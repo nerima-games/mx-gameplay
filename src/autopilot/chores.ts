@@ -13,6 +13,7 @@ import { COMPANY_DISTANCE, ExplorationCount, ExplorationDistance, ExplorationKey
 import { freeFloor } from './free-floor.js'
 import type { AutopilotIntent, AutopilotOutcome } from './intent.js'
 import type { AutopilotObservation } from './observation.js'
+import { heldLog, LOG_TYPES, logCount, plankGrid } from './logs.js'
 
 const RAW_MEATS = ['beef', 'porkchop', 'chicken', 'mutton'] as const
 const COOKED_MEATS = ['cooked_beef', 'cooked_porkchop', 'cooked_chicken', 'cooked_mutton'] as const
@@ -64,7 +65,6 @@ const RETURN_WALKS = 16
 /** Actions spent on getting away up a staircase; one already cut takes a single action a step. */
 const RETREAT_ACTIONS = 12
 
-const planksGrid = Result.getOrThrow(craftGrid(1, 1, ['oak_log']))
 const tableGrid = Result.getOrThrow(craftGrid(2, 2, ['oak_planks', 'oak_planks', 'oak_planks', 'oak_planks']))
 const sticksGrid = Result.getOrThrow(craftGrid(1, 2, ['oak_planks', 'oak_planks']))
 const stonePickaxeGrid = Result.getOrThrow(craftGrid(3, 3, ['cobblestone', 'cobblestone', 'cobblestone', undefined, 'stick', undefined, undefined, 'stick', undefined]))
@@ -159,11 +159,12 @@ const holding = (memory: AutopilotMemory, observation: AutopilotObservation, ite
   return selected === item ? undefined : continueWith(memory, { _tag: 'Select', location: { _tag: 'Inventory', slotIndex: slots.findIndex((slot) => slot?.item === item) } })
 }
 
-const nearestSeen = (observation: AutopilotObservation, type: string): AutopilotObservation['blocks'][number] | undefined => {
+const nearestSeenAmong = (observation: AutopilotObservation, types: ReadonlyArray<string>): AutopilotObservation['blocks'][number] | undefined => {
   const feet = observation.pose.feetPosition
   const away = ({ position: at }: AutopilotObservation['blocks'][number]) => Math.hypot(at.x + 0.5 - feet.x, at.z + 0.5 - feet.z)
-  return observation.blocks.filter((block) => Result.getOrThrow(blockTypeOfId(block.block)) === type).sort((a, b) => away(a) - away(b))[0]
+  return observation.blocks.filter((block) => types.some((type) => Result.getOrThrow(blockTypeOfId(block.block)) === type)).sort((a, b) => away(a) - away(b))[0]
 }
+const nearestSeen = (observation: AutopilotObservation, type: string) => nearestSeenAmong(observation, [type])
 
 /** Put a held station down on a floor block next to the player that nothing stands on. */
 const placeBeside = (memory: AutopilotMemory, observation: AutopilotObservation, item: ItemType): AutopilotDecision => {
@@ -173,17 +174,19 @@ const placeBeside = (memory: AutopilotMemory, observation: AutopilotObservation,
 }
 
 const breakLog = (memory: AutopilotMemory, observation: AutopilotObservation): AutopilotDecision => {
-  const log = nearestSeen(observation, 'oak_log')
+  const log = nearestSeenAmong(observation, LOG_TYPES)
   return log === undefined ? { _tag: 'GaveUp', memory, reason: 'NoVisibleLog' } : continueWith(memory, { _tag: 'Break', target: log.position })
 }
 
-const logsToPlanks = (memory: AutopilotMemory, observation: AutopilotObservation): AutopilotDecision =>
-  count(observation, 'oak_log') > 0 ? continueWith(memory, { _tag: 'Craft', grid: planksGrid }) : breakLog(memory, observation)
+const logsToPlanks = (memory: AutopilotMemory, observation: AutopilotObservation): AutopilotDecision => {
+  const log = heldLog(observation)
+  return log === undefined ? breakLog(memory, observation) : continueWith(memory, { _tag: 'Craft', grid: plankGrid(log) })
+}
 
 /** Gather what the way down uses up and does not offer: a table and wood. */
 export const decidePack: Chore = (memory, observation) => {
   if (count(observation, 'crafting_table') === 0) return count(observation, 'oak_planks') >= 4 ? continueWith(memory, { _tag: 'Craft', grid: tableGrid }) : logsToPlanks(memory, observation)
-  return count(observation, 'oak_log') >= LOG_STOCK ? { _tag: 'Finished', memory } : breakLog(memory, observation)
+  return logCount(observation) >= LOG_STOCK ? { _tag: 'Finished', memory } : breakLog(memory, observation)
 }
 
 /** Fill the bucket, since there is no water where the lava is. */
@@ -197,7 +200,7 @@ export const decideFetchWater: Chore = (memory, observation) => {
 /** Whether the pickaxes are nearly worn out while there is still what another one takes. */
 export const wantsSparePickaxe = (observation: AutopilotObservation): boolean => {
   if (!pickaxesWorn(observation) || count(observation, 'cobblestone') < 3) return false
-  const wood = count(observation, 'oak_planks') + count(observation, 'oak_log') * 4
+  const wood = count(observation, 'oak_planks') + logCount(observation) * 4
   return wood >= (count(observation, 'stick') < 2 ? 2 : 0) + (count(observation, 'crafting_table') === 0 && nearestSeen(observation, 'crafting_table') === undefined ? 4 : 0)
 }
 

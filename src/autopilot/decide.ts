@@ -5,6 +5,7 @@ import { GoalStageId } from '../domain/goal-catalog.js'
 import type { AutopilotExploration } from './explore.js'
 import type { AutopilotIntent, AutopilotOutcome } from './intent.js'
 import type { AutopilotObservation } from './observation.js'
+import { isLog, logCount } from './logs.js'
 import { decideGroupA } from './stages/a.js'
 import { decideGroupB } from './stages/b.js'
 import { decideGroupC } from './stages/c.js'
@@ -33,10 +34,10 @@ export const decideAutopilot = (memory: AutopilotMemory, observation: AutopilotO
   if (groupCEnds.includes(current.objective.end) && (current.objective.start === 'logs' || current.objective.start === current.objective.end)) return decideGroupC(current, observation)
   if (groupDEnds.includes(current.objective.end) && (current.objective.start === 'logs' || current.objective.start === current.objective.end)) return decideGroupD(current, observation)
   if (memory.objective.start !== 'logs' || memory.objective.end !== 'logs') return { _tag: 'GaveUp', memory, reason: 'UnsupportedObjective' }
-  const logs = observation.storage.inventory.slots.reduce((sum, slot) => sum + (slot?.item === 'oak_log' ? slot.count : 0), 0)
+  const logs = logCount(observation)
   if (logs >= 3) return { _tag: 'Finished', memory }
   const feet = observation.pose.feetPosition
-  const log = observation.blocks.filter((block) => Result.getOrUndefined(blockTypeOfId(block.block)) === 'oak_log').sort((a, b) => Math.hypot(a.position.x + 0.5 - feet.x, a.position.y + 0.5 - feet.y, a.position.z + 0.5 - feet.z) - Math.hypot(b.position.x + 0.5 - feet.x, b.position.y + 0.5 - feet.y, b.position.z + 0.5 - feet.z))[0]
+  const log = observation.blocks.filter((block) => isLog(Result.getOrUndefined(blockTypeOfId(block.block)))).sort((a, b) => Math.hypot(a.position.x + 0.5 - feet.x, a.position.y + 0.5 - feet.y, a.position.z + 0.5 - feet.z) - Math.hypot(b.position.x + 0.5 - feet.x, b.position.y + 0.5 - feet.y, b.position.z + 0.5 - feet.z))[0]
   if (log === undefined) return { _tag: 'GaveUp', memory, reason: 'NoVisibleLog' }
   return { _tag: 'Continue', memory, intent: { _tag: 'Break', target: log.position } }
 }

@@ -31,6 +31,19 @@ it.effect('does not invent missing ingredients', () => Effect.gen(function* () {
   expect(result.goal.status).toBe('unmeasurable')
 }))
 
+it.effect('crafts a wooden pickaxe from mixed log species', () => Effect.gen(function* () {
+  const stone = Option.getOrThrow(blockIdOf('stone'))
+  const blocks = new Map<string, typeof stone>()
+  for (let x = 0; x < 16; x += 1) for (let z = 0; z < 16; z += 1) blocks.set(`${x},63,${z}`, stone)
+  const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,0'] }, spawnPose: { feetPosition: position(PositionAxis(8.5), PositionAxis(64), PositionAxis(8.5)), yawRadians: 0, pitchRadians: 0 } })
+  for (const log of ['spruce_log', 'jungle_log', 'acacia_log'] as const) yield* world.inventory.add(log, 1)
+  const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
+  const result = yield* craftWoodenPickaxe(runtime, world.chunkStore)
+  expect(result.goal.status, JSON.stringify(result.goal)).toBe('observed')
+  const storage = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)
+  expect(countPlayerStorageItem(storage.state, 'wooden_pickaxe')).toBe(1)
+}))
+
 it.effect('requires all requested logs before starting the pickaxe recipe', () => Effect.gen(function* () {
   const world = yield* makeInMemoryWorld<MobBehaviour>()
   yield* world.inventory.add('oak_log', 1)
