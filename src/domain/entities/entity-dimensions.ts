@@ -67,8 +67,8 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 export const entityHitboxDimensionsOf = (kind: EntityKind, behaviour?: unknown): EntityBodyDimensions => {
   if (!Object.hasOwn(MOB_HITBOXES, kind)) return entityDimensionsOf(kind)
   const [width, height] = MOB_HITBOXES[kind as MobKind]
-  const body = isRecord(behaviour) && behaviour._tag === 'HostileMob' ? behaviour.behaviour : behaviour
-  const animal = isRecord(body) && body._tag === 'EcosystemMob' ? body.animal : undefined
-  const scale = isRecord(animal) && typeof animal.growthTicks === 'number' && animal.growthTicks > 0 ? 0.5 : 1
+  const body = isRecord(behaviour) && behaviour['_tag'] === 'HostileMob' ? behaviour['behaviour'] : behaviour
+  const animal = isRecord(body) && body['_tag'] === 'EcosystemMob' ? body['animal'] : undefined
+  const scale = isRecord(animal) && typeof animal['growthTicks'] === 'number' && animal['growthTicks'] > 0 ? 0.5 : 1
   return { width: BlockLength(width * scale), height: BlockLength(height * scale) }
 }
