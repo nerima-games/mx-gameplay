@@ -1,0 +1,111 @@
+name: G3 S3 probe
+on:
+  push:
+    branches: [takeokunn-g3-s3-probe]
+permissions:
+  contents: read
+  packages: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '26'
+      - uses: ./.github/actions/nix-setup
+        with:
+          cachix-cache: ${{ vars.CACHIX_CACHE }}
+          cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
+      - name: Install
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          pnpm config set --location=global //npm.pkg.github.com/:_authToken "$NODE_AUTH_TOKEN"
+          nix develop --command pnpm install --frozen-lockfile
+      - name: Compare 40 runs and resume an interrupted run
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/g3-s3-probe.mjs" <<'NODE'
+          import { spawn, fork } from 'node:child_process'
+          import { cp, mkdir, readFile, unlink } from 'node:fs/promises'
+          import { join } from 'node:path'
+          import { once } from 'node:events'
+          const root = process.cwd()
+          const base = join(process.env.RUNNER_TEMP, 'g3-s3')
+          const reused = join(base, 'reused')
+          const isolated = join(base, 'isolated')
+          const reversed = join(base, 'reversed')
+          const interrupted = join(base, 'interrupted')
+          const script = join(root, 'apps/balance-simulation/g3.ts')
+          const jobs = Array.from({ length: 20 }, (_, seed) => ['shelter', 'exposed'].map(policy => ({ seed, policy }))).flat()
+          const command = async args => {
+            const child = spawn('pnpm', ['exec', 'tsx', script, ...args], { stdio: 'inherit' })
+            const [code, signal] = await once(child, 'exit')
+            if (code !== 0) throw new Error(`command failed: ${args.join(' ')}: ${signal ?? code}`)
+          }
+          await command(['run', '--out', reused, '--seed-start', '0', '--seeds', '20', '--jobs', '1'])
+          for (const dir of [isolated, reversed]) {
+            await mkdir(dir, { recursive: true })
+            await cp(join(reused, 'campaign.json'), join(dir, 'campaign.json'))
+          }
+          for (const { seed, policy } of jobs) await command(['seed', '--out', isolated, '--seed', String(seed), '--policy', policy, '--jobs', '1'])
+          const worker = out => fork(script, ['worker', '--out', out, '--jobs', '1'], { execArgv: ['--import', 'tsx'], stdio: ['ignore', 'inherit', 'inherit', 'ipc'] })
+          const child = worker(reversed)
+          for (const job of [...jobs].reverse()) {
+            const reply = await new Promise((resolve, reject) => {
+              const exit = () => { child.off('message', message); reject(new Error('reverse worker exited')) }
+              const message = value => { child.off('exit', exit); resolve(value) }
+              child.once('exit', exit)
+              child.once('message', message)
+              child.send(job)
+            })
+            if (reply !== 'done') throw new Error('reverse worker failed')
+          }
+          child.kill()
+          await once(child, 'exit')
+          const read = async (dir, { policy, seed }) => JSON.parse(await readFile(join(dir, 'seeds', policy, `${seed}.json`), 'utf8'))
+          const records = await Promise.all(jobs.map(job => read(reused, job)))
+          for (const [index, job] of jobs.entries()) for (const dir of [isolated, reversed]) {
+            const other = await read(dir, job)
+            for (const key of ['outputSha256', 'operationsSha256']) if (other[key] !== records[index][key]) throw new Error(`${key} mismatch: ${dir} ${job.policy} ${job.seed}`)
+          }
+          const counts = Object.groupBy(records, r => r.trial.status)
+          console.log('status counts', Object.fromEntries(Object.entries(counts).map(([key, values]) => [key, values.length])))
+          let matching = 0
+          for (let seed = 0; seed < 20; seed++) {
+            const a = records[seed * 2].trial.observation
+            const b = records[seed * 2 + 1].trial.observation
+            if (a.shelterOrigin === b.exposedOrigin && /^bot-\d+-t\d+-[0-9a-f]{16}$/.test(a.shelterOrigin)) matching++
+          }
+          console.log('matching origins', matching, '/ 20')
+          for (const goal of ['stone-tools', 'first-cooked-food', 'first-iron', 'bed', 'death-risk-shelter']) {
+            const relevant = goal === 'death-risk-shelter' ? records.filter(r => r.policy === 'shelter') : records
+            const reasons = relevant.map(r => goal === 'death-risk-shelter' ? r.trial.observation.shelterDeath.reason : r.trial.observation.goals[goal]?.reason).filter(reason => reason && /未実装|未検証|not implemented|not verified/i.test(reason))
+            console.log('unimplemented or unverified', goal, reasons.length, [...new Set(reasons)])
+          }
+          await cp(reused, interrupted, { recursive: true })
+          const target = jobs[0]
+          await unlink(join(interrupted, 'seeds', target.policy, `${target.seed}.json`))
+          await unlink(join(interrupted, 'seeds', target.policy, `${target.seed}.operations.json.gz`))
+          const killed = worker(interrupted)
+          killed.send(target)
+          await new Promise(resolve => setTimeout(resolve, 5000))
+          if (killed.exitCode !== null) throw new Error('worker exited before interruption')
+          killed.kill('SIGKILL')
+          await once(killed, 'exit')
+          const outcome = await readFile(join(interrupted, 'seeds', target.policy, `${target.seed}.json`)).then(() => 'saved', () => 'missing')
+          if (outcome !== 'missing') throw new Error('interrupted run was already saved')
+          await command(['run', '--out', interrupted, '--seed-start', '0', '--seeds', '20', '--jobs', '1'])
+          for (const [index, job] of jobs.entries()) {
+            const value = await read(interrupted, job)
+            for (const key of ['outputSha256', 'operationsSha256']) if (value[key] !== records[index][key]) throw new Error(`resumed ${key} mismatch`)
+            if (index > 0 && JSON.stringify(value) !== JSON.stringify(records[index])) throw new Error('completed run changed on resume')
+          }
+          console.log('40 hashes match isolated and reversed; only the interrupted run was repeated')
+          NODE
+          nix develop --command node "$RUNNER_TEMP/g3-s3-probe.mjs"
