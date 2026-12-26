@@ -1,7 +1,7 @@
 import { describe, expect, it } from '@effect/vitest'
 import { BlockAxis, blockIdOf, BlockIdSchema, EntityHealthPoints, type EntityId, EntityKind, InterpolationFraction, NonNegativeTickCount, RandomSeed, StackCount } from '@nerima-games/mc-kernel'
 import { damageAt, itemStack, PlayerStorageSnapshotSchema, ReplicatedPlayerPoseSchema, timeOfDay } from '@nerima-games/mc-sim'
-import { Effect, Option, Result, Schema } from 'effect'
+import { Deferred, Effect, Option, Result, Schema } from 'effect'
 import { interruptOf, RUN_ELEMENTS, runFullRun } from '../../apps/progression-bot/full-run.js'
 import { executeHeadless } from '../../apps/progression-bot/headless-executor.js'
 import { makeBotSession, runProgressionBot } from '../../apps/progression-bot/main.js'
@@ -9,13 +9,14 @@ import { decideIronArmor, decideSparePickaxe, decideStockMeat, keepStairs, nextE
 import { startAutopilot, type AutopilotMemory } from '../../src/autopilot/decide.js'
 import { ExplorationCount, ExplorationKey, startExploration } from '../../src/autopilot/explore.js'
 import type { AutopilotObservation } from '../../src/autopilot/observation.js'
-import { hostileMobSnapshot, type MobBehaviour } from '../../src/domain/entities/mob-frame.js'
+import { hostileMobSnapshot, initialBehaviourOfKind, type MobBehaviour } from '../../src/domain/entities/mob-frame.js'
 import { GoalStageId } from '../../src/domain/goal-catalog.js'
 import { mintEntityId } from '../../src/domain/in-memory-entity-manager.js'
 import { makeInMemoryWorld } from '../../src/domain/in-memory-world.js'
 import { makeHeadlessRuntime, type HeadlessRuntime } from '../../src/headless/runtime.js'
 import { GAMEPLAY_ENTITIES_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID, GameplayEntityRosterSchema } from '../../src/stages/gameplay-owner-registrations.js'
 import { position } from '../support/coordinate-fixtures.js'
+import { enterMob } from '../support/late-mob.js'
 
 const block = (name: Parameters<typeof blockIdOf>[0]) => Option.getOrThrow(blockIdOf(name))
 const items = (stacks: ReadonlyArray<readonly [Parameters<typeof itemStack>[0], number]>) => stacks.map(([item, count]) => Result.getOrThrow(itemStack(item, StackCount(count))))
@@ -192,6 +193,103 @@ describe('chores', () => {
     const roster = yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)
     expect(roster.state.entities.map((entity) => entity.id)).not.toContain(zombie.id)
     expect((yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints).toBeGreaterThan(8)
+  }))
+
+  it.effect('leaves the pickaxe it is making to strike at a zombie that comes', () => Effect.gen(function* () {
+    const world = yield* makeInMemoryWorld<MobBehaviour>({
+      world: { blocks: ground('dirt'), loaded: ['0,0'] },
+      inventory: items([['stone_pickaxe', 1], ['wooden_pickaxe', 1], ['crafting_table', 1], ['stick', 8], ['wooden_sword', 1]]),
+      spawnPose: { feetPosition: position(8.5, 64, 8.5), yawRadians: 0, pitchRadians: 0 },
+    })
+    const stores = { forDimension: () => world.chunkStore }
+    const real = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
+    const storage = real.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)
+    const roster = real.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)
+    // Ten blocks are left in the better pickaxe.
+    const held = yield* storage
+    yield* real.coordinator.commit({ expectedRevision: held.revision, expectedDimensions: [], changes: [{ ownerId: GAMEPLAY_PLAYER_STORAGE_OWNER_ID, state: damageAt(held.state, { _tag: 'Inventory', slotIndex: held.state.inventory.slots.findIndex((slot) => slot?.item === 'stone_pickaxe') }, 121).storage }] })
+    /** Down the staircase, enough stone for a pickaxe and a sword comes to hand. */
+    const find = Effect.gen(function* () {
+      const { revision, state } = yield* storage
+      const free = state.inventory.slots.indexOf(undefined)
+      const slots = state.inventory.slots.map((slot, index) => index === free ? items([['cobblestone', 5]])[0] : slot)
+      yield* real.coordinator.commit({ expectedRevision: revision, expectedDimensions: [], changes: [{ ownerId: GAMEPLAY_PLAYER_STORAGE_OWNER_ID, state: { ...state, inventory: { ...state.inventory, slots } } }] })
+    })
+    const events: Array<string> = []
+    let zombie: EntityId | undefined
+    let before = 20
+    const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
+      yield* real.tick(input)
+      const feet = (yield* real.observe).pose.feetPosition
+      if (events.length === 0 && feet.y < 63.5) { events.push('found'); yield* Effect.orDie(find) }
+      if (events.length === 1 && (yield* countOf(real, 'crafting_table')) === 0) {
+        events.push('met')
+        zombie = yield* enterMob(world, real, { kind: EntityKind('zombie'), feetPosition: position(feet.x - 1, Math.round(feet.y) + 1, feet.z), healthPoints: EntityHealthPoints(20), behaviour: hostileMobSnapshot(undefined) })
+      }
+      const health = zombie === undefined ? 20 : (yield* Effect.orDie(roster)).state.entities.find(({ id }) => id === zombie)?.healthPoints ?? 0
+      if ((yield* countOf(real, 'stone_pickaxe')) > 1 && !events.includes('made')) events.push('made')
+      // Daylight burns it a point at a time; a sword takes more at once.
+      if (before - health >= 2 && !events.includes('struck')) events.push('struck')
+      before = health
+    })
+    const runtime: HeadlessRuntime = Object.create(real, { tick: { value: tick, enumerable: true } })
+    expect(yield* runFullRun(runtime, stores, RandomSeed(1), { through: GoalStageId('stone-sword') })).toEqual({ _tag: 'Finished' })
+    yield* runtime.tick({ movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, sprint: false })
+    expect(events.slice(0, 3)).toEqual(['found', 'met', 'struck'])
+  }))
+
+  it.effect('goes back to the table a creeper drove it from and finishes the spare pickaxe', () => Effect.gen(function* () {
+    const blocks = new Map<string, typeof BlockIdSchema.Type>()
+    // The staircase comes out into a cave, too wide to shut a creeper out of.
+    for (let x = 0; x < 16; x += 1) for (let z = 0; z < 48; z += 1) for (let y = 52; y <= 63; y += 1) if (y < 61 || y > 62 || x < 10 || x > 14 || z < 2 || z > 45) blocks.set(`${x},${y},${z}`, block('dirt'))
+    const world = yield* makeInMemoryWorld<MobBehaviour>({
+      world: { blocks, loaded: ['0,0', '0,1', '0,2'] },
+      inventory: items([['stone_pickaxe', 1], ['wooden_pickaxe', 1], ['stone_sword', 1], ['cooked_beef', 32], ['bed', 1], ['crafting_table', 1], ['oak_log', 32]]),
+      spawnPose: { feetPosition: position(7.5, 64, 12.5), yawRadians: 0, pitchRadians: 0 },
+    })
+    yield* world.time.setTimeOfDay(InterpolationFraction(0.8))
+    const stores = { forDimension: () => world.chunkStore }
+    const real = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
+    const storage = real.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)
+    const roster = real.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)
+    /** Far from any tree the wood has run out, and ten blocks are left in the better pickaxe. */
+    const runOut = Effect.gen(function* () {
+      const { revision, state } = yield* storage
+      const left = items([['cobblestone', 3], ['stick', 2], ['crafting_table', 1]])
+      const slots = state.inventory.slots.map((slot, index) => state.inventoryDurability[index] === null && slot?.item !== 'cooked_beef' ? left.shift() : slot)
+      const slotIndex = slots.findIndex((slot) => slot?.item === 'stone_pickaxe')
+      yield* real.coordinator.commit({ expectedRevision: revision, expectedDimensions: [], changes: [{ ownerId: GAMEPLAY_PLAYER_STORAGE_OWNER_ID, state: damageAt({ ...state, inventory: { ...state.inventory, slots } }, { _tag: 'Inventory', slotIndex }, 121).storage }] })
+    })
+    const events: Array<string> = []
+    let creeper: EntityId | undefined
+    let table = { x: 0, z: 0 }
+    let deadline = Infinity
+    const over = yield* Deferred.make<void>()
+    const tick: HeadlessRuntime['tick'] = (input) => Effect.orDie(Effect.gen(function* () {
+      yield* real.tick(input)
+      const { pose: { feetPosition: feet }, tick: now } = yield* real.observe
+      if (events.length === 0 && feet.x > 10 && feet.y < 61.5) {
+        events.push('run out')
+        yield* runOut
+      } else if (events.length === 1 && (yield* countOf(real, 'crafting_table')) === 0) {
+        events.push('met')
+        table = feet
+        creeper = yield* enterMob(world, real, { kind: EntityKind('creeper'), feetPosition: position(feet.x + 2, 61, feet.z - 4), healthPoints: EntityHealthPoints(20), behaviour: initialBehaviourOfKind(EntityKind('creeper')) })
+        // What enters now is first seen a tick later, and by then the pickaxe would be made.
+        yield* real.tick({ movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, sprint: false })
+      } else if (events.length === 2 && Math.hypot(feet.x - table.x, feet.z - table.z) > 6) {
+        events.push('away')
+        deadline = now + 400
+        const { revision, state } = yield* roster
+        yield* real.coordinator.commit({ expectedRevision: revision, expectedDimensions: [], changes: [{ ownerId: GAMEPLAY_ENTITIES_OWNER_ID, state: { ...state, entities: state.entities.filter(({ id }) => id !== creeper) } }] })
+      } else if (events.length === 3 && ((yield* countOf(real, 'stone_pickaxe')) > 1 || now > deadline)) {
+        events.push(now > deadline ? 'given up' : 'made')
+        yield* Deferred.succeed(over, undefined)
+      }
+    }))
+    const runtime: HeadlessRuntime = Object.create(real, { tick: { value: tick, enumerable: true } })
+    yield* Effect.raceFirst(runFullRun(runtime, stores, RandomSeed(1), { through: GoalStageId('iron-pickaxe') }), Deferred.await(over))
+    expect(events).toEqual(['run out', 'met', 'away', 'made'])
   }))
 
   it.effect('ends the run when no shelter can be made, even on a staircase', () => Effect.gen(function* () {
