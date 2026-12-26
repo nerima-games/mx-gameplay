@@ -23,7 +23,7 @@ const SHEEP_LIMIT = 7000
 const DECISION_LIMIT = 20_000
 class StopPrefix {}
 
-export const runBalanceSeed = (seed: number, policy: PolicyShard['policy'], onWatch: (watch: GoalWatch) => void = () => {}) => Effect.gen(function* () {
+export const runBalanceSeed = (seed: number, policy: PolicyShard['policy'], onWatch: (watch: GoalWatch) => void) => Effect.gen(function* () {
   const random = RandomSeed(seed)
   const noise = Result.getOrThrow(NoiseSeed.result(seed))
   const world = yield* makeGeneratedWorld<MobBehaviour>({ seed, chunkCapacity: ChunkCapacity(4096) })
