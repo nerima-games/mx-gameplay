@@ -82,6 +82,25 @@ describe('inventory selection', () => {
     expect(yield* executeHeadless(runtime, stores, { _tag: 'Select', location: { _tag: 'Inventory', slotIndex: 0 } }, makeExecutorState())).toEqual({ _tag: 'Failed', reason: 'NoRoom' })
     expect(yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)).toEqual(before)
   }))
+  it.effect('puts on a piece of armor with the wear it has, and only one', () => Effect.gen(function* () {
+    const world = yield* makeInMemoryWorld<MobBehaviour>()
+    yield* world.inventory.setSlot(0, Result.getOrThrow(itemStack('iron_helmet', 1)))
+    yield* world.inventory.setSlot(1, Result.getOrThrow(itemStack('iron_helmet', 1)))
+    yield* world.inventory.setSlot(2, Result.getOrThrow(itemStack('stone', 1)))
+    const stores = { forDimension: () => world.chunkStore }
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
+    const snapshot = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)
+    const worn = damageAt(snapshot.state, { _tag: 'Inventory', slotIndex: 0 }, 5).storage
+    yield* runtime.coordinator.commit({ expectedRevision: snapshot.revision, expectedDimensions: [], changes: [{ ownerId: GAMEPLAY_PLAYER_STORAGE_OWNER_ID, state: worn }] })
+    const equip = (slotIndex: number) => executeHeadless(runtime, stores, { _tag: 'Equip', location: { _tag: 'Inventory', slotIndex } })
+    expect(yield* equip(0)).toEqual({ _tag: 'Completed' })
+    const after = (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)).state
+    expect(after.equipment.slots.head).toMatchObject({ item: 'iron_helmet', durability: worn.inventoryDurability[0] })
+    expect(after.inventory.slots[0]).toBeUndefined()
+    for (const refused of [0, 1, 2]) expect(yield* equip(refused)).toEqual({ _tag: 'Failed', reason: 'Unavailable' })
+    expect((yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)).state).toEqual(after)
+  }))
+
   it.effect('preserves snapshot failures and rejects equipment selections', () => Effect.gen(function* () {
     const world = yield* makeInMemoryWorld<MobBehaviour>()
     const stores = { forDimension: () => world.chunkStore }
@@ -90,5 +109,7 @@ describe('inventory selection', () => {
     const cause = new ReplicatedOwnerUnknown({ ownerId: GAMEPLAY_PLAYER_STORAGE_OWNER_ID })
     const broken = { ...runtime, coordinator: { ...runtime.coordinator, snapshot: () => Effect.fail(cause) } }
     expect(yield* executeHeadless(broken, stores, { _tag: 'Select', location: { _tag: 'Inventory', slotIndex: 0 } })).toEqual({ _tag: 'Failed', reason: 'Unavailable', cause })
+    expect(yield* executeHeadless(runtime, stores, { _tag: 'Equip', location: { _tag: 'Equipment', slot: 'head' } })).toEqual({ _tag: 'Failed', reason: 'Unavailable' })
+    expect(yield* executeHeadless(broken, stores, { _tag: 'Equip', location: { _tag: 'Inventory', slotIndex: 0 } })).toEqual({ _tag: 'Failed', reason: 'Unavailable', cause })
   }))
 })

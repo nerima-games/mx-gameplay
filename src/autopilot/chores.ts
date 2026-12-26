@@ -58,6 +58,7 @@ const COVER_ACTIONS = 40
 const CLEAR_STEPS = 4
 const REST_TICKS = 20
 const TICKS_PER_SECOND = 20
+const FURNACE_STONES = 8
 const ARRIVED = 1
 /** Enough to swim back across a lake a day's search has led over. */
 const RETURN_WALKS = 16
@@ -72,6 +73,19 @@ const stoneSwordGrid = Result.getOrThrow(craftGrid(1, 3, ['cobblestone', 'cobble
 const powderGrid = Result.getOrThrow(craftGrid(1, 1, ['blaze_rod']))
 const eyeGrid = Result.getOrThrow(craftGrid(2, 1, ['ender_pearl', 'blaze_powder']))
 const furnaceGrid = Result.getOrThrow(craftGrid(3, 3, ['cobblestone', 'cobblestone', 'cobblestone', 'cobblestone', undefined, 'cobblestone', 'cobblestone', 'cobblestone', 'cobblestone']))
+
+type ArmorPiece = Readonly<{ slot: 'chest' | 'legs' | 'head' | 'feet'; item: ItemType; ingots: number; grid: typeof stonePickaxeGrid }>
+/** What is worn, in the order it is made: two pieces to a load of ore, those that keep off the most first. */
+const ARMOR: ReadonlyArray<ReadonlyArray<ArmorPiece>> = [
+  [
+    { slot: 'chest', item: 'iron_chestplate', ingots: 8, grid: Result.getOrThrow(craftGrid(3, 3, ['iron_ingot', undefined, 'iron_ingot', 'iron_ingot', 'iron_ingot', 'iron_ingot', 'iron_ingot', 'iron_ingot', 'iron_ingot'])) },
+    { slot: 'legs', item: 'iron_leggings', ingots: 7, grid: Result.getOrThrow(craftGrid(3, 3, ['iron_ingot', 'iron_ingot', 'iron_ingot', 'iron_ingot', undefined, 'iron_ingot', 'iron_ingot', undefined, 'iron_ingot'])) },
+  ],
+  [
+    { slot: 'head', item: 'iron_helmet', ingots: 5, grid: Result.getOrThrow(craftGrid(3, 2, ['iron_ingot', 'iron_ingot', 'iron_ingot', 'iron_ingot', undefined, 'iron_ingot'])) },
+    { slot: 'feet', item: 'iron_boots', ingots: 4, grid: Result.getOrThrow(craftGrid(3, 2, ['iron_ingot', undefined, 'iron_ingot', 'iron_ingot', undefined, 'iron_ingot'])) },
+  ],
+]
 
 const burnSecs = (fuel: string) => Number(Option.getOrThrow(Arr.findFirst(VANILLA_FUEL_RULES, (rule) => rule.fuel === fuel)).burnTimeSecs)
 const cookSecs = (input: string) => Number(Option.getOrThrow(Arr.findFirst(VANILLA_SMELTING_RECIPES, (recipe) => recipe.input === input)).cookTimeSecs)
@@ -159,10 +173,10 @@ const holding = (memory: AutopilotMemory, observation: AutopilotObservation, ite
   return selected === item ? undefined : continueWith(memory, { _tag: 'Select', location: { _tag: 'Inventory', slotIndex: slots.findIndex((slot) => slot?.item === item) } })
 }
 
-const nearestSeen = (observation: AutopilotObservation, type: string): AutopilotObservation['blocks'][number] | undefined => {
+const nearestSeen = (observation: AutopilotObservation, ...types: ReadonlyArray<string>): AutopilotObservation['blocks'][number] | undefined => {
   const feet = observation.pose.feetPosition
   const away = ({ position: at }: AutopilotObservation['blocks'][number]) => Math.hypot(at.x + 0.5 - feet.x, at.z + 0.5 - feet.z)
-  return observation.blocks.filter((block) => Result.getOrThrow(blockTypeOfId(block.block)) === type).sort((a, b) => away(a) - away(b))[0]
+  return observation.blocks.filter((block) => types.includes(Result.getOrThrow(blockTypeOfId(block.block)))).sort((a, b) => away(a) - away(b))[0]
 }
 
 /** Put a held station down on a floor block next to the player that nothing stands on. */
@@ -201,7 +215,7 @@ export const wantsSparePickaxe = (observation: AutopilotObservation): boolean =>
   return wood >= (count(observation, 'stick') < 2 ? 2 : 0) + (count(observation, 'crafting_table') === 0 && nearestSeen(observation, 'crafting_table') === undefined ? 4 : 0)
 }
 
-/** Make a stone tool that takes this many sticks, putting a table down where there is none. */
+/** Make a thing at a table that takes this many sticks, putting a table down where there is none. */
 const makeTool = (memory: AutopilotMemory, observation: AutopilotObservation, grid: typeof stonePickaxeGrid, sticks: number): AutopilotDecision => {
   const planks = count(observation, 'oak_planks')
   if (count(observation, 'stick') < sticks) return planks >= 2 ? continueWith(memory, { _tag: 'Craft', grid: sticksGrid }) : logsToPlanks(memory, observation)
@@ -246,42 +260,26 @@ export const decideEat: Chore = (memory, observation) => {
 }
 
 /**
- * Hunt until the meat in hand makes up the stock, then cook it one kind at a
- * time, a whole stack in one go.
+ * Take a load through the nearest furnace, made or put down where there is none:
+ * all there is of the input, up to a limit, what that burns, the wait, and the
+ * yield. `limit` stands for the load as well once its size is not known any more.
  */
-const stockMeat = (stock: MeatCount): Chore => (memory, observation) => {
-  const gaveUp = (reason: 'NoVisibleAnimal' | 'NoVisibleStone'): AutopilotDecision => ({ _tag: 'GaveUp', memory, reason })
-  if (memory.smeltPhase === undefined && cookedMeat(observation) >= stock) return { _tag: 'Finished', memory }
-  const feet = observation.pose.feetPosition
-  const held = RAW_MEATS.reduce((sum, item) => sum + count(observation, item), 0)
-  if (memory.smeltPhase === undefined && cookedMeat(observation) + held < stock) {
-    const animal = observation.entities
-      .filter((entity) => ANIMALS.includes(entity.kind))
-      .sort((a, b) => Math.hypot(a.position.x - feet.x, a.position.z - feet.z) - Math.hypot(b.position.x - feet.x, b.position.z - feet.z))[0]
-    if (animal === undefined) return gaveUp('NoVisibleAnimal')
-    const weapon = (['iron_sword', 'stone_sword'] as const).find((item) => count(observation, item) > 0)
-    return (weapon === undefined ? undefined : holding(memory, observation, weapon)) ?? continueWith(memory, { _tag: 'Attack', target: animal.id })
-  }
+const smeltLoad = (memory: AutopilotMemory, observation: AutopilotObservation, input: ItemType, limit: number): AutopilotDecision => {
   const furnace = nearestSeen(observation, 'furnace')
   if (furnace === undefined) {
-    if (count(observation, 'furnace') === 0) {
-      const table = nearestSeen(observation, 'crafting_table')
-      return table !== undefined && count(observation, 'cobblestone') >= 8 ? continueWith(memory, { _tag: 'Craft', grid: furnaceGrid, station: table.position }) : gaveUp('NoVisibleStone')
-    }
-    return placeBeside(memory, observation, 'furnace')
+    if (count(observation, 'furnace') > 0) return placeBeside(memory, observation, 'furnace')
+    const table = nearestSeen(observation, 'crafting_table')
+    return table !== undefined && count(observation, 'cobblestone') >= FURNACE_STONES ? continueWith(memory, { _tag: 'Craft', grid: furnaceGrid, station: table.position }) : { _tag: 'GaveUp', memory, reason: 'NoVisibleStone' }
   }
   const station = furnace.position
   const exploration = memory.exploration
   const batch = exploration?.batch
   if (memory.smeltPhase === undefined) {
-    // Short of cooked meat yet not short of meat in all, so some of it is raw.
-    const raw = RAW_MEATS.find((item) => count(observation, item) > 0)!
-    const load = count(observation, raw)
+    const load = Math.min(count(observation, input), limit)
     const next: AutopilotMemory = { ...memory, smeltPhase: 'fuel', ...(exploration === undefined ? {} : { exploration: { ...exploration, batch: ExplorationCount(load) } }) }
-    return continueWith(next, { _tag: 'Smelt', station, operation: { _tag: 'InsertInput', item: raw, count: StackCount(load) } })
+    return continueWith(next, { _tag: 'Smelt', station, operation: { _tag: 'InsertInput', item: input, count: StackCount(load) } })
   }
-  // Without the size of the load, cook for the largest one a stock can need.
-  const secs = (batch ?? stock) * cookSecs('beef')
+  const secs = (batch ?? limit) * cookSecs(input)
   if (memory.smeltPhase === 'fuel') {
     const coal = Math.floor(secs / burnSecs('coal')) + 1, planks = Math.floor(secs / burnSecs('oak_planks')) + 1
     const fuel = count(observation, 'coal') >= coal ? { item: 'coal', count: coal } as const : count(observation, 'oak_planks') >= planks ? { item: 'oak_planks', count: planks } as const : undefined
@@ -293,9 +291,47 @@ const stockMeat = (stock: MeatCount): Chore => (memory, observation) => {
   return continueWith(collected, { _tag: 'Smelt', station, operation: { _tag: 'CollectOutput' } })
 }
 
+/**
+ * Hunt until the meat in hand makes up the stock, then cook it one kind at a
+ * time, a whole stack in one go.
+ */
+const stockMeat = (stock: MeatCount): Chore => (memory, observation) => {
+  if (memory.smeltPhase === undefined && cookedMeat(observation) >= stock) return { _tag: 'Finished', memory }
+  const feet = observation.pose.feetPosition
+  const held = RAW_MEATS.reduce((sum, item) => sum + count(observation, item), 0)
+  if (memory.smeltPhase === undefined && cookedMeat(observation) + held < stock) {
+    const animal = observation.entities
+      .filter((entity) => ANIMALS.includes(entity.kind))
+      .sort((a, b) => Math.hypot(a.position.x - feet.x, a.position.z - feet.z) - Math.hypot(b.position.x - feet.x, b.position.z - feet.z))[0]
+    if (animal === undefined) return { _tag: 'GaveUp', memory, reason: 'NoVisibleAnimal' }
+    const weapon = (['iron_sword', 'stone_sword'] as const).find((item) => count(observation, item) > 0)
+    return (weapon === undefined ? undefined : holding(memory, observation, weapon)) ?? continueWith(memory, { _tag: 'Attack', target: animal.id })
+  }
+  // Once a load is in the furnace there may be none left in hand; all of them cook alike.
+  return smeltLoad(memory, observation, RAW_MEATS.find((item) => count(observation, item) > 0) ?? 'beef', Math.max(stock, held))
+}
+
 export const decideStockMeat: Chore = stockMeat(MeatCount(MEAT_STOCK))
 
 export const decideStockNetherMeat: Chore = stockMeat(MeatCount(NETHER_MEAT_STOCK))
+
+/** Mine, smelt and put on a suit of iron, two pieces at a time. */
+export const decideIronArmor: Chore = (memory, observation) => {
+  const worn = observation.storage.equipment.slots
+  const pieces = ARMOR.map((pair) => pair.filter(({ slot }) => worn[slot] === null)).find((pair) => pair.length > 0)
+  if (pieces === undefined) return { _tag: 'Finished', memory }
+  const made = observation.storage.inventory.slots.findIndex((slot) => pieces.some(({ item }) => item === slot?.item))
+  if (made >= 0) return continueWith(memory, { _tag: 'Equip', location: { _tag: 'Inventory', slotIndex: made } })
+  const short = pieces.reduce((sum, { ingots }) => sum + ingots, 0) - count(observation, 'iron_ingot')
+  if (memory.smeltPhase === undefined && count(observation, 'raw_iron') < short) {
+    const ore = nearestSeen(observation, 'iron_ore', 'deepslate_iron_ore')
+    if (ore === undefined) return { _tag: 'GaveUp', memory, reason: 'NoVisibleOre' }
+    return holding(memory, observation, count(observation, 'stone_pickaxe') > 0 ? 'stone_pickaxe' : 'iron_pickaxe') ?? continueWith(memory, { _tag: 'Break', target: ore.position })
+  }
+  if (memory.smeltPhase === undefined && short <= 0) return makeTool(memory, observation, pieces[0]!.grid, 0)
+  const furnace = nearestSeen(observation, 'furnace') !== undefined || count(observation, 'furnace') > 0
+  return furnace || count(observation, 'cobblestone') < FURNACE_STONES ? smeltLoad(memory, observation, 'raw_iron', short) : makeTool(memory, observation, furnaceGrid, 0)
+}
 
 /** Eat or wait until fed and healed; undefined once that is done or can get no further. */
 const mend = (memory: AutopilotMemory, observation: AutopilotObservation, ticks: NonNegativeTickCount): AutopilotDecision | undefined => {
