@@ -14,6 +14,9 @@ const LEAN_DISTANCES = [0.6, 0.35] as const
 const LEAN_RANGE = 1.6
 const LEAN_TICK_LIMIT = 10
 const WALK_BLOCKS_PER_TICK = 0.2
+/** This near the middle of its cell, the 0.6 wide body hits its head on nothing beside it. */
+const CLEAR_DISTANCE = 0.15
+const CENTRE_TICK_LIMIT = 10
 /** More than one jump takes. */
 const JUMP_TICK_LIMIT = 20
 const STRAIGHT_DOWN = -Math.PI / 2
@@ -39,6 +42,15 @@ export const placeHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegist
   const inOwnCell = intent.target.x === Math.floor(feet.x) && intent.target.y === Math.floor(feet.y) && intent.target.z === Math.floor(feet.z)
   let found = false
   if (inOwnCell) {
+    const ground = yield* store.getBlock(blockPosition(intent.target.x, BlockAxis(intent.target.y - 1), intent.target.z))
+    for (let tick = 0; ground._tag === 'Block' && ground.block !== 0 && tick < CENTRE_TICK_LIMIT; tick += 1) {
+      const { x, z } = yield* position
+      const dx = intent.target.x + 0.5 - x, dz = intent.target.z + 0.5 - z
+      const off = Math.hypot(dx, dz)
+      if (off <= CLEAR_DISTANCE) break
+      const centred = yield* Effect.result(runtime.tick({ ...idle, movement: { forward: Math.min(1, off / WALK_BLOCKS_PER_TICK), strafe: 0 }, viewpoint: { yawRadians: Math.atan2(-dx, -dz), pitchRadians: STRAIGHT_DOWN } }))
+      if (Result.isFailure(centred)) return { _tag: 'Failed', reason: 'Blocked', cause: centred.failure } as const
+    }
     // Jump, and put it underfoot on the way.
     for (let tick = 0; !found && tick < JUMP_TICK_LIMIT; tick += 1) {
       const jumped = yield* Effect.result(runtime.tick({ ...idle, jump: true, viewpoint: { yawRadians: 0, pitchRadians: STRAIGHT_DOWN } }))
