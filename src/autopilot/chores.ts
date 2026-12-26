@@ -181,7 +181,7 @@ const holding = (memory: AutopilotMemory, observation: AutopilotObservation, ite
 const nearestSeen = (observation: AutopilotObservation, ...types: ReadonlyArray<string>): AutopilotObservation['blocks'][number] | undefined => {
   const feet = observation.pose.feetPosition
   const away = ({ position: at }: AutopilotObservation['blocks'][number]) => Math.hypot(at.x + 0.5 - feet.x, at.z + 0.5 - feet.z)
-  return observation.blocks.filter((block) => types.includes(Result.getOrThrow(blockTypeOfId(block.block)))).sort((a, b) => away(a) - away(b))[0]
+  return observation.blocks.filter((block) => types.includes(String(Result.getOrThrow(blockTypeOfId(block.block))))).sort((a, b) => away(a) - away(b))[0]
 }
 
 /** Put a held station down on a floor block next to the player that nothing stands on. */
