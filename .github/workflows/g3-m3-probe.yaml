@@ -1,0 +1,110 @@
+name: G3 M3 probe
+
+on:
+  push:
+    branches: [takeokunn-g3-m3-probe]
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        seed: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+        policy: [shelter, exposed]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '26'
+          cache: pnpm
+      - uses: ./.github/actions/nix-setup
+        with:
+          cachix-cache: ${{ vars.CACHIX_CACHE }}
+          cachix-auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
+      - name: Configure package authentication
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: pnpm config set --location=global //npm.pkg.github.com/:_authToken "$NODE_AUTH_TOKEN"
+      - run: nix develop --command pnpm install --frozen-lockfile
+      - name: Measure seed
+        env:
+          PROBE_SEED: ${{ matrix.seed }}
+          PROBE_POLICY: ${{ matrix.policy }}
+        run: |
+          mkdir -p results
+          test "$(git diff --name-only HEAD^ HEAD)" = '.github/workflows/g3-m3-probe.yaml'
+          export PROBE_CODE_COMMIT="$(git rev-parse HEAD^)"
+          export PROBE_WORKFLOW_COMMIT="$(git rev-parse HEAD)"
+          nix develop --command pnpm exec tsx -e '
+            import { Effect } from "effect";
+            import { writeFile } from "node:fs/promises";
+            import { runBalanceSeed } from "./apps/balance-simulation/seed-run.ts";
+            import { measurePolicySeed } from "./scripts/balance/policy-run.ts";
+            const seed = Number(process.env.PROBE_SEED);
+            const policy = process.env.PROBE_POLICY;
+            if (!Number.isSafeInteger(seed) || seed < 0 || seed >= 20 || (policy !== "shelter" && policy !== "exposed")) throw new Error("invalid matrix");
+            void measurePolicySeed(seed, policy, Effect.runPromise, runBalanceSeed).then((result) => writeFile(`results/${policy}-${seed}.json`, JSON.stringify({seed, policy, codeCommit: process.env.PROBE_CODE_COMMIT, workflowCommit: process.env.PROBE_WORKFLOW_COMMIT, result}) + "\n", {flag: "wx"}));
+          '
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: g3-m3-${{ matrix.policy }}-${{ matrix.seed }}
+          path: results/*.json
+          if-no-files-found: error
+
+  aggregate:
+    if: always()
+    needs: measure
+    runs-on: ubuntu-latest
+    steps:
+      - run: mkdir -p results
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        continue-on-error: true
+        with:
+          pattern: g3-m3-*
+          path: results
+          merge-multiple: true
+      - name: Aggregate status and hashes
+        run: |
+          node --input-type=module <<'NODE'
+          import { readdir, readFile, appendFile } from 'node:fs/promises';
+          const files = await readdir('results');
+          const results = await Promise.all(files.map(async (file) => JSON.parse(await readFile(`results/${file}`, 'utf8'))));
+          const counts = {};
+          const commits = [...new Set(results.map((item) => item.codeCommit))];
+          const workflowCommits = [...new Set(results.map((item) => item.workflowCommit))];
+          const pairs = [];
+          let invalid = results.length !== 40 || commits.length !== 1 || workflowCommits.length !== 1;
+          for (const policy of ['shelter', 'exposed']) {
+            counts[policy] = {};
+            for (let seed = 0; seed < 20; seed++) {
+              const found = results.filter((item) => item.seed === seed && item.policy === policy);
+              if (found.length !== 1 || found[0].result.seed !== seed) { invalid = true; continue; }
+              const status = found[0].result.status;
+              counts[policy][status] = (counts[policy][status] ?? 0) + 1;
+            }
+          }
+          for (let seed = 0; seed < 20; seed++) {
+            const shelter = results.find((item) => item.seed === seed && item.policy === 'shelter')?.result;
+            const exposed = results.find((item) => item.seed === seed && item.policy === 'exposed')?.result;
+            const shelterHash = shelter?.observation.shelterOrigin;
+            const exposedHash = exposed?.observation.exposedOrigin;
+            const equal = typeof shelterHash === 'string' && /^bot-\d+-t\d+-[0-9a-f]{16}$/.test(shelterHash) && shelterHash === exposedHash;
+            if (!equal) invalid = true;
+            pairs.push({seed, shelterHash, exposedHash, equal, shelterStatus: shelter?.status, exposedStatus: exposed?.status, shelterDamage: shelter?.observation.damageBeforeDusk, exposedDamage: exposed?.observation.damageBeforeDusk});
+          }
+          const report = JSON.stringify({count: results.length, commits, workflowCommits, counts, pairs}, null, 2);
+          console.log(report);
+          await appendFile(process.env.GITHUB_STEP_SUMMARY, `\`\`\`json\n${report}\n\`\`\`\n`);
+          if (invalid) process.exitCode = 1;
+          NODE
