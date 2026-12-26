@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { aggregateCampaign, openCampaign, readOperations, readRun, runCampaign, saveRun, type CampaignMetadata, type Job, type RunMetrics, type TrialEntry } from '../scripts/balance/campaign.js'
+import { workerPool } from '../scripts/balance/campaign-cli.js'
 
 const metadata: CampaignMetadata = {
   schemaVersion: 1, start: 5, end: 9, commit: 'a'.repeat(40), version: '1.0.0', lockfileSha256: 'b', dependencies: { effect: '4.0.5' }, nodeVersion: 'v24.0.0', platform: 'linux', arch: 'x64', cpus: 4,
@@ -143,4 +144,38 @@ it('starts no further runs once the campaign itself fails', async () => {
   // Long enough for a worker that was not stopped to take the remaining jobs.
   await new Promise((resolve) => { setTimeout(resolve, 500) })
   expect(started).toHaveLength(2)
+})
+
+it('reuses a worker and replaces it after a crash', async () => {
+  const script = join(root, 'worker.cjs')
+  const log = join(root, 'workers')
+  await writeFile(script, `const fs = require('node:fs');
+process.on('message', job => {
+  fs.appendFileSync(process.argv[4], process.pid + ':' + job.seed + '\\n');
+  if (job.seed === 7) process.exit(1);
+  if (job.seed === 9) return;
+  process.send('done');
+});`)
+  const pool = workerPool(script, log, 1)
+  try {
+    await pool.execute({ policy: 'shelter', seed: 5 }, signal)
+    await pool.execute({ policy: 'exposed', seed: 6 }, signal)
+    await expect(pool.execute({ policy: 'shelter', seed: 7 }, signal)).rejects.toThrow('seed worker ended')
+    await pool.execute({ policy: 'shelter', seed: 7 + 1 }, signal)
+    const rows = (await readFile(log, 'utf8')).trim().split('\n').map((row) => row.split(':'))
+    expect(rows.map((row) => row[1])).toEqual(['5', '6', '7', '8'])
+    expect(rows[0]?.[0]).toBe(rows[1]?.[0])
+    expect(rows[1]?.[0]).toBe(rows[2]?.[0])
+    expect(rows[3]?.[0]).not.toBe(rows[2]?.[0])
+    const controller = new AbortController()
+    const interrupted = pool.execute({ policy: 'exposed', seed: 9 }, controller.signal)
+    controller.abort()
+    await expect(interrupted).rejects.toThrow('campaign interrupted')
+    for (let seed = 10; seed < 51; seed += 1) await pool.execute({ policy: 'shelter', seed }, signal)
+    const later = (await readFile(log, 'utf8')).trim().split('\n').slice(-41).map((row) => row.split(':')[0])
+    expect(new Set(later.slice(0, 40)).size).toBe(1)
+    expect(later[40]).not.toBe(later[39])
+  } finally {
+    pool.close()
+  }
 })
