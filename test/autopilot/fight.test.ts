@@ -327,7 +327,7 @@ describe('meeting a creeper on a staircase', () => {
     const slots = [...emptySlots()]
     slots[0] = Result.getOrThrow(itemStack('cobblestone', StackCount(8)))
     const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,0'] }, inventory: slots, spawnPose: { feetPosition: position(5.5 + step, 64 - step, 8.5), yawRadians: 0, pitchRadians: 0 } })
-    const creeper = yield* world.entities.spawn({ kind: EntityKind('creeper'), feetPosition: position(creeperX, 64, 8.5), healthPoints: EntityHealthPoints(20), behaviour: hostileMobSnapshot(undefined) })
+    const creeper = yield* world.entities.spawn({ kind: EntityKind('creeper'), feetPosition: position(creeperX, 64, 8.5), healthPoints: EntityHealthPoints(20), behaviour: initialBehaviourOfKind(EntityKind('creeper')) })
     const stores = { forDimension: () => world.chunkStore }
     const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
     const start = { pose: (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)).state.pose, tick: (yield* runtime.observe).tick }

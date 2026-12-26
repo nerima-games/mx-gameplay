@@ -221,8 +221,8 @@ describe('chores', () => {
         zombie = (yield* world.entities.spawn({ kind: EntityKind('zombie'), feetPosition: position(feet.x - 1, 64, feet.z), healthPoints: EntityHealthPoints(20), behaviour: hostileMobSnapshot(undefined) })).id
       }
       const health = zombie === undefined ? 20 : (yield* Effect.orDie(roster)).state.entities.find(({ id }) => id === zombie)?.healthPoints ?? 0
-      if (health < 20 && !events.includes('struck')) events.push('struck')
       if ((yield* countOf(real, 'stone_pickaxe')) > 0 && !events.includes('made')) events.push('made')
+      if (health < 20 && !events.includes('struck')) events.push('struck')
     })
     const runtime: HeadlessRuntime = Object.create(real, { tick: { value: tick, enumerable: true } })
     expect(yield* runFullRun(runtime, stores, RandomSeed(1), { through: GoalStageId('stone-pickaxe') })).toEqual({ _tag: 'Finished' })

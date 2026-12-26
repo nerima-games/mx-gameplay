@@ -471,9 +471,9 @@ describe('chore decisions', () => {
     expect(wantsSparePickaxe(holding([100], [...kit, ...filler(3)]))).toBe(false)
     expect(wantsSparePickaxe(holding([10], [...kit, ...filler(3)]))).toBe(true)
     const ready: Stacks = [['cobblestone', 3], ['stick', 2], ['crafting_table', 1]]
-    expect(wantsSparePickaxe(holding([100], [...ready, ...filler(0)]))).toBe(true)
-    expect(wantsSparePickaxe(holding([100], [...ready, ...filler(0).slice(1)]))).toBe(true)
-    expect(wantsSparePickaxe(holding([100], [...ready, ...filler(0).slice(1), ['dirt', 64]]))).toBe(false)
+    // One more stack than the kit, so this leaves one slot free and then none.
+    expect(wantsSparePickaxe(holding([100], [...ready, ...filler(2)]))).toBe(true)
+    expect(wantsSparePickaxe(holding([100], [...ready, ...filler(1)]))).toBe(false)
   })
 
   it('keeps the stone for a pickaxe back from the floors it lays, unless there is no time for that', () => {
