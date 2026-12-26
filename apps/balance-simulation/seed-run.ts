@@ -73,6 +73,10 @@ export const runBalanceSeed = (seed: number, policy: PolicyShard['policy'], onWa
     } else reasons[goal] = `${name}: interrupted at dusk, death, or sheep search limit`
   })
   yield* stage('stone-pickaxe', 'stone-tools', false)
+  if (reasons['stone-tools'] !== undefined) {
+    reasons['first-log'] = reasons['stone-tools']
+    reasons['wooden-pickaxe'] = reasons['stone-tools']
+  }
   yield* stage('cook-meat', 'first-cooked-food', false)
   yield* stage('shelter-or-bed', 'bed', true)
   yield* stage('smelt-iron', 'first-iron', false)
