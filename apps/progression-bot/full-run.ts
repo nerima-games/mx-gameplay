@@ -363,8 +363,6 @@ export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi
       } else if (interrupt === 'eat') {
         const eaten = yield* attempt(meal, decideEat)
         if (eaten.result._tag === 'GaveUp') return { _tag: 'GaveUp', reason: eaten.result.reason, element }
-        // Measurement only: hiding until healed, against going on at once.
-        if (process.env['GR3E_HIDE'] === '1' && eaten.result._tag === 'Finished') yield* attempt(meal, decideHoleUp())
         memory = resumeElement(interrupted, memory)
       } else if (interrupt === 'retreat') {
         yield* attempt(objective, decideRetreat(interrupted.exploration!.stairs!.heading), { exploring: false })

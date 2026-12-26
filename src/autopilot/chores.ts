@@ -3,7 +3,7 @@
  * from danger. Each is a pure decision in the shape of `decideAutopilot`, so the
  * exploring layer can search and retry for it too.
  */
-import { headOnly, inForce } from '../probe.js'
+import { inForce } from '../probe.js'
 import { BlockAxis, NonNegativeTickCount, PositionAxis, SimulationTick, StackCount, blockPosition, blockTypeOfId, position, type ItemType } from '@nerima-games/mc-kernel'
 import { VANILLA_FUEL_RULES, VANILLA_SMELTING_RECIPES, craftGrid } from '@nerima-games/mc-sim'
 import { EntityKind } from '@nerima-games/mc-sim'
@@ -388,7 +388,7 @@ export const decideHoleUp = (stay: NonNegativeTickCount = NonNegativeTickCount(0
     const selected = memory.selected?._tag === 'Inventory' ? observation.storage.inventory.slots[memory.selected.slotIndex]?.item : undefined
     const solid = (cx: number, cy: number, cz: number) => observation.blocks.some(({ position: at }) => at.x === cx && at.y === cy && at.z === cz)
     if (hole === undefined) {
-      const heading = HEADINGS.findIndex(([dx, dz], index) => (headOnly || solid(x + dx, y, z + dz)) && solid(x + dx, y + 1, z + dz) && tunnelStep(observation, index as Heading, selected)._tag === 'Act')
+      const heading = HEADINGS.findIndex(([dx, dz], index) => solid(x + dx, y, z + dz) && solid(x + dx, y + 1, z + dz) && tunnelStep(observation, index as Heading, selected)._tag === 'Act')
       if (heading < 0 || FILL.reduce((sum, item) => sum + count(observation, item), 0) < DOORWAY_BLOCKS) return { _tag: 'Finished', memory }
       hole = { x, z, heading: heading as Heading }
     }
