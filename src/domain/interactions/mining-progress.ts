@@ -1,6 +1,7 @@
 import {
   blockPositionKeyOf,
   FixedDurationSecs,
+  satisfiesHarvestTier,
   type BlockId,
   propertyOfBlockId,
   type BlockPosition,
