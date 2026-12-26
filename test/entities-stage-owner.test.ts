@@ -2933,6 +2933,25 @@ describe('entities stage owner-backed MobSimulation', () => {
     expect(await Effect.runPromise(drainGameplayEntityStageFaults(harness.state))).toStrictEqual([])
   })
 
+  it('advances dry squid time and clears it in water', async () => {
+    const squid = (id: string, x: number): MobEntity => ({
+      id: EntityId(id), kind: EntityKind('squid'), feetPosition: position(PositionAxis(x), PositionAxis(64), PositionAxis(4)),
+      healthPoints: EntityHealthPoints(10), dimension: 'overworld',
+      behaviour: { ...initialEcosystemMobState(), squidDryTicks: NonNegativeTickCount(10) },
+    })
+    const dry = squid('test:dry-squid', 8)
+    const wet = squid('test:wet-squid', 4)
+    const harness = await Effect.runPromise(makeHarness({
+      entities: [dry, wet], blocks: [[blockPosition(BlockAxis(4), BlockAxis(64), BlockAxis(4)), Option.getOrThrow(blockIdOf('water'))]],
+    }))
+
+    await harness.run(makeDeltaTimeSecs(0.05))
+
+    const roster = await Effect.runPromise(strictRoster(harness.coordinator))
+    expect(roster.state.entities.find(({ id }) => id === dry.id)?.behaviour).toMatchObject({ squidDryTicks: 11 })
+    expect(roster.state.entities.find(({ id }) => id === wet.id)?.behaviour).toMatchObject({ squidDryTicks: 0 })
+  })
+
   it('keeps undead protected when their chunk and skylight are unavailable', async () => {
     const lightReads: Array<Readonly<{ x: number; y: number; z: number }>> = []
     const skeleton: MobEntity = {
