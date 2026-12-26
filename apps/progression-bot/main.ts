@@ -1,7 +1,7 @@
-import { EntityId, EntityKind, NonNegativeTickCount, RandomSeed, WorldPositionSchema } from '@nerima-games/mc-kernel'
+import { BlockAxis, blockPosition, blockTypeOfId, EntityId, EntityKind, NonNegativeTickCount, RandomSeed, WorldPositionSchema } from '@nerima-games/mc-kernel'
 import { PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, type WorldCommitCoordinatorError } from '@nerima-games/mc-sim'
 import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
-import { Effect, Schema } from 'effect'
+import { Effect, Result, Schema } from 'effect'
 import { decideAutopilot, startAutopilot, type AutopilotDecision, type AutopilotMemory, type AutopilotObjective } from '../../src/autopilot/decide.js'
 import { decideExploring } from '../../src/autopilot/explore.js'
 import type { AutopilotOutcome } from '../../src/autopilot/intent.js'
@@ -10,6 +10,11 @@ import type { HeadlessRuntime } from '../../src/headless/runtime.js'
 import { GAMEPLAY_ENTITIES_OWNER_ID, GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID, GameplayEntityRosterSchema } from '../../src/stages/gameplay-owner-registrations.js'
 import { executeHeadless, makeExecutorState, type ExecutorState } from './headless-executor.js'
 import { inventoryGoals } from '../../src/stages/goal-observation.js'
+
+/** Probe only: keep the head and the tail of what was decided. */
+const lines: Array<string> = []
+export const trace = (line: string): void => { lines.push(line) }
+export const traced = (): ReadonlyArray<string> => lines
 
 const endStages: ReadonlyArray<string> = ['ender-eyes', 'throw-eye', 'stronghold', 'insert-eye', 'enter-end', 'defeat-dragon', 'return-portal']
 
@@ -41,6 +46,7 @@ export const runProgressionBot = (runtime: HeadlessRuntime, stores: ChunkStoreRe
   let cooking: Readonly<{ before: AutopilotMemory; done: number }> | undefined
   const session = options.session ?? makeBotSession()
   const decide = options.decide ?? decideAutopilot
+  let rosterAt = 0
   for (;;) {
     const frame = yield* runtime.observe
     const player = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)
@@ -75,13 +81,35 @@ export const runProgressionBot = (runtime: HeadlessRuntime, stores: ChunkStoreRe
     const decision: AutopilotDecision = cooking !== undefined ? { _tag: 'Continue', memory, intent: { _tag: 'Wait', ticks: NonNegativeTickCount(cooking.done - frame.tick) } } : memory.exploration === undefined ? decide(memory, observation, lastOutcome) : decideExploring(memory, observation, lastOutcome, decide)
     const before = cooking?.before ?? memory
     memory = decision.memory
-    if (decision._tag !== 'Continue') return decision
-    options.onAction?.(memory)
+    const at = player.state.pose.feetPosition
+    const head = `${frame.tick} ${objective.end} ${at.dimension[0]}(${at.x.toFixed(1)},${at.y.toFixed(1)},${at.z.toFixed(1)}) hp${vitals.healthPoints} f${vitals.hungerPoints}${(observation.distant?.entities ?? []).filter((entity) => !['cow', 'pig', 'chicken', 'sheep'].includes(entity.kind) && Math.hypot(entity.position.x - at.x, entity.position.z - at.z) < 16).map((entity) => ` ${entity.kind}@${Math.hypot(entity.position.x - at.x, entity.position.z - at.z).toFixed(0)}`).join('')}`
+    if (at.dimension === 'nether' && frame.tick >= rosterAt) {
+      rosterAt = frame.tick + 100
+      const seen = new Set((observation.distant?.entities ?? []).map(({ id }) => id))
+      trace(`roster ${frame.tick} at ${at.x.toFixed(0)},${at.y.toFixed(0)},${at.z.toFixed(0)}${entities.filter((entity) => entity.position.dimension === at.dimension).map((entity) => {
+        const dx = entity.position.x - at.x, dz = entity.position.z - at.z
+        return ` ${entity.kind}#${entity.id}:${Math.hypot(dx, dz).toFixed(0)}/${(Math.atan2(dz, dx) * 180 / Math.PI).toFixed(0)}/${(entity.position.y - at.y).toFixed(0)}${seen.has(entity.id) ? '*' : ''}`
+      }).join('')}`)
+    }
+    if (decision._tag !== 'Continue') {
+      trace(`${head} ${decision._tag} ${JSON.stringify({ ...decision, memory: { ...decision.memory, exploration: { ...decision.memory.exploration, visited: decision.memory.exploration?.visited.length, last: undefined, banned: Object.keys(decision.memory.exploration?.banned ?? {}).length } } })} held=${storage.state.inventory.slots.flatMap((slot) => slot === undefined ? [] : [`${slot.item}=${slot.count}`]).join()}`)
+      return decision
+    }
     const { intent } = decision
+    options.onAction?.(memory)
+    trace(`start ${frame.tick} ${JSON.stringify(intent).replaceAll('"', '')}`)
+    const body = player.state.pose.feetPosition
+    const pillar: Array<string> = []
+    for (let up = -1; up <= 7; up += 1) {
+      const cell = yield* getBlock(blockPosition(BlockAxis(Math.floor(body.x)), BlockAxis(Math.floor(body.y + 0.001) + up), BlockAxis(Math.floor(body.z))))
+      pillar.push(cell._tag === 'Block' ? cell.block === 0 ? '-' : String(Result.getOrThrow(blockTypeOfId(cell.block))) : '?')
+    }
+    if (pillar[1] !== '-' && pillar[1] !== 'water' || pillar[2] !== '-' && pillar[2] !== 'water' || pillar.slice(3).some((name) => name === 'sand' || name === 'gravel')) trace(`pillar ${frame.tick} ${[body.x, body.y, body.z].map((value) => value.toFixed(3)).join()} ${pillar.join()} sees=${observation.blocks.length} at=${observation.blocks.filter(({ position: at }) => at.x === Math.floor(body.x) && at.z === Math.floor(body.z)).map(({ position: at, block }) => `${at.y}:${String(Result.getOrThrow(blockTypeOfId(block)))}`).join('/')}`)
     const outcome = yield* executeHeadless(runtime, stores, intent, session.executor)
     const cutShort = intent._tag === 'Wait' && outcome._tag === 'TimedOut'
     // A blow is no failure of the wait: the rules look again, and what is in the furnace still needs its time.
     lastOutcome = cutShort ? undefined : outcome
     cooking = cutShort && memory.exploration === undefined && memory.smeltPhase === 'collect' ? { before, done: frame.tick + intent.ticks } : undefined
+    trace(`${head} ${JSON.stringify(intent).replaceAll('"', '')} -> ${outcome._tag === 'Failed' ? `Failed ${outcome.reason}` : outcome._tag}`)
   }
 })
