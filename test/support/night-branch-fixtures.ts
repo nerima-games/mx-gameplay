@@ -4,7 +4,7 @@ import { GoalStageId } from '../../src/domain/goal-catalog.js'
 import { openPlainsWorld } from './plains-flat-source.js'
 import type { AutopilotObjective } from '../../src/autopilot/decide.js'
 
-export const seed1Origin: string = 'bot-1-t180-dd565eaf5fbe8610'
+export const seed1Origin: string = 'bot-1-t180-f6403187f101112f'
 
 export const openSeed1EveningWorld: () => ReturnType<typeof openPlainsWorld> = () => Effect.gen(function* () {
   const world = yield* openPlainsWorld(1, { logs: true })
