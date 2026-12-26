@@ -14,7 +14,6 @@ import {
 import { EYE_LEVEL_OFFSET, type Entity } from '@nerima-games/mc-sim'
 import { position as atPosition } from './support/coordinate-fixtures'
 import { expectedMeleeAttack } from './support/melee-attack-oracle'
-import { BOW_TARGET_CENTER_Y_OFFSET } from '../src/domain/interactions/bow-shot'
 import { DamageImmunityStateSchema, ZOMBIE_KIND } from '../src/domain/mob/hostile-combat'
 import { AttackDamageBonusSchema } from '../src/domain/status-effect.js'
 import {
@@ -35,6 +34,7 @@ import {
   type MeleeAttackRequest,
 } from '../src/domain/interactions/melee-attack'
 import type { MobBehaviour } from '../src/domain/entities/mob-frame'
+import { entityHitboxDimensionsOf } from '../src/domain/entities/entity-dimensions'
 
 const MELEE_PARITY_FIXTURE = {
   source: 'https://minecraft.wiki/w/Melee_attack',
@@ -223,7 +223,8 @@ describe('C2 melee preparation', () => {
       'armor_stand',
     ]))
     for (const kind of mobKinds) {
-      const candidate = { ...zombie, id: EntityId(`melee-target-${kind}`), kind: EntityKind(kind) }
+      const entityKind = EntityKind(kind)
+      const candidate = { ...zombie, id: EntityId(`melee-target-${kind}`), kind: entityKind, feetPosition: atPosition(0, request.origin.y - entityHitboxDimensionsOf(entityKind).height / 2, -2.5) }
       const target = meleeTarget([candidate], request)
       expect(Result.isSuccess(target) && target.success?.id).toBe(candidate.id)
     }
@@ -321,12 +322,12 @@ describe('C2 melee preparation', () => {
     const upwardTarget: Entity<MobBehaviour> = {
       ...zombie,
       id: EntityId('melee-upward-target'),
-      feetPosition: atPosition(0, eyeY + verticalOffset - BOW_TARGET_CENTER_Y_OFFSET, 0),
+      feetPosition: atPosition(0, eyeY + verticalOffset - 0.9, 0),
     }
     const downwardTarget: Entity<MobBehaviour> = {
       ...zombie,
       id: EntityId('melee-downward-target'),
-      feetPosition: atPosition(0, eyeY - verticalOffset - BOW_TARGET_CENTER_Y_OFFSET, 0),
+      feetPosition: atPosition(0, eyeY - verticalOffset - 0.9, 0),
     }
 
     const west = prepareMeleeAttack(intent, {

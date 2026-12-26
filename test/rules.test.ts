@@ -78,6 +78,7 @@ const ALL_CAUSES: ReadonlyArray<DeathCause> = [
   'projectile',
   'explosion',
   'void',
+  'wither',
   'generic',
 ]
 
@@ -210,7 +211,7 @@ describe('fluids: the frontier budget that bought 37–55×', () => {
     kind: 'water',
     level: 0,
   }
-  const probe = (key: string, state: FluidProbe['state'], level: FluidLevel = 0): FluidProbe =>
+  const probe = (key: string, state: Exclude<FluidProbe['state'], 'washable'>, level: FluidLevel = 0): FluidProbe =>
     state === 'same-fluid' || state === 'opposite-fluid'
       ? { key: positionKey(key), state, level }
       : { key: positionKey(key), state }
@@ -256,6 +257,18 @@ describe('fluids: the frontier budget that bought 37–55×', () => {
       ).toStrictEqual(['-1,64,0', '1,64,0', '0,64,-1', '0,64,1'])
       const above = probe('0,65,0', 'same-fluid')
       expect(transition({ cell: { ...cell, level: 7 }, above }).changes).toStrictEqual([])
+    }),
+  )
+
+  it.effect('takes the place of a block it breaks, below first and then beside', () =>
+    Effect.sync(() => {
+      const torch = Option.getOrThrow(blockIdOf('torch'))
+      const washable = (key: string): FluidProbe => ({ key: positionKey(key), state: 'washable', block: torch })
+      const placedKeys = (overrides: Parameters<typeof transition>[0]) =>
+        transition(overrides).changes.map((change) => change._tag === 'PlaceFluid' ? change.cell.key : change._tag)
+
+      expect(placedKeys({ below: washable('0,63,0') })).toStrictEqual(['0,63,0'])
+      expect(placedKeys({ horizontal: [washable('1,64,0'), probe('0,64,1', 'blocked')] })).toStrictEqual(['1,64,0'])
     }),
   )
 

@@ -63,6 +63,7 @@ export type DeathCause =
   | 'void'
   | 'ender_pearl'
   | 'poison'
+  | 'wither'
   | 'generic'
 
 /**
@@ -112,6 +113,7 @@ export const DEATH_MESSAGES: Readonly<Record<DeathCause, string>> = {
   void: 'You fell out of the world.',
   ender_pearl: 'You teleported too hard.',
   poison: 'You were poisoned.',
+  wither: 'You withered away.',
   generic: 'You died.',
 }
 

@@ -444,8 +444,14 @@ describe('public API surface', () => {
         'isDead',
         'applyDamage',
         'deathMessage',
+        'resolveSuffocationDamage',
+        'SuffocationDamageElapsedSecs',
+        'INITIAL_SUFFOCATION_DAMAGE_STATE',
+        'SUFFOCATION_EYE_HALF_WIDTH',
         // armour — pure protection rules over equipment owned by mc-sim
         'armorPointsForEquipment',
+        'armorToughnessForEquipment',
+        'enchantmentSourcesForEquipment',
         'applyArmorToDamage',
         'armorDurabilityWearFromPreMitigationDamage',
         // food use — a pure verdict; inventory and vitals remain host-owned

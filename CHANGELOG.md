@@ -1,5 +1,112 @@
 # @nerima-games/mx-gameplay
 
+## 0.26.0
+
+### Minor Changes
+
+- Target all mob bodies using their Java Edition dimensions for melee and bow hits, including when the eye is inside the body. Terrain checks stop at the near face. Correct the default bow direction on the north-south axis.
+  
+  Use half-sized attack hitboxes for growing animals and preserve their state in autopilot observations.
+  Export `entityHitboxDimensionsOf` from the package root for consumers that resolve projectile hits.
+  
+  `ShotCandidate` now requires `kind` to select body dimensions. The unused `BOW_TARGET_CENTER_Y_OFFSET` export is removed.
+- Fluids break the blocks they flow into, and more damage follows the vanilla rules.
+  
+  - Water and lava take the place of torches, plants, crops and the other blocks that mc-kernel marks `brokenByWaterFlow`. Water leaves their items in the world and lava destroys them. This release moves to mc-kernel 0.24.0, which takes that flag from vanilla. A host that forces an earlier mc-kernel also washes away cactus, sugar cane and pressure plates.
+  - A player who stands in fire burns even when no gameplay rule lit that fire, such as fire in a saved world.
+  - The Wither effect has its own damage cause, `wither`. Hosts that show a death reason need text for it.
+  - Protection reduces poison, Wither and Instant Damage, including the Harming potion a witch throws. Protection, Feather Falling and Resistance reduce ender pearl damage.
+  - `armorDamageWithEnchantments` accepts armour toughness as an optional last argument. Pass `armorToughnessForEquipment(equipment)`; omitting it keeps the previous result.
+  - `resolveSuffocationDamage` decides when a player whose eyes are inside a solid block takes damage. The host reads the blocks around the eyes and applies the result.
+  - `enchantmentSourcesForEquipment` is exported.
+
+### Patch Changes
+
+- Bots after blazes look for a fortress in the middle of each square of 256 blocks, and walk up to one they see.
+- Use a matching mining tool's speed and Efficiency bonus even when its tier cannot harvest the block.
+- Skeletons shoot at a target nearer than 8 blocks. They still back away to 8 blocks while they do.
+- Stop sending back a player who stands still in the portal they arrived in. A portal fires again only after the player has left it, and the four-second cooldown now starts when they leave.
+- The progression bot strikes a zombie or spider beside it before running from anything but a creeper close by, and backs away from it between blows.
+
+## 0.25.0
+
+### Minor Changes
+
+- Leave mined and harvested items in the world, and push every melee target back.
+  
+  - Broken blocks and harvested crops drop their items in the middle of the cell. The items reach the inventory when the player picks them up, also when the inventory has room. Breaking a block needs the dropped-item owner, and a host must leave the items in that owner for them to fall and merge.
+  - Items float. An item that falls into water rises to the surface and rests there, where it can be picked up and merges with others.
+  - An item inside a solid block moves out through the nearest open side or top. A fully enclosed item rests there and falls again when the block is gone. It no longer records a motion failure every tick.
+  - Every melee hit knocks its target back. A sprinting hit is stronger than a standing hit, and each Knockback level adds to it.
+- `generateEnchantmentTableOffersForItem` and `applyEnchantmentOffer` accept an optional `EnchantmentTableFilter`. An offer that contains a rejected enchantment keeps its costs and draws again from the accepted ones. Omitting the filter leaves offers unchanged.
+- Fix six mob behaviours: farm animals and bees are no longer despawned for being far from the player, spiders leave the player alone in bright places until hit and climb walls, endermen teleport out of water, daylight and a close stare, zombified piglins anger together, a closed shulker shell absorbs arrows and melee, and water slows walkers instead of blocking them.
+  
+  - The stage counts only animals within 128 blocks of the player, in the same dimension, against the passive cap. `planSpawnAttemptsOnRoster` takes an optional `PassiveCensusArea` for this.
+  - New exports: `PERSISTENT_MOB_KINDS`, `ENDERMAN_STARE_TELEPORT_DISTANCE_BLOCKS`.
+  - `EndermanSenses` gains an optional `staredAtClose`, the teleport reason gains `'stared'`, and `MobFrameSenses.undeadDaylight` entries gain an optional `bright`.
+  
+  A mob standing in an unloaded chunk no longer moves or takes path searches.
+  
+  Hostile walkers with nobody in follow range now wander like farm animals instead of standing where they spawned. Flying and water mobs are unchanged.
+  
+  Endermen stay where they stand until angered. In daylight they now teleport on about 4% of ticks, as in Java, instead of on every tick. Spiders judge the light at their own eye height and no longer climb into cactus.
+- Update the `@nerima-games/mc-worldgen` dependency to 0.14.0. Newly generated chunks have gravel underground and a loot chest in stronghold corridors. Chunks that are already saved do not change.
+- Update `@nerima-games/mc-kernel` to 0.23.0 and `@nerima-games/mc-sim` to 0.21.1. A shield can now be equipped in the off hand, has 336 durability and no longer stacks. Bare hands now mine 27 more blocks slowly and collect nothing from them, among them deepslate, sandstone, furnaces and metal blocks, because vanilla requires a pickaxe there. Fortune now applies to iron and gold ore. Mobs no longer try to climb a step under a ceiling too low for them. A host must migrate saves that hold stacked shields before it loads them.
+- Move a mob that is hit, and keep it where the hit pushed it.
+  
+  - The entity simulation applies melee and bow knockback to the mob's own movement, so the next step no longer takes the mob back. A push stops at a solid block.
+  - `requestMobKnockback` queues a push for a hit that the host resolves itself, such as its own arrows.
+  - Breaking for hosts: `drainBowKnockbacks`, `drainMeleeKnockbacks`, `BowKnockback` and `MeleeKnockback` are removed. Delete the code that drained them and moved the mob.
+- Kelp and seagrass can only be placed in a water source, as in vanilla. Placing them on land or in flowing water is refused and keeps the item.
+  
+  `PlaceOutcome` gains `NotInWaterSource`. `planPlaceBlock` can now fail with `BlockStateCodecFailure`, and `BlockPlacementCommandOutcome`'s `WorldDataFailed` can carry it as its reason.
+- Let plants grow, and let bone meal work on saplings and grass.
+  
+  - A sapling grows into an oak, by itself or with bone meal.
+  - Bone meal on a grass block brings up grass and flowers. When bone meal changes nothing, the result is the new `noGrowth` outcome and the item is kept.
+  - Sugar cane and cactus grow to three blocks, and mushrooms spread in the dark.
+  - Crops on farmland with water within four blocks grow 13/7 times as fast. Other crops keep their speed.
+  - `BlockStateEdit.state` is now optional. It is absent for blocks that have no state, such as flowers and mushrooms.
+- Reach 4.5 blocks in survival instead of 5.
+  
+  - `DEFAULT_BLOCK_REACH` is 4.5. Every targeting helper uses it when no distance is given.
+  - `CREATIVE_BLOCK_REACH` is new and is 5. A host has to pass it for creative players, who would otherwise reach only 4.5 blocks.
+  - `requestTargetedCropPlanting` accepts the distance as its last argument, typed as the new `BlockReach`.
+  - The autopilot places blocks only on floors it can reach, and pours water only into cells it can reach.
+- Raise the End arrival platform to y=76, clear of the island's ground, and bring a headless player back on top of the Overworld column instead of inside it.
+- Keep doors and beds whole, and stop solid blocks from being placed into mobs.
+  
+  - A bed takes two cells, the foot in the targeted cell and the head beyond it. It needs targeting, like a door. `PlaceBed` is the new block state rule.
+  - Breaking either half of a door or bed removes both and drops one item. A bed saved as one cell still breaks alone.
+  - A solid block that would overlap a mob is refused with `InsideEntity`. Doors and beds are checked in both cells. `PlaceRequest.alsoFills` names the second one.
+  - `decideAutopilot` places blocks clear of the mobs it sees.
+  - `targetedRightClickRoute` looks past cells outside the world instead of returning `OutOfWorld`, so blocks on the top layer can be used from above.
+
+### Patch Changes
+
+- Eating a golden apple now grants Absorption, and eating an enchanted golden apple grants Absorption, Fire Resistance and Resistance as well as Regeneration. These effects were dropped before.
+- Let the autopilot attack endermen without setting off their new jump from a near stare: it looks an enderman in the eyes only when that enderman is angry and still at a distance, and otherwise looks at its body.
+- Let the autopilot follow an animal that its blows knock away, and walk around a blaze or an enderman that another mob covers. Hits now move mobs, so standing still left them out of reach or their drops out of pickup range.
+- The autopilot's staircase cuts the block level with the eyes before the one above it, which it can hide, and turns to another side after a block could not be cut three times.
+- The autopilot takes 24 cooked meat to the nether instead of 16. The progression bot counts an enderman it kills even when another one strikes in the same tick.
+- Let a mob that is pushed off an edge fall even when it has nowhere to walk to: an enderman that is not angry or is being watched, and a mob without a behaviour, such as a villager. An enderman that teleports after a hit stays where it lands.
+- Measure a mob's melee reach in all three directions. Zombie villagers, spiders, zombified piglins, wither skeletons and endermen hit players far above or below them, through floors and ceilings, because only the horizontal distance counted. Every melee mob now also keeps closing in until it can hit, so a player who stands one block higher or lower is still attacked.
+- Let the autopilot build its nether gate in a room cut below ground, take endermen on one at a time and stare them down, get away into a wall when another joins the fight, hunt around the gate, eat inside a wall when weak, keep away for a while from the endermen it hid or fled from, take 16 pieces of cooked meat along, cut netherrack to lay floors across the lava with, and walk back to the gate once it has made fourteen eyes of ender.
+  
+  `AutopilotOutcome` has an optional `killed` on `Completed`, set when an attack ended an enderman.
+- The autopilot goes on over the ground when its staircase, begun on a hill, comes out below where it began and there is nothing higher to climb, instead of giving the search up.
+- Keep the autopilot from getting stuck on generated terrain: it goes further along the level to get past a wide cave, takes another way down after fleeing up its staircase, leaves a wall it cannot cut, climbs higher out of a deep hollow, puts back the floor it cut above a cave, no longer misjudges its own level after a landing, and no longer trades tools back and forth with the stage rules.
+- Light the TNT the player points at, and let a blast light the TNT it reaches.
+  
+  - `requestTargetedItemUse` uses the targeted cell when it holds TNT. Every other block still uses the adjacent cell.
+  - TNT caught in the blast of TNT, a creeper or a ghast fireball burns for 0.5 to 1.45 seconds and then explodes.
+- Mobs spawn on every side of the player and at every distance of the spawn ring. They used to spawn almost always to the east, about 26 blocks away.
+- An awkward potion no longer brews into a potion of healing with glowstone dust, matching the recipes in `@nerima-games/mc-kernel`. Use a glistering melon slice.
+- Holding use with a spyglass in the main hand no longer raises the offhand shield as well. A shield with Unbreaking now wears less when it blocks a projectile, as it already did against melee.
+- Respawning clears status effects and queued status effect requests. Unbreaking now reduces armour wear from mob projectiles and fire. A dropped item buried by a placed block moves out through the nearest open side or top, and rests in place only when it is fully enclosed.
+- A raised shield now blocks hits from where the player looks. It read north and south the wrong way round, so a player facing north blocked only what came from behind.
+- The autopilot waits up to a day beside its bed for night to fall, instead of giving up after 6,000 ticks without gathering anything.
+
 ## 0.24.0
 
 ### Minor Changes

@@ -59,7 +59,7 @@ export const executeHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegi
     for (let tick = 0; tick < intent.ticks; tick += 1) {
       const waited = yield* Effect.result(runtime.tick(idle))
       if (Result.isFailure(waited)) return { _tag: 'Failed', reason: 'Blocked', cause: waited.failure } as const
-      if (yield* struck) break
+      if ((yield* struck) && tick + 1 < intent.ticks) return { _tag: 'TimedOut' } as const
     }
     return { _tag: 'Completed' } as const
   }

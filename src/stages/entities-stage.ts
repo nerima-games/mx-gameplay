@@ -123,6 +123,7 @@ import {
 } from '../domain/entities/xp-orb-position.js'
 import {
   enchantmentLevel,
+  enchantmentProtectionFactor,
   mendOneItemFromValidatedExperience,
   thornsRetaliationChance,
   type MendingExperiencePoints,
@@ -182,7 +183,7 @@ import {
   type PlayerDamageEvent,
   type HostileAttackPreparation,
 } from '../domain/mob/hostile-combat.js'
-import { prepareArmorHit, type ArmorHitResolution } from '../domain/combat/armor.js'
+import { enchantmentSourcesForEquipment, prepareArmorHit, type ArmorHitResolution } from '../domain/combat/armor.js'
 import { damageArmorWithUnbreaking, damageEquipmentWithUnbreaking, type EquipmentWear } from '../domain/combat/equipment-wear.js'
 import { disturb } from '../domain/falling-block.js'
 import { explosionRadius, TNT_EXPLOSION_POWER, type Explosion } from '../domain/mob/explosion.js'
@@ -1317,9 +1318,10 @@ const resolveMobProjectileImpactsOnce = (
           const application = yield* Effect.fromResult(validateStatusEffectApplication({ type: potion, durationSecs: 0 }))
           const outcome = applyStatusEffectToValidatedState(status, application)
           projectileStatus = outcome.state
+          const protection = enchantmentProtectionFactor(enchantmentSourcesForEquipment(storage.equipment), 'generic')
           for (const instant of outcome.instantEffects) {
             const modifiers = statusEffectModifiers(projectileStatus)
-            const absorbed = absorbStatusEffectDamage(projectileStatus, 6 * 2 ** instant.amplifier * intensity * modifiers.damageTakenMultiplier)
+            const absorbed = absorbStatusEffectDamage(projectileStatus, 6 * 2 ** instant.amplifier * intensity * modifiers.damageTakenMultiplier * protection)
             projectileStatus = absorbed.state
             if (absorbed.damage > 0) {
               vitals = applyVitalsDamage(vitals, {

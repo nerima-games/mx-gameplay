@@ -1,11 +1,12 @@
 import { describe, expect, it } from '@effect/vitest'
-import { BlockAxis, EntityId, RandomSeed, StackCount, WorldPositionSchema, blockIdOf, blockPosition, type ItemType } from '@nerima-games/mc-kernel'
+import { BlockAxis, EntityId, NonNegativeTickCount, RandomSeed, StackCount, WorldPositionSchema, blockIdOf, blockPosition, type ItemType } from '@nerima-games/mc-kernel'
 import { EntityKind, itemStack, storageFromInventory, PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema } from '@nerima-games/mc-sim'
 import { Effect, Option, Result, Schema } from 'effect'
 import { inventoryGoals } from '../../src/stages/goal-observation.js'
 import { decideAutopilot, startAutopilot } from '../../src/autopilot/decide.js'
-import { observeForAutopilot } from '../../src/autopilot/observation.js'
+import { AutopilotObservationSchema, observeForAutopilot } from '../../src/autopilot/observation.js'
 import type { MobBehaviour } from '../../src/domain/entities/mob-frame.js'
+import { initialAnimalState, initialEcosystemMobState } from '../../src/domain/mob/mob-ecosystem.js'
 import { GoalStageId } from '../../src/domain/goal-catalog.js'
 import { makeInMemoryWorld } from '../../src/domain/in-memory-world.js'
 import { makeHeadlessRuntime } from '../../src/headless/runtime.js'
@@ -66,14 +67,23 @@ describe('fighting in a crowd', () => {
   }))
   const pearls = memory('ender-pearls')
 
+  it.effect('strikes over a baby standing in front of the target', () => Effect.gen(function* () {
+    const base = yield* crowd([['cover', 'cow', 2.5, 5.9, 64.7], ['aimed', 'enderman', 2.5, 5.5]])
+    const observation = { ...base, entities: base.entities.map((entity) => entity.id === EntityId('cover')
+      ? { ...entity, behaviour: { ...initialEcosystemMobState(), animal: { ...initialAnimalState(), growthTicks: NonNegativeTickCount(1) } } }
+      : entity) }
+    const decoded = Schema.decodeUnknownSync(AutopilotObservationSchema)(observation)
+    expect(decideAutopilot(pearls, decoded, undefined)).toMatchObject({ intent: { _tag: 'Attack', target: 'aimed' } })
+  }))
+
   it.effect('goes once around an enderman that another one covers, then strikes', () => Effect.gen(function* () {
-    const covered = yield* crowd([['aimed', 'enderman', 1.75, 5.75], ['cover', 'enderman', 2.27, 5.35]])
+    const covered = yield* crowd([['aimed', 'enderman', 1.36, 6.5], ['cover', 'enderman', 1.37, 6.2]])
     const around = decideAutopilot(pearls, covered, undefined)
     expect(around).toMatchObject({ _tag: 'Continue', intent: { _tag: 'Walk', destination: { y: 64 } } })
     if (around._tag !== 'Continue' || around.intent._tag !== 'Walk') return
     const { x, z } = around.intent.destination
-    expect(x).toBeCloseTo(1.75 - 0.52 / Math.hypot(0.52, 0.4) * 0.75)
-    expect(z).toBeCloseTo(5.75 + 0.4 / Math.hypot(0.52, 0.4) * 0.75)
+    expect(x).toBeCloseTo(1.36 - 0.01 / Math.hypot(0.01, 0.3) * 0.75)
+    expect(z).toBeCloseTo(6.5 + 0.3 / Math.hypot(0.01, 0.3) * 0.75)
     const arrived = { ...covered, pose: { ...covered.pose, feetPosition: { ...covered.pose.feetPosition, x, z } } }
     const struck = decideAutopilot(around.memory, arrived, { _tag: 'Completed' })
     expect(struck).toMatchObject({ _tag: 'Continue', intent: { _tag: 'Attack', target: 'aimed' } })
@@ -85,7 +95,7 @@ describe('fighting in a crowd', () => {
     expect(decideAutopilot(pearls, covered, undefined)).toMatchObject({ _tag: 'Continue', intent: { _tag: 'Walk', destination: { x: 2.5, y: 64, z: 4.75 } } })
   }))
   it.effect('strikes an enderman in the clear before going around a covered one', () => Effect.gen(function* () {
-    const mixed = yield* crowd([['aimed', 'enderman', 1.75, 5.75], ['cover', 'enderman', 2.27, 5.35], ['clear', 'enderman', 3.6, 6.5]])
+    const mixed = yield* crowd([['aimed', 'enderman', 1.36, 6.5], ['cover', 'enderman', 1.37, 6.2], ['clear', 'enderman', 3.64, 6.5]])
     expect(decideAutopilot(pearls, mixed, undefined)).toMatchObject({ _tag: 'Continue', intent: { _tag: 'Attack', target: 'clear' } })
   }))
   it.effect('has nothing to go around when the mob is above its reach', () => Effect.gen(function* () {
