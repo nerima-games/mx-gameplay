@@ -1,5 +1,33 @@
 # @nerima-games/mx-gameplay
 
+## 0.26.0
+
+### Minor Changes
+
+- Target all mob bodies using their Java Edition dimensions for melee and bow hits, including when the eye is inside the body. Terrain checks stop at the near face. Correct the default bow direction on the north-south axis.
+  
+  Use half-sized attack hitboxes for growing animals and preserve their state in autopilot observations.
+  Export `entityHitboxDimensionsOf` from the package root for consumers that resolve projectile hits.
+  
+  `ShotCandidate` now requires `kind` to select body dimensions. The unused `BOW_TARGET_CENTER_Y_OFFSET` export is removed.
+- Fluids break the blocks they flow into, and more damage follows the vanilla rules.
+  
+  - Water and lava take the place of torches, plants, crops and the other blocks that mc-kernel marks `brokenByWaterFlow`. Water leaves their items in the world and lava destroys them. This release moves to mc-kernel 0.24.0, which takes that flag from vanilla. A host that forces an earlier mc-kernel also washes away cactus, sugar cane and pressure plates.
+  - A player who stands in fire burns even when no gameplay rule lit that fire, such as fire in a saved world.
+  - The Wither effect has its own damage cause, `wither`. Hosts that show a death reason need text for it.
+  - Protection reduces poison, Wither and Instant Damage, including the Harming potion a witch throws. Protection, Feather Falling and Resistance reduce ender pearl damage.
+  - `armorDamageWithEnchantments` accepts armour toughness as an optional last argument. Pass `armorToughnessForEquipment(equipment)`; omitting it keeps the previous result.
+  - `resolveSuffocationDamage` decides when a player whose eyes are inside a solid block takes damage. The host reads the blocks around the eyes and applies the result.
+  - `enchantmentSourcesForEquipment` is exported.
+
+### Patch Changes
+
+- Bots after blazes look for a fortress in the middle of each square of 256 blocks, and walk up to one they see.
+- Use a matching mining tool's speed and Efficiency bonus even when its tier cannot harvest the block.
+- Skeletons shoot at a target nearer than 8 blocks. They still back away to 8 blocks while they do.
+- Stop sending back a player who stands still in the portal they arrived in. A portal fires again only after the player has left it, and the four-second cooldown now starts when they leave.
+- The progression bot strikes a zombie or spider beside it before running from anything but a creeper close by, and backs away from it between blows.
+
 ## 0.25.0
 
 ### Minor Changes
