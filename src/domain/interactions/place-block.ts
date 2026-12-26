@@ -104,6 +104,9 @@
  *     ./place-cactus-sides       four sides air                  4 reads
  *     ./place-door-upper         the cell above, then state-write refusal 1 read
  *
+ * `./place-water-plant` joined them later, from vanilla rather than from the
+ * reference: kelp and seagrass go into a water source, at the cost of 1 state read.
+ *
  * The deferral's reason survives the deferral ending. There is still no
  * `PlacementRule` array here and there is still no block name in this file: each
  * of the four asks kernel's registry whether the byte is ITS block, answers
@@ -151,6 +154,7 @@ import { doorUpperCell, type DoorUpperCell } from './place-door-upper.js'
 import { mushroomLightObjection, type MushroomLightRefusal } from './place-mushroom-light.js'
 import { REDSTONE_COMPONENT_TYPES, type HorizontalBlockStateFacing } from './block-state-rules.js'
 import { sugarCaneWaterObjection, type SugarCaneWaterRefusal } from './place-sugar-cane-water.js'
+import { waterPlantObjection, type WaterPlantRefusal } from './place-water-plant.js'
 
 /**
  * Half-extents of the player's collision box, from
@@ -360,7 +364,7 @@ export type PlaceOutcome =
   /** Below bedrock or above the build limit. */
   | { readonly _tag: 'OutOfWorld' }
   /**
-   * The four per-block refusals, each owned by the file that owns the block.
+   * The per-block refusals, each owned by the file that owns the block.
    *
    * They are IMPORTED rather than spelled here, and that is the difference
    * between this union and the reference's one function: adding a fifth
@@ -373,6 +377,7 @@ export type PlaceOutcome =
   | MushroomLightRefusal
   | SugarCaneWaterRefusal
   | CactusSidesRefusal
+  | WaterPlantRefusal
   /** A door with something in the way above it. `./place-door-upper`. */
   | { readonly _tag: 'NoRoomAbove' }
   /** The stateful block needs a state-aware write port. */
@@ -528,6 +533,11 @@ export const placeBlock = (
       return sidesBlocked
     }
 
+    const notInWater = yield* waterPlantObjection(store, verdict.block, request.position)
+    if (notInWater !== undefined) {
+      return notInWater
+    }
+
     // Check headroom first so a blocked door keeps its specific refusal. A clear
     // upper cell does not authorize an ID-only write for a stateful block.
     const upper: DoorUpperCell = yield* doorUpperCell(store, verdict.block, request.position)
@@ -571,7 +581,7 @@ export type PlaceBlockPlan = Readonly<{
 export const planPlaceBlock = (
   store: ChunkStoreApi,
   request: PlaceRequest,
-): Effect.Effect<PlaceBlockPlan, LightQueueUnderflowError> =>
+): Effect.Effect<PlaceBlockPlan, BlockStateCodecFailure | LightQueueUnderflowError> =>
   Effect.gen(function* () {
     const target = yield* store.getBlock(request.position)
     const block = Option.getOrThrow(blockIdOf(placedBlockType(request)))
@@ -593,6 +603,8 @@ export const planPlaceBlock = (
     if (noWater !== undefined) return { outcome: noWater, edits: [] }
     const sidesBlocked = yield* cactusSidesObjection(store, verdict.block, request.position)
     if (sidesBlocked !== undefined) return { outcome: sidesBlocked, edits: [] }
+    const notInWater = yield* waterPlantObjection(store, verdict.block, request.position)
+    if (notInWater !== undefined) return { outcome: notInWater, edits: [] }
 
     const upper = yield* doorUpperCell(store, verdict.block, request.position)
     if (upper._tag === 'WorldDataFault') {
