@@ -322,7 +322,8 @@ const takeStairs = (context: Context, direction: 'down' | 'up', { ahead = Explor
     const taken = direction === 'down' ? heading : oppositeHeading(heading)
     const step = stairStep(observation, direction, taken, selected, keep)
     const turned = ((heading + 1) % HEADINGS.length) as Heading
-    if (step._tag === 'Act') {
+    const barred = step._tag === 'Act' && step.intent._tag === 'Break' && (context.exploration.banned[blockKey(step.intent.target)] ?? 0) > observation.tick
+    if (step._tag === 'Act' && !barred) {
       // Laying the floor again is the last thing done about a heading.
       const next = step.intent._tag === 'Place' ? { ...stairs, heading: turned, refused: ExplorationCount(refused + 1) } : { ...stairs, heading, refused: ExplorationCount(refused) }
       const steps = step.intent._tag === 'Walk' && Math.floor(step.intent.destination.y) !== Math.floor(observation.pose.feetPosition.y)

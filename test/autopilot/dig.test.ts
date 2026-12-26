@@ -19,14 +19,14 @@ import { blockPosition, position } from '../support/coordinate-fixtures.js'
 const block = (name: Parameters<typeof blockIdOf>[0]) => Option.getOrThrow(blockIdOf(name))
 
 /** Solid stone up to y=63 with the player on top, and a stone pickaxe in hand. */
-const quarry = (extra: ReadonlyArray<readonly [string, Parameters<typeof blockIdOf>[0]]> = []) => Effect.gen(function* () {
+const quarry = (extra: ReadonlyArray<readonly [string, Parameters<typeof blockIdOf>[0]]> = [], startX = 4.5) => Effect.gen(function* () {
   const blocks = new Map<string, typeof BlockIdSchema.Type>()
   for (let x = 0; x < 16; x += 1) for (let z = 0; z < 16; z += 1) for (let y = 52; y <= 63; y += 1) blocks.set(`${x},${y},${z}`, block('stone'))
   for (const [key, name] of extra) blocks.set(key, block(name))
   const world = yield* makeInMemoryWorld<MobBehaviour>({
     world: { blocks, loaded: ['0,0'] },
     inventory: [Result.getOrThrow(itemStack('stone_pickaxe', 1 as never))],
-    spawnPose: { feetPosition: position(4.5, 64, 8.5), yawRadians: 0, pitchRadians: 0 },
+    spawnPose: { feetPosition: position(startX, 64, 8.5), yawRadians: 0, pitchRadians: 0 },
   })
   const stores = { forDimension: () => world.chunkStore }
   const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
@@ -70,6 +70,12 @@ describe('staircase', () => {
     expect(down.landings.map((landing) => Math.round(landing.y))).toEqual([63, 62, 61, 60, 59])
     const up = yield* take('up', 2, 5)
     expect(up.landings.map((landing) => Math.round(landing.y))).toEqual([60, 61, 62, 63, 64])
+  }))
+
+  it.effect('climbs a wall from the near side of its cell, where the lower block hides the upper one', () => Effect.gen(function* () {
+    const { take } = yield* quarry([['3,64,8', 'stone'], ['3,65,8', 'stone'], ['3,66,8', 'stone']], 4.36)
+    const up = yield* take('up', 2, 1)
+    expect(up.landings.map((landing) => Math.round(landing.y))).toEqual([65])
   }))
 
   it.effect('refuses to open a cell with a fluid in sight beside it', () => Effect.gen(function* () {

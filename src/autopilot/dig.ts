@@ -119,9 +119,10 @@ const EDGE_SIGHT = 0.54
 const LEAN = 0.35
 
 /**
- * Cut the next column from the head down and step into it, one level lower or
- * higher. Where the way down turns out to lead into a cave, the floor cut away
- * is laid again, since what is left standing may have no other hold.
+ * Cut the next column and step into it, one level lower or higher. Going up, the
+ * block level with the eyes goes before the one above it, which it can hide.
+ * Where the way down turns out to lead into a cave, the floor cut away is laid
+ * again, since what is left standing may have no other hold.
  */
 export const stairStep = (observation: AutopilotObservation, direction: 'down' | 'up', heading: Heading, selected: ItemType | undefined, keep = false): StairStep => {
   const feet = observation.pose.feetPosition
@@ -130,7 +131,7 @@ export const stairStep = (observation: AutopilotObservation, direction: 'down' |
   const nx = x + dx, nz = z + dz
   const clear: ReadonlyArray<readonly [number, number, number]> = direction === 'down'
     ? [[nx, y + 1, nz], [nx, y, nz], [nx, y - 1, nz]]
-    : [[x, y + 2, z], [nx, y + 2, nz], [nx, y + 1, nz]]
+    : [[x, y + 2, z], [nx, y + 1, nz], [nx, y + 2, nz]]
   if (isWet(observation, clear)) return { _tag: 'Refused' }
   for (const [cx, cy, cz] of clear) {
     const type = typeAt(observation, cx, cy, cz)
