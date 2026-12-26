@@ -45,6 +45,16 @@ describe('animal interaction', () => {
     expect(planAnimalInteraction(mob('cow'), 'ShearAnimal', 'shears')).toEqual({ outcome: 'InvalidTarget' })
     expect(planAnimalInteraction(mob('sheep'), 'ShearAnimal', undefined)).toEqual({ outcome: 'InvalidItem' })
   })
+  it('milks only a living adult cow with an empty bucket and leaves it unchanged', () => {
+    const cow = mob('cow')
+    expect(planAnimalInteraction(cow, 'MilkAnimal', 'bucket')).toStrictEqual({ outcome: 'Milked', entity: cow })
+    expect(planAnimalInteraction(mob('cow', 1), 'MilkAnimal', 'bucket')).toEqual({ outcome: 'InvalidTarget' })
+    expect(planAnimalInteraction({ ...cow, healthPoints: EntityHealthPoints(0) }, 'MilkAnimal', 'bucket')).toEqual({ outcome: 'InvalidTarget' })
+    expect(planAnimalInteraction(mob('sheep'), 'MilkAnimal', 'bucket')).toEqual({ outcome: 'InvalidTarget' })
+    for (const item of ['water_bucket', 'milk_bucket', 'wheat', undefined] as const) {
+      expect(planAnimalInteraction(cow, 'MilkAnimal', item)).toEqual({ outcome: 'InvalidItem' })
+    }
+  })
   it('rejects dead, incompatible and already breeding animals', () => {
     expect(planAnimalInteraction({ ...mob('cow'), healthPoints: EntityHealthPoints(0) }, 'FeedAnimal', 'wheat')).toEqual({ outcome: 'InvalidTarget' })
     expect(planAnimalInteraction({ ...mob('cow'), behaviour: undefined }, 'FeedAnimal', 'wheat')).toEqual({ outcome: 'InvalidTarget' })

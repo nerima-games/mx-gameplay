@@ -15,13 +15,17 @@ export const isAnimalFood = (kind: EntityKind, item: ItemType | undefined): bool
 
 export const planAnimalInteraction = (
   entity: MobEntity,
-  action: 'FeedAnimal' | 'ShearAnimal',
+  action: 'FeedAnimal' | 'ShearAnimal' | 'MilkAnimal',
   item: ItemType | undefined,
-): Readonly<{ outcome: 'Fed' | 'Sheared'; entity: MobEntity }> | Readonly<{ outcome: 'InvalidTarget' | 'InvalidItem' }> => {
+): Readonly<{ outcome: 'Fed' | 'Sheared' | 'Milked'; entity: MobEntity }> | Readonly<{ outcome: 'InvalidTarget' | 'InvalidItem' }> => {
   const snapshot = isHostileMobSnapshot(entity.behaviour) ? entity.behaviour : undefined
   const behaviour = snapshot?.behaviour ?? entity.behaviour
   if (behaviour?._tag !== 'EcosystemMob' || entity.healthPoints <= 0) return { outcome: 'InvalidTarget' }
   const animal = behaviour.animal ?? initialAnimalState()
+  if (action === 'MilkAnimal') {
+    if (entity.kind !== 'cow' || animal.growthTicks > 0) return { outcome: 'InvalidTarget' }
+    return item === 'bucket' ? { outcome: 'Milked', entity } : { outcome: 'InvalidItem' }
+  }
   let next: EcosystemMobState
   if (action === 'FeedAnimal') {
     const foods = foodByKind[entity.kind]

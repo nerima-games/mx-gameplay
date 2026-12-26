@@ -1,6 +1,7 @@
 import {
   ITEM_TYPES,
   EffectAmplifier,
+  consumableComponentOf,
   foodDefinitionOf,
   VANILLA_FOOD_DEFINITIONS,
   type EffectAmplifier as EffectAmplifierValue,
@@ -87,6 +88,8 @@ export type FoodUseOutcome =
       readonly _tag: 'consume'
       readonly count: 1
       readonly effects: ReadonlyArray<ValidatedPersistentStatusEffectApplication>
+      /** Remove every active status effect before applying `effects`. */
+      readonly clearsEffects: boolean
     } & FoodProperties)
   | { readonly _tag: 'notFood' }
   | { readonly _tag: 'full' }
@@ -98,7 +101,7 @@ export type InvalidFoodItemId = Readonly<{ _tag: 'InvalidFoodItemId'; itemId: In
 
 const KNOWN_ITEM_IDS: ReadonlySet<string> = new Set<string>(ITEM_TYPES)
 
-/** Decide whether normal item use should eat the held item. */
+/** Decide whether normal item use should eat or drink the held item. */
 export const resolveFoodUse = ({
   held,
   vitals,
@@ -112,9 +115,22 @@ export const resolveFoodUse = ({
     return Result.succeed({ _tag: 'dead' })
   }
 
+  const consumable = consumableComponentOf(held)
+  if (consumable === undefined) {
+    return Result.succeed({ _tag: 'notFood' })
+  }
+  const clearsEffects = consumable.onConsumeEffects.some(({ type }) => type === 'minecraft:clear_all_effects')
+
   const definition = foodDefinitionOf(held)
   if (definition === undefined) {
-    return Result.succeed({ _tag: 'notFood' })
+    return Result.succeed({
+      _tag: 'consume',
+      count: 1,
+      effects: [],
+      clearsEffects,
+      foodPoints: 0,
+      saturationModifier: 0,
+    })
   }
 
   if (
@@ -129,6 +145,7 @@ export const resolveFoodUse = ({
     _tag: 'consume',
     count: 1,
     effects: effectsOfFood(definition, effectRoll),
+    clearsEffects,
     ...foodPropertiesOf(definition),
   })
 }

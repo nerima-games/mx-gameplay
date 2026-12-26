@@ -2009,13 +2009,13 @@ export type AnimalItemUseRequest = Readonly<{
   requestId: ItemUseRequestId
   target: EntityId
   inventory: HotbarInventoryContext
-}> & (Readonly<{ action: 'FeedAnimal' }> | Readonly<{ action: 'ShearAnimal' }>)
+}> & (Readonly<{ action: 'FeedAnimal' }> | Readonly<{ action: 'ShearAnimal' }> | Readonly<{ action: 'MilkAnimal' }>)
 
 export type AnimalItemUseResult = Readonly<{
   action: AnimalItemUseRequest['action']
   requestId: ItemUseRequestId
   success: boolean
-  outcome: 'Fed' | 'Sheared' | 'InvalidTarget' | 'InvalidItem' | 'Unavailable'
+  outcome: 'Fed' | 'Sheared' | 'Milked' | 'InvalidTarget' | 'InvalidItem' | 'InventoryFull' | 'Unavailable'
 }>
 
 export type ItemUseRequest =
@@ -3656,14 +3656,10 @@ export const requestAnimalItemUse = (
   inventory: InteractionInventoryContext,
 ): Effect.Effect<void, Schema.SchemaError> => Effect.flatMap(
   Schema.decodeUnknownEffect(Schema.Struct({
-    action: Schema.Literals(['FeedAnimal', 'ShearAnimal']), requestId: Schema.String,
+    action: Schema.Literals(['FeedAnimal', 'ShearAnimal', 'MilkAnimal']), requestId: Schema.String,
     target: EntityIdSchema, inventory: HotbarInventoryContextSchema,
   }))({ action, requestId, target, inventory }),
-  (validated) => Ref.update(state.pendingItemUses, (pending) => [...pending,
-    validated.action === 'FeedAnimal'
-      ? { ...validated, action: 'FeedAnimal' as const }
-      : { ...validated, action: 'ShearAnimal' as const },
-  ]),
+  (validated) => Ref.update<ReadonlyArray<ItemUseRequest>>(state.pendingItemUses, (pending) => [...pending, validated]),
 )
 
 export const requestDropSelectedItem = (
@@ -4128,7 +4124,7 @@ export const requestTargetedAnimalItemUse = (
 ): Effect.Effect<void, CameraPoseError | RangeError | BlockTargetInputError | MeleeTargetInputFailure | WorldCommitCoordinatorError | Schema.SchemaError> =>
   Effect.gen(function* () {
     const request = yield* Schema.decodeUnknownEffect(Schema.Struct({
-      action: Schema.Literals(['FeedAnimal', 'ShearAnimal']), requestId: Schema.String,
+      action: Schema.Literals(['FeedAnimal', 'ShearAnimal', 'MilkAnimal']), requestId: Schema.String,
       inventory: HotbarInventoryContextSchema,
     }))(input)
     const { resolution } = yield* resolveTargetedPrimaryAttackWithSnapshots(store, context, {})

@@ -344,9 +344,9 @@ headless runtime の `tick` はネザーの門を通過した後、到着先の�
 | `getHeldToolView` | **契約** | ホストが `heldSlotIndex` を含む同一 tick の snapshot と地図・初期地点の取得手段を port に渡し、選択中の道具の表示状態を取得する |
 | `getMiningView` | **契約** | 採掘進捗と同一 tick の選択 item から必要な道具、採取可能か、残り秒を取得する。採掘中でなければ `null`、破壊不能なら残り秒は `null` |
 | `getAnimalsView` | **契約** | 同じ revision のプレイヤーと動物を読み、同じ次元の指定半径内にいる生存中の牛・豚・羊・鶏・ハチの種類、年齢、恋と繁殖待ちの残り tick を返す。羊には毛刈り状態も返す。半径は非負の有限値として検証する。旧データの動物状態が無い場合は成体で残り tick は 0 とする |
-| `requestAnimalItemUse` | **契約** | 指定した対象への給餌または毛刈りを要求し、結果を `drainItemUseResults` で取得する。実行時に 3 ブロックを超える対象と別次元の対象は `InvalidTarget` で拒否する。手持ちの `slotIndex` は `HeldInventorySlotIndex` で、捨てる操作と pick block も同じ。pick block はその番号が 0〜8 なら hotbar を 0〜8、27〜35 なら 27〜35 とみなす |
+| `requestAnimalItemUse` | **契約** | 指定した対象への給餌、毛刈り、搾乳を要求し、結果を `drainItemUseResults` で取得する。搾乳（`MilkAnimal`）は大人の牛だけが対象で、`slotIndex` の `bucket` を 1 個減らし、`milk_bucket` を 1 個入れる。クリエイティブでも同じ。入る枠が無ければ `InventoryFull` を返し、何も変えない。実行時に 3 ブロックを超える対象と別次元の対象は `InvalidTarget` で拒否する。手持ちの `slotIndex` は `HeldInventorySlotIndex` で、捨てる操作と pick block も同じ。pick block はその番号が 0〜8 なら hotbar を 0〜8、27〜35 なら 27〜35 とみなす |
 | `isAnimalFood` | **契約** | 手持ちの品がその動物の餌かを返す。右クリックを餌と他の使用に振り分けるために使う |
-| `requestTargetedAnimalItemUse` | **契約** | 照準の最初のエンティティに対して給餌または毛刈りを要求する。対象が動物でなければ拒否される。ブロックが手前にある場合や対象が無い場合は要求しない。結果は `drainItemUseResults` で取得する |
+| `requestTargetedAnimalItemUse` | **契約** | 照準の最初のエンティティに対して給餌、毛刈り、搾乳を要求する。対象が動物でなければ拒否される。ブロックが手前にある場合や対象が無い場合は要求しない。結果は `drainItemUseResults` で取得する |
 | `getFishingView` | **契約** | coordinator の釣り owner から actor の浮き ID と `cast` / `bite` を読む。釣りをしていなければ `null`。owner の読取失敗は Effect のエラーとして返す |
 | `getRidingView` | **契約** | 車両 service から乗員の車両を読む。乗っていなければ `null` |
 | `getShieldView` | **契約** | 構えと防御の有効状態、無効化の残り tick を読む。無効化は保存されず、読み込み直すと消える。`HostileMobSnapshot.heldItem` が斧の mob の近接攻撃を盾で防ぐと、盾は 100 tick 無効になる |
