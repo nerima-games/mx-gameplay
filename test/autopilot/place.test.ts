@@ -51,4 +51,20 @@ describe('place executor', () => {
     expect(feet.x).toBeCloseTo(2.5, 1)
     expect(feet.z).toBeLessThan(5.3)
   }))
+
+  it.effect.each(['stone', 'nether_brick'] as const)('does not lean out over a floor of %s for a cell that only touches its own at the corner', (floor) => Effect.gen(function* () {
+    const underfoot = Option.getOrThrow(blockIdOf(floor))
+    const blocks = new Map<string, typeof underfoot>()
+    for (let x = 0; x <= 15; x += 1) for (let z = 0; z <= 4; z += 1) blocks.set(`${x},63,${z}`, underfoot)
+    const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,0'] }, spawnPose: { feetPosition: position(8.5, 64, 4.5), yawRadians: 0, pitchRadians: 0 } })
+    yield* world.inventory.add('cobblestone', 1)
+    const stores = { forDimension: () => world.chunkStore }
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
+    const state = makeExecutorState()
+    yield* executeHeadless(runtime, stores, { _tag: 'Select', location: { _tag: 'Inventory', slotIndex: 0 } }, state)
+    expect(yield* executeHeadless(runtime, stores, { _tag: 'Place', target: blockPosition(BlockAxis(9), BlockAxis(63), BlockAxis(5)) }, state)).toEqual({ _tag: 'Failed', reason: 'OutOfReach' })
+    const { feetPosition: feet } = (yield* runtime.observe).pose
+    expect(feet.y).toBe(64)
+    expect(feet.z).toBeCloseTo(4.5, 1)
+  }))
 })
