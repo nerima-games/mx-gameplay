@@ -775,7 +775,7 @@ const toFortress = (context: Context, seen: AutopilotObservation): AutopilotDeci
   const entered = actOnFortress(context, enterFortress(observation, shut, inHand(context)))
   if (entered !== undefined) return entered
   const given: Context = { ...context, exploration: { ...exploration, banned: { ...exploration.banned, [fortressKey(fortress.wall)]: FOREVER } } }
-  return outOfFortress(given)
+  return outOfFortress(given) ?? searchSurface(given, seen, { kinds: ['blaze'] })
 }
 
 const search = (context: Context, seen: AutopilotObservation, reason: GaveUpReason, gaveUp: AutopilotDecision): AutopilotDecision => {
