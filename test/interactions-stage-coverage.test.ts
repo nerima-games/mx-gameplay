@@ -77,7 +77,7 @@ import {
 import { DroppedItemOwnerSnapshotSchema } from '../src/domain/entities/dropped-item.js'
 import type { MobBehaviour } from '../src/domain/entities/mob-frame.js'
 import { makeGameplayStagesWithState } from '../src/stages/gameplay-stage-composition.js'
-import { SPIDER_KIND } from '../src/domain/mob/mob-ecosystem.js'
+import { SHULKER_KIND, SPIDER_KIND } from '../src/domain/mob/mob-ecosystem.js'
 import { emptyWorldStoreLayer, WATER, world } from './support/chunk-store-double.js'
 import { emptyRosterLayer } from './support/entity-manager-double.js'
 import { emptyInventoryLayer } from './support/inventory-service-double.js'
@@ -154,6 +154,7 @@ const meleeTarget = {
   behaviour: undefined,
   dimension: 'overworld',
 } as const
+const closedShulker = { ...meleeTarget, kind: SHULKER_KIND, healthPoints: EntityHealthPoints(5) } as const
 const meleeEnchantments = Result.getOrThrow(enchantmentsComponent({
   'minecraft:bane_of_arthropods': 2,
   'minecraft:fire_aspect': 2,
@@ -168,7 +169,7 @@ const meleePlayerPose = {
 
 // Match the passing scenario's owner initialization while exercising the
 // production stage builder below.
-const productionMeleeWorld = Layer.provideMerge(
+const meleeWorldWith = (target: typeof meleeTarget | typeof closedShulker) => Layer.provideMerge(
   Layer.effect(
     WorldCommitCoordinator,
     Effect.gen(function* () {
@@ -178,7 +179,7 @@ const productionMeleeWorld = Layer.provideMerge(
       const slots: Array<Slot> = [...initialStorage.inventory.slots]
       slots[0] = Result.getOrThrow(itemStack('diamond_sword', 1, { components: meleeComponents }))
       const services = yield* makeGameplayCommitServices(store, inventory, {
-        entities: { entities: [meleeTarget], nextSerial: EntitySerial(1) },
+        entities: { entities: [target], nextSerial: EntitySerial(1) },
         playerPose: meleePlayerPose,
         playerStorage: storageWithSlots(initialStorage, slots),
       })
@@ -333,7 +334,30 @@ describe('production interactions-stage coverage', () => {
       expect(storageAfterAttack.state.inventoryDurability[0])
         .toStrictEqual(storageBeforeAttack.state.inventoryDurability[0])
       expect(yield* Ref.get(state.rollSeed)).not.toBe(initialSeed)
-    }).pipe(Effect.provide(Layer.orDie(productionMeleeWorld))),
+    }).pipe(Effect.provide(Layer.orDie(meleeWorldWith(meleeTarget)))),
+  )
+
+  it.effect('sets a closed shulker alight when its shell lets it survive a Fire Aspect hit', () =>
+    Effect.gen(function* () {
+      const coordinator = yield* WorldCommitCoordinator
+      const state = yield* makeGameplayFrameStateForOwner({ coordinator, vitalsOwnerId: GAMEPLAY_VITALS_OWNER_ID })
+      const stages = yield* makeGameplayStagesWithState(state)
+
+      yield* requestMeleeAttack(state, {
+        requestId: 'shulker-melee',
+        origin: fixturePosition(0, 64, 0),
+        direction: fixturePosition(0, 0, 1),
+        reach: AttackRangeDistance(3),
+        damage: 7,
+        toolLocation: { _tag: 'Inventory', slotIndex: 0 },
+      })
+      yield* runFrame(stages, DeltaTimeSecs(0))
+
+      const { state: roster } = yield* coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)
+      // Java's armor formula at 20 points: 7 * (1 - (20 - 4 * 7 / 8) / 25) = 2.38.
+      expect(Number(roster.entities[0]?.healthPoints)).toBeCloseTo(2.62, 5)
+      expect((yield* Ref.get(state.fireLifecycle)).burningActors).toMatchObject([{ id: MELEE_TARGET_ID }])
+    }).pipe(Effect.provide(Layer.orDie(meleeWorldWith(closedShulker)))),
   )
 
   it.effect('uses an inventory-held fishing rod for a production reel request', () =>
