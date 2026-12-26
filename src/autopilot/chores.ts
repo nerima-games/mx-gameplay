@@ -510,9 +510,9 @@ export const decideFlee = (threats: ReadonlyArray<EntityKind>, until: Exploratio
 /**
  * In a passage no wider than the player, close it towards the nearest of the
  * threats given: running would only lead down to its end. At the mouth of a
- * staircase, or with the threat already in the next cell, that takes a step back
- * first. Undefined out of such a passage, with nothing to close it with, and
- * after a set number of actions.
+ * staircase, where one could drop in from above, or with the threat already in
+ * the next cell, that takes some steps back first. Undefined out of such a
+ * passage, with nothing to close it with, and after a set number of actions.
  */
 export const decideShutOut = (threats: ReadonlyArray<EntityKind>): ((...seen: Parameters<Chore>) => AutopilotDecision | undefined) => {
   let actions = 0
@@ -526,17 +526,20 @@ export const decideShutOut = (threats: ReadonlyArray<EntityKind>): ((...seen: Pa
     const heading: Heading = Math.abs(east) > Math.abs(south) ? (east > 0 ? 0 : 2) : south > 0 ? 1 : 3
     const [dx, dz] = HEADINGS[heading]
     const solid = (cx: number, cy: number, cz: number) => observation.blocks.some(({ position: at }) => at.x === cx && at.y === cy && at.z === cz)
-    const walled = [y, y + 1].every((cy) => solid(x + dz, cy, z + dx) && solid(x - dz, cy, z - dx))
-    const { stairs } = memory.exploration ?? {}
-    const foot = stairs !== undefined && oppositeHeading(stairs.heading) === heading && !solid(x - dx, y - 1, z - dz) && !solid(x - dx, y, z - dz)
+    // The wall beside the feet is out of sight behind the one beside the head, and too low to come through under it.
+    const walled = solid(x + dz, y + 1, z + dx) && solid(x - dz, y + 1, z - dx)
+    const { stairs, lowest = y } = memory.exploration ?? {}
+    const foot = stairs !== undefined && oppositeHeading(stairs.heading) === heading && [y - 1, y, y + 1].every((cy) => !solid(x - dx, cy, z - dz))
     if (!walled && !foot) return undefined
+    const roofed = solid(x, y + 2, z) || solid(x, y + 3, z)
     const crowded = Math.abs(threat.position.x - x - dx - 0.5) < CELL_CLEARANCE && Math.abs(threat.position.z - z - dz - 0.5) < CELL_CLEARANCE
     const failed = lastOutcome !== undefined && lastOutcome._tag !== 'Completed'
-    if (!walled || crowded || failed) {
+    if (!walled || (foot && !roofed) || crowded || failed) {
       const back: Array<number> = []
       for (let steps = 1; steps <= BACK_STEPS; steps += 1) {
         const from = back.at(-1) ?? y, cx = x - dx * steps, cz = z - dz * steps
-        const level = [from - 1, from, from + 1].find((cy) => !solid(cx, cy, cz) && !solid(cx, cy + 1, cz) && (steps === 1 || solid(cx, cy - 1, cz)))
+        const level = [from - 1, from, from + 1].find((cy) => [cy, cy + 1, from + 1].every((height) => !solid(cx, height, cz))
+          && (steps === 1 || solid(cx, cy - 1, cz) || (foot && cy === y - steps && cy >= lowest)))
         if (level === undefined) break
         back.push(level)
       }
