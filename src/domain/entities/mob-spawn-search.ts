@@ -38,6 +38,10 @@
  * amount that fixes the defect: jittering each cell independently would make the
  * search unable to state what it covered.
  *
+ * A caller takes only the first few candidates, so the rolls also pick which of
+ * those found comes first. In ring order that would always be the innermost cell
+ * on the +X side.
+ *
  * `../frame-rolls` is where the roll comes from, never `Math.random()`, and the
  * budget is drawn UP FRONT for the reason `ENDERMAN_TELEPORT_ROLLS` records:
  * consuming a variable number of rolls would make the next mob's loot depend on
@@ -120,7 +124,8 @@ export const SPAWN_RING_CELLS: number = SPAWN_RING_ANGLES * SPAWN_RING_RADII
 
 /**
  * How many rolls one search consumes: one to rotate the ring, then one per cell
- * to pick which hostile that cell would produce.
+ * to pick which hostile that cell would produce. The first and the last together
+ * also pick the candidate offered first.
  *
  * THE WHOLE BUDGET IS DRAWN EVEN THOUGH MOST CELLS ARE REFUSED. `../frame-rolls`
  * asks that the sequence depend on WHAT HAPPENED rather than on how much work
@@ -367,8 +372,9 @@ export const searchSpawnCandidates = (
       }
     }
 
+    const first = Math.floor((rotation + batch.success.rolls[SPAWN_RING_CELLS]!) % 1 * attempts.length)
     return {
-      attempts: attempts.length === 0 ? EMPTY_ATTEMPTS : attempts,
+      attempts: attempts.length === 0 ? EMPTY_ATTEMPTS : [...attempts.slice(first), ...attempts.slice(0, first)],
       unreadable,
       worldFaults,
       seed: batch.success.seed,

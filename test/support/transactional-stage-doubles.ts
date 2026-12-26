@@ -120,10 +120,10 @@ export const makeTransactionalChunkStoreDouble = (
                 ),
               },
         ),
-      setBlock: (position, block) =>
+      setBlock: (position, block, state) =>
         Effect.flatMap(
           Ref.update(calls, (current) => ({ ...current, writes: current.writes + 1 })),
-          () => backing.setBlock(position, block),
+          () => backing.setBlock(position, block, state),
         ),
       publish: (prepared) =>
         Effect.flatMap(
