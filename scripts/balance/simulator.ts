@@ -763,7 +763,8 @@ export const simulateSeed = async (
         observations.iron = unavailable('wooden pickaxe route could not start without three actual log drops')
       } else {
         for (let index = 0; index < 3; index += 1) {
-          const log = LOG_TYPES.find((type) => countOf(gatheredInventory, type) > 0)
+          const inventory = gatheredInventory
+          const log = LOG_TYPES.find((type) => countOf(inventory, type) > 0)
           if (log === undefined) { craftFailure = 'log inventory changed during crafting'; break }
           const plankCraft = yield* craft(1, 1, [log])
           if (plankCraft.output !== 'oak_planks') {
