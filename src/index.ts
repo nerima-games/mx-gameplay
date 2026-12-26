@@ -33,6 +33,7 @@ export * from './domain/enchantment.js'
 export * from './domain/void-damage.js'
 export * from './domain/fall-damage.js'
 export * from './domain/entities/mob-frame.js'
+export { entityHitboxDimensionsOf } from './domain/entities/entity-dimensions.js'
 export { mobMovementWorldFromChunkWindow } from './domain/entities/mob-movement-world.js'
 export type {
   MobMovementWorldAdapter,

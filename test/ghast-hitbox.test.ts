@@ -6,6 +6,7 @@ import { prepareBowAction } from '../src/domain/interactions/draw-bow'
 import { prepareBowShot, shotTarget } from '../src/domain/interactions/bow-shot'
 import { initialAnimalState, initialEcosystemMobState } from '../src/domain/mob/mob-ecosystem'
 import { hostileMobSnapshot } from '../src/domain/entities/mob-frame'
+import { entityHitboxDimensionsOf } from '../src/index'
 import { position } from './support/coordinate-fixtures'
 
 const ghast = {
@@ -109,6 +110,8 @@ describe('mob body targeting', () => {
       feetPosition: position(0, 64, -2),
       behaviour: { ...initialEcosystemMobState(), animal: { ...initialAnimalState(), growthTicks: NonNegativeTickCount(1) } },
     }
+    expect(entityHitboxDimensionsOf(calf.kind)).toMatchObject({ width: 0.9, height: 1.4 })
+    expect(entityHitboxDimensionsOf(calf.kind, calf.behaviour)).toMatchObject({ width: 0.45, height: 0.7 })
     const hit = position(0.2, 64.6, 0)
     const above = position(0, 64.8, 0)
     const beside = position(0.3, 64.6, 0)
