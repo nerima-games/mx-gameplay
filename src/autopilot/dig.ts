@@ -5,7 +5,7 @@
  * The executor only walks onto a floor it has seen and never next to lava, so a
  * step that turns out to have no floor fails there and another heading is tried.
  */
-import { BlockAxis, PositionAxis, blockPosition, blockTypeOfId, position, propertyOfBlockId, resolvedBlockOfId, satisfiesHarvestTier, type BlockId, type BlockPosition, type ItemType } from '@nerima-games/mc-kernel'
+import { BlockAxis, PositionAxis, blockPosition, blockTypeOfId, capabilityOfBlockId, position, propertyOfBlockId, resolvedBlockOfId, satisfiesHarvestTier, type BlockId, type BlockPosition, type ItemType } from '@nerima-games/mc-kernel'
 import { Result } from 'effect'
 import { EYE_LEVEL_OFFSET } from '../domain/in-memory-player.js'
 import { withinBlockReach } from '../domain/interactions/block-reach.js'
@@ -62,11 +62,25 @@ const holdsUp = (observation: AutopilotObservation, x: number, y: number, z: num
   return block !== undefined && Result.getOrThrow(resolvedBlockOfId(block))?.properties.collisionShape !== 'none'
 }
 
+/** Whether what is in a cell comes down, like sand, once nothing is under it. */
+const isLoose = (observation: AutopilotObservation, x: number, y: number, z: number): boolean => {
+  const block = blockAt(observation, x, y, z)
+  return block !== undefined && Result.getOrThrow(capabilityOfBlockId(block, 'fallsWhenUnsupported'))
+}
+
+/** Whether a step up would bring down on the player what is over their head. */
+export const looseOverhead = (observation: AutopilotObservation): boolean => {
+  const { x, y, z } = observation.pose.feetPosition
+  return isLoose(observation, Math.floor(x), Math.floor(y) + 2, Math.floor(z))
+}
+
 const isFluid = (type: string | undefined): boolean => type === 'water' || type === 'lava'
 
 /** Opening a cell beside a fluid would let it in. */
 const isWet = (observation: AutopilotObservation, cells: ReadonlyArray<readonly [number, number, number]>): boolean =>
   cells.some(([cx, cy, cz]) => [[0, 0, 0], [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, 0, 1], [0, 0, -1]].some(([ox, oy, oz]) => isFluid(typeAt(observation, cx + ox!, cy + oy!, cz + oz!))))
+
+export const floods = (observation: AutopilotObservation, { x, y, z }: BlockPosition): boolean => isWet(observation, [[x, y, z]])
 
 /** Blocks a slot's tool still cuts; one whose wear is not tracked never runs out. */
 const usesLeft = (observation: AutopilotObservation, slotIndex: number): number =>
@@ -119,6 +133,16 @@ export const walk = ({ x, y, z }: BlockPosition): StairStep => ({ _tag: 'Act', i
 const held = (observation: AutopilotObservation, item: ItemType): number =>
   observation.storage.inventory.slots.reduce((sum, slot) => sum + (slot?.item === item ? slot.count : 0), 0)
 
+/**
+ * The cell at the feet, where the player has to dig when sand has come down on
+ * them: the rest comes down into it. The block the eyes are in cannot be aimed at.
+ */
+export const buriedCell = (observation: AutopilotObservation): BlockPosition | undefined => {
+  const feet = observation.pose.feetPosition
+  const x = Math.floor(feet.x), y = Math.floor(feet.y), z = Math.floor(feet.z)
+  return isLoose(observation, x, y, z) || isLoose(observation, x, y + 1, z) ? cellAt(x, y, z) : undefined
+}
+
 /** Put a block of whatever is at hand into an open cell, or refuse for want of one. The stone kept for a pickaxe goes only with `urgent`. */
 export const fillStep = (observation: AutopilotObservation, selected: ItemType | undefined, target: BlockPosition, urgent = false): StairStep => {
   const slots = observation.storage.inventory.slots
@@ -139,7 +163,7 @@ export const gatherStep = (observation: AutopilotObservation, selected: ItemType
   const y = Math.floor(feet.y)
   const away = ({ position: at }: AutopilotObservation['blocks'][number]) => Math.hypot(at.x + 0.5 - feet.x, at.y + 0.5 - feet.y - EYE_LEVEL_OFFSET, at.z + 0.5 - feet.z)
   const wall = observation.blocks
-    .filter(({ block, position: at }) => Result.getOrUndefined(blockTypeOfId(block)) === 'netherrack' && (at.y === y || at.y === y + 1 || ground && at.y === y - 1 && (at.x !== Math.floor(feet.x) || at.z !== Math.floor(feet.z))) && withinBlockReach(feet, at) && allowed(at) && !isWet(observation, [[at.x, at.y, at.z]]))
+    .filter(({ block, position: at }) => Result.getOrUndefined(blockTypeOfId(block)) === 'netherrack' && (at.y === y || at.y === y + 1 || ground && at.y === y - 1 && (at.x !== Math.floor(feet.x) || at.z !== Math.floor(feet.z))) && withinBlockReach(feet, at) && allowed(at) && !floods(observation, at))
     .sort((a, b) => away(a) - away(b))[0]?.position
   return wall === undefined ? { _tag: 'Refused' } : cut(observation, selected, true, wall)
 }

@@ -13,7 +13,7 @@ import { EYE_LEVEL_OFFSET } from '../../src/domain/in-memory-player.js'
 import type { HeadlessRuntime } from '../../src/headless/runtime.js'
 import { GAMEPLAY_ENTITIES_OWNER_ID, GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID, GameplayEntityRosterSchema } from '../../src/stages/gameplay-owner-registrations.js'
 import { drainMeleeAttackResults, requestDroppedItemPickup, requestTargetedPrimaryAttack, resolveTargetedPrimaryAttack } from '../../src/stages/registration-core.js'
-import { watchForBlows } from './blows.js'
+import { watchForHeavyBlows } from './blows.js'
 
 const worldPosition = Schema.decodeUnknownSync(WorldPositionSchema)
 const idle = { movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, sprint: false }
@@ -222,7 +222,7 @@ export const attackHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegis
     const resolution = yield* resolveTargetedPrimaryAttack(store, context)
     return resolution._tag === 'Melee' && resolution.target.id === intent.target
   })
-  const struck = yield* watchForBlows(runtime)
+  const struck = yield* watchForHeavyBlows(runtime)
   let stance: Stance = STANCES[0]
   let aimed = false
   let blocked = 0

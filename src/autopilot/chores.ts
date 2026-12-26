@@ -7,6 +7,7 @@ import { BlockAxis, NonNegativeTickCount, PositionAxis, SimulationTick, StackCou
 import { VANILLA_FUEL_RULES, VANILLA_SMELTING_RECIPES, craftGrid } from '@nerima-games/mc-sim'
 import { EntityKind } from '@nerima-games/mc-sim'
 import { Array as Arr, Brand, Option, Result } from 'effect'
+import { struckBy } from './aim.js'
 import { decideAutopilot, startAutopilot, type AutopilotDecision, type AutopilotMemory, type AutopilotObjective } from './decide.js'
 import { FILL, HEADINGS, PICKAXE_STONES, fillStep, oppositeHeading, pickaxesWorn, stairStep, tunnelStep, type Heading } from './dig.js'
 import { COMPANY_DISTANCE, ExplorationCount, ExplorationDistance, ExplorationKey, resumeProgress, seenBy, type AutopilotExploration } from './explore.js'
@@ -16,14 +17,20 @@ import type { AutopilotObservation } from './observation.js'
 import { heldLog, LOG_TYPES, logCount, plankGrid } from './logs.js'
 
 const RAW_MEATS = ['beef', 'porkchop', 'chicken', 'mutton'] as const
+/** Raw chicken may upset the stomach, so it comes last. */
+const EMERGENCY_MEATS = ['beef', 'porkchop', 'mutton', 'chicken'] as const
 const COOKED_MEATS = ['cooked_beef', 'cooked_porkchop', 'cooked_chicken', 'cooked_mutton'] as const
 const ANIMALS: ReadonlyArray<string> = ['cow', 'pig', 'chicken', 'sheep']
 /** Cooked meat to have in hand before going underground. */
 export const MEAT_STOCK = 8
+/** Raw or cooked, this much is enough to get well on. */
+const MEAL_STOCK = 3
 /** What a hunt in the nether uses up, where there is no more to be had. */
 const NETHER_MEAT_STOCK = 24
 /** Down to this, it is time to eat. */
 export const EAT_HUNGER = 14
+/** Hurt this much, it is time to eat as well, whatever there is. */
+export const EAT_HEALTH = 12
 /** Eating stops here; a fuller bar would waste the meat. */
 export const FED_HUNGER = 18
 const FLEE_DISTANCE = ExplorationDistance(8)
@@ -73,6 +80,12 @@ const BACK_STEPS = 4
 const CELL_CLEARANCE = 0.8
 /** Actions spent on getting away up a staircase; one already cut takes a single action a step. */
 const RETREAT_ACTIONS = 12
+/** With fewer free slots than this there may be no room for what is made or picked up next, and tidying stops at the second. */
+const CROWDED_SLOTS = 4
+const TIDY_SLOTS = 8
+/** Kept of all that gaps are closed with, and of the stone that tools and furnaces are made of. */
+const FILL_KEPT = 128
+const COBBLESTONE_KEPT = 64
 
 const tableGrid = Result.getOrThrow(craftGrid(2, 2, ['oak_planks', 'oak_planks', 'oak_planks', 'oak_planks']))
 const sticksGrid = Result.getOrThrow(craftGrid(1, 2, ['oak_planks', 'oak_planks']))
@@ -106,8 +119,11 @@ export type Chore = (memory: AutopilotMemory, observation: AutopilotObservation,
 const count = (observation: AutopilotObservation, item: ItemType): number => observation.storage.inventory.slots.reduce((sum, slot) => sum + (slot?.item === item ? slot.count : 0), 0)
 export type MeatCount = number & Brand.Brand<'MeatCount'>
 export const MeatCount: Brand.Constructor<MeatCount> = Brand.nominal<MeatCount>()
-/** Something to eat now: cooked meat, or what zombies leave behind. */
-const mealIn = (observation: AutopilotObservation): ItemType | undefined => ([...COOKED_MEATS, 'rotten_flesh'] as const).find((item) => count(observation, item) > 0)
+/** Something to eat now: cooked meat, raw meat rather than none while hurt, or what zombies leave behind. */
+const mealIn = (observation: AutopilotObservation): ItemType | undefined => {
+  const raw = observation.vitals.healthPoints <= EAT_HEALTH ? EMERGENCY_MEATS : []
+  return [...COOKED_MEATS, ...raw, 'rotten_flesh' as const].find((item) => count(observation, item) > 0)
+}
 export const hasMeal = (observation: AutopilotObservation): boolean => mealIn(observation) !== undefined
 export const cookedMeat = (observation: AutopilotObservation): MeatCount => MeatCount(COOKED_MEATS.reduce((sum, item) => sum + count(observation, item), 0))
 
@@ -147,6 +163,12 @@ export const resumeElement = (interrupted: AutopilotMemory, detour: AutopilotMem
   if (held === undefined || detour.exploration === undefined) return { ...detour, objective: interrupted.objective }
   const { visited, stairs, lowest, tunnel, quarry } = held
   return { ...detour, objective: interrupted.objective, exploration: { ...detour.exploration, visited, ...(stairs === undefined ? {} : { stairs }), ...(lowest === undefined ? {} : { lowest }), ...(tunnel === undefined ? {} : { tunnel }), ...(quarry === undefined ? {} : { quarry }) } }
+}
+
+/** An errand leads away from the hole that was being dug: of what was known there, only the ground covered is still of use. */
+export const resumeElsewhere = (interrupted: AutopilotMemory, errand: AutopilotMemory): AutopilotMemory => {
+  if (interrupted.exploration === undefined || errand.exploration === undefined) return { ...errand, objective: interrupted.objective }
+  return { ...errand, objective: interrupted.objective, exploration: { ...errand.exploration, visited: interrupted.exploration.visited } }
 }
 
 /**
@@ -283,6 +305,30 @@ export const decideEat: Chore = (memory, observation) => {
   return holding(memory, observation, meal) ?? continueWith(memory, { _tag: 'UseItem' })
 }
 
+const freeSlots = (observation: AutopilotObservation): number => observation.storage.inventory.slots.filter((slot) => slot === undefined).length
+
+/** The slot of the smallest stack there is more than enough without, of nothing but what gaps are closed with. */
+const surplusSlot = (observation: AutopilotObservation): number | undefined => {
+  const slots = observation.storage.inventory.slots
+  const total = FILL.reduce((sum, item) => sum + count(observation, item), 0)
+  for (const item of FILL) {
+    const spare = Math.min(total - FILL_KEPT, item === 'cobblestone' ? count(observation, item) - COBBLESTONE_KEPT : total)
+    const smallest = slots.flatMap((slot, slotIndex) => slot?.item === item && slot.count <= spare ? [{ slotIndex, size: slot.count }] : []).sort((a, b) => a.size - b.size)[0]
+    if (smallest !== undefined) return smallest.slotIndex
+  }
+  return undefined
+}
+
+/** Whether the pack is nearly full and has something in it to throw away. */
+export const isCrowded = (observation: AutopilotObservation): boolean => freeSlots(observation) < CROWDED_SLOTS && surplusSlot(observation) !== undefined
+
+/** Throw away stone and the like there is more than enough of, until there is room again. */
+export const decideTidy: Chore = (memory, observation, lastOutcome) => {
+  if (lastOutcome !== undefined && lastOutcome._tag !== 'Completed') return { _tag: 'GaveUp', memory, reason: 'ActionFailed', outcome: lastOutcome }
+  const slotIndex = freeSlots(observation) >= TIDY_SLOTS ? undefined : surplusSlot(observation)
+  return slotIndex === undefined ? { _tag: 'Finished', memory } : continueWith(memory, { _tag: 'Drop', location: { _tag: 'Inventory', slotIndex } })
+}
+
 /**
  * Take a load through the nearest furnace, made or put down where there is none:
  * all there is of the input, up to a limit, what that burns, the wait, and the
@@ -315,21 +361,31 @@ const smeltLoad = (memory: AutopilotMemory, observation: AutopilotObservation, i
   return continueWith(collected, { _tag: 'Smelt', station, operation: { _tag: 'CollectOutput' } })
 }
 
+const rawMeat = (observation: AutopilotObservation): number => RAW_MEATS.reduce((sum, item) => sum + count(observation, item), 0)
+
+const hunt = (memory: AutopilotMemory, observation: AutopilotObservation): AutopilotDecision => {
+  const feet = observation.pose.feetPosition
+  const animal = observation.entities
+    .filter((entity) => ANIMALS.includes(entity.kind))
+    .sort((a, b) => Math.hypot(a.position.x - feet.x, a.position.z - feet.z) - Math.hypot(b.position.x - feet.x, b.position.z - feet.z))[0]
+  if (animal === undefined) return { _tag: 'GaveUp', memory, reason: 'NoVisibleAnimal' }
+  const weapon = (['iron_sword', 'stone_sword'] as const).find((item) => count(observation, item) > 0)
+  return (weapon === undefined ? undefined : holding(memory, observation, weapon)) ?? continueWith(memory, { _tag: 'Attack', target: animal.id })
+}
+
+/** Hunt for no more than it takes to get well on. */
+export const decideFindFood: Chore = (memory, observation) =>
+  cookedMeat(observation) + rawMeat(observation) >= MEAL_STOCK ? { _tag: 'Finished', memory } : hunt(memory, observation)
+
 /**
  * Hunt until the meat in hand makes up the stock, then cook it one kind at a
  * time, a whole stack in one go.
  */
 const stockMeat = (stock: MeatCount): Chore => (memory, observation) => {
   if (memory.smeltPhase === undefined && cookedMeat(observation) >= stock) return { _tag: 'Finished', memory }
-  const feet = observation.pose.feetPosition
-  const held = RAW_MEATS.reduce((sum, item) => sum + count(observation, item), 0)
+  const held = rawMeat(observation)
   if (memory.smeltPhase === undefined && cookedMeat(observation) + held < stock) {
-    const animal = observation.entities
-      .filter((entity) => ANIMALS.includes(entity.kind))
-      .sort((a, b) => Math.hypot(a.position.x - feet.x, a.position.z - feet.z) - Math.hypot(b.position.x - feet.x, b.position.z - feet.z))[0]
-    if (animal === undefined) return { _tag: 'GaveUp', memory, reason: 'NoVisibleAnimal' }
-    const weapon = (['iron_sword', 'stone_sword'] as const).find((item) => count(observation, item) > 0)
-    return (weapon === undefined ? undefined : holding(memory, observation, weapon)) ?? continueWith(memory, { _tag: 'Attack', target: animal.id })
+    return hunt(memory, observation)
   }
   // Once a load is in the furnace there may be none left in hand; all of them cook alike.
   return smeltLoad(memory, observation, RAW_MEATS.find((item) => count(observation, item) > 0) ?? 'beef', Math.max(stock, held))
@@ -382,8 +438,9 @@ export const decideHoleUp = (stay: NonNegativeTickCount = NonNegativeTickCount(0
     const x = Math.floor(feet.x), y = Math.floor(feet.y), z = Math.floor(feet.z)
     const selected = memory.selected?._tag === 'Inventory' ? observation.storage.inventory.slots[memory.selected.slotIndex]?.item : undefined
     const solid = (cx: number, cy: number, cz: number) => observation.blocks.some(({ position: at }) => at.x === cx && at.y === cy && at.z === cz)
+    // A block beside the feet is out of sight behind the one beside the head.
     if (hole === undefined) {
-      const heading = HEADINGS.findIndex(([dx, dz], index) => solid(x + dx, y, z + dz) && solid(x + dx, y + 1, z + dz) && tunnelStep(observation, index as Heading, selected)._tag === 'Act')
+      const heading = HEADINGS.findIndex(([dx, dz], index) => solid(x + dx, y + 1, z + dz) && tunnelStep(observation, index as Heading, selected)._tag === 'Act')
       if (heading < 0 || FILL.reduce((sum, item) => sum + count(observation, item), 0) < DOORWAY_BLOCKS) return { _tag: 'Finished', memory }
       hole = { x, z, heading: heading as Heading }
     }
@@ -400,7 +457,7 @@ export const decideHoleUp = (stay: NonNegativeTickCount = NonNegativeTickCount(0
       phase = 'close'
     }
     if (phase === 'close') {
-      const open = [y, y + 1].find((cy) => !solid(x - dx, cy, z - dz))
+      const open = solid(x - dx, y + 1, z - dz) ? undefined : [y, y + 1].find((cy) => !solid(x - dx, cy, z - dz))
       const step = open === undefined || (filling && failed) ? undefined : fillStep(observation, selected, blockPosition(BlockAxis(x - dx), BlockAxis(open), BlockAxis(z - dz)), true)
       filling = true
       if (step?._tag === 'Act') return next(step.intent)
@@ -444,14 +501,26 @@ export const nearestThreat = (observation: AutopilotObservation, threats: Readon
     .sort((a, b) => away(a) - away(b))[0]
 }
 
-/** The nearest of the kinds given that stands within a blow of the player, on about the same level. */
-export const attackerInReach = (observation: AutopilotObservation, attackers: ReadonlyArray<EntityKind>): Entity | undefined => {
-  const level = observation.entities.filter((entity) => Math.abs(entity.position.y - observation.pose.feetPosition.y) <= STRIKE_DISTANCE)
-  return nearestThreat({ ...observation, entities: level, distant: { blocks: [], entities: [] } }, attackers, STRIKE_DISTANCE)
-}
+/** Within a blow of the player, on about the same level. */
+const isInReach = ({ pose: { feetPosition: feet } }: AutopilotObservation, { position: at }: Entity): boolean =>
+  Math.abs(at.y - feet.y) <= STRIKE_DISTANCE && Math.hypot(at.x - feet.x, at.z - feet.z) <= STRIKE_DISTANCE
+
+/** The nearest of the kinds given that is within a blow of the player. */
+export const attackerInReach = (observation: AutopilotObservation, attackers: ReadonlyArray<EntityKind>): Entity | undefined =>
+  nearestThreat({ ...observation, entities: observation.entities.filter((entity) => isInReach(observation, entity)), distant: { blocks: [], entities: [] } }, attackers, STRIKE_DISTANCE)
 
 /** Whether there is a sword to strike with. */
 export const isArmed = (observation: AutopilotObservation): boolean => SWORDS.some((item) => count(observation, item) > 0)
+
+/** The attacker to aim at: the nearest that is not covered, or whichever covers it. */
+const attackerToStrike = (observation: AutopilotObservation, attackers: ReadonlyArray<EntityKind>): Entity | undefined => {
+  const feet = observation.pose.feetPosition
+  const away = ({ position: at }: Entity) => Math.hypot(at.x - feet.x, at.z - feet.z)
+  const inReach = observation.entities.filter((entity) => attackers.includes(entity.kind) && isInReach(observation, entity)).sort((a, b) => away(a) - away(b))
+  // One whose feet are out of sight is only seen among the distant.
+  const seen = [...observation.entities, ...(observation.distant?.entities ?? []).filter(({ id }) => !observation.entities.some((near) => near.id === id))]
+  return inReach.map((entity) => struckBy(observation.pose, seen, entity)).find((struck) => struck !== undefined && attackers.includes(struck.kind)) ?? inReach[0]
+}
 
 /** Strike the nearest attacker once, with the best sword in hand; whether to strike again is for the run to say. */
 export const decideStrike = (attackers: ReadonlyArray<EntityKind>): Chore => {
@@ -459,7 +528,7 @@ export const decideStrike = (attackers: ReadonlyArray<EntityKind>): Chore => {
   return (memory, observation, lastOutcome) => {
     if (lastOutcome !== undefined && lastOutcome._tag !== 'Completed') return { _tag: 'GaveUp', memory, reason: 'SearchExhausted' }
     if (struck) return { _tag: 'Finished', memory }
-    const attacker = attackerInReach(observation, attackers)
+    const attacker = attackerToStrike(observation, attackers)
     if (attacker === undefined) return { _tag: 'Finished', memory }
     const sword = SWORDS.find((item) => count(observation, item) > 0)
     const select = sword === undefined ? undefined : holding(memory, observation, sword)

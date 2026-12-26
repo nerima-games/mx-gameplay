@@ -187,6 +187,26 @@ describe('headless runtime', () => {
     expect(descending).toBeCloseTo((4 + 8 * (0 - 1)) * 0.05 * (1 - 2 * 0.05))
   }))
 
+  it.effect('stops at the edge of the floor while sneaking, and falls off it otherwise', () => Effect.gen(function* () {
+    const run = (sneak: boolean) => Effect.gen(function* () {
+      const world = yield* makeInMemoryWorld<MobBehaviour>({
+        world: { blocks: new Map([['2,63,4', stone], ['2,63,3', stone]]), loaded: ['0,0'] },
+        spawnPose: { feetPosition: fixturePosition(2.5, 64, 4.5), yawRadians: 0, pitchRadians: 0 },
+      })
+      const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
+      for (let tick = 0; tick < 60; tick += 1) yield* runtime.tick({ ...input, movement: { forward: 1, strafe: 0 }, sneak })
+      const held = (yield* runtime.observe).pose.feetPosition
+      for (let tick = 0; tick < 20; tick += 1) yield* runtime.tick({ ...input, movement: { forward: 0, strafe: 0 } })
+      return { held, after: (yield* runtime.observe).pose.feetPosition }
+    })
+    const { held, after } = yield* run(true)
+    expect(held.y).toBe(64)
+    expect(held.z).toBeLessThan(3)
+    expect(held.z).toBeGreaterThan(2.69)
+    expect(after.y).toBe(64)
+    expect((yield* run(false)).held.y).toBeLessThan(63)
+  }))
+
   it.effect('normalizes forward movement before rotating it underwater', () => Effect.gen(function* () {
     const run = (forward: number) => Effect.gen(function* () {
       const water = Option.getOrThrow(blockIdOf('water'))

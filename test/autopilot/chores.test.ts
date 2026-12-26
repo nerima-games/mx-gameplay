@@ -315,19 +315,24 @@ describe('chores', () => {
     expect(result).toEqual({ _tag: 'GaveUp', reason: 'player died while constructing shelter', element: 'stone-pickaxe' })
   }))
 
-  it.effect('takes the meat out of the furnace after striking down a zombie that came while it cooked', () => Effect.gen(function* () {
+  it.effect.each([
+    { name: 'a zombie that came', kind: 'zombie', at: position(6.5, 64, 8.5), after: 190, suit: [], well: [] },
+    { name: 'a zombie villager that dropped in on it, dressed in iron,', kind: 'zombie_villager', at: position(8.5, 66, 8.5), after: 60, suit: ['iron_helmet', 'iron_chestplate', 'iron_leggings', 'iron_boots'], well: ['7,64,8', '7,65,8', '8,64,7', '8,65,7', '8,64,9', '8,65,9'] },
+  ] as const)('takes the meat out of the furnace after striking down $name while it cooked', ({ kind, at, after, suit, well }) => Effect.gen(function* () {
     const blocks = ground('stone')
     blocks.set('9,64,8', block('furnace'))
+    for (const cell of well) blocks.set(cell, block('stone'))
     const world = yield* makeInMemoryWorld<MobBehaviour>({
       world: { blocks, loaded: ['0,0'] },
-      inventory: items([['stone_pickaxe', 1], ['stone_sword', 1], ['beef', 1], ['coal', 2]]),
+      inventory: items([['stone_pickaxe', 1], ['stone_sword', 1], ['beef', 1], ['coal', 2], ...suit.map((item) => [item, 1] as const)]),
       spawnPose: { feetPosition: position(8.5, 64, 8.5), yawRadians: 0, pitchRadians: 0 },
     })
     const stores = { forDimension: () => world.chunkStore }
     const real = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
+    for (const piece of suit.keys()) expect((yield* executeHeadless(real, stores, { _tag: 'Equip', location: { _tag: 'Inventory', slotIndex: 4 + piece } }))._tag).toBe('Completed')
     let cooking = -1
     const furnace: HeadlessRuntime['furnace'] = { ...real.furnace, operate: (intent) => { cooking += 1; return real.furnace.operate(intent) } }
-    const zombie = { kind: EntityKind('zombie'), feetPosition: position(6.5, 64, 8.5), healthPoints: EntityHealthPoints(20), behaviour: hostileMobSnapshot(undefined) }
+    const zombie = { kind: EntityKind(kind), feetPosition: at, healthPoints: EntityHealthPoints(20), behaviour: initialBehaviourOfKind(EntityKind(kind)) }
     const roster = real.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)
     const arrive = Effect.gen(function* () {
       const { revision, state } = yield* roster
@@ -340,9 +345,14 @@ describe('chores', () => {
     let visitor: EntityId | undefined
     let health: number = zombie.healthPoints
     let struck = false
+    let blows = 0
+    let left = 20
     const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
       yield* real.tick(input)
-      if (cooking >= 1 && (ticks += 1) === 190) visitor = yield* Effect.orDie(arrive)
+      const { healthPoints } = (yield* Effect.orDie(real.state.survivalHunger.snapshot)).vitals
+      if (healthPoints < left) blows += 1
+      left = healthPoints
+      if (cooking >= 1 && (ticks += 1) === after) visitor = yield* Effect.orDie(arrive)
       const now = (yield* Effect.orDie(roster)).state.entities.find(({ id }) => id === visitor)?.healthPoints
       // Daylight burns it a point at a time; a sword takes more at once.
       struck ||= now !== undefined && health - now >= 4
@@ -352,11 +362,12 @@ describe('chores', () => {
     expect(yield* runFullRun(runtime, stores, RandomSeed(1), { through: GoalStageId('cook-meat') })).toEqual({ _tag: 'Finished' })
     expect(yield* countOf(runtime, 'cooked_beef')).toBe(1)
     expect(struck).toBe(true)
+    expect(blows).toBeLessThanOrEqual(3)
     expect((yield* roster).state.entities.map((entity) => entity.id)).not.toContain(visitor)
   }))
 
   /** Beside a furnace, struck in each of the ticks given, counted from the first. */
-  const kitchen = (blowsAt: ReadonlyArray<number>) => Effect.gen(function* () {
+  const kitchen = (blowsAt: ReadonlyArray<number>, loss = 3) => Effect.gen(function* () {
     const blocks = ground('stone')
     blocks.set('9,64,8', block('furnace'))
     const world = yield* makeInMemoryWorld<MobBehaviour>({
@@ -370,7 +381,7 @@ describe('chores', () => {
     const used: Array<number> = []
     const tick: HeadlessRuntime['tick'] = (input) => Effect.tap(real.tick(input), () => Effect.sync(() => { ticks += 1 }))
     const furnace: HeadlessRuntime['furnace'] = { ...real.furnace, operate: (intent) => { used.push(ticks); return real.furnace.operate(intent) } }
-    const snapshot = Effect.map(real.state.survivalHunger.snapshot, (hunger) => ({ ...hunger, vitals: { ...hunger.vitals, healthPoints: 20 - 3 * blowsAt.filter((at) => at <= ticks).length } }) as typeof hunger)
+    const snapshot = Effect.map(real.state.survivalHunger.snapshot, (hunger) => ({ ...hunger, vitals: { ...hunger.vitals, healthPoints: 20 - loss * blowsAt.filter((at) => at <= ticks).length } }) as typeof hunger)
     const survivalHunger: typeof real.state.survivalHunger = Object.create(real.state.survivalHunger, { snapshot: { value: snapshot, enumerable: true } })
     const runtime: HeadlessRuntime = Object.create(real, { tick: { value: tick, enumerable: true }, furnace: { value: furnace, enumerable: true }, state: { value: { ...real.state, survivalHunger }, enumerable: true } })
     return { runtime, stores, used, ticks: () => ticks }
@@ -380,6 +391,56 @@ describe('chores', () => {
     const { runtime, stores, ticks } = yield* kitchen(blowsAt)
     expect((yield* executeHeadless(runtime, stores, { _tag: 'Wait', ticks: NonNegativeTickCount(5) }))._tag).toBe(ended)
     expect(ticks()).toBe(after)
+  }))
+
+  it.effect('waits on through what hunger takes', () => Effect.gen(function* () {
+    const { runtime, stores, ticks } = yield* kitchen([2], 1)
+    expect((yield* executeHeadless(runtime, stores, { _tag: 'Wait', ticks: NonNegativeTickCount(5) }))._tag).toBe('Completed')
+    expect(ticks()).toBe(5)
+  }))
+
+  /** Wait next to a mob, in iron, and tell how the wait ended and what each loss of health was. */
+  const waitBeside = (kind: string, suit: ReadonlyArray<Parameters<typeof itemStack>[0]>, options: Readonly<{ walled?: boolean; starving?: boolean }> = {}) => Effect.gen(function* () {
+    const blocks = ground('stone')
+    if (options.walled === true) for (let z = 0; z < 16; z += 1) for (let y = 64; y <= 67; y += 1) blocks.set(`10,${y},${z}`, block('stone'))
+    const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,0'] }, inventory: items(suit.map((item) => [item, 1])), spawnPose: { feetPosition: position(8.5, 64, 8.5), yawRadians: 0, pitchRadians: 0 } })
+    const stores = { forDimension: () => world.chunkStore }
+    const real = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
+    for (const [slotIndex] of suit.entries()) expect((yield* executeHeadless(real, stores, { _tag: 'Equip', location: { _tag: 'Inventory', slotIndex } }))._tag).toBe('Completed')
+    yield* enterMob(world, real, { kind: EntityKind(kind), feetPosition: position(12.5, 64, 8.5), healthPoints: EntityHealthPoints(20), behaviour: initialBehaviourOfKind(EntityKind(kind)) })
+    let ticks = 0
+    // Hunger takes one at a time.
+    const snapshot = options.starving === true ? Effect.map(real.state.survivalHunger.snapshot, (hunger) => ({ ...hunger, vitals: { ...hunger.vitals, healthPoints: ticks < 30 ? 20 : 19 } }) as typeof hunger) : real.state.survivalHunger.snapshot
+    const survivalHunger: typeof real.state.survivalHunger = Object.create(real.state.survivalHunger, { snapshot: { value: snapshot, enumerable: true } })
+    const losses: Array<number> = []
+    let before = 20
+    const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
+      yield* real.tick(input)
+      ticks += 1
+      const { healthPoints } = (yield* Effect.orDie(snapshot)).vitals
+      if (healthPoints < before) losses.push(before - healthPoints)
+      before = healthPoints
+    })
+    const runtime: HeadlessRuntime = Object.create(real, { tick: { value: tick, enumerable: true }, state: { value: { ...real.state, survivalHunger }, enumerable: true } })
+    const { _tag: ended } = yield* executeHeadless(runtime, stores, { _tag: 'Wait', ticks: NonNegativeTickCount(120) })
+    return { ended, losses }
+  })
+
+  it.effect.each([
+    { worn: 'two pieces', suit: ['iron_chestplate', 'iron_leggings'] },
+    { worn: 'a whole suit', suit: ['iron_helmet', 'iron_chestplate', 'iron_leggings', 'iron_boots'] },
+  ] as const)('ends a wait at the first blow, however little of it comes through $worn of iron', ({ suit }) => Effect.gen(function* () {
+    const { ended, losses } = yield* waitBeside('zombie_villager', suit)
+    expect(losses).toHaveLength(1)
+    expect(losses[0]).toBeLessThan(2)
+    expect(ended).toBe('TimedOut')
+  }))
+
+  it.effect.each([
+    { beside: 'a cow', kind: 'cow', walled: false },
+    { beside: 'a zombie out of sight behind a wall', kind: 'zombie', walled: true },
+  ])('waits on through what hunger takes beside $beside', ({ kind, walled }) => Effect.gen(function* () {
+    expect(yield* waitBeside(kind, [], { walled, starving: true })).toEqual({ ended: 'Completed', losses: [1] })
   }))
 
   it.effect.each([[[]], [[50]], [[50, 120, 190]]] as const)('leaves the meat in the furnace until it is done without the exploring layer, with blows at %j', ([blowsAt]) => Effect.gen(function* () {
