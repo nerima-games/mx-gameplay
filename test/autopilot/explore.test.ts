@@ -1,11 +1,12 @@
 import { describe, expect, it } from '@effect/vitest'
-import { blockIdOf, BlockIdSchema, EntityId, NonNegativeTickCount, RandomSeed, SimulationTick, StackCount, WorldPositionSchema } from '@nerima-games/mc-kernel'
+import { BlockAxis, blockIdOf, BlockIdSchema, EntityId, NonNegativeTickCount, RandomSeed, SimulationTick, StackCount, WorldPositionSchema } from '@nerima-games/mc-kernel'
 import { EntityKind, itemStack, PlayerStorageSnapshotSchema, ReplicatedPlayerPoseSchema, SPAWN_VITALS } from '@nerima-games/mc-sim'
 import { Effect, Option, Result, Schema } from 'effect'
 import { runProgressionBot } from '../../apps/progression-bot/main.js'
+import { FortressCount, type Fortress } from '../../src/autopilot/fortress.js'
 import { nextElementMemory, resumeElement, resumePhases } from '../../src/autopilot/chores.js'
 import { startAutopilot, type AutopilotDecision, type AutopilotMemory } from '../../src/autopilot/decide.js'
-import { decideExploring, gateKey, startExploration } from '../../src/autopilot/explore.js'
+import { decideExploring, ExplorationKey, gateKey, startExploration } from '../../src/autopilot/explore.js'
 import { observeDistant, type AutopilotObservation } from '../../src/autopilot/observation.js'
 import type { MobBehaviour } from '../../src/domain/entities/mob-frame.js'
 import { GoalStageId } from '../../src/domain/goal-catalog.js'
@@ -146,6 +147,59 @@ describe('exploring layer', () => {
     const towards = (end: string) => continued(decideExploring(hunting(end), inNether(8.5, 8.5, 100, wall), undefined)).memory.exploration?.approach?.key
     expect(towards('blaze-rods')).toBe('region:fortress:0,0')
     expect(towards('ender-pearls')).toMatch(/^region:/)
+  })
+
+  describe('at a fortress', () => {
+    const FORTRESS = ExplorationKey('region:fortress:0,0')
+    const besideWall = [{ position: blockPosition(9, 50, 8), block: block('nether_brick') }]
+    const column = (x: number, z: number) => ({ x: BlockAxis(x), z: BlockAxis(z) })
+    const onRoof: Fortress = { wall: column(9, 8), foot: column(12, 8), ground: BlockAxis(30), roof: BlockAxis(36), heading: 0, shut: FortressCount(0) }
+    const after = (fortress: Fortress, banned: Readonly<Record<string, SimulationTick>> = {}): AutopilotMemory => {
+      const memory = hunting('blaze-rods')
+      return { ...memory, selected: { _tag: 'Inventory', slotIndex: 0 }, exploration: { ...memory.exploration, banned, fortress } }
+    }
+    const held = (items: Parameters<typeof inventory>[0], blocks: AutopilotObservation['blocks'] = []) => ({ ...inNether(8.5, 8.5, 101), storage: inventory(items), blocks })
+
+    it('looks for one with nothing in far sight', () => {
+      const { distant: _distant, ...near } = inNether(8.5, 8.5, 100)
+      expect(continued(decideExploring(hunting('blaze-rods'), near, undefined)).memory.exploration?.approach?.key).toMatch(/^region:nether:/)
+    })
+
+    it('takes netherrack out of the ground beside the wall before going up', () => {
+      const seen = { ...inNether(8.5, 8.5, 100, besideWall), storage: { ...inventory([]), inventory: { slots: [Result.getOrThrow(itemStack('stone_pickaxe', StackCount(1)))] } }, blocks: [{ position: blockPosition(8, 35, 9), block: block('netherrack') }] }
+      const pick = continued(decideExploring(hunting('blaze-rods'), seen, undefined))
+      expect(pick.intent).toMatchObject({ _tag: 'Select', location: { slotIndex: 0 } })
+      expect(continued(decideExploring(pick.memory, { ...seen, tick: SimulationTick(101) }, { ...completed, selected: { _tag: 'Inventory', slotIndex: 0 } })).intent).toEqual({ _tag: 'Break', target: blockPosition(8, 35, 9) })
+    })
+
+    it('leaves one alone for good that there is nothing to climb with', () => {
+      const away = continued(decideExploring(hunting('blaze-rods'), inNether(8.5, 8.5, 100, besideWall), undefined))
+      expect(away.memory.exploration?.approach?.key).toMatch(/^region:nether:/)
+      expect(away.memory.exploration?.banned[FORTRESS]).toBeGreaterThan(9_999_999)
+      const further = continued(decideExploring(away.memory, inNether(14.5, 8.5, 110, besideWall), completed))
+      expect(further.memory.exploration?.approach?.key).toMatch(/^region:nether:/)
+    })
+
+    it('goes back down from a roof without a crossing, and leaves that fortress alone', () => {
+      const down = continued(decideExploring(after({ ...onRoof, turned: true }), held([]), undefined))
+      expect(down.intent).toEqual({ _tag: 'Walk', destination: position(12.5, 36, 8.5) })
+      expect(down.memory.exploration?.banned[FORTRESS]).toBeGreaterThan(9_999_999)
+    })
+
+    it('passes over a cell that will not be filled', () => {
+      const shutting = { ...onRoof, middle: column(4, 7) }
+      const seen = held([['cobblestone', 64]])
+      expect(continued(decideExploring(after(shutting), seen, undefined)).intent).toEqual({ _tag: 'Walk', destination: position(8.5, 36, 6.5) })
+      const next = continued(decideExploring(after(shutting, { 'shut:0': SimulationTick(500) }), seen, undefined))
+      expect(next.intent).toEqual({ _tag: 'Place', target: blockPosition(9, 33, 8) })
+      expect(next.memory.exploration?.fortress?.shut).toBe(1)
+    })
+
+    it('looks elsewhere once walking about it has failed over and over', () => {
+      const stuck = continued(decideExploring(after({ ...onRoof, middle: column(4, 7) }, { 'fortress:Walk': SimulationTick(500) }), held([['cobblestone', 64]]), undefined))
+      expect(stuck.memory.exploration?.approach?.key).toMatch(/^region:nether:/)
+      expect(stuck.memory.exploration?.banned[FORTRESS]).toBeGreaterThan(9_999_999)
+    })
   })
 
   it('gives up after a long time with nothing gathered, visited or dug', () => {

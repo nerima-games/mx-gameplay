@@ -98,6 +98,7 @@ const every = [
   ['v5-d', 'src/autopilot/explore.ts', "&& !(last.intent._tag === 'Walk' && last.key.startsWith('region:'))", '', [T('decisions')]],
   ['v7-e', 'src/autopilot/fortress.ts', 'if (fortress.shut < SHUT_CELLS) {', 'if (fortress.shut < 1) {', [T('fortress')]],
   ['v7-f', 'src/autopilot/fortress.ts', 'middle === undefined ? foot : roundShut(middle, foot, x, z)', 'foot', [T('fortress')]],
+  ['v7-h', 'src/autopilot/explore.ts', "return outOfFortress(given) ?? searchSurface(given, seen, { kinds: ['blaze'] })", 'return outOfFortress(given)', [T('explore')]],
   ['v7-g', 'src/autopilot/fortress.ts', 'if (roof !== undefined && y < roof) return', 'if (roof !== undefined && y < 0) return', [T('fortress')]],
 ]
 const mutants = every.filter((_, index) => index % shards === shard)
