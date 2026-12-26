@@ -411,7 +411,7 @@ describe('the registered production composition reaches the C7 state writer', ()
   it.effect('turns the front of a placed container toward the player and spends the item', () =>
     Effect.gen(function* () {
       for (const [quarterTurns, facing] of [[0, 'south'], [1, 'east'], [2, 'north'], [3, 'west']] as const) {
-        for (const item of ['furnace', 'chest', 'ender_chest'] as const) {
+        for (const item of ['furnace', 'smoker', 'blast_furnace', 'chest', 'ender_chest'] as const) {
           const slots = [...emptySlots()]
           slots[0] = Result.getOrThrow(makeItemStack(item, 1))
           const support = fixtureBlockPosition(8, 1, 8)

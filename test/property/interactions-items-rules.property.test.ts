@@ -59,6 +59,8 @@ const EXPECTED_ROUTE_KIND: Partial<Record<BlockType, RightClickRoute['kind']>> =
   hopper: 'storage',
   crafting_table: 'craftingTable',
   furnace: 'furnace',
+  smoker: 'furnace',
+  blast_furnace: 'furnace',
   bed: 'bed',
   enchanting_table: 'enchantingTable',
   anvil: 'anvil',
@@ -169,7 +171,8 @@ describe('interaction and item-use properties', () => {
           const route = rightClickRoute(at, block)
           return route !== undefined &&
             route.at === at &&
-            route.kind === EXPECTED_ROUTE_KIND[block]
+            route.kind === EXPECTED_ROUTE_KIND[block] &&
+            (route.kind !== 'furnace' || route.block === block)
         },
       ),
     )
