@@ -79,6 +79,7 @@ import {
 } from '../src/stages/gameplay-owner-registrations.js'
 import {
   makeGameplayFrameStateForOwner,
+  drainPlayerDeathDrops,
   drainDroppedItemPickupExecutions,
   drainExperienceOrbAbsorptionExecutions,
   requestDroppedItemPickup,
@@ -387,6 +388,45 @@ const makeDeadPlayerEntityScenario = (
 })
 
 describe('full-composition enchantment coverage', () => {
+  it.effect('reports committed player death drops once with their position and dimension', () =>
+    Effect.gen(function* () {
+      const { coordinator, stages, state } = yield* makeDeadPlayerEntityScenario(vanishingCurseStorage())
+      const player = yield* coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)
+      yield* runFrame(stages, DeltaTimeSecs(0.25))
+      const events = yield* drainPlayerDeathDrops(state)
+      expect(events).toHaveLength(1)
+      expect(events[0]).toMatchObject({
+        position: player.state.pose.feetPosition,
+        dimension: player.state.pose.feetPosition.dimension,
+        drops: expect.arrayContaining([
+          expect.objectContaining({ item: 'bread', count: 2 }),
+          expect.objectContaining({ item: 'diamond_pickaxe', count: 1 }),
+        ]),
+      })
+      expect(events[0]?.drops).toHaveLength(2)
+      yield* runFrame(stages, DeltaTimeSecs(0.25))
+      expect(yield* drainPlayerDeathDrops(state)).toStrictEqual([])
+    }).pipe(Effect.provide(Layer.orDie(productionWorld))),
+  )
+
+  it.effect('reports an empty committed death drop', () =>
+    Effect.gen(function* () {
+      const empty = yield* makeDeadPlayerEntityScenario(vanishingOnlyStorage(), { droppedItemsOwnerId: null })
+      yield* runFrame(empty.stages, DeltaTimeSecs(0.25))
+      expect(yield* drainPlayerDeathDrops(empty.state)).toMatchObject([{ drops: [] }])
+    }).pipe(Effect.provide(Layer.orDie(productionWorld))),
+  )
+
+  it.effect('does not report death drops when the commit fails', () =>
+    Effect.gen(function* () {
+      const { stages, state } = yield* makeDeadPlayerEntityScenario(vanishingCurseStorage(), {
+        wrapCoordinator: withCommitConflict,
+      })
+      yield* runFrame(stages, DeltaTimeSecs(0.25))
+      expect(yield* drainPlayerDeathDrops(state)).toStrictEqual([])
+    }).pipe(Effect.provide(Layer.orDie(productionWorld))),
+  )
+
   it.effect('drops a dead player inventory through Entities and removes Vanishing Curse gear', () =>
     Effect.gen(function* () {
       const { coordinator, stages, state } = yield* makeProductionScenario({
