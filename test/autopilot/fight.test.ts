@@ -55,8 +55,8 @@ describe('fighting an enderman', () => {
   })
 
   // The drop is a matter of luck, so several are fought for one that leaves a pearl to pick up.
-  it.effect('kills one on flat ground unhurt, goes to where it fell and picks up what it left', () => Effect.gen(function* () {
-    const picked = yield* Effect.forEach([1, 2, 3, 4, 5, 6], fight)
+  it.effect.each([[[1, 2, 4]], [[3, 5, 6]]] as const)('kills one on flat ground unhurt, goes to where it fell and picks up what it left, with seeds %j', ([seeds]) => Effect.gen(function* () {
+    const picked = yield* Effect.forEach(seeds, fight)
     expect(picked.reduce((sum, found) => sum + found, 0)).toBeGreaterThan(0)
   }))
 
