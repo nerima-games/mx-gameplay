@@ -521,7 +521,7 @@ export const isMobBehaviourRepairFault = (value: unknown): value is MobBehaviour
   if (tag !== 'EcosystemMobStateRepairFailure') return false
   const field = (failure as { readonly field?: unknown }).field
   return field === '_tag' || field === 'attackCooldownTicks' || field === 'attackCooldownSecs' ||
-    field === 'motionPhase' || field === 'provoked' || field === 'beeStingTicks' || field === 'animal' || field === 'movementGoal' ||
+    field === 'motionPhase' || field === 'provoked' || field === 'beeStingTicks' || field === 'squidDryTicks' || field === 'animal' || field === 'movementGoal' ||
     field === 'movement' || field === 'hasHeadProtection' || field === 'burningTicks'
 }
 

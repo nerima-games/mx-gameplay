@@ -755,6 +755,10 @@ describe('repairMobBehaviour: the load path for every stored shape', () => {
       })).toBe(true)
       expect(isMobBehaviourRepairFault({
         _tag: 'MobBehaviourRepairFault',
+        failure: { _tag: 'EcosystemMobStateRepairFailure', field: 'squidDryTicks' },
+      })).toBe(true)
+      expect(isMobBehaviourRepairFault({
+        _tag: 'MobBehaviourRepairFault',
         failure: { _tag: 'MobBehaviourStateRepairFailure', kind: 'creeper' },
       })).toBe(true)
       expect(isMobBehaviourRepairFault({

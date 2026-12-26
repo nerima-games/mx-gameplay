@@ -115,7 +115,7 @@ describe('gameplay replicated owner registrations', () => {
     expect(legacy.entities[0]?.behaviour).not.toHaveProperty('squidDryTicks')
     const saved = decode({ entities: [{ ...entity, behaviour: { ...behaviour, squidDryTicks: 123 } }], nextSerial: 1 })
     expect(decode(JSON.parse(JSON.stringify(saved))).entities[0]?.behaviour).toMatchObject({ squidDryTicks: 123 })
-    for (const squidDryTicks of [-1, 1.5, null]) {
+    for (const squidDryTicks of [-1, 1.5, null, undefined, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1]) {
       expect(() => decode({ entities: [{ ...entity, behaviour: { ...behaviour, squidDryTicks } }], nextSerial: 1 })).toThrow()
     }
   })
