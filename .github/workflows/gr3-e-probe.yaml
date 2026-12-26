@@ -148,7 +148,7 @@ jobs:
 
       - name: Check
         run: |
-          node scripts/gr3-e-mutants.mjs ${{ matrix.shard }}/1 v7-,v6-,e6c-
+          node scripts/gr3-e-mutants.mjs ${{ matrix.shard }}/1 v8-,v7-,v6-,e6c-
 
   look:
     if: false

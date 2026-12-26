@@ -75,7 +75,7 @@ const every = [
   ['e5-zu', 'apps/progression-bot/attack.ts', 'CHASE_TICKS = 300', 'CHASE_TICKS = 0', [T('fight')]],
   ['e5-zv', 'apps/progression-bot/attack.ts', 'staring && gone ?', 'staring ?', [T('fight')]],
   ['e6c-a', 'src/autopilot/dig.ts', '[nx, y + 1, nz], [nx, y + 2, nz]]', '[nx, y + 2, nz], [nx, y + 1, nz]]', [T('dig')]],
-  ['e6c-b', 'src/autopilot/explore.ts', "step._tag === 'Act' && !barred", "step._tag === 'Act'", [T('decisions')]],
+  ['e6c-b', 'src/autopilot/explore.ts', "step.intent._tag === 'Break' && barred(blockKey(step.intent.target)))) {", 'false)) {', [T('decisions')]],
   ['e6d-a', 'apps/progression-bot/attack.ts', 'if (staring && !gone) {', 'if (false && !gone) {', [T('fight')]],
   ['e6d-b', 'src/autopilot/chores.ts', 'NETHER_MEAT_STOCK = 24', 'NETHER_MEAT_STOCK = 23', [T('decisions')]],
   ['e5-zw', 'apps/progression-bot/attack.ts', 'STANCES[blocked] ?? stance', 'STANCES[attempt] ?? stance', [T('fight')]],
@@ -107,6 +107,16 @@ const every = [
   ['v6-f', 'src/autopilot/dig.ts', '>= CUT_LIMIT_SECS', '>= 99', [T('dig')]],
   ['v6-g', 'src/autopilot/dig.ts', 'filter(({ item }) => mines(item, block))', 'filter(() => true)', [T('dig')]],
   ['v6-h', 'src/autopilot/dig.ts', 'usesLeft(observation, slotIndex) - (kept ? reserve : 0)', 'usesLeft(observation, slotIndex)', [T('dig')]],
+  ['v8-a', 'apps/progression-bot/full-run.ts', "decideSparePickaxe, 'Danger')", 'decideSparePickaxe, false)', [T('chores')]],
+  ['v8-b', 'apps/progression-bot/full-run.ts', 'shut(...seen) ?? away(...seen)', 'away(...seen)', [T('decisions')]],
+  ['v8-c', 'apps/progression-bot/full-run.ts', 'shut(...seen) ?? away(...seen)', 'away(...seen)', [T('fight')]],
+  ['v8-d', 'src/autopilot/chores.ts', 'if (!walled || crowded || failed) {', 'if (!walled || failed) {', [T('decisions')]],
+  ['v8-e', 'src/autopilot/chores.ts', 'if (!walled && !foot) return undefined', 'if (!walled) return undefined', [T('decisions')]],
+  ['v8-f', 'src/autopilot/chores.ts', 'SHUT_ACTIONS = 12', 'SHUT_ACTIONS = 13', [T('decisions')]],
+  ['v8-g', 'src/autopilot/dig.ts', "candidate === 'cobblestone' && !urgent ? PICKAXE_STONES : 0", '0', [T('decisions')]],
+  ['v8-h', 'src/autopilot/dig.ts', 'uses.slice(spared ? 1 : 0)', 'uses.slice(0)', [T('decisions')]],
+  ['v8-i', 'src/autopilot/explore.ts', "last.intent._tag !== 'Place' && last.intent._tag !== 'Select') stairs", "last.intent._tag !== 'Place') stairs", [T('decisions')]],
+  ['v8-j', 'src/autopilot/explore.ts', "|| barred(step.intent._tag === 'Break' ? blockKey(step.intent.target) : key)) continue", ') continue', [T('decisions')]],
 ]
 const only = (process.argv[3] ?? '').split(',')
 const mutants = every.filter(([id], index) => index % shards === shard && only.some((prefix) => id.startsWith(prefix)))
