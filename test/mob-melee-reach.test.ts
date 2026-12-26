@@ -103,6 +103,11 @@ const hitsOn = (name: string, player: Cell, start: Cell, blocks: Map<string, typ
 
 const WALKERS = ['zombie', 'zombie_villager', 'drowned', 'zombified_piglin', 'wither_skeleton'] as const
 
+it.effect('lets a spider reach a player standing near the back wall', () => Effect.gen(function* () {
+  const room = rock(63, 68, (x, y, z) => x >= 7 && x <= 9 && z >= 3 && z <= 7 && y >= 64 && y <= 67)
+  expect(yield* hitsOn('spider', [8.5, 64, 4.5], [8.5, 64, 6.5], room)).toBeGreaterThan(0)
+}))
+
 describe('mobs that hunt a player at another height', () => {
   it.effect.each(WALKERS)('lets a %s climb one block and hit', (name) => Effect.gen(function* () {
     const ledge = rock(62, 64, (x, y) => y === 64 && x < 8)
