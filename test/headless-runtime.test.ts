@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@effect/vitest'
-import { BlockAxis, BlockId, EntityHealthPoints, RandomSeed, StackCount, WorldIdSchema, blockIdOf, blockPosition, defaultBlockState, enchantmentsComponent, itemComponents } from '@nerima-games/mc-kernel'
+import { BlockAxis, BlockId, EntityHealthPoints, EntityKind, RandomSeed, StackCount, WorldIdSchema, blockIdOf, blockPosition, defaultBlockState, enchantmentsComponent, itemComponents } from '@nerima-games/mc-kernel'
 import { Effect, Option, Ref, Result, Schema } from 'effect'
 import { WorldCommitCoordinator, PlayerStorageSnapshotSchema, CropSnapshotSchema, durability, equipmentItem, itemStack, makeWorldCommitCoordinator } from '@nerima-games/mc-sim'
 import { vi } from 'vitest'
@@ -40,7 +40,7 @@ import { GAMEPLAY_OWNER_REGISTRATIONS, GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER
 import { makeOwnerPlayer } from '../src/headless/owner-player.js'
 import { runtimeBlockStateWorld } from '../src/headless/world.js'
 import { makeInMemoryWorld } from '../src/domain/in-memory-world.js'
-import { hostileMobSnapshot, type MobBehaviour } from '../src/domain/entities/mob-frame.js'
+import { hostileMobSnapshot, initialBehaviourOfKind, type MobBehaviour } from '../src/domain/entities/mob-frame.js'
 import { ZOMBIE_KIND } from '../src/domain/mob/hostile-combat.js'
 import { getGoalProgressView, makeHeadlessRuntime, requestBlockMining, requestEnderPearlThrow, requestTargetedBlockBreak, requestBoneMeal } from '../src/index.js'
 import { position as fixturePosition } from './support/coordinate-fixtures.js'
@@ -388,6 +388,44 @@ describe('headless runtime', () => {
     expect(roster.state.entities.find((entity) => entity.id === zombie.id)?.feetPosition.x).toBeGreaterThan(4)
     expect(yield* Ref.get(runtime.state.playerDamages)).toEqual([])
     expect((yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints).toBe(20)
+  }))
+
+  const standBefore = (kind: string, away: number) => Effect.gen(function* () {
+    const blocks = new Map<string, typeof stone>()
+    for (let x = 0; x < 16; x += 1) for (let z = 0; z < 16; z += 1) blocks.set(`${x},63,${z}`, stone)
+    const world = yield* makeInMemoryWorld<MobBehaviour>({
+      world: { blocks, loaded: ['0,0'] },
+      spawnPose: { feetPosition: fixturePosition(2.5, 64, 8.5), yawRadians: 0, pitchRadians: 0 },
+    })
+    const shooter = yield* world.entities.spawn({
+      kind: EntityKind(kind), feetPosition: fixturePosition(2.5 + away, 64, 8.5),
+      healthPoints: EntityHealthPoints(20), behaviour: initialBehaviourOfKind(EntityKind(kind)),
+    })
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
+    let lowest = 20
+    for (let tick = 0; tick < 130; tick += 1) {
+      yield* runtime.tick({ ...input, movement: { forward: 0, strafe: 0 } })
+      lowest = Math.min(lowest, (yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints)
+    }
+    return { runtime, shooter, lowest }
+  })
+
+  it.effect.each([
+    { kind: 'skeleton', away: 4 },
+    { kind: 'blaze', away: 12 },
+    { kind: 'ghast', away: 12 },
+    { kind: 'shulker', away: 6 },
+  ])('is shot by a $kind $away blocks away', ({ kind, away }) => Effect.gen(function* () {
+    const { runtime, shooter, lowest } = yield* standBefore(kind, away)
+    expect(lowest).toBeLessThan(20)
+    expect(yield* Ref.get(runtime.state.playerDamages)).toContainEqual(expect.objectContaining({ source: shooter.id, kind: EntityKind(kind) }))
+    expect(yield* Ref.get(runtime.state.unsupportedOperations)).toEqual([])
+  }))
+
+  it.effect('is poisoned by a witch 12 blocks away', () => Effect.gen(function* () {
+    const { runtime, lowest } = yield* standBefore('witch', 12)
+    expect(lowest).toBeLessThan(20)
+    expect(yield* Ref.get(runtime.state.unsupportedOperations)).toEqual([])
   }))
 
   it.effect('advances the clock once across the day boundary', () => Effect.gen(function* () {
