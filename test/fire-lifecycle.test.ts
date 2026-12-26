@@ -276,6 +276,23 @@ describe('fire lifecycle', () => {
     ])
   })
 
+  it('ignites an actor in a fire cell that has no lifecycle entry, but not in one that just went out', () => {
+    const contact: FireActorContact = { id: 'player', kind: 'player', position: fire.position }
+    const unregistered = advanceFireLifecycle({ fires: [], seed: 1 }, [coveredFire, stoneBelow], 'clear', [contact])
+    expect(unregistered.damages).toStrictEqual([
+      { _tag: 'FireContact', at: fire.position, damage: { amount: 1, cause: 'in_fire' } },
+    ])
+    expect(unregistered.state.fires).toStrictEqual([])
+    expect(unregistered.mutations).toStrictEqual([])
+
+    const expiring: FireLifecycleState = {
+      fires: [{ position: fire.position, ageTicks: FIRE_NATURAL_LIFETIME_TICKS - 1 }], seed: 1,
+    }
+    const expired = advanceFireLifecycle(expiring, [coveredFire, stoneBelow], 'clear', [contact])
+    expect(expired.mutations).toStrictEqual([{ position: fire.position, block: 'air' }])
+    expect(expired.damages).toStrictEqual([])
+  })
+
   it('a due damage tick while standing in the fire cell is caused by in_fire, not on_fire', () => {
     const state: FireLifecycleState = {
       fires: [{ position: fire.position, ageTicks: 0 }],

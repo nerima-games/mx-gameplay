@@ -610,7 +610,7 @@ const x06Setup: ScenarioSetup = {
 const x07OverworldPortal = at(0, 64)
 const x07NetherPortal = at(1, 64)
 const x07ActivationFrames = Math.ceil(PORTAL_ACTIVATION_SECS / Number(FRAME_DELTA)) + 1
-const x07CooldownFrames = Math.ceil(PORTAL_REENTRY_COOLDOWN_SECS / Number(FRAME_DELTA))
+const x07CooldownFrames = Math.ceil(PORTAL_REENTRY_COOLDOWN_SECS / Number(FRAME_DELTA)) + 1
 const x07Phases = new WeakMap<Site, string>()
 const x07GoalProgress = new WeakMap<Site, GoalProgress>()
 const updateX07GoalProgress = (site: Site): void => {
@@ -646,8 +646,12 @@ const x07Setup: ScenarioSetup = {
     },
     {
       id: 'x07-return-overworld',
-      label: 'Wait through portal cooldown and return to the overworld',
+      label: 'Step out of the portal, step back in and return to the overworld',
       perform: (site) => {
+        runBrowserDebugEffect(site.movePlayerTo(point(2, 64)))
+        frame(site)
+        runBrowserDebugEffect(site.movePlayerTo(point(1, 64)))
+        if (runBrowserDebugEffect(site.observePlayerPose()).dimension !== 'nether') throw new Error('browser-debug: stepping out of the portal left the Nether')
         advanceFrames(site, x07CooldownFrames + x07ActivationFrames)
         const pose = runBrowserDebugEffect(site.observePlayerPose())
         if (pose.dimension !== 'overworld') throw new Error('browser-debug: portal did not return the player to Overworld')

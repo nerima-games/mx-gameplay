@@ -21,6 +21,7 @@ const CAUSES_BYPASSING_ARMOR: ReadonlySet<Damage['cause']> = new Set([
   'void',
   'ender_pearl',
   'poison',
+  'wither',
   'on_fire',
   'generic',
 ])

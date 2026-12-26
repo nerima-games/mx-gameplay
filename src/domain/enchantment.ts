@@ -723,8 +723,9 @@ export const armorDamageWithEnchantments = (
   damage: Damage,
   armorPoints: ArmorPoints,
   armor: ReadonlyArray<EnchantmentSource>,
+  toughness = 0,
 ): Damage => {
-  const afterArmor = applyArmorPointsToDamage(damage, armorPoints as ArmorPoints)
+  const afterArmor = applyArmorPointsToDamage(damage, armorPoints as ArmorPoints, toughness)
   return {
     ...afterArmor,
     amount: nonNegative(afterArmor.amount) * enchantmentProtectionFactor(armor, damageCategory(damage)),
