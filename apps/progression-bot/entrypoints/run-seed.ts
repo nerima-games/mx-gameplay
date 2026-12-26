@@ -1,8 +1,8 @@
 /** One bot run on generated terrain, reported as JSON Lines. */
 import { parseArgs } from 'node:util'
-import { RandomSeed } from '@nerima-games/mc-kernel'
+import { RandomSeed, StackCount } from '@nerima-games/mc-kernel'
 import { ChunkCapacity, generatedDimensionChunkSource, NoiseSeed, type ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
-import { PlayerStorageSnapshotSchema, type TimeServiceApi } from '@nerima-games/mc-sim'
+import { itemStack, PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, type TimeServiceApi } from '@nerima-games/mc-sim'
 import { Effect, Ref, Result } from 'effect'
 import type { MobBehaviour } from '../../../src/domain/entities/mob-frame.js'
 import { GOAL_CATALOG, GoalStageId, updateGoalProgress, type GoalProgress } from '../../../src/domain/goal-catalog.js'
@@ -10,11 +10,16 @@ import { makeGeneratedWorld } from '../../../src/domain/in-memory-world.js'
 import { makeHeadlessBedPort } from '../../../src/headless/bed.js'
 import { makeHeadlessRuntime, type HeadlessRuntime } from '../../../src/headless/runtime.js'
 import { ChunkRadius, loadTerrainAround, withTerrainStreaming } from '../../../src/headless/streaming.js'
-import { GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../../../src/stages/gameplay-owner-registrations.js'
+import { GAMEPLAY_ENTITIES_OWNER_ID, GAMEPLAY_PLAYER_OWNER_ID, GameplayEntityRosterSchema, GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../../../src/stages/gameplay-owner-registrations.js'
 import type { AutopilotObservation } from '../../../src/autopilot/observation.js'
 import { inventoryGoals } from '../../../src/stages/goal-observation.js'
 import { RUN_ELEMENTS, runFullRun, type RunElement } from '../full-run.js'
-import { runProgressionBot } from '../main.js'
+import { writeFileSync } from 'node:fs'
+import { inspect } from 'node:util'
+import { runProgressionBot, trace, traced } from '../main.js'
+
+// Measurement only: one stopped at the wall clock limit leaves its trace behind as well.
+process.on('SIGTERM', () => { writeFileSync(process.env['TRACE'] ?? 'trace.txt', traced().join('\n')); process.exit(143) })
 
 const RADIUS = ChunkRadius(3)
 /** The store's default 256 is smaller than the terrain a full run walks over and edits. */
@@ -66,9 +71,41 @@ export const reportRun = (
       write({ type: 'stage', stage, tick: at })
     }
   }
+  // Falls, drowning and the dragon deal damage without an event, and starving does so out of reach of this.
+  const dealt: Array<string> = []
+  const hunger = runtime.state.survivalHunger
+  const { damage } = hunger
+  Object.defineProperty(hunger, 'damage', { value: (input: Parameters<typeof damage>[0]) => { dealt.push(`direct:${input.cause}:${input.amount}`); return damage(input) } })
+  let recorded = (yield* Ref.get(runtime.state.playerDamages)).length
+  const rosterOf = Effect.map(runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema), (roster) => roster.state.entities)
   const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
     if ((yield* runtime.observe).tick >= maxTicks) return yield* Effect.die(new RunCut('TickLimit'))
+    const healthBefore = (yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints
+    const poseBefore = (yield* runtime.observe).pose.feetPosition
+    const rosterBefore = yield* rosterOf
+    dealt.length = 0
     yield* runtime.tick(input)
+    const healthAfter = (yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints
+    const damages = yield* Ref.get(runtime.state.playerDamages)
+    const events = damages.slice(recorded)
+    recorded = damages.length
+    if (healthAfter < healthBefore || events.length > 0 || dealt.length > 0) {
+      const { tick: hurtAt, grounded } = yield* runtime.observe
+      const at = (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)).state.pose.feetPosition
+      const block = yield* stores.forDimension(at.dimension).getBlock({ x: Math.floor(at.x), y: Math.floor(at.y), z: Math.floor(at.z) } as Parameters<ReturnType<typeof stores.forDimension>['getBlock']>[0])
+      const roster = yield* rosterOf
+      const causes = [...dealt, ...events.map((event) => {
+        const mob = 'source' in event ? rosterBefore.find(({ id }) => id === event.source) ?? roster.find(({ id }) => id === event.source) : undefined
+        const from = mob?.feetPosition ?? ('at' in event ? event.at : undefined)
+        const where = from === undefined ? '' : `@(${from.x.toFixed(1)},${from.y.toFixed(1)},${from.z.toFixed(1)}) d${Math.hypot(from.x - at.x, from.y - at.y, from.z - at.z).toFixed(1)}`
+        return `${event._tag}:${'kind' in event ? event.kind : event.damage.cause}:${event.damage.amount}${where}`
+      })]
+      const { hungerPoints } = (yield* runtime.state.survivalHunger.snapshot).vitals
+      const by = causes.length > 0 ? causes.join(' + ') : hungerPoints === 0 ? 'starvation' : 'UNKNOWN'
+      const near = roster
+        .map((entity) => ({ kind: entity.kind, away: Math.hypot(entity.feetPosition.x - at.x, entity.feetPosition.y - at.y, entity.feetPosition.z - at.z) })).filter(({ away }) => away < 16).sort((a, b) => a.away - b.away).slice(0, 4)
+      trace(`! ${hurtAt} hp${healthBefore}->${healthAfter} ${at.dimension[0]}(${at.x.toFixed(1)},${at.y.toFixed(2)},${at.z.toFixed(1)}) fromY=${poseBefore.y.toFixed(2)} grounded=${grounded} in=${JSON.stringify(block)} near=${near.map(({ kind, away }) => `${kind}@${away.toFixed(1)}`).join()} by=${by}`)
+    }
     report(yield* Ref.get(runtime.state.goalProgress), (yield* runtime.observe).tick)
     if ((yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints <= 0) return yield* Effect.die(new RunCut('Died'))
   })
@@ -77,14 +114,14 @@ export const reportRun = (
   const limited: HeadlessRuntime = Object.create(runtime, { tick: { value: tick, enumerable: true }, bed: { value: bed, enumerable: true } })
   // Crafting advances no tick, so an item can be made and used up between two of them.
   const watch = (observation: AutopilotObservation): void => { report(updateGoalProgress(GOAL_CATALOG, {}, observation.goals), observation.tick) }
-  const single = runProgressionBot(limited, stores, { start: GoalStageId('logs'), end: objective }, RandomSeed(seed), (observation) => {
+  const single = runProgressionBot(limited, stores, { start: GoalStageId('logs'), end: objective }, RandomSeed(seed + Number(process.env['SALT'] ?? 0) * 1000), (observation) => {
     watch(observation)
     return false
   }).pipe(Effect.flatMap((result) => result._tag === 'Stopped' ? Effect.die(new Error('the seed runner never asks the bot to stop')) : Effect.succeed({
     outcome: result._tag,
     ...(result._tag === 'GaveUp' ? { reason: result.reason, ...(result.reason === 'ActionFailed' ? { failure: result.outcome } : {}) } : {}),
   })))
-  const full = (last: RunElement) => runFullRun(limited, stores, RandomSeed(seed), { through: last, note: write, watch }).pipe(Effect.map((result) => ({
+  const full = (last: RunElement) => runFullRun(limited, stores, RandomSeed(seed + Number(process.env['SALT'] ?? 0) * 1000), { through: last, note: write, watch }).pipe(Effect.map((result) => ({
     outcome: result._tag,
     ...(result._tag === 'GaveUp' ? { reason: result.reason, element: result.element, ...(result.outcome === undefined ? {} : { failure: result.outcome }) } : {}),
   })))
@@ -96,7 +133,7 @@ export const reportRun = (
   const storage = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)
   report(updateGoalProgress(GOAL_CATALOG, yield* Ref.get(runtime.state.goalProgress), inventoryGoals(storage.state)), frame.tick)
   write({
-    type: 'result', seed, ...(through === undefined ? { objective } : { through }), maxTicks, ...end,
+    type: 'result', ...(fixture() ? { fixture: true } : {}), seed, ...(through === undefined ? { objective } : { through }), maxTicks, ...end,
     tick: frame.tick,
     health: (yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints,
     position: frame.pose.feetPosition,
@@ -104,18 +141,22 @@ export const reportRun = (
   return end.outcome
 })
 
+/** Whether the run was given anything a playthrough does not start with. */
+export const fixture = (): boolean => ['KIT', 'FROM', 'SKIP', 'RULES_FROM'].some((name) => (process.env[name] ?? '') !== '')
+
 const runSeed = (options: RunSeedOptions, write: Write) => Effect.gen(function* () {
   const { seed } = options
   const noiseSeed = Result.getOrThrow(NoiseSeed.result(seed))
   const generated = { seed, chunkCapacity: CHUNK_CAPACITY }
-  const overworld = yield* makeGeneratedWorld<MobBehaviour>(generated)
+  const kit = (process.env['KIT'] ?? '').split(',').filter((entry) => entry !== '').map((entry) => { const [item, count] = entry.split(':'); return Result.getOrThrow(itemStack(item as Parameters<typeof itemStack>[0], StackCount(Number(count)))) })
+  const overworld = yield* makeGeneratedWorld<MobBehaviour>({ ...generated, ...(kit.length === 0 ? {} : { inventory: Array.from({ length: 36 }, (_, index) => kit[index]) }) })
   const nether = yield* makeGeneratedWorld<MobBehaviour>({ ...generated, chunkSource: generatedDimensionChunkSource(noiseSeed, 'nether') })
   const end = yield* makeGeneratedWorld<MobBehaviour>({ ...generated, chunkSource: generatedDimensionChunkSource(noiseSeed, 'end') })
   const worlds = { overworld, nether, end }
   const stores: ChunkStoreRegistryApi = { forDimension: (dimension) => worlds[dimension].chunkStore }
   yield* loadTerrainAround(overworld.chunkStore, (yield* overworld.player.pose).feetPosition, RADIUS)
   const runtime = withTerrainStreaming(
-    yield* makeHeadlessRuntime(overworld, RandomSeed(seed), stores, { worldSeed: noiseSeed }),
+    yield* makeHeadlessRuntime(overworld, RandomSeed(seed + Number(process.env['SALT'] ?? 0) * 1000), stores, { worldSeed: noiseSeed }),
     stores,
     { radius: RADIUS },
   )
@@ -124,6 +165,13 @@ const runSeed = (options: RunSeedOptions, write: Write) => Effect.gen(function* 
 
 if (import.meta.main) {
   const options = parseRunSeedArgs(process.argv.slice(2))
-  void Effect.runPromise(runSeed(options, (record) => { process.stdout.write(`${JSON.stringify(record)}\n`) }))
-    .then((outcome) => { process.exitCode = outcome === 'Finished' ? 0 : 1 })
+  const began = performance.now()
+  void Effect.runPromise(runSeed(options, (record) => { process.stdout.write(`${JSON.stringify({ ...record, elapsedMs: Math.round(performance.now() - began) })}\n`) }))
+    .then((outcome) => { writeFileSync(process.env['TRACE'] ?? 'trace.txt', traced().join('\n')); process.exitCode = outcome === 'Finished' ? 0 : 1 }, (error: unknown) => {
+      // Measurement only: say what came out, and keep the trace.
+      writeFileSync(process.env['TRACE'] ?? 'trace.txt', traced().join('\n'))
+      console.error('CRASH', inspect(error, { depth: 12, maxArrayLength: 60, showHidden: true }))
+      console.error(traced().slice(-12).map((line) => line.slice(0, 400)).join('\n'))
+      process.exitCode = 1
+    })
 }
