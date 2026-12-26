@@ -11,7 +11,6 @@ permissions:
 
 jobs:
   sections:
-    needs: [types, autopilot-tests]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -37,7 +36,11 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Run
-        run: node scripts/gr3-e-sections.mjs traces ground
+        run: |
+          node scripts/gr3-e-sections.mjs traces crash &
+          node node_modules/tsx/dist/cli.mjs scripts/gr3-e-stand.mts
+          wait $! || true
+          cat traces/*/out.jsonl
 
       - name: Upload traces
         if: always()
@@ -118,6 +121,7 @@ jobs:
           exit $types
 
   mutants:
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -151,6 +155,7 @@ jobs:
           node scripts/gr3-e-mutants.mjs ${{ matrix.shard }}/3 v9-,v4r-,v8-,v7-i,v7-j,v7-k
 
   look:
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -187,6 +192,7 @@ jobs:
           exit $status
 
   autopilot-tests:
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

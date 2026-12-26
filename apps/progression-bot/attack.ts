@@ -14,6 +14,7 @@ import type { HeadlessRuntime } from '../../src/headless/runtime.js'
 import { GAMEPLAY_ENTITIES_OWNER_ID, GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID, GameplayEntityRosterSchema } from '../../src/stages/gameplay-owner-registrations.js'
 import { drainMeleeAttackResults, requestDroppedItemPickup, requestTargetedPrimaryAttack, resolveTargetedPrimaryAttack } from '../../src/stages/registration-core.js'
 import { watchForBlows } from './blows.js'
+import { trace } from './main.js'
 
 const worldPosition = Schema.decodeUnknownSync(WorldPositionSchema)
 const idle = { movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, sprint: false }
@@ -220,6 +221,12 @@ export const attackHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegis
     const dx = place.x - feet.x, dy = place.y + entityDimensionsOf(found.kind).height / 2 - feet.y - EYE_LEVEL_OFFSET, dz = place.z - feet.z
     yield* runtime.tick({ ...idle, viewpoint: { yawRadians: Math.atan2(-dx, -dz), pitchRadians: Math.atan2(dy, Math.hypot(dx, dz)) } })
     const resolution = yield* resolveTargetedPrimaryAttack(store, context)
+    if (resolution._tag !== 'Melee' || resolution.target.id !== intent.target) {
+      // Measurement only: what the blow would have landed on instead.
+      const now = (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)).state.pose.feetPosition
+      const about = (yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)).state.entities.filter((entity) => entity.dimension === now.dimension && Math.hypot(entity.feetPosition.x - now.x, entity.feetPosition.z - now.z) < 6)
+      trace(`missed ${(yield* runtime.observe).tick} target=${intent.target} at ${now.x.toFixed(2)},${now.y.toFixed(2)},${now.z.toFixed(2)} aimed=${place.x.toFixed(2)},${place.y.toFixed(2)},${place.z.toFixed(2)} got=${JSON.stringify(resolution)} about=${about.map(({ id, kind, feetPosition: p }) => `${id}:${kind}:${p.x.toFixed(2)},${p.y.toFixed(2)},${p.z.toFixed(2)}`).join(' ')}`)
+    }
     return resolution._tag === 'Melee' && resolution.target.id === intent.target
   })
   const struck = yield* watchForBlows(runtime)

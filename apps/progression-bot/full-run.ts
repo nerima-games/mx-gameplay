@@ -21,7 +21,7 @@ import type { HeadlessRuntime } from '../../src/headless/runtime.js'
 import { inForce, nightHunt } from '../../src/probe.js'
 import { GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../../src/stages/gameplay-owner-registrations.js'
 import { countBlows } from './blows.js'
-import { makeBotSession, runProgressionBot, type BotSession } from './main.js'
+import { trace, makeBotSession, runProgressionBot, type BotSession } from './main.js'
 import { CREEPER_DISTANCE } from './walk.js'
 
 export type RunElement = GoalStageId | 'first-night' | 'stock-meat' | 'stock-nether-meat' | 'pack' | 'fetch-water' | 'iron-armor' | 'spare-swords' | 'eyes' | 'leave-nether'
@@ -254,6 +254,10 @@ export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi
       if (!swimming) ashore = observation.pose.feetPosition
       const found = interruptOf(observation, current, { flee: observation.tick < rested, strike: outOfReach(observation), tool: observation.tick < retooled, cover: observation.tick < covered }, health)
       interrupt = isDanger(found) ? answers.includes(found) ? undefined : found : everything ? found : undefined
+      // Measurement only: what is close, in either view, and what came of it.
+      const close = (seen: AutopilotObservation['entities']) => seen.filter(({ kind, position: p }) => !['cow', 'pig', 'chicken', 'sheep', 'bat'].includes(kind) && Math.hypot(p.x - observation.pose.feetPosition.x, p.z - observation.pose.feetPosition.z) < 6).map(({ id, kind, position: p }) => `${kind}#${id}:${Math.hypot(p.x - observation.pose.feetPosition.x, p.z - observation.pose.feetPosition.z).toFixed(1)}/${(p.y - observation.pose.feetPosition.y).toFixed(1)}`).join()
+      const [nearby, afar] = [close(observation.entities), close(observation.distant?.entities ?? [])]
+      if (nearby !== '' || afar !== '') trace(`look ${observation.tick} hp${observation.vitals.healthPoints} found=${found} interrupt=${interrupt} rested=${rested} missed=${missed?.until} near=${nearby} distant=${afar}`)
       health = observation.vitals.healthPoints
       return interrupt !== undefined
     }, { memory: exploring ? next : plain, session, distant: true, ...(chore === undefined ? {} : { decide: chore }) })

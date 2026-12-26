@@ -15,6 +15,7 @@ import type { AutopilotObservation } from '../../../src/autopilot/observation.js
 import { inventoryGoals } from '../../../src/stages/goal-observation.js'
 import { RUN_ELEMENTS, runFullRun, type RunElement } from '../full-run.js'
 import { writeFileSync } from 'node:fs'
+import { inspect } from 'node:util'
 import { nightHunt } from '../../../src/probe.js'
 import { runProgressionBot, trace, traced } from '../main.js'
 
@@ -171,5 +172,11 @@ if (import.meta.main) {
   const options = parseRunSeedArgs(process.argv.slice(2))
   const began = performance.now()
   void Effect.runPromise(runSeed(options, (record) => { process.stdout.write(`${JSON.stringify({ ...record, elapsedMs: Math.round(performance.now() - began) })}\n`) }))
-    .then((outcome) => { writeFileSync(process.env['TRACE'] ?? 'trace.txt', traced().join('\n')); process.exitCode = outcome === 'Finished' ? 0 : 1 })
+    .then((outcome) => { writeFileSync(process.env['TRACE'] ?? 'trace.txt', traced().join('\n')); process.exitCode = outcome === 'Finished' ? 0 : 1 }, (error: unknown) => {
+      // Measurement only: say what came out, and keep the trace.
+      writeFileSync(process.env['TRACE'] ?? 'trace.txt', traced().join('\n'))
+      console.error('CRASH', inspect(error, { depth: 12, maxArrayLength: 60, showHidden: true }))
+      console.error(traced().slice(-12).map((line) => line.slice(0, 400)).join('\n'))
+      process.exitCode = 1
+    })
 }

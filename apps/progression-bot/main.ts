@@ -96,6 +96,7 @@ export const runProgressionBot = (runtime: HeadlessRuntime, stores: ChunkStoreRe
       return decision
     }
     const { intent } = decision
+    trace(`start ${frame.tick} ${JSON.stringify(intent).replaceAll('"', '')}`)
     const outcome = yield* executeHeadless(runtime, stores, intent, session.executor)
     const cutShort = intent._tag === 'Wait' && outcome._tag === 'TimedOut'
     // A blow is no failure of the wait: the rules look again, and what is in the furnace still needs its time.
