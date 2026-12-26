@@ -110,6 +110,15 @@ describe('exploring layer', () => {
     expect(decideExploring(first.memory, still(6100), completed)).toMatchObject({ _tag: 'GaveUp', reason: 'SearchExhausted' })
   })
 
+  it('waits beside a bed for a night most of a day off, but no longer than a day', () => {
+    const noon = (tick: number) => observation({ tick: SimulationTick(tick), time: { ticks: 12_000, dayLengthTicks: 24_000 } as AutopilotObservation['time'], blocks: [{ position: blockPosition(9, 64, 8), block: block('bed') }] })
+    const waiting = { ...startAutopilot({ start: GoalStageId('morning'), end: GoalStageId('morning') }, RandomSeed(1)), exploration: startExploration(noon(100)) }
+    const first = continued(decideExploring(waiting, noon(100), undefined))
+    expect(first.intent).toMatchObject({ _tag: 'Wait' })
+    expect(decideExploring(first.memory, noon(24_099), completed)).toMatchObject({ _tag: 'Continue', intent: { _tag: 'Wait' } })
+    expect(decideExploring(first.memory, noon(24_100), completed)).toMatchObject({ _tag: 'GaveUp', reason: 'SearchExhausted' })
+  })
+
   it('gives up when decisions go on advancing no tick', () => {
     const waiting = () => ({ _tag: 'Continue' as const, memory: cookMeat(), intent: { _tag: 'Wait' as const, ticks: NonNegativeTickCount(0) } })
     let decision = decideExploring(cookMeat(), observation(), undefined, waiting)

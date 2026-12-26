@@ -264,6 +264,11 @@ export const attackHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegis
     closing = waited.success
     hurt = yield* struck
   }
+  if (staring && !gone) {
+    const left = yield* Effect.result(target.look)
+    if (Result.isFailure(left)) return { _tag: 'Failed', reason: 'Unavailable', cause: left.failure }
+    gone = left.success === 'Gone'
+  }
   if (staring && gone && !hurt) {
     const collected = yield* Effect.result(goTo(runtime, stores, target.place(), struck))
     if (Result.isFailure(collected)) return { _tag: 'Failed', reason: 'Blocked', cause: collected.failure }

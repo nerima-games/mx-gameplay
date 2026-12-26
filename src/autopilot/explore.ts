@@ -26,6 +26,8 @@ const BAN_TICKS = 600
 const SHUN_TICKS = 1200
 /** Nothing gathered, visited or dug for this long ends the search. */
 const PROGRESS_LIMIT_TICKS = 6000
+/** Waiting beside a bed gathers nothing, and night is never a day off. */
+const NIGHTFALL_LIMIT_TICKS = 24_000
 /** An interruption counts towards that for no longer than this: a night is not spent searching. */
 const INTERRUPTION_TICKS = 200
 /** Below, coming to a region is headway this many times: what is hunted moves, but going to and fro must end. */
@@ -861,7 +863,7 @@ export const decideExploring = (memory: AutopilotMemory, observation: AutopilotO
   const { stairs: _previous, ...rest } = exploration
   const updated: AutopilotExploration = { ...rest, failures, banned, visited, lowest, highest, progress, stalled, places: remember(exploration, observation), ...(stairs === undefined ? {} : { stairs }) }
   const context: Context = { observation, exploration: updated, before: current }
-  if (stalled >= STALL_LIMIT || observation.tick - progress.tick >= PROGRESS_LIMIT_TICKS) return exhausted(context)
+  if (stalled >= STALL_LIMIT || observation.tick - progress.tick >= (current.objective.end === 'morning' ? NIGHTFALL_LIMIT_TICKS : PROGRESS_LIMIT_TICKS)) return exhausted(context)
   const sealing = seal(context)
   if (sealing !== undefined) return sealing
   const { quarry, ...unburdened } = updated
