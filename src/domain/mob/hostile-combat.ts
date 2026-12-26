@@ -42,7 +42,6 @@ export const SHIELD_DISABLE_TICKS = 100
 export const SHIELD_HORIZONTAL_BLOCKING_HALF_ANGLE_DEGREES = 90
 /** Attacks at or above this damage cause item durability loss in Java Edition. */
 export const SHIELD_DURABILITY_DAMAGE_THRESHOLD = 3
-const SHIELD_DAMAGE_MULTIPLIER = 0.34
 
 export type ShieldBlockingIntent = Extract<IntentPayload, { readonly _tag: 'SetShieldBlocking' }>
 
@@ -294,7 +293,7 @@ export const prepareShieldBlocking = (
     ) {
       blocked = true
       const amount = attack.success.amount
-      blockedAmount = amount - amount * SHIELD_DAMAGE_MULTIPLIER
+      blockedAmount = amount
       durabilityDamage = amount >= SHIELD_DURABILITY_DAMAGE_THRESHOLD ? Math.ceil(amount) : 0
       const defenderPosition = Result.getOrThrow(Schema.decodeUnknownResult(WorldPositionSchema)({
         dimension: dimension.success,
@@ -389,7 +388,7 @@ export const prepareHostileAttack = (
 
   const remainingAmount = incomingAmount === undefined
     ? 0
-    : shield.success.blocked ? incomingAmount * SHIELD_DAMAGE_MULTIPLIER : incomingAmount
+    : shield.success.blocked ? 0 : incomingAmount
   const damage = remainingAmount === 0
     ? Result.succeed({ appliedAmount: 0, state: decodedInput.success.damageState })
     : resolveDamageWithInvulnerability({

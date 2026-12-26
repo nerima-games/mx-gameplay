@@ -386,6 +386,20 @@ describe(`C2 bow charge uses simulation ticks (${BOW_PARITY_FIXTURE.source}; ${B
     })
   })
 
+  it.each([1, -1])('aims along the player view at pitch sign %i', (sign) => {
+    const actor = EntityId('bow-owner')
+    const action = { _tag: 'BowAction', actor, action: 'release' } as const
+    const tick = Schema.decodeUnknownSync(SimulationTickSchema)(20)
+    const charge = Result.getOrThrow(prepareBowAction(action, tick, { actor, startedAt: Schema.decodeUnknownSync(SimulationTickSchema)(0) }))
+    const result = prepareBowShot(
+      action, charge,
+      { feetPosition: atPosition(0, 64, 0), yawRadians: 0, pitchRadians: sign * Math.PI / 4 },
+      Schema.decodeUnknownSync(DimensionIdSchema)('overworld'), tick,
+      [standing('target', 0, 64 + sign * 4, -4)], NOTHING_BLOCKS,
+    )
+    expect(Result.isSuccess(result)).toBe(true)
+  })
+
   it('fails without changing inputs when authoritative terrain blocks the shot', () => {
     const actor = EntityId('bow-owner')
     const action = { _tag: 'BowAction', actor, action: 'release' } as const

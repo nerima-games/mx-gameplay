@@ -159,6 +159,7 @@ export {
   requestDroppedItemPickup,
   drainDroppedItemPickupExecutions,
   drainDroppedItemMotionEvents,
+  drainDroppedItemMergeEvents,
   requestExperienceOrbAbsorption,
   drainExperienceOrbAbsorptionExecutions,
   type DroppedItemPickupExecution,

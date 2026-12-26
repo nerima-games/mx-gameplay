@@ -1931,6 +1931,7 @@ describe('stage behaviour', () => {
         'bowShotResults',
         'consumedItems',
         'damageImmunity',
+        'droppedItemMergeEvents',
         'droppedItemMotionEvents',
         'droppedItemPickupExecutions',
         'endPortalTravels',

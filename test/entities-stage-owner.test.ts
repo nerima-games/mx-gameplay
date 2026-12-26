@@ -2058,12 +2058,8 @@ describe('entities stage owner-backed MobSimulation', () => {
     ))
 
     expect(await Effect.runPromise(Ref.get(harness.state.shieldBlocking))).toMatchObject({ actor })
-    expect(await Effect.runPromise(Ref.get(harness.state.damageImmunity))).toMatchObject({
-      lastDamageAmount: 2.5 * 0.34,
-    })
-    expect(await Effect.runPromise(Ref.get(harness.state.playerDamages))).toMatchObject([{
-      damage: { amount: 2.5 * 0.34, cause: 'mob' },
-    }])
+    expect(await Effect.runPromise(Ref.get(harness.state.damageImmunity))).toBeNull()
+    expect(await Effect.runPromise(Ref.get(harness.state.playerDamages))).toEqual([])
     const contactCooldowns = await Effect.runPromise(Ref.get(harness.state.hostileContactCooldowns))
     expect(contactCooldowns.get(EntityId('test:zombie'))).toBe(SimulationTick(20))
   })
@@ -4379,7 +4375,7 @@ describe('entities stage owner-backed MobSimulation', () => {
     const status = await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_STATUS_EFFECTS_OWNER_ID, StatusEffectStateSchema))
     expect(status.state.effects.some(({ type }) => type === 'levitation')).toBe(levitation)
     const after = await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_VITALS_OWNER_ID, ExperienceOrbVitalsOwnerSnapshotSchema))
-    expect(after.state.vitals.healthPoints).toBe(shield ? 18.64 : levitation ? 16 : health)
+    expect(after.state.vitals.healthPoints).toBe(shield ? health : levitation ? 16 : health)
     expect(await Effect.runPromise(Ref.get(harness.state.operationFailures))).toEqual([])
   })
 

@@ -194,7 +194,7 @@ describe('melee combat properties', () => {
             scaledAmount > 0 &&
             ticksRaised >= 5 &&
             (attackKind !== 'projectile' || !piercing)
-          const remainingAmount = expectedBlocked ? scaledAmount * 0.34 : scaledAmount
+          const remainingAmount = expectedBlocked ? 0 : scaledAmount
           const expectedApplied = remainingAmount === 0
             ? 0
             : previousState === null || previousDamageElapsed >= DAMAGE_IMMUNITY_TICKS

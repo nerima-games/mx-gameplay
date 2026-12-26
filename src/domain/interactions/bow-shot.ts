@@ -10,6 +10,7 @@ import {
 import { EYE_LEVEL_OFFSET, IntentPayloadSchema, type Direction3, type IntentPayload, type PlayerPose } from '@nerima-games/mc-sim'
 import { Result, Schema } from 'effect'
 import { directionComponent, normalizeDirection3 } from '../math/direction.js'
+import { playerLookVector } from '../player-look-vector.js'
 import { entityHitboxDimensionsOf } from '../entities/entity-dimensions.js'
 import { BowChargePreparationSchema, type BowChargePreparation } from './draw-bow.js'
 import { BOW_MAX_RANGE } from './draw-bow.js'
@@ -398,11 +399,7 @@ export const prepareBowShot = (
   if (Result.isFailure(decodedCharge) || !decodedCharge.success.fired) return Result.fail('invalid-charge')
 
 
-  const aim = decodedIntent.success.aimDirection ?? {
-    x: -Math.sin(pose.yawRadians) * Math.cos(pose.pitchRadians),
-    y: -Math.sin(pose.pitchRadians),
-    z: -Math.cos(pose.yawRadians) * Math.cos(pose.pitchRadians),
-  }
+  const aim = decodedIntent.success.aimDirection ?? playerLookVector(pose.yawRadians, pose.pitchRadians)
   const origin = Result.getOrThrow(Schema.decodeUnknownResult(WorldPositionSchema)({
     dimension,
     x: pose.feetPosition.x,

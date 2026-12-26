@@ -12,6 +12,12 @@ export const DROPPED_ITEM_MERGE_DISTANCE = 0.75
 
 type DroppedItemRecord = DroppedItemOwnerSnapshot['items'][number]
 
+export type DroppedItemMerge = Readonly<{
+  sourceId: DroppedItemRecord['id']
+  targetId: DroppedItemRecord['id']
+  sourceRemaining: boolean
+}>
+
 const MERGE_DISTANCE_SQUARED = DROPPED_ITEM_MERGE_DISTANCE * DROPPED_ITEM_MERGE_DISTANCE
 
 // Key-sorted, undefined-free serialisation: two records that are deep-equal
@@ -108,7 +114,7 @@ export const withoutPickupDelays = (snapshot: DroppedItemOwnerSnapshot): Dropped
  */
 export const mergeNearbyDroppedItems = (
   snapshot: DroppedItemOwnerSnapshot,
-): DroppedItemOwnerSnapshot | undefined => {
+): (DroppedItemOwnerSnapshot & Readonly<{ merges: ReadonlyArray<DroppedItemMerge> }>) | undefined => {
   const { items } = snapshot
   const keys = items.map(mergeKey)
   // Bucket by item key and a grid cell of the merge distance, so each target only
@@ -125,7 +131,7 @@ export const mergeNearbyDroppedItems = (
   })
 
   const next: Array<DroppedItemRecord | undefined> = [...items]
-  let merged = false
+  const merges: Array<DroppedItemMerge> = []
   items.forEach((_, targetIndex) => {
     const key = keys[targetIndex]
     if (key === undefined) return
@@ -175,11 +181,11 @@ export const mergeNearbyDroppedItems = (
       next[index] = moved === source.behaviour.count
         ? undefined
         : { ...source, behaviour: { ...source.behaviour, count: StackCount(source.behaviour.count - moved) } }
-      merged = true
+      merges.push({ sourceId: source.id, targetId: target.id, sourceRemaining: moved < source.behaviour.count })
     }
     next[targetIndex] = target
   })
 
-  if (!merged) return undefined
-  return { items: next.filter((record) => record !== undefined) }
+  if (merges.length === 0) return undefined
+  return { items: next.filter((record) => record !== undefined), merges }
 }

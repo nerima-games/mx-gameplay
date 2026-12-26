@@ -1441,6 +1441,7 @@ export type GameplayFrameState = {
   readonly pendingDroppedItemPickups: Ref.Ref<ReadonlyArray<DroppedItemPickupRequest>>
   readonly droppedItemPickupExecutions: Ref.Ref<ReadonlyArray<DroppedItemPickupExecution>>
   readonly droppedItemMotionEvents: Ref.Ref<ReadonlyArray<import('../domain/entities/dropped-item.js').DroppedItemMotionEvent>>
+  readonly droppedItemMergeEvents: Ref.Ref<ReadonlyArray<import('../domain/entities/dropped-item-merge.js').DroppedItemMerge>>
   readonly pendingExperienceOrbAbsorptions: Ref.Ref<ReadonlyArray<ExperienceOrbAbsorptionContext>>
   readonly experienceOrbAbsorptionExecutions: Ref.Ref<ReadonlyArray<ExperienceOrbAbsorptionExecution>>
   readonly lastExperienceOrbPickupTick: Ref.Ref<SimulationTick | null>
@@ -2912,6 +2913,7 @@ const makeGameplayFrameStateWithOptions = (
   const pendingDroppedItemPickups = yield* Ref.make<ReadonlyArray<DroppedItemPickupRequest>>([])
   const droppedItemPickupExecutions = yield* Ref.make<ReadonlyArray<DroppedItemPickupExecution>>([])
   const droppedItemMotionEvents = yield* Ref.make<ReadonlyArray<import('../domain/entities/dropped-item.js').DroppedItemMotionEvent>>([])
+  const droppedItemMergeEvents = yield* Ref.make<ReadonlyArray<import('../domain/entities/dropped-item-merge.js').DroppedItemMerge>>([])
   const pendingExperienceOrbAbsorptions = yield* Ref.make<ReadonlyArray<ExperienceOrbAbsorptionContext>>([])
   const experienceOrbAbsorptionExecutions = yield* Ref.make<ReadonlyArray<ExperienceOrbAbsorptionExecution>>([])
   const lastExperienceOrbPickupTick = yield* Ref.make<SimulationTick | null>(null)
@@ -3022,6 +3024,7 @@ const makeGameplayFrameStateWithOptions = (
     pendingDroppedItemPickups,
     droppedItemPickupExecutions,
     droppedItemMotionEvents,
+    droppedItemMergeEvents,
     pendingExperienceOrbAbsorptions,
     experienceOrbAbsorptionExecutions,
     lastExperienceOrbPickupTick,
@@ -5223,6 +5226,11 @@ export const drainDroppedItemMotionEvents = (
   state: GameplayFrameState,
 ): Effect.Effect<ReadonlyArray<import('../domain/entities/dropped-item.js').DroppedItemMotionEvent>> =>
   Ref.getAndSet(state.droppedItemMotionEvents, [])
+
+export const drainDroppedItemMergeEvents = (
+  state: GameplayFrameState,
+): Effect.Effect<ReadonlyArray<import('../domain/entities/dropped-item-merge.js').DroppedItemMerge>> =>
+  Ref.getAndSet(state.droppedItemMergeEvents, [])
 
 export const requestExperienceOrbAbsorption = (
   state: GameplayFrameState,

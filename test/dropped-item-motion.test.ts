@@ -23,6 +23,8 @@ import { ChunkStore, type Dimension } from '@nerima-games/mc-worldgen'
 import {
   drainDroppedItemPickupExecutions,
   drainDroppedItemMotionEvents,
+  drainDroppedItemMergeEvents,
+  type DroppedItemMerge,
   makeGameplayFrameStateForOwner,
   requestDropSelectedItem,
   requestDroppedItemPickup,
@@ -1155,6 +1157,138 @@ const totalCount = (items: DroppedItemOwnerSnapshot['items']): number =>
   items.reduce((sum, { behaviour }) => sum + behaviour.count, 0)
 
 describe('dropped item merge pass', () => {
+  it.effect('publishes merge identities only after a successful commit', () => Effect.gen(function* () {
+    const drops = { items: [stationaryRecord('old', position(8, 65, 8), 63), stationaryRecord('death', position(8.1, 65, 8), 5)] }
+    const success = yield* makeSlice({ drops })
+    yield* success.step(0)
+    expect(yield* drainDroppedItemMergeEvents(success.state)).toEqual([
+      { sourceId: EntityId('death'), targetId: EntityId('old'), sourceRemaining: true },
+    ])
+    expect(yield* drainDroppedItemMergeEvents(success.state)).toEqual([])
+    const failed = yield* makeSlice({ drops, coordinator: (coordinator) => ({
+      ...coordinator,
+      commit: (request) => coordinator.commit({ ...request, expectedRevision: Schema.decodeUnknownSync(WorldRevisionSchema)(999) }),
+    }) })
+    yield* failed.step(0)
+    expect(yield* drainDroppedItemMergeEvents(failed.state)).toEqual([])
+    expect((yield* failed.snapshot()).state.items).toEqual(drops.items)
+  }))
+
+  it.effect('reports multiple sources in commit order', () => Effect.gen(function* () {
+    const slice = yield* makeSlice({ drops: { items: [
+      stationaryRecord('old', position(8, 65, 8), 1),
+      stationaryRecord('death-a', position(8.1, 65, 8), 2),
+      stationaryRecord('death-b', position(8.2, 65, 8), 3),
+    ] } })
+    yield* slice.step(0)
+    const events: ReadonlyArray<DroppedItemMerge> = yield* drainDroppedItemMergeEvents(slice.state)
+    expect(events).toEqual([
+      { sourceId: EntityId('death-a'), targetId: EntityId('old'), sourceRemaining: false },
+      { sourceId: EntityId('death-b'), targetId: EntityId('old'), sourceRemaining: false },
+    ])
+    expect((yield* slice.snapshot()).state.items.map(({ id, behaviour }) => [id, behaviour.count])).toEqual([[EntityId('old'), 6]])
+  }))
+
+  it.effect('reports one source split between two targets', () => Effect.gen(function* () {
+    const slice = yield* makeSlice({ drops: { items: [
+      stationaryRecord('old-a', position(8, 65, 8), 63),
+      stationaryRecord('old-b', position(9.4, 65, 8), 60),
+      stationaryRecord('death', position(8.7, 65, 8), 5),
+    ] } })
+    yield* slice.step(0)
+    expect(yield* drainDroppedItemMergeEvents(slice.state)).toEqual([
+      { sourceId: EntityId('death'), targetId: EntityId('old-a'), sourceRemaining: true },
+      { sourceId: EntityId('death'), targetId: EntityId('old-b'), sourceRemaining: false },
+    ])
+    expect((yield* slice.snapshot()).state.items.map(({ id, behaviour }) => [id, behaviour.count])).toEqual([
+      [EntityId('old-a'), 64], [EntityId('old-b'), 64],
+    ])
+  }))
+
+  it.effect('reports consecutive merges across ticks', () => Effect.gen(function* () {
+    const slice = yield* makeSlice({ drops: { items: [
+      stationaryRecord('old', position(8, 65, 8), 63),
+      stationaryRecord('death', position(8.1, 65, 8), 5),
+    ] } })
+    yield* slice.step(0)
+    expect(yield* drainDroppedItemMergeEvents(slice.state)).toEqual([
+      { sourceId: EntityId('death'), targetId: EntityId('old'), sourceRemaining: true },
+    ])
+    const afterFirst = (yield* slice.snapshot()).state.items
+    yield* slice.seed([stationaryRecord('new-target', position(8.1, 65, 8), 60), ...afterFirst])
+    yield* slice.step(0)
+    expect(yield* drainDroppedItemMergeEvents(slice.state)).toEqual([
+      { sourceId: EntityId('old'), targetId: EntityId('new-target'), sourceRemaining: true },
+      { sourceId: EntityId('death'), targetId: EntityId('old'), sourceRemaining: false },
+    ])
+    expect((yield* slice.snapshot()).state.items.map(({ id, behaviour }) => [id, behaviour.count])).toEqual([
+      [EntityId('new-target'), 64], [EntityId('old'), 64],
+    ])
+    yield* slice.step(0)
+    expect(yield* drainDroppedItemMergeEvents(slice.state)).toEqual([])
+  }))
+
+  it.effect('reports a merged target becoming the source of the next merge', () => Effect.gen(function* () {
+    const slice = yield* makeSlice({ drops: { items: [
+      stationaryRecord('old', position(8, 65, 8), 2),
+      stationaryRecord('death', position(8.1, 65, 8), 3),
+    ] } })
+    yield* slice.step(0)
+    expect(yield* drainDroppedItemMergeEvents(slice.state)).toEqual([
+      { sourceId: EntityId('death'), targetId: EntityId('old'), sourceRemaining: false },
+    ])
+    const afterFirst = (yield* slice.snapshot()).state.items
+    yield* slice.seed([stationaryRecord('new-target', position(8.1, 65, 8), 1), ...afterFirst])
+    yield* slice.step(0)
+    expect(yield* drainDroppedItemMergeEvents(slice.state)).toEqual([
+      { sourceId: EntityId('old'), targetId: EntityId('new-target'), sourceRemaining: false },
+    ])
+    expect((yield* slice.snapshot()).state.items.map(({ id, behaviour }) => [id, behaviour.count])).toEqual([
+      [EntityId('new-target'), 6],
+    ])
+  }))
+
+  it.effect('publishes pickup for the merged target', () => Effect.gen(function* () {
+    const slice = yield* makeSlice({ drops: { items: [
+      stationaryRecord('old', position(8, 65, 8), 2),
+      stationaryRecord('death', position(8.1, 65, 8), 3),
+    ] } })
+    yield* slice.step(0)
+    expect(yield* drainDroppedItemMergeEvents(slice.state)).toEqual([
+      { sourceId: EntityId('death'), targetId: EntityId('old'), sourceRemaining: false },
+    ])
+    yield* requestDroppedItemPickup(slice.state, {
+      actor: EntityId('merge-picker'), tick: 1, currentFrame: 40, position: position(8, 65, 8), radius: 2,
+    })
+    yield* slice.step(0)
+    expect((yield* slice.snapshot()).state.items).toEqual([])
+    expect(yield* drainDroppedItemPickupExecutions(slice.state)).toMatchObject([{
+      outcome: { _tag: 'Completed', result: [{ source: EntityId('old'), accepted: 5,
+        event: { _tag: 'ItemPickedUp', source: { _tag: 'DroppedItem', id: EntityId('old') } } }] },
+    }])
+    expect(yield* drainDroppedItemMergeEvents(slice.state)).toEqual([])
+  }))
+
+  it.effect('publishes despawn for the merged target', () => Effect.gen(function* () {
+    const slice = yield* makeSlice({ drops: { items: [
+      stationaryRecord('old', position(8, 65, 8), 2),
+      stationaryRecord('death', position(8.1, 65, 8), 3),
+    ] } })
+    yield* slice.step(0)
+    expect(yield* drainDroppedItemMergeEvents(slice.state)).toEqual([
+      { sourceId: EntityId('death'), targetId: EntityId('old'), sourceRemaining: false },
+    ])
+    const merged = (yield* slice.snapshot()).state.items[0]
+    if (merged === undefined) throw new Error('merged target missing')
+    yield* slice.seed([{ ...merged, feetPosition: position(8, -65, 8), velocity: { x: 0, y: 0, z: 0 } }])
+    yield* slice.step()
+    expect((yield* slice.snapshot()).state.items).toEqual([])
+    expect(yield* drainDroppedItemMotionEvents(slice.state)).toEqual([
+      { _tag: 'DroppedItemDespawned', entityId: EntityId('old'), dimension: 'overworld', reason: 'Void' },
+    ])
+    expect(yield* drainDroppedItemMergeEvents(slice.state)).toEqual([])
+  }))
+
   it.effect('REGRESSION: two identical drops 0.5 blocks apart merge in one tick instead of piling up', () =>
     Effect.gen(function* () {
       const first = stationaryRecord('merge-a', position(8, 65, 8), 3)
