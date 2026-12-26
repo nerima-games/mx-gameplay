@@ -57,6 +57,7 @@ import {
   type NaturalStructureChunk,
 } from '@nerima-games/mc-worldgen'
 import { cellKey } from '../../src/domain/in-memory-world.js'
+import { isLog, LOG_TYPES } from '../../src/autopilot/logs.js'
 import {
   BALANCE_HARNESS_TICKS_PER_SECOND,
   makeGeneratedBalanceGameplayRuntime,
@@ -457,8 +458,8 @@ export const simulateSeed = async (
   const result = await runBalanceHarness<RouteMeasurement>(runtime, seed, runEffect, (harness) =>
     Effect.gen(function* () {
       const observations: Record<MetricName, BalanceObservation> = {
-        firstLog: unavailable('no oak log in generated chunk (0, 0)'),
-        woodenPickaxe: unavailable('requires three mined oak logs and starter recipes'),
+        firstLog: unavailable('no log in generated chunk (0, 0)'),
+        woodenPickaxe: unavailable('requires three mined logs and crafting recipes'),
         stoneTool: unavailable('requires actual cobblestone drops and a crafting recipe'),
         iron: unavailable('requires a crafted furnace, actual raw iron, fuel, and smelting'),
       }
@@ -675,7 +676,10 @@ export const simulateSeed = async (
         tool: ItemType | null,
       ) => Effect.gen(function* () {
         let failure: string | undefined
-        while (countOf(gatheredInventory, item) < count) {
+        const currentCount = () => isLog(item)
+          ? LOG_TYPES.reduce((sum, log) => sum + countOf(gatheredInventory, log), 0)
+          : countOf(gatheredInventory, item)
+        while (currentCount() < count) {
           const candidate = yield* exploreForBlock(candidates)
           if (candidate === undefined) break
           const dug = yield* mineAndCollect(candidate.id, tool, candidate.position)
@@ -684,8 +688,8 @@ export const simulateSeed = async (
             break
           }
           if (
-            item === 'oak_log' &&
-            countOf(gatheredInventory, 'oak_log') > 0 &&
+            isLog(item) &&
+            currentCount() > 0 &&
             observations.firstLog.status !== 'observed'
           ) {
             observations.firstLog = metricAt(yield* Ref.get(runtime.stageTickCount))
@@ -741,24 +745,27 @@ export const simulateSeed = async (
         }
       })
 
-      const oakLogs = candidatesOf('oak_log')
-      let oakFailure = yield* collectUntil(oakLogs, 'oak_log', 3, null)
-      if (oakLogs.length === 0) {
-        observations.firstLog = unavailable('generated chunk (0, 0) contains no oak_log')
-      } else if (oakFailure !== undefined) {
-        observations.woodenPickaxe = unavailable(`oak log mining failed: ${oakFailure}`)
+      const logs = candidatesOf(...LOG_TYPES)
+      const logFailure = yield* collectUntil(logs, 'oak_log', 3, null)
+      const gatheredLogs = () => LOG_TYPES.reduce((sum, log) => sum + countOf(gatheredInventory, log), 0)
+      if (logs.length === 0) {
+        observations.firstLog = unavailable('generated chunk (0, 0) contains no logs')
+      } else if (logFailure !== undefined) {
+        observations.woodenPickaxe = unavailable(`log mining failed: ${logFailure}`)
       }
 
       let craftFailure: string | undefined
-      if (countOf(gatheredInventory, 'oak_log') < 3) {
+      if (gatheredLogs() < 3) {
         observations.woodenPickaxe = unavailable(
-          `only ${countOf(gatheredInventory, 'oak_log')} actual oak_log drops were gathered; three are required for planks, a workbench, sticks, and a wooden pickaxe`,
+          `only ${gatheredLogs()} actual log drops were gathered; three are required for planks, a workbench, sticks, and a wooden pickaxe`,
         )
-        observations.stoneTool = unavailable('wooden pickaxe route could not start without three actual oak_log drops')
-        observations.iron = unavailable('wooden pickaxe route could not start without three actual oak_log drops')
+        observations.stoneTool = unavailable('wooden pickaxe route could not start without three actual log drops')
+        observations.iron = unavailable('wooden pickaxe route could not start without three actual log drops')
       } else {
         for (let index = 0; index < 3; index += 1) {
-          const plankCraft = yield* craft(1, 1, ['oak_log'])
+          const log = LOG_TYPES.find((type) => countOf(gatheredInventory, type) > 0)
+          if (log === undefined) { craftFailure = 'log inventory changed during crafting'; break }
+          const plankCraft = yield* craft(1, 1, [log])
           if (plankCraft.output !== 'oak_planks') {
             craftFailure = plankCraft.reason ?? `expected oak_planks, got ${String(plankCraft.output)}`
             break

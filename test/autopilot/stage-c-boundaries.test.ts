@@ -32,6 +32,9 @@ const stock = (items: ReadonlyArray<readonly [ItemType, number]>) => {
 }
 
 describe('Nether decision boundaries', () => {
+  it('counts logs of all represented species together', () => {
+    expect(inventoryGoals(stock([['oak_log', 1], ['spruce_log', 2], ['jungle_log', 3], ['acacia_log', 4]]))).toMatchObject({ logs: 10 })
+  })
   it('maps Nether inventory signals', () => {
     expect(inventoryGoals(stock([['blaze_rod', 6], ['blaze_powder', 2], ['ender_pearl', 12]]))).toMatchObject({ blazeRods: 6, blazePowder: 2, enderPearls: 12 })
   })

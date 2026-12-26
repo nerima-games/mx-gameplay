@@ -6,11 +6,11 @@ import { cellBefore } from '../dig.js'
 import type { AutopilotDecision, AutopilotMemory } from '../decide.js'
 import { freeFloor } from '../free-floor.js'
 import type { AutopilotObservation } from '../observation.js'
+import { heldLog, LOG_TYPES, plankGrid } from '../logs.js'
 import { NIGHT_START_FRACTION, DAWN_FRACTION, isNight } from '../../domain/day-night.js'
 import { GoalStageId } from '../../domain/goal-catalog.js'
 import { withinBlockReach } from '../../domain/interactions/block-reach.js'
 
-const planksGrid = Result.getOrThrow(craftGrid(1, 1, ['oak_log']))
 const tableGrid = Result.getOrThrow(craftGrid(2, 2, ['oak_planks', 'oak_planks', 'oak_planks', 'oak_planks']))
 const sticksGrid = Result.getOrThrow(craftGrid(1, 2, ['oak_planks', 'oak_planks']))
 const torchGrid = Result.getOrThrow(craftGrid(1, 2, ['coal', 'stick']))
@@ -63,7 +63,12 @@ export const decideGroupB = (memory: AutopilotMemory, observation: AutopilotObse
     const target = nearest(type)
     return target === undefined ? { _tag: 'GaveUp', memory, reason } : continueWith({ _tag: 'Break', target: target.position })
   }
-  const logsToPlanks = (): AutopilotDecision => count('oak_log') > 0 ? continueWith({ _tag: 'Craft', grid: planksGrid }) : breakNearest('oak_log', 'NoVisibleLog')
+  const logsToPlanks = (): AutopilotDecision => {
+    const log = heldLog(observation)
+    if (log !== undefined) return continueWith({ _tag: 'Craft', grid: plankGrid(log) })
+    const target = nearestOf(LOG_TYPES)
+    return target === undefined ? { _tag: 'GaveUp', memory, reason: 'NoVisibleLog' } : continueWith({ _tag: 'Break', target: target.position })
+  }
   /** Swing the strongest weapon held; compare by damage so equal-damage tools cannot trigger endless re-selection. */
   const attackNearest = (kind: string): AutopilotDecision => {
     const animal = observation.entities.filter((entity) => entity.kind === kind).sort((a, b) => Math.hypot(a.position.x - feet.x, a.position.z - feet.z) - Math.hypot(b.position.x - feet.x, b.position.z - feet.z))[0]
