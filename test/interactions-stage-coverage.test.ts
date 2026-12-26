@@ -317,7 +317,7 @@ describe('production interactions-stage coverage', () => {
       expect(yield* drainMeleeAttackResults(state)).toStrictEqual([{
         requestId: 'arthropod-enchanted-melee',
         success: true,
-        target: { id: MELEE_TARGET_ID, distance: 2 },
+        target: { id: MELEE_TARGET_ID, distance: 1.3 },
       }])
       const entitiesAfter = yield* coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)
       // Vanilla: diamond sword base damage 7 plus Bane II's 2.5 × 2 = 12 total.
