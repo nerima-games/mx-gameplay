@@ -179,13 +179,15 @@ jobs:
 
       - name: Leaning out sneaking
         run: |
-          pnpm exec vitest run test/autopilot/zz-debug.test.ts --reporter=verbose --disable-console-intercept --testTimeout=60000
+          pnpm exec vitest run test/autopilot/zz-debug.test.ts test/autopilot/zz-dangers.test.ts --reporter=verbose --disable-console-intercept --testTimeout=60000
 
       - if: always()
         name: Going on hurt, or hiding first
         run: |
           pnpm exec vitest run test/gr3e-hide.test.ts --testTimeout=600000 --disable-console-intercept
           GR3E_HIDE=1 pnpm exec vitest run test/gr3e-hide.test.ts --testTimeout=600000 --disable-console-intercept
+          GR3E_HEAD=1 pnpm exec vitest run test/gr3e-hide.test.ts --testTimeout=600000 --disable-console-intercept
+          GR3E_HIDE=1 GR3E_HEAD=1 pnpm exec vitest run test/gr3e-hide.test.ts --testTimeout=600000 --disable-console-intercept
 
   autopilot-tests:
     runs-on: ubuntu-latest

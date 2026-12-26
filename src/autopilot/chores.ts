@@ -3,7 +3,7 @@
  * from danger. Each is a pure decision in the shape of `decideAutopilot`, so the
  * exploring layer can search and retry for it too.
  */
-import { inForce } from '../probe.js'
+import { headOnly, inForce } from '../probe.js'
 import { BlockAxis, NonNegativeTickCount, PositionAxis, SimulationTick, StackCount, blockPosition, blockTypeOfId, position, type ItemType } from '@nerima-games/mc-kernel'
 import { VANILLA_FUEL_RULES, VANILLA_SMELTING_RECIPES, craftGrid } from '@nerima-games/mc-sim'
 import { EntityKind } from '@nerima-games/mc-sim'
@@ -388,7 +388,7 @@ export const decideHoleUp = (stay: NonNegativeTickCount = NonNegativeTickCount(0
     const selected = memory.selected?._tag === 'Inventory' ? observation.storage.inventory.slots[memory.selected.slotIndex]?.item : undefined
     const solid = (cx: number, cy: number, cz: number) => observation.blocks.some(({ position: at }) => at.x === cx && at.y === cy && at.z === cz)
     if (hole === undefined) {
-      const heading = HEADINGS.findIndex(([dx, dz], index) => solid(x + dx, y, z + dz) && solid(x + dx, y + 1, z + dz) && tunnelStep(observation, index as Heading, selected)._tag === 'Act')
+      const heading = HEADINGS.findIndex(([dx, dz], index) => (headOnly || solid(x + dx, y, z + dz)) && solid(x + dx, y + 1, z + dz) && tunnelStep(observation, index as Heading, selected)._tag === 'Act')
       if (heading < 0 || FILL.reduce((sum, item) => sum + count(observation, item), 0) < DOORWAY_BLOCKS) return { _tag: 'Finished', memory }
       hole = { x, z, heading: heading as Heading }
     }
@@ -541,16 +541,17 @@ export const decideShutOut = (threats: ReadonlyArray<EntityKind>): ((...seen: Pa
         const from = back.at(-1) ?? y, cx = x - dx * steps, cz = z - dz * steps
         const level = [from - 1, from, from + 1].find((cy) => [cy, cy + 1, from + 1].every((height) => !solid(cx, height, cz))
           && (steps === 1 || solid(cx, cy - 1, cz) || (foot && cy === y - steps && cy >= lowest)))
-        if (level === undefined) break
+        // From under the open sky the way to a step that lies under ground would lead over that ground.
+        if (level === undefined || (!roofed && Array.from({ length: Math.max(0, y - level) }, (_, up) => level + up).some((height) => solid(cx, height, cz)))) break
         back.push(level)
       }
       const level = back.at(-1)
       return level === undefined ? undefined : continueWith(memory, { _tag: 'Walk', destination: position(PositionAxis(x - dx * back.length + 0.5), PositionAxis(level), PositionAxis(z - dz * back.length + 0.5)) })
     }
     const selected = memory.selected?._tag === 'Inventory' ? observation.storage.inventory.slots[memory.selected.slotIndex]?.item : undefined
-    const sill = solid(x + dx, y, z + dz) ? y + 1 : y
-    const open = [sill, sill + 1].find((cy) => !solid(x + dx, cy, z + dz))
-    const step = open === undefined ? undefined : fillStep(observation, selected, blockPosition(BlockAxis(x + dx), BlockAxis(open), BlockAxis(z + dz)), true)
+    // What fills the cell beside the head hides the one below it.
+    const open = [y, y + 1, y + 2].findLast((cy) => cy === y || solid(x + dx, cy - 1, z + dz))!
+    const step = solid(x + dx, open, z + dz) ? undefined : fillStep(observation, selected, blockPosition(BlockAxis(x + dx), BlockAxis(open), BlockAxis(z + dz)), true)
     return step?._tag === 'Act' ? continueWith(memory, step.intent) : undefined
   }
 }

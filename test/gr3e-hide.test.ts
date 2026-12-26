@@ -4,6 +4,7 @@ import { blockIdOf, BlockIdSchema, EntityHealthPoints, EntityKind, Interpolation
 import { itemStack, PlayerStorageSnapshotSchema } from '@nerima-games/mc-sim'
 import { Effect, Option, Result } from 'effect'
 import { runFullRun } from '../apps/progression-bot/full-run.js'
+import { traced } from '../apps/progression-bot/main.js'
 import { initialBehaviourOfKind, type MobBehaviour } from '../src/domain/entities/mob-frame.js'
 import { makeInMemoryWorld } from '../src/domain/in-memory-world.js'
 import { makeHeadlessRuntime, type HeadlessRuntime } from '../src/headless/runtime.js'
@@ -32,6 +33,7 @@ describe('hiding', () => {
     let healed: number | undefined
     let died: number | undefined
     let ready = false
+    let from = 0
     const prepare = Effect.gen(function* () {
       const { revision, state } = yield* real.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)
       const left = items([['stone_pickaxe', 1], ['stone_sword', 1], ['beef', 3], ['chicken', 1], ['mutton', 1], ['coal', 4], ['cobblestone', 32], ['crafting_table', 1]])
@@ -48,7 +50,7 @@ describe('hiding', () => {
     })
     const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
       yield* real.tick(input)
-      if (ready && since < 0) { since = 0; yield* Effect.orDie(prepare) }
+      if (ready && since < 0) { since = 0; yield* Effect.orDie(prepare); from = traced().length }
       if (since < 0) return
       since += 1
       const { healthPoints } = yield* vitals
@@ -69,6 +71,7 @@ describe('hiding', () => {
     })
     const runtime: HeadlessRuntime = Object.create(real, { tick: { value: tick, enumerable: true } })
     const result = yield* runFullRun(runtime, stores, RandomSeed(seed), { through: 'stock-meat', note: ({ type, element }) => { ready ||= type === 'element' && element === 'first-night' }, watch: () => { if (since > 2500 || died !== undefined) throw new Error('over') } }).pipe(Effect.catchDefect((defect) => Effect.succeed(String(defect))), Effect.catch((error) => Effect.succeed(String(error))))
-    console.log(`HIDE=${process.env['GR3E_HIDE'] ?? '0'} every=${every} seed=${seed} ticks=${since} least=${least} healed=${healed} died=${died} ${JSON.stringify(result)}`)
+    console.log(traced().slice(from).filter((line) => !line.startsWith('roster')).slice(0, 60).map((line) => `A ${line.slice(0, 260)}`).join('\n'))
+    console.log(`HIDE=${process.env['GR3E_HIDE'] ?? '0'} HEAD=${process.env['GR3E_HEAD'] ?? '0'} every=${every} seed=${seed} ticks=${since} least=${least} healed=${healed} died=${died} ${JSON.stringify(result)}`)
   }))
 })
