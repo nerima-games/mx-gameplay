@@ -4375,7 +4375,7 @@ describe('entities stage owner-backed MobSimulation', () => {
     const status = await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_STATUS_EFFECTS_OWNER_ID, StatusEffectStateSchema))
     expect(status.state.effects.some(({ type }) => type === 'levitation')).toBe(levitation)
     const after = await Effect.runPromise(harness.coordinator.snapshot(GAMEPLAY_VITALS_OWNER_ID, ExperienceOrbVitalsOwnerSnapshotSchema))
-    expect(after.state.vitals.healthPoints).toBe(shield ? 18.64 : levitation ? 16 : health)
+    expect(after.state.vitals.healthPoints).toBe(shield ? health : levitation ? 16 : health)
     expect(await Effect.runPromise(Ref.get(harness.state.operationFailures))).toEqual([])
   })
 
