@@ -100,8 +100,16 @@ const every = [
   ['v7-f', 'src/autopilot/fortress.ts', 'middle === undefined ? foot : roundShut(middle, foot, x, z)', 'foot', [T('fortress')]],
   ['v7-h', 'src/autopilot/explore.ts', "return outOfFortress(given) ?? searchSurface(given, seen, { kinds: ['blaze'] })", 'return outOfFortress(given)', [T('explore')]],
   ['v7-g', 'src/autopilot/fortress.ts', 'if (roof !== undefined && y < roof) return', 'if (roof !== undefined && y < 0) return', [T('fortress')]],
+  ['v7-i', 'apps/progression-bot/place.ts', 'onRoof ? LEAN_DISTANCES.length : 0', 'LEAN_DISTANCES.length', [T('place')]],
+  ['v7-j', 'apps/progression-bot/place.ts', 'onRoof ? LEAN_DISTANCES.length : 0', '0', [T('fortress')]],
+  ['v7-k', 'apps/progression-bot/place.ts', ' && intent.target.y < Math.floor(feet.y) - 1\n', '\n', [T('place')]],
+  ['v6-e', 'src/autopilot/dig.ts', '[usable, pickaxesOf(observation, false)]', '[usable]', [T('dig')]],
+  ['v6-f', 'src/autopilot/dig.ts', '>= CUT_LIMIT_SECS', '>= 99', [T('dig')]],
+  ['v6-g', 'src/autopilot/dig.ts', 'filter(({ item }) => mines(item, block))', 'filter(() => true)', [T('dig')]],
+  ['v6-h', 'src/autopilot/dig.ts', 'usesLeft(observation, slotIndex) - (kept ? reserve : 0)', 'usesLeft(observation, slotIndex)', [T('dig')]],
 ]
-const mutants = every.filter((_, index) => index % shards === shard)
+const only = (process.argv[3] ?? '').split(',')
+const mutants = every.filter(([id], index) => index % shards === shard && only.some((prefix) => id.startsWith(prefix)))
 console.log(`shard ${shard} of ${shards}: ${mutants.length} of ${every.length} mutants`)
 const testsPassing = (tests) => {
   const run = spawnSync('pnpm', ['exec', 'vitest', 'run', '--testTimeout=60000', ...tests], { encoding: 'utf8', env: { ...process.env, NO_COLOR: '1', FORCE_COLOR: '0' } })

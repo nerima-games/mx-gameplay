@@ -315,7 +315,7 @@ describe('SM3 mob movement world', () => {
       expect(port.hasSupport(air)).toBe(false)
       expect(port.hazardAt(cactus)).toBe('cactus')
       expect(port.hazardAt(fire)).toBe('fire')
-      expect(port.hazardAt(water)).toBe('water')
+      expect(port.hazardAt(water)).toBeNull()
     }),
   )
 

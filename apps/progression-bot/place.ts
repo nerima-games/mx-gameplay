@@ -8,7 +8,7 @@ import type { HeadlessRuntime } from '../../src/headless/runtime.js'
 import { GAMEPLAY_ENTITIES_OWNER_ID, GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../../src/stages/gameplay-owner-registrations.js'
 import { requestTargetedBlockPlacement, resolveTargetedBlock } from '../../src/stages/registration-core.js'
 
-/** How far short of the middle of a cell lower down to stop and look again: first just before the edge, then just past it, where a body is still held up. */
+/** On the roof of a fortress, how far short of the middle of a cell inside to stop and look again: first just before the edge, then just past it, where a body is still held up. Anywhere else one that slides too far falls. */
 const LEAN_DISTANCES = [0.6, 0.35] as const
 /** Further off than this, the edge in between is not the player's own. */
 const LEAN_RANGE = 1.6
@@ -40,9 +40,11 @@ export const placeHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegist
   /** Whether what is looked at is a face a block would go onto to fill the cell. */
   const facing = Effect.map(resolveTargetedBlock(store, context), Option.exists(({ adjacentPosition: at }) => Number(at.x) === intent.target.x && Number(at.y) === intent.target.y && Number(at.z) === intent.target.z))
   const inOwnCell = intent.target.x === Math.floor(feet.x) && intent.target.y === Math.floor(feet.y) && intent.target.z === Math.floor(feet.z)
+  const ground = yield* store.getBlock(blockPosition(BlockAxis(Math.floor(feet.x)), BlockAxis(Math.floor(feet.y) - 1), BlockAxis(Math.floor(feet.z))))
+  const onRoof = ground._tag === 'Block' && Result.getOrUndefined(blockTypeOfId(ground.block)) === 'nether_brick' && intent.target.y < Math.floor(feet.y) - 1
+  const leans = onRoof ? LEAN_DISTANCES.length : 0
   let found = false
   if (inOwnCell) {
-    const ground = yield* store.getBlock(blockPosition(intent.target.x, BlockAxis(intent.target.y - 1), intent.target.z))
     for (let tick = 0; ground._tag === 'Block' && ground.block !== 0 && tick < CENTRE_TICK_LIMIT; tick += 1) {
       const { x, z } = yield* position
       const dx = intent.target.x + 0.5 - x, dz = intent.target.z + 0.5 - z
@@ -61,14 +63,14 @@ export const placeHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegist
       found = seen.success
     }
   }
-  for (let lean = 0; !inOwnCell && !found && lean <= LEAN_DISTANCES.length; lean += 1) {
+  for (let lean = 0; !inOwnCell && !found && lean <= leans; lean += 1) {
     if (lean > 0) {
       // Its own edge hides from the player what is just beyond and below it.
-      const { x, y, z } = yield* position
+      const { x, z } = yield* position
       const dx = intent.target.x + 0.5 - x, dz = intent.target.z + 0.5 - z
       const sideways = Math.abs(dx) < Math.abs(dz)
       const away = Math.max(Math.abs(dx), Math.abs(dz))
-      if (intent.target.y >= Math.floor(y) || away > LEAN_RANGE) break
+      if (away > LEAN_RANGE) break
       const viewpoint = { yawRadians: sideways ? Math.atan2(0, -dz) : Math.atan2(-dx, 0), pitchRadians: 0 }
       let left = away - LEAN_DISTANCES[lean - 1]!
       for (let tick = 0; left > 0.01 && tick < LEAN_TICK_LIMIT; tick += 1) {

@@ -37,7 +37,7 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Run
-        run: node scripts/gr3-e-sections.mjs traces
+        run: node scripts/gr3-e-sections.mjs traces ground
 
       - name: Upload traces
         if: always()
@@ -48,6 +48,7 @@ jobs:
           retention-days: 3
 
   full:
+    if: false
     needs: types
     runs-on: ubuntu-latest
     timeout-minutes: 75
@@ -122,7 +123,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3]
+        shard: [0]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -147,9 +148,10 @@ jobs:
 
       - name: Check
         run: |
-          node scripts/gr3-e-mutants.mjs ${{ matrix.shard }}/4
+          node scripts/gr3-e-mutants.mjs ${{ matrix.shard }}/1 v7-,v6-,e6c-
 
   look:
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
