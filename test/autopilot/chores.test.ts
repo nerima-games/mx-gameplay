@@ -1,8 +1,9 @@
 import { describe, expect, it } from '@effect/vitest'
-import { BlockAxis, blockIdOf, BlockIdSchema, EntityHealthPoints, type EntityId, EntityKind, InterpolationFraction, RandomSeed, StackCount } from '@nerima-games/mc-kernel'
+import { BlockAxis, blockIdOf, BlockIdSchema, EntityHealthPoints, type EntityId, EntityKind, InterpolationFraction, NonNegativeTickCount, RandomSeed, StackCount } from '@nerima-games/mc-kernel'
 import { damageAt, itemStack, PlayerStorageSnapshotSchema, ReplicatedPlayerPoseSchema, timeOfDay } from '@nerima-games/mc-sim'
 import { Effect, Option, Result, Schema } from 'effect'
 import { interruptOf, RUN_ELEMENTS, runFullRun } from '../../apps/progression-bot/full-run.js'
+import { executeHeadless } from '../../apps/progression-bot/headless-executor.js'
 import { makeBotSession, runProgressionBot } from '../../apps/progression-bot/main.js'
 import { decideSparePickaxe, decideStockMeat, keepStairs, nextElementMemory, resumeElement } from '../../src/autopilot/chores.js'
 import { startAutopilot, type AutopilotMemory } from '../../src/autopilot/decide.js'
@@ -10,6 +11,7 @@ import { ExplorationCount, ExplorationKey, startExploration } from '../../src/au
 import type { AutopilotObservation } from '../../src/autopilot/observation.js'
 import { hostileMobSnapshot, type MobBehaviour } from '../../src/domain/entities/mob-frame.js'
 import { GoalStageId } from '../../src/domain/goal-catalog.js'
+import { mintEntityId } from '../../src/domain/in-memory-entity-manager.js'
 import { makeInMemoryWorld } from '../../src/domain/in-memory-world.js'
 import { makeHeadlessRuntime, type HeadlessRuntime } from '../../src/headless/runtime.js'
 import { GAMEPLAY_ENTITIES_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID, GameplayEntityRosterSchema } from '../../src/stages/gameplay-owner-registrations.js'
@@ -209,18 +211,76 @@ describe('chores', () => {
     const real = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
     let cooking = -1
     const furnace: HeadlessRuntime['furnace'] = { ...real.furnace, operate: (intent) => { cooking += 1; return real.furnace.operate(intent) } }
+    const zombie = { kind: EntityKind('zombie'), feetPosition: position(6.5, 64, 8.5), healthPoints: EntityHealthPoints(20), behaviour: hostileMobSnapshot(undefined) }
+    const roster = real.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)
+    const arrive = Effect.gen(function* () {
+      const { revision, state } = yield* roster
+      const id = mintEntityId(zombie.kind, state.nextSerial)
+      const entities = [...state.entities, { ...zombie, id, dimension: 'overworld' }]
+      yield* real.coordinator.commit({ expectedRevision: revision, expectedDimensions: [], changes: [{ ownerId: GAMEPLAY_ENTITIES_OWNER_ID, state: { ...state, entities, nextSerial: state.nextSerial + 1 } }] })
+      return id
+    })
     let ticks = 0
-    let zombie: EntityId | undefined
+    let visitor: EntityId | undefined
+    let health: number = zombie.healthPoints
+    let struck = false
     const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
       yield* real.tick(input)
-      if (cooking >= 1 && (ticks += 1) === 190) zombie = (yield* world.entities.spawn({ kind: EntityKind('zombie'), feetPosition: position(6.5, 64, 8.5), healthPoints: EntityHealthPoints(20), behaviour: hostileMobSnapshot(undefined) })).id
+      if (cooking >= 1 && (ticks += 1) === 190) visitor = yield* Effect.orDie(arrive)
+      const now = (yield* Effect.orDie(roster)).state.entities.find(({ id }) => id === visitor)?.healthPoints
+      // Daylight burns it a point at a time; a sword takes more at once.
+      struck ||= now !== undefined && health - now >= 4
+      health = now ?? health
     })
     const runtime: HeadlessRuntime = Object.create(real, { tick: { value: tick, enumerable: true }, furnace: { value: furnace, enumerable: true } })
     expect(yield* runFullRun(runtime, stores, RandomSeed(1), { through: GoalStageId('cook-meat') })).toEqual({ _tag: 'Finished' })
     expect(yield* countOf(runtime, 'cooked_beef')).toBe(1)
-    const roster = yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)
-    expect(zombie).toBeDefined()
-    expect(roster.state.entities.map((entity) => entity.id)).not.toContain(zombie)
+    expect(struck).toBe(true)
+    expect((yield* roster).state.entities.map((entity) => entity.id)).not.toContain(visitor)
+  }))
+
+  /** Beside a furnace, struck in each of the ticks given, counted from the first. */
+  const kitchen = (blowsAt: ReadonlyArray<number>) => Effect.gen(function* () {
+    const blocks = ground('stone')
+    blocks.set('9,64,8', block('furnace'))
+    const world = yield* makeInMemoryWorld<MobBehaviour>({
+      world: { blocks, loaded: ['0,0'] },
+      inventory: items([['beef', 1], ['coal', 1]]),
+      spawnPose: { feetPosition: position(8.5, 64, 8.5), yawRadians: 0, pitchRadians: 0 },
+    })
+    const stores = { forDimension: () => world.chunkStore }
+    const real = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
+    let ticks = 0
+    const used: Array<number> = []
+    const tick: HeadlessRuntime['tick'] = (input) => Effect.tap(real.tick(input), () => Effect.sync(() => { ticks += 1 }))
+    const furnace: HeadlessRuntime['furnace'] = { ...real.furnace, operate: (intent) => { used.push(ticks); return real.furnace.operate(intent) } }
+    const snapshot = Effect.map(real.state.survivalHunger.snapshot, (hunger) => ({ ...hunger, vitals: { ...hunger.vitals, healthPoints: 20 - 3 * blowsAt.filter((at) => at <= ticks).length } }) as typeof hunger)
+    const survivalHunger: typeof real.state.survivalHunger = Object.create(real.state.survivalHunger, { snapshot: { value: snapshot, enumerable: true } })
+    const runtime: HeadlessRuntime = Object.create(real, { tick: { value: tick, enumerable: true }, furnace: { value: furnace, enumerable: true }, state: { value: { ...real.state, survivalHunger }, enumerable: true } })
+    return { runtime, stores, used, ticks: () => ticks }
+  })
+
+  it.effect.each([[[4], 'TimedOut', 4], [[5], 'Completed', 5], [[], 'Completed', 5]] as const)('with blows at %j a wait of five ticks ends as %s', ([blowsAt, ended, after]) => Effect.gen(function* () {
+    const { runtime, stores, ticks } = yield* kitchen(blowsAt)
+    expect((yield* executeHeadless(runtime, stores, { _tag: 'Wait', ticks: NonNegativeTickCount(5) }))._tag).toBe(ended)
+    expect(ticks()).toBe(after)
+  }))
+
+  it.effect.each([[[]], [[50]], [[50, 120, 190]]] as const)('leaves the meat in the furnace until it is done without the exploring layer, with blows at %j', ([blowsAt]) => Effect.gen(function* () {
+    const { runtime, stores, used } = yield* kitchen(blowsAt)
+    expect((yield* runProgressionBot(runtime, stores, cookMeat, RandomSeed(1)))._tag).toBe('Finished')
+    expect(yield* countOf(runtime, 'cooked_beef')).toBe(1)
+    expect(used).toHaveLength(3)
+    expect(used[2]! - used[1]!).toBe(201)
+  }))
+
+  it.effect('waits for the furnace again when a run stopped by a blow is taken up from its memory', () => Effect.gen(function* () {
+    const { runtime, stores, used } = yield* kitchen([50, 120])
+    const stopped = yield* runProgressionBot(runtime, stores, cookMeat, RandomSeed(1), (observation) => observation.vitals.healthPoints < 17)
+    expect(stopped).toMatchObject({ _tag: 'Stopped', memory: { smeltPhase: 'wait' } })
+    expect((yield* runProgressionBot(runtime, stores, cookMeat, RandomSeed(1), undefined, { memory: stopped.memory }))._tag).toBe('Finished')
+    expect(yield* countOf(runtime, 'cooked_beef')).toBe(1)
+    expect(used).toHaveLength(3)
   }))
 
   it.effect('ends the run when an interruption comes back over and over within one tick', () => Effect.gen(function* () {
@@ -237,10 +297,29 @@ describe('chores', () => {
     expect(yield* runFullRun(runtime, stores, RandomSeed(1), { through: GoalStageId('stone-pickaxe') })).toEqual({ _tag: 'GaveUp', reason: 'interrupted over and over without a tick going by', element: 'stone-pickaxe' })
   }))
 
+  it.effect.each([[39, 'interrupted over and over without a tick going by'], [40, 'driven back over and over']] as const)('after %i heavy blows ends the run as %s', ([heavyBlows, reason]) => Effect.gen(function* () {
+    const world = yield* makeInMemoryWorld<MobBehaviour>({
+      world: { blocks: ground('stone'), loaded: ['0,0'] },
+      inventory: items([['bed', 1]]),
+      spawnPose: { feetPosition: position(8.5, 64, 8.5), yawRadians: 0, pitchRadians: 0 },
+    })
+    const stores = { forDimension: () => world.chunkStore }
+    const real = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
+    let ticks = 0
+    const tick: HeadlessRuntime['tick'] = (input) => Effect.tap(real.tick(input), () => Effect.sync(() => { ticks += 1 }))
+    // Struck in every other tick and healed in between, until an evening comes that does not end.
+    const snapshot = Effect.map(real.state.survivalHunger.snapshot, (hunger) => ({ ...hunger, vitals: { ...hunger.vitals, healthPoints: ticks % 2 === 1 && ticks < heavyBlows * 2 ? 13 : 20 } }) as typeof hunger)
+    const survivalHunger: typeof real.state.survivalHunger = Object.create(real.state.survivalHunger, { snapshot: { value: snapshot, enumerable: true } })
+    const observe = Effect.map(real.observe, (frame) => ticks < 80 ? frame : { ...frame, time: { ...frame.time, ticks: frame.time.dayLengthTicks * 1.71 } as typeof frame.time })
+    const runtime: HeadlessRuntime = Object.create(real, { tick: { value: tick, enumerable: true }, observe: { value: observe, enumerable: true }, state: { value: { ...real.state, survivalHunger }, enumerable: true } })
+    expect(yield* runFullRun(runtime, stores, RandomSeed(1), { through: GoalStageId('stone-pickaxe') })).toEqual({ _tag: 'GaveUp', reason, element: 'stone-pickaxe' })
+  }))
+
   it('fetches water after the bucket is made and before going down for lava', () => {
     const at = (element: string) => RUN_ELEMENTS.findIndex((candidate) => candidate === element)
     expect(at('bucket')).toBeLessThan(at('fetch-water'))
     expect(at('fetch-water')).toBeLessThan(at('obsidian'))
+    expect(at('stock-nether-meat')).toBe(at('enter-nether') - 1)
     // Wood is gathered on the surface, whether or not the first evening left time for it.
     expect(RUN_ELEMENTS.lastIndexOf('pack')).toBeGreaterThan(at('first-night'))
     expect(RUN_ELEMENTS.lastIndexOf('pack')).toBeLessThan(at('iron-pickaxe'))

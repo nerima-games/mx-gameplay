@@ -3,6 +3,7 @@ import { blockIdOf, BlockIdSchema, EntityId, NonNegativeTickCount, RandomSeed, S
 import { EntityKind, itemStack, PlayerStorageSnapshotSchema, ReplicatedPlayerPoseSchema, SPAWN_VITALS } from '@nerima-games/mc-sim'
 import { Effect, Option, Result, Schema } from 'effect'
 import { runProgressionBot } from '../../apps/progression-bot/main.js'
+import { nextElementMemory, resumeElement, resumePhases } from '../../src/autopilot/chores.js'
 import { startAutopilot, type AutopilotDecision, type AutopilotMemory } from '../../src/autopilot/decide.js'
 import { decideExploring, startExploration } from '../../src/autopilot/explore.js'
 import { observeDistant, type AutopilotObservation } from '../../src/autopilot/observation.js'
@@ -68,6 +69,20 @@ describe('exploring layer', () => {
     expect(again.memory.smeltPhase).toBe('wait')
   })
 
+  it('waits out the rest of a load when the wait for it was cut short, after a detour as well', () => {
+    const input = continued(decideExploring(cookMeat(), smelting(100), undefined))
+    const fuel = continued(decideExploring(input.memory, smelting(101), completed))
+    const wait = continued(decideExploring(fuel.memory, smelting(102), completed))
+    expect(wait.intent).toEqual({ _tag: 'Wait', ticks: 201 })
+    const rest = continued(decideExploring(wait.memory, smelting(150), completed))
+    expect(rest.intent).toEqual({ _tag: 'Wait', ticks: 153 })
+    const detour = nextElementMemory(rest.memory, { start: GoalStageId('stone-sword'), end: GoalStageId('stone-sword') })
+    const back = resumePhases(rest.memory, resumeElement(rest.memory, detour), false)
+    expect(continued(decideExploring(back, smelting(200), undefined)).intent).toEqual({ _tag: 'Wait', ticks: 103 })
+    const done = continued(decideExploring(rest.memory, smelting(303), completed))
+    expect(done.intent).toMatchObject({ _tag: 'Smelt', operation: { _tag: 'CollectOutput' } })
+  })
+
   it('leaves a target alone for a while after it has failed three times', () => {
     const logs = { ...startAutopilot({ start: GoalStageId('logs'), end: GoalStageId('logs') }, RandomSeed(1)), exploration: startExploration(observation()) }
     const near = (tick: number) => observation({ tick: SimulationTick(tick), blocks: [{ position: blockPosition(9, 65, 8), block: block('oak_log') }] })
@@ -108,6 +123,15 @@ describe('exploring layer', () => {
     const first = continued(decideExploring(cookMeat(), still(100), undefined))
     expect(decideExploring(first.memory, still(6099), completed)._tag).toBe('Continue')
     expect(decideExploring(first.memory, still(6100), completed)).toMatchObject({ _tag: 'GaveUp', reason: 'SearchExhausted' })
+  })
+
+  it('waits beside a bed for a night most of a day off, but no longer than a day', () => {
+    const noon = (tick: number) => observation({ tick: SimulationTick(tick), time: { ticks: 12_000, dayLengthTicks: 24_000 } as AutopilotObservation['time'], blocks: [{ position: blockPosition(9, 64, 8), block: block('bed') }] })
+    const waiting = { ...startAutopilot({ start: GoalStageId('morning'), end: GoalStageId('morning') }, RandomSeed(1)), exploration: startExploration(noon(100)) }
+    const first = continued(decideExploring(waiting, noon(100), undefined))
+    expect(first.intent).toMatchObject({ _tag: 'Wait' })
+    expect(decideExploring(first.memory, noon(24_099), completed)).toMatchObject({ _tag: 'Continue', intent: { _tag: 'Wait' } })
+    expect(decideExploring(first.memory, noon(24_100), completed)).toMatchObject({ _tag: 'GaveUp', reason: 'SearchExhausted' })
   })
 
   it('gives up when decisions go on advancing no tick', () => {

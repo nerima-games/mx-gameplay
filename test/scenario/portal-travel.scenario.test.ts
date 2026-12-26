@@ -19,6 +19,7 @@ import { stepOutOfPortalAndBack } from '../support/portal-walk'
 import { makeInventoryDouble } from '../support/inventory-service-double'
 import { SPAWN_POSE } from '../support/player-service-double'
 import type { MobBehaviour } from '../../src/domain/entities/mob-frame'
+import { END_ARRIVAL_ORIGIN } from '../../src/domain/end-portal-travel'
 import { PORTAL_ACTIVATION_SECS, PORTAL_REENTRY_COOLDOWN_SECS } from '../../src/domain/portal-dwell'
 
 const atBlockPosition = (x: number, y: number, z: number): BlockPosition =>
@@ -194,7 +195,7 @@ describe('portal travel through gameplay stages', () => {
   it.effect('crosses an End portal out and back after the re-entry cooldown', () =>
     Effect.gen(function* () {
       const overworldCell = atBlockPosition(0, 64, 0)
-      const endArrivalCell = atBlockPosition(0, 61, 0)
+      const endArrivalCell = atBlockPosition(0, END_ARRIVAL_ORIGIN.y + 1, 0)
       // The stage consumes an active portal block; frame filling is not wired to a gameplay stage.
       const { commit, state, stages } = yield* makePortalScenario(
         [
@@ -208,7 +209,7 @@ describe('portal travel through gameplay stages', () => {
       yield* runFrames(stages, activationFrames, delta)
 
       const end = yield* snapshot(commit)
-      expect(end.state.pose.feetPosition).toStrictEqual({ dimension: 'end', x: 0, y: 61, z: 0 })
+      expect(end.state.pose.feetPosition).toStrictEqual({ dimension: 'end', x: 0, y: END_ARRIVAL_ORIGIN.y + 1, z: 0 })
       const [outbound] = yield* drainEndPortalTravels(state)
       expect(outbound?.sourceDimension).toBe('overworld')
       expect(outbound?.toDimension).toBe('end')
@@ -219,7 +220,7 @@ describe('portal travel through gameplay stages', () => {
       yield* runFrames(stages, cooldownProbeFrames, delta)
 
       const cooling = yield* snapshot(commit)
-      expect(cooling.state.pose.feetPosition).toStrictEqual({ dimension: 'end', x: 0, y: 61, z: 0 })
+      expect(cooling.state.pose.feetPosition).toStrictEqual({ dimension: 'end', x: 0, y: END_ARRIVAL_ORIGIN.y + 1, z: 0 })
       expect(yield* drainEndPortalTravels(state)).toStrictEqual([])
 
       yield* runFrames(stages, framesAfterCooldownProbe, delta)

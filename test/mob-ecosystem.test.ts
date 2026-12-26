@@ -196,7 +196,7 @@ describe('mob ecosystem', () => {
     const self = position(0)
 
     expect(movementGoal(ENDERMITE_KIND, self, position(16))).toEqual(position(16))
-    expect(movementGoal(ENDERMITE_KIND, self, position(16.5))).toEqual(self)
+    expect(movementGoal(ENDERMITE_KIND, self, position(16.5))).toEqual(position(4))
   })
 
   it('makes passive mobs flee a nearby player', () => {
@@ -297,6 +297,15 @@ describe('mob ecosystem', () => {
     expect(ready.attack).toMatchObject({ mode: 'projectile', damage: 3 })
   })
 
+  it.each([0, 1.5, 4, 7.9, 8])('lets a skeleton %s blocks from its target shoot', (distance) => {
+    // Java Edition skeletons shoot any visible target within 15 blocks and have no minimum range.
+    // Source: https://minecraft.wiki/w/Skeleton#Behavior
+    const step = stepEcosystemMob(SKELETON_KIND, initialEcosystemMobState(), position(0), position(distance), 0.05)
+
+    expect(step.attack).toStrictEqual({ _tag: 'MobAttack', attackerKind: SKELETON_KIND, mode: 'projectile', damage: 3 })
+    expect(step.state.attackCooldownTicks).toBe(SKELETON_ATTACK_INTERVAL_TICKS)
+  })
+
   it('lets zombies attack in melee range and respects their cooldown', () => {
     const first = stepEcosystemMob(
       ZOMBIE_KIND,
@@ -320,11 +329,11 @@ describe('mob ecosystem', () => {
     const provokedPiglin = { ...initialEcosystemMobState(), provoked: true }
 
     expect(movementGoal(CREEPER_KIND, self, position(16))).toEqual(position(16))
-    expect(movementGoal(CREEPER_KIND, self, position(16.5))).toEqual(self)
+    expect(movementGoal(CREEPER_KIND, self, position(16.5))).toEqual(position(4))
     expect(movementGoal(ZOMBIE_KIND, self, position(35))).toEqual(position(35))
-    expect(movementGoal(ZOMBIE_KIND, self, position(35.5))).toEqual(self)
+    expect(movementGoal(ZOMBIE_KIND, self, position(35.5))).toEqual(position(4))
     expect(movementGoal(ZOMBIFIED_PIGLIN_KIND, self, position(35), provokedPiglin)).toEqual(position(35))
-    expect(movementGoal(ZOMBIFIED_PIGLIN_KIND, self, position(35.5), provokedPiglin)).toEqual(self)
+    expect(movementGoal(ZOMBIFIED_PIGLIN_KIND, self, position(35.5), provokedPiglin)).toEqual(position(4))
   })
 
   it('keeps spider and ranged pursuit inside their follow ranges', () => {
@@ -335,8 +344,8 @@ describe('mob ecosystem', () => {
     const spiderTargetOutsideRange = atPosition(16.5, 65, 0)
 
     expect(movementGoal(SPIDER_KIND, self, spiderTargetAtRange)).toEqual(spiderTargetAtRange)
-    expect(movementGoal(SPIDER_KIND, self, spiderTargetOutsideRange)).toEqual(self)
-    expect(movementGoal(SKELETON_KIND, self, position(16.5))).toEqual(self)
+    expect(movementGoal(SPIDER_KIND, self, spiderTargetOutsideRange)).toEqual(position(4))
+    expect(movementGoal(SKELETON_KIND, self, position(16.5))).toEqual(position(4))
     expect(movementGoal(BLAZE_KIND, self, position(48))).toEqual(position(48))
     expect(movementGoal(BLAZE_KIND, self, position(48.5))).toEqual(self)
   })
@@ -548,7 +557,7 @@ describe('mob ecosystem', () => {
     expect(Math.hypot(goal.x - self.x, goal.z - self.z)).toBeCloseTo(8, 10)
     expect(step.feetPosition).toEqual(self)
     expect(step.jumping).toBe(false)
-    expect(step.attack).toBeUndefined()
+    expect(step.attack).toStrictEqual({ _tag: 'MobAttack', attackerKind: SKELETON_KIND, mode: 'projectile', damage: 3 })
   })
 })
 

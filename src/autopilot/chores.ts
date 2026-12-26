@@ -5,11 +5,11 @@
  */
 import { BlockAxis, NonNegativeTickCount, PositionAxis, SimulationTick, StackCount, blockPosition, blockTypeOfId, position, type ItemType } from '@nerima-games/mc-kernel'
 import { VANILLA_FUEL_RULES, VANILLA_SMELTING_RECIPES, craftGrid } from '@nerima-games/mc-sim'
-import type { EntityKind } from '@nerima-games/mc-sim'
+import { EntityKind } from '@nerima-games/mc-sim'
 import { Array as Arr, Brand, Option, Result } from 'effect'
-import { startAutopilot, type AutopilotDecision, type AutopilotMemory, type AutopilotObjective } from './decide.js'
-import { HEADINGS, oppositeHeading, pickaxesWorn, stairStep, type Heading } from './dig.js'
-import { ExplorationCount, ExplorationDistance, ExplorationKey, type AutopilotExploration } from './explore.js'
+import { decideAutopilot, startAutopilot, type AutopilotDecision, type AutopilotMemory, type AutopilotObjective } from './decide.js'
+import { FILL, HEADINGS, fillStep, oppositeHeading, pickaxesWorn, stairStep, tunnelStep, type Heading } from './dig.js'
+import { COMPANY_DISTANCE, ExplorationCount, ExplorationDistance, ExplorationKey, resumeProgress, type AutopilotExploration } from './explore.js'
 import { freeFloor } from './free-floor.js'
 import type { AutopilotIntent, AutopilotOutcome } from './intent.js'
 import type { AutopilotObservation } from './observation.js'
@@ -19,17 +19,44 @@ const COOKED_MEATS = ['cooked_beef', 'cooked_porkchop', 'cooked_chicken', 'cooke
 const ANIMALS: ReadonlyArray<string> = ['cow', 'pig', 'chicken', 'sheep']
 /** Cooked meat to have in hand before going underground. */
 export const MEAT_STOCK = 8
+/** What a hunt in the nether uses up, where there is no more to be had. */
+const NETHER_MEAT_STOCK = 24
 /** Eating stops here; a fuller bar would waste the meat. */
 export const FED_HUNGER = 18
 const FLEE_DISTANCE = ExplorationDistance(8)
 /** Walks away that gain less than this are misses, and so many of them in a row mean the way is barred. */
 const FLEE_HEADWAY = 1
 const FLEE_MISSES = 3
+/** Between two that both follow, getting away from one leads to the other. */
+const FLEE_WALKS = 40
 /** An attacker this near can be struck from where the player stands. */
 const STRIKE_DISTANCE = ExplorationDistance(2.5)
 const SWORDS = ['diamond_sword', 'iron_sword', 'stone_sword', 'wooden_sword'] as const
 /** Wood for the fuel, sticks and tables of the tools made underground. */
 const LOG_STOCK = 12
+/** A hunt in the nether wears out more than one. */
+const SWORD_STOCK = 3
+/** Two are thrown to find the stronghold, and twelve fill its frame. */
+const EYE_STOCK = 14
+/** How far into a wall the player goes to eat, and the actions and waits that may take. */
+const HOLE_DEPTH = 2
+const HOLE_ACTIONS = 40
+/** What it takes to close the way in, one block for the feet and one for the head. */
+const DOORWAY_BLOCKS = 2
+const HOLE_WAIT_TICKS = 100
+const HEALED = 18
+const ENDERMEN: ReadonlyArray<EntityKind> = [EntityKind('enderman')]
+/** The others in the nether that attack unprovoked. */
+const NETHER_ATTACKERS: ReadonlyArray<EntityKind> = [EntityKind('blaze'), EntityKind('wither_skeleton'), EntityKind('ghast')]
+/** An enderman that was looked in the eyes stays angry no longer than this. */
+const ANGER_TICKS = 780
+/** An enderman nearer than this gets to the player before a hole is cut and closed. */
+const COVER_LEAD = ExplorationDistance(6)
+/** Walks and rests in the open while there is no wall to cut into. */
+const COVER_ACTIONS = 40
+/** As far as blocks are seen on every side. */
+const CLEAR_STEPS = 4
+const REST_TICKS = 20
 const TICKS_PER_SECOND = 20
 const ARRIVED = 1
 /** Enough to swim back across a lake a day's search has led over. */
@@ -41,6 +68,9 @@ const planksGrid = Result.getOrThrow(craftGrid(1, 1, ['oak_log']))
 const tableGrid = Result.getOrThrow(craftGrid(2, 2, ['oak_planks', 'oak_planks', 'oak_planks', 'oak_planks']))
 const sticksGrid = Result.getOrThrow(craftGrid(1, 2, ['oak_planks', 'oak_planks']))
 const stonePickaxeGrid = Result.getOrThrow(craftGrid(3, 3, ['cobblestone', 'cobblestone', 'cobblestone', undefined, 'stick', undefined, undefined, 'stick', undefined]))
+const stoneSwordGrid = Result.getOrThrow(craftGrid(1, 3, ['cobblestone', 'cobblestone', 'stick']))
+const powderGrid = Result.getOrThrow(craftGrid(1, 1, ['blaze_rod']))
+const eyeGrid = Result.getOrThrow(craftGrid(2, 1, ['ender_pearl', 'blaze_powder']))
 const furnaceGrid = Result.getOrThrow(craftGrid(3, 3, ['cobblestone', 'cobblestone', 'cobblestone', 'cobblestone', undefined, 'cobblestone', 'cobblestone', 'cobblestone', 'cobblestone']))
 
 const burnSecs = (fuel: string) => Number(Option.getOrThrow(Arr.findFirst(VANILLA_FUEL_RULES, (rule) => rule.fuel === fuel)).burnTimeSecs)
@@ -58,7 +88,7 @@ export const cookedMeat = (observation: AutopilotObservation): MeatCount => Meat
 
 /** A new objective searches afresh: regions gone through for something else may hold what it wants. */
 const nextExploration = (exploration: AutopilotExploration, sameObjective: boolean): AutopilotExploration => {
-  const { last: _last, approach: _approach, stairs, lowest: _lowest, highest: _highest, tunnel, batch: _batch, ...learnt } = exploration
+  const { last: _last, approach: _approach, stairs, lowest: _lowest, highest: _highest, tunnel, batch: _batch, quarry: _quarry, ...learnt } = exploration
   return { ...learnt, ...(sameObjective && stairs !== undefined ? { stairs } : {}), ...(sameObjective && tunnel !== undefined ? { tunnel } : {}), visited: sameObjective ? learnt.visited : [], stalled: ExplorationCount(0), progress: { mark: ExplorationKey(''), tick: SimulationTick(0) } }
 }
 
@@ -76,6 +106,13 @@ export const keepStairs = (from: AutopilotMemory, to: AutopilotMemory): Autopilo
   return to.exploration === undefined || stairs === undefined ? to : { ...to, exploration: { ...to.exploration, stairs, ...(lowest === undefined ? {} : { lowest }) } }
 }
 
+/** In another dimension the way back up is no way at all. */
+export const forgetStairs = (memory: AutopilotMemory): AutopilotMemory => {
+  if (memory.exploration === undefined) return memory
+  const { stairs: _stairs, lowest: _lowest, highest: _highest, room: _room, quarry: _quarry, ...exploration } = memory.exploration
+  return { ...memory, exploration }
+}
+
 /**
  * An interruption is a detour: the element goes on under its own objective, with
  * the staircase it was using and the ground it had covered.
@@ -83,23 +120,25 @@ export const keepStairs = (from: AutopilotMemory, to: AutopilotMemory): Autopilo
 export const resumeElement = (interrupted: AutopilotMemory, detour: AutopilotMemory): AutopilotMemory => {
   const held = interrupted.exploration
   if (held === undefined || detour.exploration === undefined) return { ...detour, objective: interrupted.objective }
-  const { visited, stairs, lowest, tunnel } = held
-  return { ...detour, objective: interrupted.objective, exploration: { ...detour.exploration, visited, ...(stairs === undefined ? {} : { stairs }), ...(lowest === undefined ? {} : { lowest }), ...(tunnel === undefined ? {} : { tunnel }) } }
+  const { visited, stairs, lowest, tunnel, quarry } = held
+  return { ...detour, objective: interrupted.objective, exploration: { ...detour.exploration, visited, ...(stairs === undefined ? {} : { stairs }), ...(lowest === undefined ? {} : { lowest }), ...(tunnel === undefined ? {} : { tunnel }), ...(quarry === undefined ? {} : { quarry }) } }
 }
 
 /**
  * Take up what an interruption left half done: a load in the furnace, or poured
  * water still to be taken back. An action that failed did not begin its phase.
+ * The time gone by without headway counts on as well.
  */
 export const resumePhases = (interrupted: AutopilotMemory, restarted: AutopilotMemory, failed: boolean): AutopilotMemory => {
   const { smeltPhase } = (failed ? interrupted.exploration?.last?.before : undefined) ?? interrupted
   const { pour, exploration } = interrupted
   const batch = exploration?.batch
+  const searching = exploration === undefined || restarted.exploration === undefined ? undefined : resumeProgress(exploration, restarted.exploration)
   return {
     ...restarted,
     ...(smeltPhase === undefined ? {} : { smeltPhase }),
     ...(pour === undefined ? {} : { pour }),
-    ...(batch === undefined || restarted.exploration === undefined ? {} : { exploration: { ...restarted.exploration, batch } }),
+    ...(searching === undefined ? {} : { exploration: { ...searching, ...(batch === undefined ? {} : { batch }) } }),
   }
 }
 
@@ -162,16 +201,42 @@ export const wantsSparePickaxe = (observation: AutopilotObservation): boolean =>
   return wood >= (count(observation, 'stick') < 2 ? 2 : 0) + (count(observation, 'crafting_table') === 0 && nearestSeen(observation, 'crafting_table') === undefined ? 4 : 0)
 }
 
-/** Make another stone pickaxe on the spot. */
-export const decideSparePickaxe: Chore = (memory, observation) => {
-  if (!wantsSparePickaxe(observation)) return { _tag: 'Finished', memory }
+/** Make a stone tool that takes this many sticks, putting a table down where there is none. */
+const makeTool = (memory: AutopilotMemory, observation: AutopilotObservation, grid: typeof stonePickaxeGrid, sticks: number): AutopilotDecision => {
   const planks = count(observation, 'oak_planks')
-  if (count(observation, 'stick') < 2) return planks >= 2 ? continueWith(memory, { _tag: 'Craft', grid: sticksGrid }) : logsToPlanks(memory, observation)
+  if (count(observation, 'stick') < sticks) return planks >= 2 ? continueWith(memory, { _tag: 'Craft', grid: sticksGrid }) : logsToPlanks(memory, observation)
   const table = nearestSeen(observation, 'crafting_table')
-  if (table !== undefined) return continueWith(memory, { _tag: 'Craft', grid: stonePickaxeGrid, station: table.position })
+  if (table !== undefined) return continueWith(memory, { _tag: 'Craft', grid, station: table.position })
   if (count(observation, 'crafting_table') > 0) return placeBeside(memory, observation, 'crafting_table')
   return planks >= 4 ? continueWith(memory, { _tag: 'Craft', grid: tableGrid }) : logsToPlanks(memory, observation)
 }
+
+/** Make another stone pickaxe on the spot. */
+export const decideSparePickaxe: Chore = (memory, observation) =>
+  wantsSparePickaxe(observation) ? makeTool(memory, observation, stonePickaxeGrid, 2) : { _tag: 'Finished', memory }
+
+/** Make stone swords until there are enough for the hunt. */
+export const decideSpareSwords: Chore = (memory, observation) => {
+  if (SWORDS.reduce((sum, item) => sum + count(observation, item), 0) >= SWORD_STOCK) return { _tag: 'Finished', memory }
+  return count(observation, 'cobblestone') < 2 ? { _tag: 'GaveUp', memory, reason: 'NoVisibleStone' } : makeTool(memory, observation, stoneSwordGrid, 1)
+}
+
+/** Turn the rods and pearls into eyes of ender, and hunt for the pearls still short. */
+export const decideEyes: Chore = (memory, observation) => {
+  if (count(observation, 'eye_of_ender') >= EYE_STOCK) return { _tag: 'Finished', memory }
+  if (count(observation, 'ender_pearl') > 0) {
+    if (count(observation, 'blaze_powder') > 0) return continueWith(memory, { _tag: 'Craft', grid: eyeGrid })
+    return count(observation, 'blaze_rod') > 0 ? continueWith(memory, { _tag: 'Craft', grid: powderGrid }) : { _tag: 'GaveUp', memory, reason: 'UnsupportedObjective' }
+  }
+  const feet = observation.pose.feetPosition
+  const away = (entity: AutopilotObservation['entities'][number]) => Math.hypot(entity.position.x - feet.x, entity.position.z - feet.z)
+  const enderman = observation.entities.filter((entity) => entity.kind === 'enderman').sort((a, b) => away(a) - away(b))[0]
+  return enderman === undefined ? { _tag: 'GaveUp', memory, reason: 'NoVisibleMob' } : continueWith(memory, { _tag: 'Attack', target: enderman.id })
+}
+
+/** Go back through the gate; the stage rules head for it once the eyes are made. */
+export const decideLeaveNether: Chore = (memory, observation, lastOutcome) =>
+  observation.pose.feetPosition.dimension === 'overworld' ? { _tag: 'Finished', memory } : decideAutopilot(memory, observation, lastOutcome)
 
 /** Eat cooked meat until well fed. */
 export const decideEat: Chore = (memory, observation) => {
@@ -184,12 +249,12 @@ export const decideEat: Chore = (memory, observation) => {
  * Hunt until the meat in hand makes up the stock, then cook it one kind at a
  * time, a whole stack in one go.
  */
-export const decideStockMeat: Chore = (memory, observation) => {
+const stockMeat = (stock: MeatCount): Chore => (memory, observation) => {
   const gaveUp = (reason: 'NoVisibleAnimal' | 'NoVisibleStone'): AutopilotDecision => ({ _tag: 'GaveUp', memory, reason })
-  if (memory.smeltPhase === undefined && cookedMeat(observation) >= MEAT_STOCK) return { _tag: 'Finished', memory }
+  if (memory.smeltPhase === undefined && cookedMeat(observation) >= stock) return { _tag: 'Finished', memory }
   const feet = observation.pose.feetPosition
   const held = RAW_MEATS.reduce((sum, item) => sum + count(observation, item), 0)
-  if (memory.smeltPhase === undefined && cookedMeat(observation) + held < MEAT_STOCK) {
+  if (memory.smeltPhase === undefined && cookedMeat(observation) + held < stock) {
     const animal = observation.entities
       .filter((entity) => ANIMALS.includes(entity.kind))
       .sort((a, b) => Math.hypot(a.position.x - feet.x, a.position.z - feet.z) - Math.hypot(b.position.x - feet.x, b.position.z - feet.z))[0]
@@ -216,7 +281,7 @@ export const decideStockMeat: Chore = (memory, observation) => {
     return continueWith(next, { _tag: 'Smelt', station, operation: { _tag: 'InsertInput', item: raw, count: StackCount(load) } })
   }
   // Without the size of the load, cook for the largest one a stock can need.
-  const secs = (batch ?? MEAT_STOCK) * cookSecs('beef')
+  const secs = (batch ?? stock) * cookSecs('beef')
   if (memory.smeltPhase === 'fuel') {
     const coal = Math.floor(secs / burnSecs('coal')) + 1, planks = Math.floor(secs / burnSecs('oak_planks')) + 1
     const fuel = count(observation, 'coal') >= coal ? { item: 'coal', count: coal } as const : count(observation, 'oak_planks') >= planks ? { item: 'oak_planks', count: planks } as const : undefined
@@ -226,6 +291,71 @@ export const decideStockMeat: Chore = (memory, observation) => {
   if (memory.smeltPhase === 'wait') return continueWith({ ...memory, smeltPhase: 'collect' }, { _tag: 'Wait', ticks: NonNegativeTickCount(Math.ceil(secs * TICKS_PER_SECOND) + 1) })
   const { smeltPhase: _done, ...collected } = memory
   return continueWith(collected, { _tag: 'Smelt', station, operation: { _tag: 'CollectOutput' } })
+}
+
+export const decideStockMeat: Chore = stockMeat(MeatCount(MEAT_STOCK))
+
+export const decideStockNetherMeat: Chore = stockMeat(MeatCount(NETHER_MEAT_STOCK))
+
+/** Eat or wait until fed and healed; undefined once that is done or can get no further. */
+const mend = (memory: AutopilotMemory, observation: AutopilotObservation, ticks: NonNegativeTickCount): AutopilotDecision | undefined => {
+  const meal = decideEat(memory, observation, undefined)
+  if (meal._tag === 'Continue') return meal
+  return observation.vitals.healthPoints < HEALED && observation.vitals.hungerPoints >= FED_HUNGER ? continueWith(memory, { _tag: 'Wait', ticks }) : undefined
+}
+
+/**
+ * Cut into a wall beside the player, close the way in, eat and heal there for at
+ * least as long as asked, and open it again. Ends at once where there is no wall
+ * to cut into or nothing to close it with, as soon as it cannot be closed, and
+ * after a set number of actions whatever happens.
+ */
+export const decideHoleUp = (stay: NonNegativeTickCount = NonNegativeTickCount(0)): Chore => {
+  let actions = 0
+  let closed: SimulationTick | undefined
+  let hole: Readonly<{ x: number; z: number; heading: Heading }> | undefined
+  let phase: 'in' | 'close' | 'rest' | 'out' = 'in'
+  let filling = false
+  return (memory, observation, lastOutcome) => {
+    const failed = lastOutcome !== undefined && lastOutcome._tag !== 'Completed'
+    const feet = observation.pose.feetPosition
+    const x = Math.floor(feet.x), y = Math.floor(feet.y), z = Math.floor(feet.z)
+    const selected = memory.selected?._tag === 'Inventory' ? observation.storage.inventory.slots[memory.selected.slotIndex]?.item : undefined
+    const solid = (cx: number, cy: number, cz: number) => observation.blocks.some(({ position: at }) => at.x === cx && at.y === cy && at.z === cz)
+    if (hole === undefined) {
+      const heading = HEADINGS.findIndex(([dx, dz], index) => solid(x + dx, y, z + dz) && solid(x + dx, y + 1, z + dz) && tunnelStep(observation, index as Heading, selected)._tag === 'Act')
+      if (heading < 0 || FILL.reduce((sum, item) => sum + count(observation, item), 0) < DOORWAY_BLOCKS) return { _tag: 'Finished', memory }
+      hole = { x, z, heading: heading as Heading }
+    }
+    const next = (intent: AutopilotIntent): AutopilotDecision => {
+      actions += 1
+      return actions > HOLE_ACTIONS ? { _tag: 'Finished', memory } : continueWith(memory, intent)
+    }
+    const [dx, dz] = HEADINGS[hole.heading]
+    if (phase === 'in') {
+      const depth = (x - hole.x) * dx + (z - hole.z) * dz
+      const step = depth < HOLE_DEPTH && !failed ? tunnelStep(observation, hole.heading, selected) : undefined
+      if (step?._tag === 'Act') return next(step.intent)
+      if (depth === 0) return { _tag: 'Finished', memory }
+      phase = 'close'
+    }
+    if (phase === 'close') {
+      const open = [y, y + 1].find((cy) => !solid(x - dx, cy, z - dz))
+      const step = open === undefined || (filling && failed) ? undefined : fillStep(observation, selected, blockPosition(BlockAxis(x - dx), BlockAxis(open), BlockAxis(z - dz)))
+      filling = true
+      if (step?._tag === 'Act') return next(step.intent)
+      phase = open === undefined ? 'rest' : 'out'
+    }
+    if (phase === 'rest') {
+      closed ??= observation.tick
+      const ticks = NonNegativeTickCount(HOLE_WAIT_TICKS)
+      const rest = mend(memory, observation, ticks) ?? (observation.tick - closed < stay ? continueWith(memory, { _tag: 'Wait', ticks }) : undefined)
+      if (rest?._tag === 'Continue') return next(rest.intent)
+      phase = 'out'
+    }
+    const step = tunnelStep(observation, oppositeHeading(hole.heading), selected)
+    return step._tag === 'Act' && step.intent._tag !== 'Walk' && step.intent._tag !== 'Place' ? next(step.intent) : { _tag: 'Finished', memory }
+  }
 }
 
 /** Whether the player is swimming. */
@@ -260,6 +390,9 @@ export const attackerInReach = (observation: AutopilotObservation, attackers: Re
   return nearestThreat({ ...observation, entities: level, distant: { blocks: [], entities: [] } }, attackers, STRIKE_DISTANCE)
 }
 
+/** Whether there is a sword to strike with. */
+export const isArmed = (observation: AutopilotObservation): boolean => SWORDS.some((item) => count(observation, item) > 0)
+
 /** Strike the nearest attacker once, with the best sword in hand; whether to strike again is for the run to say. */
 export const decideStrike = (attackers: ReadonlyArray<EntityKind>): Chore => {
   let struck = false
@@ -292,18 +425,85 @@ export const decideRetreat = (heading: Heading): Chore => {
  * Walk directly away from the nearest of the threats given until it is far enough
  * off, or until walking gets nowhere. One given up on as a target is still a threat.
  */
-export const decideFlee = (threats: ReadonlyArray<EntityKind>): Chore => {
+export const decideFlee = (threats: ReadonlyArray<EntityKind>, until: ExplorationDistance = FLEE_DISTANCE): Chore => {
   let from: AutopilotObservation['pose']['feetPosition'] | undefined
   let misses = 0
+  let walks = 0
   return (memory, observation, _lastOutcome, sighted = observation) => {
     const feet = sighted.pose.feetPosition
-    const threat = nearestThreat(sighted, threats, FLEE_DISTANCE)
+    const threat = nearestThreat(sighted, threats, until)
     if (threat === undefined) return { _tag: 'Finished', memory }
     misses = from !== undefined && Math.hypot(feet.x - from.x, feet.z - from.z) < FLEE_HEADWAY ? misses + 1 : 0
-    if (misses >= FLEE_MISSES) return { _tag: 'GaveUp', memory, reason: 'SearchExhausted' }
+    if (misses >= FLEE_MISSES || walks >= FLEE_WALKS) return { _tag: 'GaveUp', memory, reason: 'SearchExhausted' }
+    walks += 1
     from = feet
     const dx = feet.x - threat.position.x, dz = feet.z - threat.position.z
     const length = Math.hypot(dx, dz) || 1
     return continueWith(memory, { _tag: 'Walk', destination: position(PositionAxis(feet.x + dx / length * FLEE_DISTANCE), PositionAxis(feet.y), PositionAxis(feet.z + dz / length * FLEE_DISTANCE)) })
+  }
+}
+
+/** Another enderman near enough to join in while one is being fought. */
+export const joinedBy = (memory: AutopilotMemory, observation: AutopilotObservation): Entity | undefined => {
+  const quarry = memory.exploration?.quarry
+  const near = [...observation.entities, ...(observation.distant?.entities ?? [])]
+  if (quarry === undefined || !near.some((entity) => entity.id === quarry.id && ENDERMEN.includes(entity.kind))) return undefined
+  return nearestThreat({ ...observation, entities: near.filter((entity) => entity.id !== quarry.id), distant: { blocks: [], entities: [] } }, ENDERMEN, COMPANY_DISTANCE)
+}
+
+/** Break the hunt off: the one hunted is neither gone back to nor looked for where it stood. */
+export const leaveQuarry = (memory: AutopilotMemory): AutopilotMemory => {
+  if (memory.exploration === undefined) return memory
+  const { quarry: _quarry, ...exploration } = memory.exploration
+  return { ...memory, exploration }
+}
+
+/** The way straight away from a threat as far as it is open and in sight, or undefined with a wall right there. */
+const clearWay = (observation: AutopilotObservation, threat: Entity): AutopilotIntent | undefined => {
+  const feet = observation.pose.feetPosition
+  const dx = feet.x - threat.position.x, dz = feet.z - threat.position.z
+  const length = Math.max(1, Math.hypot(dx, dz))
+  let way: AutopilotIntent | undefined
+  for (let step = 1; step <= CLEAR_STEPS; step += 1) {
+    const x = Math.floor(feet.x + dx / length * step), z = Math.floor(feet.z + dz / length * step)
+    if (observation.blocks.some(({ position: at }) => at.x === x && at.y === Math.floor(feet.y) + 1 && at.z === z)) break
+    way = { _tag: 'Walk', destination: position(PositionAxis(x + 0.5), PositionAxis(feet.y), PositionAxis(z + 0.5)) }
+  }
+  return way
+}
+
+/**
+ * Get away from the endermen and into a wall until they have calmed down. Where
+ * there is no wall, keep walking away. One that has jumped out of sight is still
+ * angry; where none has been near at all, rest in the open out of the way of the
+ * other attackers.
+ */
+export const decideTakeCover = (): Chore => {
+  const holeUp = decideHoleUp(NonNegativeTickCount(ANGER_TICKS))
+  const flee = decideFlee(ENDERMEN, COMPANY_DISTANCE)
+  const evade = decideFlee(NETHER_ATTACKERS)
+  let actions = 0
+  let inside = false
+  let met = false
+  return (memory, observation, lastOutcome, sighted = observation) => {
+    const away = inside || actions >= COVER_ACTIONS ? undefined : flee(memory, observation, lastOutcome, sighted)
+    const barred = lastOutcome !== undefined && lastOutcome._tag !== 'Completed'
+    const threat = nearestThreat(sighted, ENDERMEN, COMPANY_DISTANCE)
+    const way = away?._tag !== 'Continue' || threat === undefined || barred ? undefined : clearWay(observation, threat)
+    actions += 1
+    met ||= threat !== undefined
+    if (way !== undefined && nearestThreat(sighted, ENDERMEN, COVER_LEAD) !== undefined) return continueWith(memory, way)
+    if (met) {
+      const hole = holeUp(memory, observation, inside ? lastOutcome : undefined)
+      inside ||= hole._tag === 'Continue'
+      if (inside) return hole
+    }
+    // Neither hidden nor well after all that: there may be time to eat or to strike back before it is tried again.
+    if (away === undefined) return { _tag: 'GaveUp', memory, reason: 'SearchExhausted' }
+    if (away._tag === 'Finished') {
+      const evaded = evade(memory, observation, lastOutcome, sighted)
+      return evaded._tag === 'Finished' ? mend(memory, observation, NonNegativeTickCount(REST_TICKS)) ?? { _tag: 'Finished', memory } : evaded
+    }
+    return way === undefined ? away : continueWith(memory, way)
   }
 }

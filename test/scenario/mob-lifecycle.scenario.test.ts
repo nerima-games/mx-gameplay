@@ -1394,6 +1394,22 @@ describe('mob lifecycle gameplay scenarios', () => {
     }),
   )
 
+  it.effect('hits the player with an arrow from a skeleton 1.5 blocks away', () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness(position(0.5, 64, 0.5), floorWorld(0, 12), ['0,0'])
+      yield* harness.time.setTimeOfDay(InterpolationFraction(0.9))
+      yield* requestMobSpawn(harness.state, spawnAttempt(SKELETON_KIND, position(2, 64, 0.5)))
+
+      for (let tick = 0; tick < 5; tick += 1) yield* runFrame(harness.stages, DeltaTimeSecs(1 / 20))
+
+      const vitals = yield* harness.commit.coordinator.snapshot(
+        harness.commit.vitalsOwnerId!,
+        ExperienceOrbVitalsOwnerSnapshotSchema,
+      )
+      expect(vitals.state.vitals.healthPoints).toBe(17)
+    }),
+  )
+
   it.effect('hits a same-dimension mob while skipping dropped-item and other-dimension colliders', () =>
     Effect.gen(function* () {
       // Vanilla oracle: Java Edition 26.3 skeleton arrows can damage other mobs.
@@ -2509,6 +2525,23 @@ describe('mob lifecycle gameplay scenarios', () => {
     }),
   )
 
+  it.effect('reads the light a spider sees at its own eye height', () =>
+    Effect.gen(function* () {
+      // The lid is above the spider's eyes (0.65) and level with a player's (1.62).
+      const harness = yield* makeHarness(
+        position(-4.5, 64, 0.5),
+        floorWorld(-8, 8, -4, 4, [[blockPosition(0, 65, 0), STONE]]),
+        ['-1,-1', '-1,0', '0,-1', '0,0'],
+      )
+      yield* harness.time.setTimeOfDay(InterpolationFraction(0.5))
+      yield* requestMobSpawn(harness.state, spawnAttempt(SPIDER_KIND, position(0.5, 64, 0.5)))
+      for (let tick = 0; tick < 16; tick += 1) yield* runFrame(harness.stages, DeltaTimeSecs(1 / 20))
+
+      const spider = (yield* mobEntities(harness.commit.coordinator)).find(({ kind }) => kind === SPIDER_KIND)
+      expect(spider?.feetPosition.x).toBeGreaterThanOrEqual(0.5)
+    }),
+  )
+
   for (const zombieKind of [ZOMBIE_KIND, EntityKind('zombie_villager'), EntityKind('drowned')]) {
     it.effect(`burns exposed ${zombieKind} in daylight but not in water, shade, or head protection`, () =>
       Effect.gen(function* () {
@@ -2575,8 +2608,11 @@ describe('mob lifecycle gameplay scenarios', () => {
         for (let tick = 0; tick < 20; tick += 1) yield* runFrame(harness.stages, DeltaTimeSecs(1 / 20))
 
         const after = yield* mobEntities(harness.commit.coordinator)
-        const entityAt = (x: number, kind: typeof ZOMBIE_KIND | typeof SKELETON_KIND = zombieKind) =>
-          after.find((candidate) => candidate.kind === kind && Math.abs(candidate.feetPosition.x - x) < 0.2)
+        // Idle walkers wander, so each mob is followed by id from where it started.
+        const entityAt = (x: number, kind: typeof ZOMBIE_KIND | typeof SKELETON_KIND = zombieKind) => {
+          const id = entities.find((candidate) => candidate.kind === kind && Math.abs(candidate.feetPosition.x - x) < 0.2)?.id
+          return after.find((candidate) => candidate.id === id)
+        }
         const stateAt = (x: number, kind: typeof ZOMBIE_KIND | typeof SKELETON_KIND = zombieKind) => {
           const entity = entityAt(x, kind)
           const behaviour = entity?.behaviour
@@ -2595,12 +2631,10 @@ describe('mob lifecycle gameplay scenarios', () => {
         if (zombieKind === ZOMBIE_KIND) expect(stateAt(14.5, SKELETON_KIND)?.burningTicks).toBeGreaterThan(0)
         expect(stateAt(2.5)?.burningTicks).toBeLessThan(160)
         for (let tick = 0; tick < 19; tick += 1) yield* runFrame(harness.stages, DeltaTimeSecs(1 / 20))
-        const beforeNextBurn = (yield* mobEntities(harness.commit.coordinator)).find(({ kind, feetPosition }) =>
-          kind === zombieKind && Math.abs(feetPosition.x - 2.5) < 0.2)
+        const beforeNextBurn = (yield* mobEntities(harness.commit.coordinator)).find(({ id }) => id === entityAt(2.5)?.id)
         expect(beforeNextBurn?.healthPoints).toBe(19)
         yield* runFrame(harness.stages, DeltaTimeSecs(1 / 20))
-        const afterNextBurn = (yield* mobEntities(harness.commit.coordinator)).find(({ kind, feetPosition }) =>
-          kind === zombieKind && Math.abs(feetPosition.x - 2.5) < 0.2)
+        const afterNextBurn = (yield* mobEntities(harness.commit.coordinator)).find(({ id }) => id === entityAt(2.5)?.id)
         expect(afterNextBurn?.healthPoints).toBe(18)
       }),
     )

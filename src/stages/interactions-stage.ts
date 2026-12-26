@@ -862,6 +862,16 @@ const ARTHROPOD_MOB_KINDS = new Set(['bee', 'cave_spider', 'endermite', 'silverf
 const meleeEnchantmentTarget = (kind: string): 'undead' | 'arthropod' | 'other' =>
   UNDEAD_MOB_KINDS.has(kind) ? 'undead' : ARTHROPOD_MOB_KINDS.has(kind) ? 'arthropod' : 'other'
 
+/** Whether the mob is still there after the hit, counting its armour. */
+const mobSurvivesHit = (
+  state: GameplayStageContext['state'],
+  roster: Parameters<typeof planMobDamageRoster>[0],
+  hit: Readonly<{ id: import('@nerima-games/mc-kernel').EntityId; damage: Damage }>,
+): Effect.Effect<boolean> =>
+  Effect.map(Ref.get(state.tickCount), (count) =>
+    planMobDamageRoster(roster, [hit], Schema.decodeUnknownSync(SimulationTickSchema)(count))
+      .roster.entities.some((entity) => entity.id === hit.id))
+
 const igniteMobAfterCommit = (
   state: GameplayStageContext['state'],
   id: import('@nerima-games/mc-kernel').EntityId,
@@ -1276,7 +1286,7 @@ const processBowShot = (
         distance: knockbackDistance(BASE_KNOCKBACK + punchKnockbackBonus(bowEnchantments)),
       })
       if (flameDurationTicks(bowEnchantments) > 0 && target !== undefined &&
-        Number(target.candidate.healthPoints) > hit.damage.amount) {
+        (yield* mobSurvivesHit(state, entities.success.state, hit))) {
         yield* igniteMobAfterCommit(
           state,
           hit.id,
@@ -1523,7 +1533,10 @@ const processMeleeAttack = (
     })
     const fireDuration = fireAspectDurationTicks(heldEnchantments)
     if (fireDuration > 0 && targetEntity !== undefined &&
-      Number(targetEntity.healthPoints) > preparation.success.event.amount) {
+      (yield* mobSurvivesHit(state, entities.success.state, {
+        id: preparation.success.target.id,
+        damage: { amount: preparation.success.event.amount, cause: 'mob' },
+      }))) {
       yield* igniteMobAfterCommit(
         state,
         preparation.success.target.id,
@@ -2942,7 +2955,7 @@ const processPlacement = (
           yield* recordGameplayEntityStageFault(state, {
             _tag: 'WorldDataFailure',
             source: 'ItemUse',
-            operation: 'ReadLight',
+            operation: reason._tag === 'BlockStateCodecFailure' ? 'ReadBlockState' : 'ReadLight',
             position,
             reason,
           })

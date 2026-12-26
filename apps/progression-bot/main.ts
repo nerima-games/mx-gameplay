@@ -1,4 +1,4 @@
-import { EntityId, EntityKind, RandomSeed, WorldPositionSchema } from '@nerima-games/mc-kernel'
+import { EntityId, EntityKind, NonNegativeTickCount, RandomSeed, WorldPositionSchema } from '@nerima-games/mc-kernel'
 import { PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, type WorldCommitCoordinatorError } from '@nerima-games/mc-sim'
 import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { Effect, Schema } from 'effect'
@@ -29,11 +29,15 @@ export type BotOptions = Readonly<{
   memory?: AutopilotMemory
   decide?: typeof decideAutopilot
   session?: BotSession
+  /** Look into the distance even without the exploring layer. */
+  distant?: true
 }>
 
 export const runProgressionBot = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, objective: AutopilotObjective, seed: RandomSeed, until?: (observation: AutopilotObservation, memory: AutopilotMemory) => boolean, options: BotOptions = {}): Effect.Effect<Exclude<AutopilotDecision, { readonly _tag: 'Continue' }> | { readonly _tag: 'Stopped'; readonly memory: AutopilotMemory; readonly observation: AutopilotObservation; readonly lastOutcome: AutopilotOutcome | undefined }, WorldCommitCoordinatorError | Schema.SchemaError | Effect.Error<HeadlessRuntime["state"]["survivalHunger"]["snapshot"]>> => Effect.gen(function* () {
   let memory = options.memory ?? startAutopilot(objective, seed)
   let lastOutcome: AutopilotOutcome | undefined
+  /** A furnace wait cut short by a blow; the exploring layer keeps its own. */
+  let cooking: Readonly<{ before: AutopilotMemory; done: number }> | undefined
   const session = options.session ?? makeBotSession()
   const decide = options.decide ?? decideAutopilot
   for (;;) {
@@ -56,7 +60,7 @@ export const runProgressionBot = (runtime: HeadlessRuntime, stores: ChunkStoreRe
       tick: frame.tick, pose: player.state.pose, storage: storage.state, vitals, time: frame.time, entities, goals: inventoryGoals(storage.state), getBlock,
     })
     let observation: AutopilotObservation = near
-    if (memory.exploration !== undefined) {
+    if (memory.exploration !== undefined || options.distant === true) {
       const { x, z, dimension } = player.state.pose.feetPosition
       const last = session.distant
       const fresh = last !== undefined && last.dimension === dimension && Math.hypot(x - last.x, z - last.z) < DISTANT_MOVE && frame.tick - last.tick < DISTANT_TICKS
@@ -64,12 +68,18 @@ export const runProgressionBot = (runtime: HeadlessRuntime, stores: ChunkStoreRe
       if (!fresh) session.distant = { dimension, x, z, tick: frame.tick, blocks: distant.blocks }
       observation = { ...near, distant }
     }
-    if (until?.(observation, memory)) return { _tag: 'Stopped', memory, observation, lastOutcome }
+    if (until?.(observation, memory)) return { _tag: 'Stopped', memory: cooking?.before ?? memory, observation, lastOutcome }
     // A chore does not take the slot over from the outcome as the stage rules do.
     if (lastOutcome?._tag === 'Completed' && lastOutcome.selected !== undefined) memory = { ...memory, selected: lastOutcome.selected }
-    const decision = memory.exploration === undefined ? decide(memory, observation, lastOutcome) : decideExploring(memory, observation, lastOutcome, decide)
+    const decision: AutopilotDecision = cooking !== undefined ? { _tag: 'Continue', memory, intent: { _tag: 'Wait', ticks: NonNegativeTickCount(cooking.done - frame.tick) } } : memory.exploration === undefined ? decide(memory, observation, lastOutcome) : decideExploring(memory, observation, lastOutcome, decide)
+    const before = cooking?.before ?? memory
     memory = decision.memory
     if (decision._tag !== 'Continue') return decision
-    lastOutcome = yield* executeHeadless(runtime, stores, decision.intent, session.executor)
+    const { intent } = decision
+    const outcome = yield* executeHeadless(runtime, stores, intent, session.executor)
+    const cutShort = intent._tag === 'Wait' && outcome._tag === 'TimedOut'
+    // A blow is no failure of the wait: the rules look again, and what is in the furnace still needs its time.
+    lastOutcome = cutShort ? undefined : outcome
+    cooking = cutShort && memory.exploration === undefined && memory.smeltPhase === 'collect' ? { before, done: frame.tick + intent.ticks } : undefined
   }
 })

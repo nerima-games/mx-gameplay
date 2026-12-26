@@ -1419,6 +1419,26 @@ inventory: { mode: 'creative', slotIndex: 0 },
   )
 
 
+  it.effect('sets a closed shulker alight when its shell lets it survive a Flame arrow', () =>
+    Effect.gen(function* () {
+      const enchantments = Result.getOrThrow(enchantmentsComponent({ 'minecraft:flame': 1 }))
+      const components = Result.getOrThrow(itemComponents('bow', { enchantments }))
+      const inventory = [...inventoryWith(true, true)]
+      inventory[0] = Result.getOrThrow(itemStack('bow', StackCount(1), { components }))
+      const shulker = { ...AHEAD.entities[0]!, kind: EntityKind('shulker'), healthPoints: EntityHealthPoints(5) }
+      const { state, commit, stages } = yield* scene({ ...AHEAD, entities: [shulker] }, inventory)
+      yield* Ref.set(state.pendingBowShots, [
+        { origin: EYE, dirX: 0, dirY: 0, dirZ: 1, chargeSecs: BOW_FULL_CHARGE_SECS, inventory: { mode: 'survival', slotIndex: 0 } },
+      ])
+
+      yield* runInteractions(stages)
+
+      // A full draw is 9, which the closed shell turns into 3.42.
+      expect((yield* ownerRoster(commit)).entities[0]?.healthPoints).toBeCloseTo(1.58, 5)
+      expect((yield* Ref.get(state.fireLifecycle)).burningActors).toMatchObject([{ id: 'target' }])
+    }),
+  )
+
   it.effect('rejects a survival shot without an arrow before combat', () =>
     Effect.gen(function* () {
       const { state, commit, stages } = yield* scene(AHEAD, inventoryWith(true, false))

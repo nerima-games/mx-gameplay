@@ -262,6 +262,7 @@ import {
   CHUNK_HEIGHT,
   ChunkStore,
   type BlockReading,
+  type BlockStateCodecFailure,
   type ChunkStoreApi,
   type LightQueueUnderflowError,
 } from '@nerima-games/mc-worldgen'
@@ -1557,7 +1558,7 @@ export const validateBlockPlacementCommand = (
 
 export type BlockPlacementCommandOutcome =
   | PlaceOutcome
-  | { readonly _tag: 'WorldDataFailed'; readonly reason: LightQueueUnderflowError }
+  | { readonly _tag: 'WorldDataFailed'; readonly reason: BlockStateCodecFailure | LightQueueUnderflowError }
   | { readonly _tag: 'InventoryUnavailable' }
   | { readonly _tag: 'InvalidPosition' }
   | { readonly _tag: 'RequestIdConflict' }
