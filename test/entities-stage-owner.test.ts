@@ -2962,8 +2962,10 @@ describe('entities stage owner-backed MobSimulation', () => {
     const wet: MobEntity = { ...squid, id: EntityId('test:wet-squid'), feetPosition: position(PositionAxis(4), PositionAxis(64), PositionAxis(4)) }
     const entering: MobEntity = { ...squid, id: EntityId('test:entering-squid'), feetPosition: position(PositionAxis(12), PositionAxis(64), PositionAxis(4)) }
     const falling: MobEntity = { ...squid, id: EntityId('test:falling-squid'), feetPosition: position(PositionAxis(14), PositionAxis(64), PositionAxis(4)) }
+    const cow: MobEntity = { ...squid, id: EntityId('test:nearby-cow'), kind: EntityKind('cow'),
+      feetPosition: position(PositionAxis(2), PositionAxis(64), PositionAxis(4)), behaviour: initialEcosystemMobState() }
     const harness = await Effect.runPromise(makeHarness({
-      entities: [squid, wet, entering, falling], blocks: [
+      entities: [squid, wet, entering, falling, cow], blocks: [
         [blockPosition(BlockAxis(8), BlockAxis(63), BlockAxis(4)), Option.getOrThrow(blockIdOf('stone'))],
         [blockPosition(BlockAxis(4), BlockAxis(64), BlockAxis(4)), Option.getOrThrow(blockIdOf('water'))],
         [blockPosition(BlockAxis(12), BlockAxis(63), BlockAxis(4)), Option.getOrThrow(blockIdOf('water'))],
@@ -2980,6 +2982,23 @@ describe('entities stage owner-backed MobSimulation', () => {
     expect(roster.state.entities.find(({ id }) => id === entering.id)?.behaviour).toMatchObject({ squidDryTicks: 0 })
     const fallingRemaining = roster.state.entities.find(({ id }) => id === falling.id)
     expect(fallingRemaining === undefined ? 0 : fallingRemaining.healthPoints).toBeLessThan(10)
+    expect(roster.state.entities.find(({ id }) => id === cow.id)?.healthPoints).toBe(10)
+  })
+
+  it('does not damage a dry squid when its chunk is unavailable', async () => {
+    const squid: MobEntity = {
+      id: EntityId('test:unloaded-squid'), kind: EntityKind('squid'),
+      feetPosition: position(PositionAxis(8), PositionAxis(64), PositionAxis(4)),
+      healthPoints: EntityHealthPoints(10), dimension: 'overworld',
+      behaviour: { ...initialEcosystemMobState(), squidDryTicks: NonNegativeTickCount(300) },
+    }
+    const harness = await Effect.runPromise(makeHarness({ entity: squid, loadedChunks: [] }))
+
+    await harness.run(makeDeltaTimeSecs(0.05))
+
+    const roster = await Effect.runPromise(strictRoster(harness.coordinator))
+    expect(roster.state.entities.find(({ id }) => id === squid.id)?.healthPoints).toBe(10)
+    expect(roster.state.entities.find(({ id }) => id === squid.id)?.behaviour).toMatchObject({ squidDryTicks: 300 })
   })
 
   it('keeps undead protected when their chunk and skylight are unavailable', async () => {

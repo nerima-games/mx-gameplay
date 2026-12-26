@@ -154,10 +154,16 @@ describe('SM3 mob movement world', () => {
       if (squid === undefined) throw new Error('the swimmer fixture must decode')
       const invalidPhysics = { ...port, physics: { ...port.physics, stepHeight: BlockLength(-1) } }
       expect(stepVolumetricMobMovement(squid, invalidPhysics)).toMatchObject({ _tag: 'Failure', failure: { _tag: 'VolumetricPhysicsFailure' } })
+      const dryPort = yield* makeWorldPort([])
+      expect(stepVolumetricMobMovement(squid, { ...dryPort, physics: { ...dryPort.physics, stepHeight: BlockLength(-1) } }, false, true))
+        .toMatchObject({ _tag: 'Failure', failure: { _tag: 'VolumetricPhysicsFailure' } })
       const outside = Schema.decodeUnknownSync(MobMovementStateSchema)({ ...squid, body: { ...squid.body, x: 2 ** 53 + 2 } })
       expect(stepVolumetricMobMovement(outside, port)).toMatchObject({ _tag: 'Failure', failure: { _tag: 'VolumetricPhysicsFailure' } })
+      expect(stepVolumetricMobMovement(outside, port, false, true)).toMatchObject({ _tag: 'Failure', failure: { _tag: 'VolumetricPhysicsFailure' } })
       const failure = { _tag: 'EntityWorldCorruptBuffer' as const, cell: block(2, 64, 2), index: BlockStateIndex(1), length: BlockStateLength(0) }
       expect(stepVolumetricMobMovement(squid, { ...port, cellAt: () => Result.fail(failure) }))
+        .toMatchObject({ _tag: 'Failure', failure })
+      expect(stepVolumetricMobMovement(squid, { ...port, cellAt: () => Result.fail(failure) }, false, true))
         .toMatchObject({ _tag: 'Failure', failure })
       const unloaded = { ...port, cellAt: () => Result.succeed({ _tag: 'Unloaded' as const }) }
       expect(Result.getOrThrow(stepVolumetricMobMovement(squid, unloaded))).toBe(squid)

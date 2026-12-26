@@ -350,7 +350,7 @@ type UndeadDaylightFault = Readonly<{
 )
 
 const undeadDaylightFacts = (
-  roster: GameplayEntityRoster,
+  roster: MobRoster,
   window: import('../domain/chunk-window.js').ChunkWindow,
   store: GameplayStageContext['store'],
   daytime: boolean,
