@@ -1979,6 +1979,7 @@ describe('stage behaviour', () => {
         'pendingUseHeld',
         'pendingVillagerTrades',
         'playerDamages',
+        'playerDeathDrops',
         'playerHeals',
         'playerMovementSpeedMultiplier',
         'playerStatusEffectModifiers',
