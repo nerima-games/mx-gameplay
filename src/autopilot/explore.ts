@@ -152,6 +152,8 @@ export type AutopilotExploration = Readonly<{
   highest?: BlockAxis
   /** The level search at the bottom: the squares gone through, the last being the one under way, and the line end made for. */
   tunnel?: Readonly<{ cells: ReadonlyArray<Column>; from: Column; next: ExplorationCount }>
+  /** Where the one last fled from stood; for a while nothing on that side is made for. */
+  shunned?: Readonly<{ at: Point; until: SimulationTick }>
   /** The mob last struck and where it stood, to pick up what it drops. */
   quarry?: Readonly<{ id: EntityId; at: Point }>
   /** Where the last room was cut for a portal; it did not do, or the portal would stand. */
@@ -214,6 +216,13 @@ export const shunEndermen = (memory: AutopilotMemory, interrupted: AutopilotMemo
   const until = (key: ExplorationKey) => SimulationTick(Math.max(exploration.banned[key] ?? 0, tick + SHUN_TICKS))
   return { ...memory, exploration: { ...exploration, banned: { ...exploration.banned, ...Object.fromEntries(keys.map((key) => [key, until(key)])) } } }
 }
+
+type Mob = AutopilotObservation['entities'][number]
+
+/** Make for nothing on the side of the one fled from for a while. Below there is too little ground for that. */
+export const shunSide = (memory: AutopilotMemory, { position: at }: Mob, tick: SimulationTick): AutopilotMemory =>
+  memory.exploration === undefined || at.dimension !== 'overworld' ? memory
+    : { ...memory, exploration: { ...memory.exploration, shunned: { at: { x: at.x, z: at.z }, until: SimulationTick(tick + SHUN_TICKS) } } }
 
 /** What the action is done to, so that the same target failing again is recognised. */
 const targetKey = (intent: AutopilotIntent): ExplorationKey | undefined => {
@@ -298,6 +307,13 @@ const remember = (exploration: AutopilotExploration, observation: AutopilotObser
 }
 
 const horizontal = (feet: Point, point: Point): number => Math.hypot(point.x - feet.x, point.z - feet.z)
+
+/** Whether a point lies on the side of the player that is to be kept away from. */
+const shuns = ({ pose: { feetPosition: feet }, tick }: AutopilotObservation, { shunned }: AutopilotExploration): (point: Point) => boolean => {
+  if (shunned === undefined || shunned.until <= tick || feet.dimension !== 'overworld') return () => false
+  const { at } = shunned
+  return (point) => (point.x - feet.x) * (at.x - feet.x) + (point.z - feet.z) * (at.z - feet.z) > 0
+}
 
 type Context = Readonly<{ observation: AutopilotObservation; exploration: AutopilotExploration; before: Inner }>
 
@@ -476,20 +492,27 @@ const toGate = (context: Context, gate: BlockPosition): AutopilotDecision => {
   return step ?? approach(context, blockKey(gate), { x: gate.x + 0.5, z: gate.z + 0.5 })
 }
 
+/** What the exploring layer decides with no side left out any more. */
+const unshunned = (context: Context): Context => {
+  const { shunned: _shunned, ...exploration } = context.exploration
+  return { ...context, exploration }
+}
+
 /** Go along the lines of one pool square after another. */
 const tunnel = (context: Context, limit: number): AutopilotDecision => {
   const here = columnOf(context.observation)
+  const shunned = shuns(context.observation, context.exploration)
   let search: NonNullable<AutopilotExploration['tunnel']> = context.exploration.tunnel ?? { cells: [poolCellOf(here)], from: here, next: ExplorationCount(0) }
   for (;;) {
     const cell = search.cells[search.cells.length - 1]!
     const ends = tunnelEnds(cell, search.from)
     for (let next = search.next as number; next < ends.length; next += 1) {
       const end = ends[next]!
-      if (end.x === here.x && end.z === here.z) continue
+      if (end.x === here.x && end.z === here.z || shunned(end)) continue
       const step = advance({ ...context, exploration: { ...context.exploration, tunnel: { ...search, next: ExplorationCount(next) } } }, 'tunnel', end)
       if (step !== undefined) return step
     }
-    if (search.cells.length >= limit) return exhausted(context)
+    if (search.cells.length >= limit) return context.exploration.shunned === undefined ? exhausted(context) : tunnel(unshunned(context), limit)
     search = { cells: [...search.cells, { x: BlockAxis(cell.x + 1), z: cell.z }], from: here, next: ExplorationCount(0) }
   }
 }
@@ -579,15 +602,16 @@ const searchSurface = (from: Context, seen: AutopilotObservation, wanted: Readon
   const origin: Point = nether ? exploration.places[gateKey('nether')] ?? feet : exploration.origin
   const fortress = nether && wanted.kinds?.includes('blaze') === true
   const radius = fortress ? FORTRESS_RADIUS : nether ? HUNT_RADIUS : SEARCH_RADIUS
+  const shunned = shuns(observation, exploration)
   const passedOver = (index: number) => fortress && (index - FORTRESS_STRIDE / 2) % FORTRESS_STRIDE !== 0
   const entity = (seen.distant?.entities ?? [])
-    .filter((found) => wanted.kinds?.includes(found.kind) === true && (!nether || horizontal(origin, found.position) <= radius))
+    .filter((found) => wanted.kinds?.includes(found.kind) === true && (!nether || horizontal(origin, found.position) <= radius) && !shunned(found.position))
     .sort((a, b) => horizontal(feet, a.position) - horizontal(feet, b.position))[0]
   if (entity !== undefined) return approach(context, entityKey(entity.id), standoff(feet, entity.position, ATTACK_STANDOFF))
   const block = (seen.distant?.blocks ?? [])
     .filter((found) => wanted.blocks?.includes(typeOf(found)) === true)
     .map((found) => ({ found, at: { x: found.position.x + 0.5, z: found.position.z + 0.5 } }))
-    .filter(({ at }) => horizontal(feet, at) > BLOCK_STANDOFF)
+    .filter(({ at }) => horizontal(feet, at) > BLOCK_STANDOFF && !shunned(at))
     .sort((a, b) => horizontal(feet, a.at) - horizontal(feet, b.at))[0]
   if (block !== undefined) return approach(context, blockKey(block.found.position), standoff(feet, block.at, BLOCK_STANDOFF))
   const visited = new Set(exploration.visited)
@@ -603,7 +627,7 @@ const searchSurface = (from: Context, seen: AutopilotObservation, wanted: Readon
       if (passedOver(rz)) continue
       const key = regionKey(feet.dimension, rx, rz)
       const point = { x: middle(rx), z: middle(rz) }
-      if (visited.has(key) || horizontal(origin, point) > radius) continue
+      if (visited.has(key) || horizontal(origin, point) > radius || shunned(point)) continue
       const until = exploration.banned[key]
       if (until !== undefined && until > observation.tick) {
         if (nether && until <= observation.tick + SHUN_TICKS && (soonest === undefined || until < soonest.until)) soonest = { key, point, until }
@@ -615,6 +639,7 @@ const searchSurface = (from: Context, seen: AutopilotObservation, wanted: Readon
     }
   }
   if (best !== undefined) return approach(context, best.key, best.point)
+  if (exploration.shunned !== undefined) return searchSurface(unshunned(context), seen, wanted)
   // What is hunted below comes to places gone through before.
   if (nether && !fortress && visited.size > 0) return searchSurface({ ...context, exploration: { ...exploration, visited: [] } }, seen, wanted)
   // Rather where endermen were than nowhere.
@@ -705,7 +730,7 @@ const makeRoom = (context: Context, seen: AutopilotObservation): AutopilotDecisi
   const x = Math.floor(feet.x), y = Math.floor(feet.y), z = Math.floor(feet.z)
   // Behind a wall put up against lava there still is some, though it is out of sight.
   const dry = ({ position: at }: Block) => !floods(observation, at) && (exploration.banned[columnKey('tunnel', at)] ?? 0) <= observation.tick
-  const walls = cuttable(seen.blocks).filter((block) => block.position.y === y && Math.abs(block.position.x - x) + Math.abs(block.position.z - z) === 1 && dry(block))
+  const walls = cuttable(seen.blocks).filter((block) => !STATIONS.some((station) => station.block === block.block) && block.position.y === y && Math.abs(block.position.x - x) + Math.abs(block.position.z - z) === 1 && dry(block))
   const step = walls.map((wall) => cut(observation, inHand(context), false, wall.position)).find(({ _tag }) => _tag === 'Act')
   if (step?._tag === 'Act') return act(context, context.before, step.intent)
   const [dx, dz] = HEADINGS[exploration.visited.length % HEADINGS.length]!

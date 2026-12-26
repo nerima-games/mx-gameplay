@@ -3,11 +3,12 @@ import { BlockAxis, RandomSeed, blockIdOf, blockPosition } from '@nerima-games/m
 import { craftGrid, damageAt, HOTBAR_START, itemStack, PlayerStorageSnapshotSchema, ReplicatedOwnerUnknown } from '@nerima-games/mc-sim'
 import { Effect, Option, Result } from 'effect'
 import { executeHeadless, makeExecutorState } from '../../apps/progression-bot/headless-executor.js'
+import { DroppedItemOwnerSnapshotSchema } from '../../src/domain/entities/dropped-item.js'
 import type { MobBehaviour } from '../../src/domain/entities/mob-frame.js'
 import { makeInMemoryWorld } from '../../src/domain/in-memory-world.js'
 import { craftHeadless } from '../../src/headless/crafting.js'
 import { makeHeadlessRuntime } from '../../src/headless/runtime.js'
-import { GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../../src/stages/gameplay-owner-registrations.js'
+import { GAMEPLAY_DROPPED_ITEMS_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../../src/stages/gameplay-owner-registrations.js'
 import { position } from '../support/coordinate-fixtures.js'
 
 const total = (slots: typeof PlayerStorageSnapshotSchema.Type['inventory']['slots']) => slots.reduce((sum, slot) => sum + (slot?.count ?? 0), 0)
@@ -101,11 +102,34 @@ describe('inventory selection', () => {
     expect((yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)).state).toEqual(after)
   }))
 
+  it.effect('throws a whole stack away behind it, and looks ahead again', () => Effect.gen(function* () {
+    const world = yield* makeInMemoryWorld<MobBehaviour>()
+    yield* world.inventory.setSlot(0, Result.getOrThrow(itemStack('cobblestone', 64)))
+    yield* world.inventory.setSlot(1, Result.getOrThrow(itemStack('iron_ingot', 3)))
+    const stores = { forDimension: () => world.chunkStore }
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
+    const pose = Effect.map(runtime.observe, (seen) => seen.pose)
+    const before = yield* pose
+    const state = makeExecutorState()
+    const outcome = yield* executeHeadless(runtime, stores, { _tag: 'Drop', location: { _tag: 'Inventory', slotIndex: 0 } }, state)
+    expect(outcome).toEqual({ _tag: 'Completed', selected: { _tag: 'Inventory', slotIndex: HOTBAR_START } })
+    expect(state.selected()).toEqual({ _tag: 'Inventory', slotIndex: HOTBAR_START })
+    const held = Effect.map(runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema), ({ state: { inventory } }) => inventory.slots.flatMap((slot) => slot === undefined ? [] : [[slot.item, slot.count]]))
+    expect(yield* held).toEqual([['iron_ingot', 3]])
+    expect((yield* pose).yawRadians).toBeCloseTo(before.yawRadians)
+    const thrown = (yield* runtime.coordinator.snapshot(GAMEPLAY_DROPPED_ITEMS_OWNER_ID, DroppedItemOwnerSnapshotSchema)).state.items[0]
+    expect(thrown).toMatchObject({ item: 'cobblestone', count: 64 })
+    // Ahead is the way of -sin and -cos of the yaw.
+    expect(Math.sin(before.yawRadians) * (thrown!.feetPosition.x - before.feetPosition.x) + Math.cos(before.yawRadians) * (thrown!.feetPosition.z - before.feetPosition.z)).toBeGreaterThan(0)
+    expect(yield* executeHeadless(runtime, stores, { _tag: 'Drop', location: { _tag: 'Inventory', slotIndex: 0 } }, state)).toEqual({ _tag: 'Failed', reason: 'Unavailable' })
+  }))
+
   it.effect('preserves snapshot failures and rejects equipment selections', () => Effect.gen(function* () {
     const world = yield* makeInMemoryWorld<MobBehaviour>()
     const stores = { forDimension: () => world.chunkStore }
     const runtime = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
     expect(yield* executeHeadless(runtime, stores, { _tag: 'Select', location: { _tag: 'Equipment', slot: 'offhand' } })).toEqual({ _tag: 'Failed', reason: 'Unavailable' })
+    expect(yield* executeHeadless(runtime, stores, { _tag: 'Drop', location: { _tag: 'Equipment', slot: 'offhand' } })).toEqual({ _tag: 'Failed', reason: 'Unavailable' })
     const cause = new ReplicatedOwnerUnknown({ ownerId: GAMEPLAY_PLAYER_STORAGE_OWNER_ID })
     const broken = { ...runtime, coordinator: { ...runtime.coordinator, snapshot: () => Effect.fail(cause) } }
     expect(yield* executeHeadless(broken, stores, { _tag: 'Select', location: { _tag: 'Inventory', slotIndex: 0 } })).toEqual({ _tag: 'Failed', reason: 'Unavailable', cause })
