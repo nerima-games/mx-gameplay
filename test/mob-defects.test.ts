@@ -39,6 +39,22 @@ const sweep = (roster: MobRoster) => planMobRosterSweep(roster, {
   target: position(0, 64, 0), simulationTick: SimulationTick(1), endermanGaze: observation, dt: DeltaTimeSecs(0.05),
 }, RandomSeed(1))
 
+it('counts a squid\'s dry ticks and resets them in water', () => {
+  const id = EntityId('test:squid')
+  const step = (ticks: number | undefined, inWater: boolean | undefined) => {
+    const state = { ...initialEcosystemMobState(), ...(ticks === undefined ? {} : { squidDryTicks: NonNegativeTickCount(ticks) }) }
+    const senses = inWater === undefined ? new Map() : new Map([[id, { exposed: false, inWater }]])
+    return planMobRosterSweep(rosterWith(mobAt(String(id), 'squid', 8, 64, 0, state)), {
+      target: position(0, 64, 0), simulationTick: SimulationTick(1), endermanGaze: observation,
+      dt: DeltaTimeSecs(0.05), undeadDaylight: senses,
+    }, RandomSeed(1)).roster.entities[0]?.behaviour
+  }
+  expect(step(undefined, false)).toMatchObject({ squidDryTicks: 1 })
+  expect(step(299, false)).toMatchObject({ squidDryTicks: 300 })
+  expect(step(123, true)).toMatchObject({ squidDryTicks: 0 })
+  expect(step(123, undefined)).toMatchObject({ squidDryTicks: 123 })
+})
+
 describe('J-02 despawning', () => {
   it('keeps the animals that never despawn and still removes a far hostile mob', () => {
     const kept = ['cow', 'pig', 'sheep', 'chicken', 'bee']
