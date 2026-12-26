@@ -3,7 +3,7 @@ import type { Equipment, EquipmentSlot } from '@nerima-games/mc-sim'
 import { Result, Schema } from 'effect'
 import type { Damage, DeathCause } from '../death-cause.js'
 import { enchantmentProtectionFactor, type EnchantmentDamageCategory, type EnchantmentSource } from '../enchantment.js'
-import { applyArmorPointsToDamage, type ArmorPoints } from './armor-mitigation.js'
+import { applyArmorPointsToDamage, bypassesArmor, type ArmorPoints } from './armor-mitigation.js'
 
 const WORN_ARMOR_SLOTS = ['head', 'chest', 'legs', 'feet'] as const
 // Compile-time-only validation, kept off the declaration above: line 54 below
@@ -131,10 +131,10 @@ export const applyArmorToDamage = (
 
 /**
  * Return armour durability wear for one hit from its pre-mitigation damage amount.
- * The damage cause does not affect this rule.
+ * Damage that bypasses armour wears none: https://minecraft.wiki/w/Durability
  */
 export const armorDurabilityWearFromPreMitigationDamage = (damage: Damage): number => {
-  if (!Number.isFinite(damage.amount) || damage.amount <= 0) return 0
+  if (!Number.isFinite(damage.amount) || damage.amount <= 0 || bypassesArmor(damage.cause)) return 0
 
   return Math.max(1, Math.floor(damage.amount / 4))
 }

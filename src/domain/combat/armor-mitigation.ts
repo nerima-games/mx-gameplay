@@ -26,6 +26,8 @@ const CAUSES_BYPASSING_ARMOR: ReadonlySet<Damage['cause']> = new Set([
   'generic',
 ])
 
+export const bypassesArmor = (cause: Damage['cause']): boolean => CAUSES_BYPASSING_ARMOR.has(cause)
+
 /** Apply Java Edition's armor and toughness damage formula. */
 export const applyArmorPointsToDamage = (
   damage: Damage,
@@ -36,7 +38,7 @@ export const applyArmorPointsToDamage = (
   const normalizedToughness = Number.isNaN(toughness)
     ? 0
     : Math.min(MAX_ARMOR_POINTS, Math.max(0, toughness))
-  const effectiveArmor = CAUSES_BYPASSING_ARMOR.has(damage.cause)
+  const effectiveArmor = bypassesArmor(damage.cause)
     ? 0
     : Math.min(
       MAX_ARMOR_POINTS,
