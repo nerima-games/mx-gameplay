@@ -125,6 +125,8 @@ const every = [
   ["v9-p", "src/headless/runtime.ts", "    yield* Ref.set(sim.sneakIntent, input.sneak)\n", "", [T('place')]],
   ["v9-q", "apps/progression-bot/place.ts", "sneak ? SNEAK_DISTANCES : onRoof", "onRoof", [T('place')]],
   ["v9-r", "apps/progression-bot/place.ts", "...idle, sneak, movement", "...idle, movement", [T('place')]],
+  ["v8-k", "src/autopilot/chores.ts", "BACK_STEPS = 4", "BACK_STEPS = 1", [T('fight')]],
+  ["v8-l", "src/autopilot/chores.ts", "(steps === 1 || solid(cx, cy - 1, cz))", "true", [T('decisions')]],
   ["v9-t", "apps/progression-bot/place.ts", "SNEAK_DISTANCES = [0.35]", "SNEAK_DISTANCES = [0.6]", [T('place')]],
   ["v4r-a", "apps/progression-bot/headless-executor.ts", "if ((yield* struck) && tick + 1 < intent.ticks) return { _tag: 'TimedOut' } as const", "if (yield* struck) return { _tag: 'Completed' } as const", [T('chores'), T('fight')]],
   ["v4r-b", "apps/progression-bot/headless-executor.ts", "(yield* struck) && tick + 1 < intent.ticks", "(yield* struck)", [T('chores')]],

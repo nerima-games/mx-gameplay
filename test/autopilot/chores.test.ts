@@ -16,6 +16,7 @@ import { makeInMemoryWorld } from '../../src/domain/in-memory-world.js'
 import { makeHeadlessRuntime, type HeadlessRuntime } from '../../src/headless/runtime.js'
 import { GAMEPLAY_ENTITIES_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID, GameplayEntityRosterSchema } from '../../src/stages/gameplay-owner-registrations.js'
 import { position } from '../support/coordinate-fixtures.js'
+import { enterMob } from '../support/late-mob.js'
 
 const block = (name: Parameters<typeof blockIdOf>[0]) => Option.getOrThrow(blockIdOf(name))
 const items = (stacks: ReadonlyArray<readonly [Parameters<typeof itemStack>[0], number]>) => stacks.map(([item, count]) => Result.getOrThrow(itemStack(item, StackCount(count))))
@@ -222,7 +223,7 @@ describe('chores', () => {
       if (events.length === 0 && feet.y < 63.5) { events.push('found'); yield* Effect.orDie(find) }
       if (events.length === 1 && (yield* countOf(real, 'crafting_table')) === 0) {
         events.push('met')
-        zombie = (yield* world.entities.spawn({ kind: EntityKind('zombie'), feetPosition: position(feet.x - 1, 64, feet.z), healthPoints: EntityHealthPoints(20), behaviour: hostileMobSnapshot(undefined) })).id
+        zombie = yield* enterMob(world, real, { kind: EntityKind('zombie'), feetPosition: position(feet.x - 1, 64, feet.z), healthPoints: EntityHealthPoints(20), behaviour: hostileMobSnapshot(undefined) })
       }
       const health = zombie === undefined ? 20 : (yield* Effect.orDie(roster)).state.entities.find(({ id }) => id === zombie)?.healthPoints ?? 0
       if ((yield* countOf(real, 'stone_pickaxe')) > 1 && !events.includes('made')) events.push('made')

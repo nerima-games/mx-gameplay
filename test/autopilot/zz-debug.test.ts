@@ -1,3 +1,4 @@
+// @ts-nocheck measurement only
 import { describe, expect, it } from '@effect/vitest'
 import { BlockAxis, EntityHealthPoints, RandomSeed, SimulationTick, StackCount, blockIdOf, blockPosition, type BlockId, type ItemType } from '@nerima-games/mc-kernel'
 import { EntityKind, itemStack } from '@nerima-games/mc-sim'
@@ -30,11 +31,11 @@ describe('meeting a creeper on a staircase', () => {
     const blocks = new Map<string, BlockId>()
     const stone = Option.getOrThrow(blockIdOf('stone'))
     for (let x = 0; x < 16; x += 1) for (let z = 0; z < 16; z += 1) for (let y = 52; y <= 63; y += 1) blocks.set(`${x},${y},${z}`, stone)
-    for (let down = 1; down <= 7; down += 1) for (let up = 0; up < 3; up += 1) blocks.delete(`${5 + down},${64 - down + up},8`)
+    for (let down = 1; down <= 9; down += 1) for (let up = 0; up < 3; up += 1) blocks.delete(`${5 + down},${64 - down + up},8`)
     const slots = [...emptySlots()]
     slots[0] = Result.getOrThrow(itemStack('cobblestone', StackCount(8)))
     const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,0'] }, inventory: slots, spawnPose: { feetPosition: position(5.5 + step, 64 - step, 8.5), yawRadians: 0, pitchRadians: 0 } })
-    const creeper = yield* world.entities.spawn({ kind: EntityKind('creeper'), feetPosition: position(creeperX, 64, 8.5), healthPoints: EntityHealthPoints(20), behaviour: initialBehaviourOfKind(EntityKind('creeper')) })
+    const creeper = yield* world.entities.spawn({ kind: EntityKind('creeper'), feetPosition: position(creeperX, 64 - Math.max(0, Math.floor(creeperX) - 5), 8.5), healthPoints: EntityHealthPoints(20), behaviour: initialBehaviourOfKind(EntityKind('creeper')) })
     const stores = { forDimension: () => world.chunkStore }
     const real = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
     const lines: Array<string> = []
@@ -46,7 +47,7 @@ describe('meeting a creeper on a staircase', () => {
       const at = (yield* real.observe).pose.feetPosition
       const list = (yield* Effect.orDie(real.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema))).state.entities
       const hp = (yield* real.state.survivalHunger.snapshot).vitals.healthPoints
-      lines.push(`${n} me ${at.x.toFixed(2)},${at.y.toFixed(2)} hp ${hp} ` + list.map((e) => `${e.kind} ${e.feetPosition.x.toFixed(2)},${e.feetPosition.y.toFixed(2)} ${JSON.stringify(e.behaviour).slice(0, 160)}`).join(' '))
+      lines.push(`${n} me ${at.x.toFixed(2)},${at.y.toFixed(2)} hp ${hp} ` + list.map((e) => `${e.kind} ${e.feetPosition.x.toFixed(2)},${e.feetPosition.y.toFixed(2)} ${JSON.stringify(e.behaviour).slice(26, 80)}`).join(' '))
     }) } })
     const start = { pose: (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)).state.pose, tick: (yield* runtime.observe).tick }
     const meal = { start: GoalStageId('cook-meat'), end: GoalStageId('cook-meat') }
@@ -59,7 +60,7 @@ describe('meeting a creeper on a staircase', () => {
     return { result, health: (yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints, alive: entities.some(({ id }) => id === creeper.id) }
   })
 
-  it.effect.each([['on the way up', 3, 4.5], ['at the top', 0, 3.5]] as const)('shuts it out instead of running down to the end, %s', ([, step, x]) => Effect.gen(function* () {
+  it.effect.each([['on the way up', 5, 6.5], ['at the top', 0, 3.5]] as const)('shuts it out instead of running down to the end, %s', ([, step, x]) => Effect.gen(function* () {
     expect(yield* staircase(step, x)).toEqual({ result: expect.objectContaining({ _tag: 'Finished' }), health: 20, alive: true })
   }))
 })

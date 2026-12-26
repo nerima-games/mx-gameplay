@@ -204,6 +204,13 @@ describe('chore decisions', () => {
       expect(given(meeting(9.5, [...passage(), cube(7, 65, 8, 'stone')]))).toBeUndefined()
     })
 
+    it('goes back up to four steps in one go, as far as it sees the floor', () => {
+      const down = (steps: number) => [...passage(), ...Array.from({ length: steps }, (_, step) => cube(6 - step, 62 - step, 8, 'stone'))]
+      expect(given(meeting(9.5, down(0)))).toMatchObject({ _tag: 'Walk', destination: { x: 7.5, y: 64 } })
+      expect(given(meeting(9.5, down(2)))).toMatchObject({ _tag: 'Walk', destination: { x: 5.5, y: 62 } })
+      expect(given(meeting(9.5, down(6)))).toMatchObject({ _tag: 'Walk', destination: { x: 4.5, y: 61 } })
+    })
+
     it('goes back into the staircase it has just come out of, away from the creeper', () => {
       const stairs = (heading: Heading) => ({ ...layered({ stairs: { top: BlockAxis(70), heading, refused: ExplorationCount(0) } }), selected: slot(0) })
       const open = [8, 9].map((x) => cube(x, 63, 8, 'stone'))
