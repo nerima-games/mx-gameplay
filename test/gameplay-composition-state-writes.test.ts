@@ -181,7 +181,7 @@ const makeProductionComposition = (
   slots: ReadonlyArray<Slot | undefined> = emptySlots(),
   crops: CropSnapshot = { crops: [] },
   portOverrides: Partial<Pick<BlockStateWorldPort, 'read' | 'write'>> = {},
-  storeOverrides: Partial<Pick<ChunkStoreApi, 'getBlock' | 'getLight' | 'peek'>> = {},
+  storeOverrides: Partial<Pick<ChunkStoreApi, 'getBlock' | 'getBlockWithState' | 'getLight' | 'peek'>> = {},
   coordinatorOverride?: (coordinator: WorldCommitCoordinatorApi) => WorldCommitCoordinatorApi,
   playerPose: typeof AIMING_POSE = AIMING_POSE,
 ) => Effect.gen(function* () {
@@ -489,6 +489,72 @@ describe('the registered production composition reaches the C7 state writer', ()
 
       expect(yield* composition.store.api.getBlock(target)).toMatchObject({ _tag: 'Block', block: blockId('furnace') })
       expect(yield* Ref.get(composition.state.consumedItems)).toStrictEqual(['furnace'])
+    }),
+  )
+
+  it.effect('places kelp and seagrass in a water source, and refuses flowing water and dry land', () =>
+    Effect.gen(function* () {
+      const source = fixtureBlockPosition(4, 1, 4)
+      const flowing = fixtureBlockPosition(8, 1, 4)
+      const land = fixtureBlockPosition(4, 1, 8)
+      for (const heldItem of ['kelp', 'seagrass'] as const) {
+        const slots = [...emptySlots()]
+        slots[0] = Result.getOrThrow(makeItemStack(heldItem, 3))
+        const composition = yield* makeProductionComposition(
+          [source, flowing, land].map((position) =>
+            [fixtureBlockPosition(position.x, 0, position.z), cell('stone', {})] as const),
+          slots,
+        )
+        yield* composition.store.api.setBlock(source, blockId('water'), { level: 0 })
+        yield* composition.store.api.setBlock(flowing, blockId('water'), { level: 1 })
+
+        for (const [requestId, position] of [['source', source], ['flowing', flowing], ['land', land]] as const) {
+          yield* requestBlockPlacementCommand(composition.state, {
+            requestId, positionKey: blockPositionKeyOf(position), heldItem,
+          })
+        }
+        yield* runFrames(composition.stages, 1, FRAME_DELTA)
+
+        expect(yield* drainBlockPlacementResults(composition.state)).toMatchObject([
+          { requestId: 'source', success: true, outcome: { _tag: 'Placed' } },
+          { requestId: 'flowing', success: false, consumed: false, outcome: { _tag: 'NotInWaterSource' } },
+          { requestId: 'land', success: false, consumed: false, outcome: { _tag: 'NotInWaterSource' } },
+        ])
+        expect(yield* composition.store.api.getBlock(source)).toMatchObject({ block: blockId(heldItem) })
+        expect(yield* composition.store.api.getBlock(flowing)).toMatchObject({ block: blockId('water') })
+        expect(yield* composition.store.api.getBlock(land)).toMatchObject({ block: AIR_BLOCK_ID })
+        expect(yield* Ref.get(composition.state.consumedItems)).toStrictEqual([heldItem])
+      }
+    }),
+  )
+
+  it.effect('reports an unreadable water state as a world data fault and keeps the plant', () =>
+    Effect.gen(function* () {
+      const target = fixtureBlockPosition(4, 1, 4)
+      const reason = { _tag: 'BlockStateCodecFailure', reason: 'invalid-state' } as const
+      const slots = [...emptySlots()]
+      slots[0] = Result.getOrThrow(makeItemStack('kelp', 1))
+      const composition = yield* makeProductionComposition(
+        [[target, cell('water', { level: 0 })]],
+        slots,
+        { crops: [] },
+        {},
+        { getBlockWithState: () => Effect.fail(reason) },
+      )
+
+      yield* requestBlockPlacementCommand(composition.state, {
+        requestId: 'unreadable', positionKey: blockPositionKeyOf(target), heldItem: 'kelp',
+      })
+      yield* runFrames(composition.stages, 1, FRAME_DELTA)
+
+      expect(yield* drainBlockPlacementResults(composition.state)).toMatchObject([
+        { requestId: 'unreadable', success: false, consumed: false, outcome: { _tag: 'WorldDataFailed', reason } },
+      ])
+      expect(yield* drainGameplayEntityStageFaults(composition.state)).toStrictEqual([{
+        _tag: 'WorldDataFailure', source: 'ItemUse', operation: 'ReadBlockState', position: target, reason,
+      }])
+      expect(yield* composition.store.api.getBlock(target)).toMatchObject({ block: blockId('water') })
+      expect(yield* Ref.get(composition.state.consumedItems)).toStrictEqual([])
     }),
   )
 
