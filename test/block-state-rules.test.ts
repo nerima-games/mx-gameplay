@@ -1156,6 +1156,14 @@ describe('block state rules', () => {
       expect(cells.get(keyOf(over(3, 1)))?.block).toBe(blockId('stone'))
     }))
 
+    it.effect('grows through each new species of leaves', () => Effect.gen(function* () {
+      for (const type of ['spruce_leaves', 'jungle_leaves', 'acacia_leaves'] as const) {
+        const { port, cells } = memoryWorld([sapling, [over(2), { block: blockId(type), state: stateOf(type) }]])
+        expect(yield* grow(port)).toMatchObject({ _tag: 'Applied' })
+        expect(cells.get(keyOf(over(2)))?.block).toBe(blockId('oak_log'))
+      }
+    }))
+
     it.effect('does not grow into a block, an unloaded chunk or the top of the world', () => Effect.gen(function* () {
       const blocked = memoryWorld([sapling, [over(3), { block: blockId('stone'), state: {} }]])
       expect(yield* grow(blocked.port)).toStrictEqual({ _tag: 'NoChange', reason: 'blocked' })

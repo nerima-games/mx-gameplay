@@ -657,6 +657,8 @@ const growthFailure = (failure: BlockStateRuleFailure): BlockStateRuleOutcome =>
     ? { _tag: 'NoChange', reason: failure.reason === 'OutOfWorld' ? 'outOfWorld' : 'chunkNotLoaded' }
     : failure
 
+const TREE_LEAVES: ReadonlySet<string> = new Set(['oak_leaves', 'spruce_leaves', 'jungle_leaves', 'acacia_leaves'])
+
 /** Turn the sapling into an oak. `heightShare` in [0, 1] picks the trunk height. */
 const growOak = (
   port: BlockStateWorldPort,
@@ -672,7 +674,7 @@ const growOak = (
     const position = blockPosition(sapling.x, BlockAxis(sapling.y + rise), sapling.z)
     const access = readAccess(position, yield* port.read(position))
     if (access._tag === 'Failed') return growthFailure(access.failure)
-    if (access.type !== 'air' && access.type !== 'oak_leaves') return { _tag: 'NoChange', reason: 'blocked' }
+    if (access.type !== 'air' && !TREE_LEAVES.has(access.type)) return { _tag: 'NoChange', reason: 'blocked' }
     edits.push({ position, ...log })
   }
   for (let dx = -TREE_CROWN_RADIUS; dx <= TREE_CROWN_RADIUS; dx += 1) {

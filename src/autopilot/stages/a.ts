@@ -4,13 +4,13 @@ import { Result } from 'effect'
 import type { AutopilotDecision, AutopilotMemory } from '../decide.js'
 import { freeFloor } from '../free-floor.js'
 import type { AutopilotObservation } from '../observation.js'
+import { heldLog, isLog, logCount, plankGrid } from '../logs.js'
 import { DROPPED_ITEM_PICKUP_RADIUS } from '../../domain/entities/dropped-item.js'
 import { GoalStageId } from '../../domain/goal-catalog.js'
 import { meleeDamageForItem } from '../../domain/interactions/melee-attack.js'
 
 const APPROACH_STANDOFF = 0.75
 
-const planksGrid = Result.getOrThrow(craftGrid(1, 1, ['oak_log']))
 const tableGrid = Result.getOrThrow(craftGrid(2, 2, ['oak_planks', 'oak_planks', 'oak_planks', 'oak_planks']))
 const sticksGrid = Result.getOrThrow(craftGrid(1, 2, ['oak_planks', 'oak_planks']))
 const pickaxeGrid = Result.getOrThrow(craftGrid(3, 3, ['oak_planks', 'oak_planks', 'oak_planks', undefined, 'stick', undefined, undefined, 'stick', undefined]))
@@ -52,6 +52,7 @@ export const hunt = (memory: AutopilotMemory, observation: AutopilotObservation,
 
 export const decideGroupA = (memory: AutopilotMemory, observation: AutopilotObservation): AutopilotDecision => {
   const count = (item: string) => observation.storage.inventory.slots.reduce((sum, slot) => sum + (slot?.item === item ? slot.count : 0), 0)
+  const log = heldLog(observation)
   const feet = observation.pose.feetPosition
   if (memory.objective.end === 'eat-meat') {
     if (memory.eating !== undefined) return count(memory.eating.item) < memory.eating.count ? { _tag: 'Finished', memory } : { _tag: 'GaveUp', memory, reason: 'UnsupportedObjective' }
@@ -91,7 +92,7 @@ export const decideGroupA = (memory: AutopilotMemory, observation: AutopilotObse
       return { _tag: 'Continue', memory, intent: { _tag: 'Place', target: blockPosition(support.position.x, BlockAxis(support.position.y + 1), support.position.z) } }
     }
     if (memory.smeltPhase === 'fuel') {
-      const fuel = (['coal', 'charcoal', 'oak_planks', 'oak_log'] as const).find((item) => count(item) > 0)
+      const fuel = (['coal', 'charcoal', 'oak_planks', 'oak_log', 'spruce_log', 'jungle_log', 'acacia_log'] as const).find((item) => count(item) > 0)
       if (fuel === undefined) return { _tag: 'GaveUp', memory, reason: 'NoFuel' }
       return { _tag: 'Continue', memory: { ...memory, smeltPhase: 'wait' }, intent: { _tag: 'Smelt', station: furnace.position, operation: { _tag: 'InsertFuel', item: fuel, count: StackCount(1) } } }
     }
@@ -125,7 +126,7 @@ export const decideGroupA = (memory: AutopilotMemory, observation: AutopilotObse
       const cobblestoneNeeded = needsPickaxe ? 3 : needsSword ? 2 : 8
       const sticksNeeded = needsPickaxe ? 2 : needsSword ? 1 : 0
       if (count('stick') < sticksNeeded && count('oak_planks') >= 2) return { _tag: 'Continue', memory, intent: { _tag: 'Craft', grid: sticksGrid } }
-      if (count('stick') < sticksNeeded && count('oak_log') > 0) return { _tag: 'Continue', memory, intent: { _tag: 'Craft', grid: planksGrid } }
+      if (count('stick') < sticksNeeded && log !== undefined) return { _tag: 'Continue', memory, intent: { _tag: 'Craft', grid: plankGrid(log) } }
       if (count('stick') >= sticksNeeded && count('cobblestone') >= cobblestoneNeeded) return { _tag: 'Continue', memory, intent: { _tag: 'Craft', grid: needsPickaxe ? stonePickaxeGrid : needsSword ? stoneSwordGrid : furnaceGrid, station: table.position } }
     }
     const selected = memory.selected
@@ -143,7 +144,7 @@ export const decideGroupA = (memory: AutopilotMemory, observation: AutopilotObse
   if (wantsPickaxe && table !== undefined) {
     if (count('stick') >= 2 && count('oak_planks') >= 3) return { _tag: 'Continue', memory, intent: { _tag: 'Craft', grid: pickaxeGrid, station: table.position } }
     if (count('stick') < 2 && count('oak_planks') >= 2) return { _tag: 'Continue', memory, intent: { _tag: 'Craft', grid: sticksGrid } }
-    if (count('oak_log') > 0) return { _tag: 'Continue', memory, intent: { _tag: 'Craft', grid: planksGrid } }
+    if (log !== undefined) return { _tag: 'Continue', memory, intent: { _tag: 'Craft', grid: plankGrid(log) } }
   }
   if (wantsPickaxe && table === undefined && count('crafting_table') > 0) {
     const selected = memory.selected
@@ -156,8 +157,8 @@ export const decideGroupA = (memory: AutopilotMemory, observation: AutopilotObse
     return { _tag: 'Continue', memory, intent: { _tag: 'Place', target: blockPosition(support.position.x, BlockAxis(support.position.y + 1), support.position.z) } }
   }
   if (table === undefined && count('crafting_table') === 0 && count('oak_planks') >= 4) return { _tag: 'Continue', memory, intent: { _tag: 'Craft', grid: tableGrid } }
-  if (count('oak_log') >= (table === undefined ? 3 : 1)) return { _tag: 'Continue', memory, intent: { _tag: 'Craft', grid: planksGrid } }
-  const log = observation.blocks.filter((block) => Result.getOrUndefined(blockTypeOfId(block.block)) === 'oak_log').sort((a, b) => Math.hypot(a.position.x + 0.5 - feet.x, a.position.y + 0.5 - feet.y, a.position.z + 0.5 - feet.z) - Math.hypot(b.position.x + 0.5 - feet.x, b.position.y + 0.5 - feet.y, b.position.z + 0.5 - feet.z))[0]
-  if (log === undefined) return { _tag: 'GaveUp', memory, reason: 'NoVisibleLog' }
-  return { _tag: 'Continue', memory, intent: { _tag: 'Break', target: log.position } }
+  if (logCount(observation) >= (table === undefined ? 3 : 1) && log !== undefined) return { _tag: 'Continue', memory, intent: { _tag: 'Craft', grid: plankGrid(log) } }
+  const visibleLog = observation.blocks.filter((block) => isLog(Result.getOrUndefined(blockTypeOfId(block.block)))).sort((a, b) => Math.hypot(a.position.x + 0.5 - feet.x, a.position.y + 0.5 - feet.y, a.position.z + 0.5 - feet.z) - Math.hypot(b.position.x + 0.5 - feet.x, b.position.y + 0.5 - feet.y, b.position.z + 0.5 - feet.z))[0]
+  if (visibleLog === undefined) return { _tag: 'GaveUp', memory, reason: 'NoVisibleLog' }
+  return { _tag: 'Continue', memory, intent: { _tag: 'Break', target: visibleLog.position } }
 }

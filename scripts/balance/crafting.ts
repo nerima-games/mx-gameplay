@@ -4,6 +4,7 @@ import type { ChunkStoreApi } from '@nerima-games/mc-worldgen'
 import { Effect, Option, Result } from 'effect'
 import { craftHeadless } from '../../src/headless/crafting.js'
 import type { HeadlessRuntime } from '../../src/headless/runtime.js'
+import { LOG_TYPES, plankGrid } from '../../src/autopilot/logs.js'
 import { GAMEPLAY_ENTITIES_OWNER_ID, GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../../src/stages/gameplay-owner-registrations.js'
 import { drainGameplayEntityStageFaults, requestTargetedBlockPlacement, resolveTargetedBlock } from '../../src/stages/registration-core.js'
 import { countPlayerStorageItem } from './gameplay-harness.js'
@@ -14,12 +15,12 @@ export const craftWoodenPickaxe = (runtime: HeadlessRuntime, store: ChunkStoreAp
   const fail = (reason: string) => ({ goal: { status: 'unmeasurable' as const, reason }, operations })
   const stores = { forDimension: () => store }
   const storage = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)
-  if (countPlayerStorageItem(storage.state, 'oak_log') < 3) return fail('木材の探索・取得が不足')
-  const logGrid = Result.getOrThrow(craftGrid(1, 1, ['oak_log']))
+  const logs = LOG_TYPES.flatMap((log) => Array.from({ length: countPlayerStorageItem(storage.state, log) }, () => log)).slice(0, 3)
+  if (logs.length < 3) return fail('木材の探索・取得が不足')
   const tableGrid = Result.getOrThrow(craftGrid(2, 2, ['oak_planks', 'oak_planks', 'oak_planks', 'oak_planks']))
   const stickGrid = Result.getOrThrow(craftGrid(1, 2, ['oak_planks', 'oak_planks']))
   const pickGrid = Result.getOrThrow(craftGrid(3, 3, ['oak_planks', 'oak_planks', 'oak_planks', undefined, 'stick', undefined, undefined, 'stick', undefined]))
-  for (const grid of [logGrid, logGrid, logGrid, tableGrid, stickGrid]) {
+  for (const grid of [...logs.map(plankGrid), tableGrid, stickGrid]) {
     const outcome = yield* craftHeadless(runtime, stores, { _tag: 'Craft', grid })
     const current = yield* runtime.observe
     const health = (yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints

@@ -3,6 +3,7 @@ import { PlayerStorageSnapshotSchema, isNight, timeOfDay } from '@nerima-games/m
 import type { ChunkStoreApi } from '@nerima-games/mc-worldgen'
 import { Effect, Option, Ref, Result } from 'effect'
 import type { HeadlessRuntime } from '../../src/headless/runtime.js'
+import { isLog, LOG_TYPES } from '../../src/autopilot/logs.js'
 import { dayPhase } from '../../src/domain/day-night.js'
 import { GAMEPLAY_ENTITIES_OWNER_ID, GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../../src/stages/gameplay-owner-registrations.js'
 import { drainGameplayEntityStageFaults, resolveTargetedBlock } from '../../src/stages/registration-core.js'
@@ -21,7 +22,7 @@ export const exploreForFirstLog = (runtime: HeadlessRuntime, store: ChunkStoreAp
     let mining = false
     if (step > 0 && Option.isSome(target)) {
       const reading = yield* store.getBlock(blockPosition(BlockAxis(target.value.position.x), BlockAxis(target.value.position.y), BlockAxis(target.value.position.z)))
-      mining = reading._tag === 'Block' && Result.getOrThrow(blockTypeOfId(reading.block)) === 'oak_log'
+      mining = reading._tag === 'Block' && isLog(Result.getOrThrow(blockTypeOfId(reading.block)))
       if (mining) yield* takeMined(runtime, target.value.position)
     }
     const yaw = mining || step === 0 || step % 20 !== 0 ? before.pose.yawRadians : before.pose.yawRadians + Math.PI / 4
@@ -37,7 +38,7 @@ export const exploreForFirstLog = (runtime: HeadlessRuntime, store: ChunkStoreAp
       break
     }
     const storage = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)
-    if (countPlayerStorageItem(storage.state, 'oak_log') >= targetCount) {
+    if (LOG_TYPES.reduce((sum, log) => sum + countPlayerStorageItem(storage.state, log), 0) >= targetCount) {
       firstLog = { status: 'observed', value: after.tick }
       break
     }
