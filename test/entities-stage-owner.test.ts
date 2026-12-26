@@ -2952,6 +2952,22 @@ describe('entities stage owner-backed MobSimulation', () => {
     expect(roster.state.entities.find(({ id }) => id === wet.id)?.behaviour).toMatchObject({ squidDryTicks: 0 })
   })
 
+  it('damages a squid that has been out of water for 300 ticks', async () => {
+    const squid: MobEntity = {
+      id: EntityId('test:dry-squid'), kind: EntityKind('squid'),
+      feetPosition: position(PositionAxis(8), PositionAxis(64), PositionAxis(4)),
+      healthPoints: EntityHealthPoints(10), dimension: 'overworld',
+      behaviour: { ...initialEcosystemMobState(), squidDryTicks: NonNegativeTickCount(299) },
+    }
+    const harness = await Effect.runPromise(makeHarness({ entity: squid }))
+
+    await harness.run(makeDeltaTimeSecs(0.05))
+
+    const roster = await Effect.runPromise(strictRoster(harness.coordinator))
+    const remaining = roster.state.entities.find(({ id }) => id === squid.id)
+    expect(remaining === undefined ? 0 : remaining.healthPoints).toBeLessThan(10)
+  })
+
   it('keeps undead protected when their chunk and skylight are unavailable', async () => {
     const lightReads: Array<Readonly<{ x: number; y: number; z: number }>> = []
     const skeleton: MobEntity = {
