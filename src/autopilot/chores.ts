@@ -8,6 +8,7 @@ import { BlockAxis, NonNegativeTickCount, PositionAxis, SimulationTick, StackCou
 import { VANILLA_FUEL_RULES, VANILLA_SMELTING_RECIPES, craftGrid } from '@nerima-games/mc-sim'
 import { EntityKind } from '@nerima-games/mc-sim'
 import { Array as Arr, Brand, Option, Result } from 'effect'
+import { struckBy } from './aim.js'
 import { decideAutopilot, startAutopilot, type AutopilotDecision, type AutopilotMemory, type AutopilotObjective } from './decide.js'
 import { FILL, HEADINGS, PICKAXE_STONES, fillStep, oppositeHeading, pickaxesWorn, stairStep, tunnelStep, type Heading } from './dig.js'
 import { COMPANY_DISTANCE, ExplorationCount, ExplorationDistance, ExplorationKey, resumeProgress, type AutopilotExploration } from './explore.js'
@@ -77,6 +78,12 @@ const BACK_STEPS = 4
 const CELL_CLEARANCE = 0.8
 /** Actions spent on getting away up a staircase; one already cut takes a single action a step. */
 const RETREAT_ACTIONS = 12
+/** With fewer free slots than this there may be no room for what is made or picked up next, and tidying stops at the second. */
+const CROWDED_SLOTS = 4
+const TIDY_SLOTS = 8
+/** Kept of all that gaps are closed with, and of the stone that tools and furnaces are made of. */
+const FILL_KEPT = 128
+const COBBLESTONE_KEPT = 64
 
 const planksGrid = Result.getOrThrow(craftGrid(1, 1, ['oak_log']))
 const tableGrid = Result.getOrThrow(craftGrid(2, 2, ['oak_planks', 'oak_planks', 'oak_planks', 'oak_planks']))
@@ -155,6 +162,12 @@ export const resumeElement = (interrupted: AutopilotMemory, detour: AutopilotMem
   if (held === undefined || detour.exploration === undefined) return { ...detour, objective: interrupted.objective }
   const { visited, stairs, lowest, tunnel, quarry } = held
   return { ...detour, objective: interrupted.objective, exploration: { ...detour.exploration, visited, ...(stairs === undefined ? {} : { stairs }), ...(lowest === undefined ? {} : { lowest }), ...(tunnel === undefined ? {} : { tunnel }), ...(quarry === undefined ? {} : { quarry }) } }
+}
+
+/** An errand leads away from the hole that was being dug: of what was known there, only the ground covered is still of use. */
+export const resumeElsewhere = (interrupted: AutopilotMemory, errand: AutopilotMemory): AutopilotMemory => {
+  if (interrupted.exploration === undefined || errand.exploration === undefined) return { ...errand, objective: interrupted.objective }
+  return { ...errand, objective: interrupted.objective, exploration: { ...errand.exploration, visited: interrupted.exploration.visited } }
 }
 
 /**
@@ -286,6 +299,30 @@ export const decideEat: Chore = (memory, observation) => {
   const meal = mealIn(observation)
   if (meal === undefined || observation.vitals.hungerPoints >= FED_HUNGER) return { _tag: 'Finished', memory }
   return holding(memory, observation, meal) ?? continueWith(memory, { _tag: 'UseItem' })
+}
+
+const freeSlots = (observation: AutopilotObservation): number => observation.storage.inventory.slots.filter((slot) => slot === undefined).length
+
+/** The slot of the smallest stack there is more than enough without, of nothing but what gaps are closed with. */
+const surplusSlot = (observation: AutopilotObservation): number | undefined => {
+  const slots = observation.storage.inventory.slots
+  const total = FILL.reduce((sum, item) => sum + count(observation, item), 0)
+  for (const item of FILL) {
+    const spare = Math.min(total - FILL_KEPT, item === 'cobblestone' ? count(observation, item) - COBBLESTONE_KEPT : total)
+    const smallest = slots.flatMap((slot, slotIndex) => slot?.item === item && slot.count <= spare ? [{ slotIndex, size: slot.count }] : []).sort((a, b) => a.size - b.size)[0]
+    if (smallest !== undefined) return smallest.slotIndex
+  }
+  return undefined
+}
+
+/** Whether the pack is nearly full and has something in it to throw away. */
+export const isCrowded = (observation: AutopilotObservation): boolean => freeSlots(observation) < CROWDED_SLOTS && surplusSlot(observation) !== undefined
+
+/** Throw away stone and the like there is more than enough of, until there is room again. */
+export const decideTidy: Chore = (memory, observation, lastOutcome) => {
+  if (lastOutcome !== undefined && lastOutcome._tag !== 'Completed') return { _tag: 'GaveUp', memory, reason: 'ActionFailed', outcome: lastOutcome }
+  const slotIndex = freeSlots(observation) >= TIDY_SLOTS ? undefined : surplusSlot(observation)
+  return slotIndex === undefined ? { _tag: 'Finished', memory } : continueWith(memory, { _tag: 'Drop', location: { _tag: 'Inventory', slotIndex } })
 }
 
 /**
@@ -450,14 +487,26 @@ export const nearestThreat = (observation: AutopilotObservation, threats: Readon
     .sort((a, b) => away(a) - away(b))[0]
 }
 
-/** The nearest of the kinds given that stands within a blow of the player, on about the same level. */
-export const attackerInReach = (observation: AutopilotObservation, attackers: ReadonlyArray<EntityKind>): Entity | undefined => {
-  const level = observation.entities.filter((entity) => Math.abs(entity.position.y - observation.pose.feetPosition.y) <= STRIKE_DISTANCE)
-  return nearestThreat({ ...observation, entities: level, distant: { blocks: [], entities: [] } }, attackers, STRIKE_DISTANCE)
-}
+/** Within a blow of the player, on about the same level. */
+const isInReach = ({ pose: { feetPosition: feet } }: AutopilotObservation, { position: at }: Entity): boolean =>
+  Math.abs(at.y - feet.y) <= STRIKE_DISTANCE && Math.hypot(at.x - feet.x, at.z - feet.z) <= STRIKE_DISTANCE
+
+/** The nearest of the kinds given that is within a blow of the player. */
+export const attackerInReach = (observation: AutopilotObservation, attackers: ReadonlyArray<EntityKind>): Entity | undefined =>
+  nearestThreat({ ...observation, entities: observation.entities.filter((entity) => isInReach(observation, entity)), distant: { blocks: [], entities: [] } }, attackers, STRIKE_DISTANCE)
 
 /** Whether there is a sword to strike with. */
 export const isArmed = (observation: AutopilotObservation): boolean => SWORDS.some((item) => count(observation, item) > 0)
+
+/** The attacker to aim at: the nearest that is not covered, or whichever covers it. */
+const attackerToStrike = (observation: AutopilotObservation, attackers: ReadonlyArray<EntityKind>): Entity | undefined => {
+  const feet = observation.pose.feetPosition
+  const away = ({ position: at }: Entity) => Math.hypot(at.x - feet.x, at.z - feet.z)
+  const inReach = observation.entities.filter((entity) => attackers.includes(entity.kind) && isInReach(observation, entity)).sort((a, b) => away(a) - away(b))
+  // One whose feet are out of sight is only seen among the distant.
+  const seen = [...observation.entities, ...(observation.distant?.entities ?? []).filter(({ id }) => !observation.entities.some((near) => near.id === id))]
+  return inReach.map((entity) => struckBy(observation.pose, seen, entity)).find((struck) => struck !== undefined && attackers.includes(struck.kind)) ?? inReach[0]
+}
 
 /** Strike the nearest attacker once, with the best sword in hand; whether to strike again is for the run to say. */
 export const decideStrike = (attackers: ReadonlyArray<EntityKind>): Chore => {
@@ -465,7 +514,7 @@ export const decideStrike = (attackers: ReadonlyArray<EntityKind>): Chore => {
   return (memory, observation, lastOutcome) => {
     if (lastOutcome !== undefined && lastOutcome._tag !== 'Completed') return { _tag: 'GaveUp', memory, reason: 'SearchExhausted' }
     if (struck) return { _tag: 'Finished', memory }
-    const attacker = attackerInReach(observation, attackers)
+    const attacker = attackerToStrike(observation, attackers)
     if (attacker === undefined) return { _tag: 'Finished', memory }
     const sword = SWORDS.find((item) => count(observation, item) > 0)
     const select = sword === undefined ? undefined : holding(memory, observation, sword)

@@ -51,7 +51,8 @@ import {
   type Slot,
   makeReplicatedOwnerId,
 } from '@nerima-games/mc-sim'
-import { BOW_TARGET_CENTER_Y_OFFSET, shotTarget } from '../src/domain/interactions/bow-shot'
+import { shotTarget } from '../src/domain/interactions/bow-shot'
+import { entityHitboxDimensionsOf } from '../src/domain/entities/entity-dimensions'
 import { BOW_FULL_CHARGE_SECS, BOW_MIN_CHARGE_SECS } from '../src/domain/interactions/draw-bow'
 import {
   ENDER_DRAGON_DEATH_XP,
@@ -63,6 +64,7 @@ import {
   BREWING_FUEL_CHARGES,
   BREWING_TIME_SECS,
   durability as makeDurability,
+  durabilityForItem,
   equipmentItem as makeEquipmentItem,
   itemStack as makeItemStack,
   makeTimeService,
@@ -572,6 +574,38 @@ const builtStagesInWorld = (
     }
   })
 
+/** Wear four iron pieces that all carry Protection IV: 16 points, so 64% less damage. */
+const wearProtectionFour = (commit: GameplayStageCommitServices) =>
+  Effect.gen(function* () {
+    const piece = (item: 'iron_helmet' | 'iron_chestplate' | 'iron_leggings' | 'iron_boots') =>
+      equipmentItem(Result.getOrThrow(makeItemStack(item, 1, {
+        components: Result.getOrThrow(itemComponents(item, {
+          enchantments: Result.getOrThrow(enchantmentsComponent({ 'minecraft:protection': 4 })),
+        })),
+      })), durabilityForItem(item))
+    const before = yield* commit.coordinator.snapshot(commit.playerStorageOwnerId, PlayerStorageSnapshotSchema)
+    yield* commit.coordinator.commit({
+      expectedRevision: before.revision,
+      expectedDimensions: [],
+      changes: [{
+        ownerId: commit.playerStorageOwnerId,
+        state: {
+          ...before.state,
+          equipment: {
+            ...before.state.equipment,
+            slots: {
+              ...before.state.equipment.slots,
+              head: piece('iron_helmet'),
+              chest: piece('iron_chestplate'),
+              legs: piece('iron_leggings'),
+              feet: piece('iron_boots'),
+            },
+          },
+        },
+      }],
+    })
+  })
+
 const allAfterEdges = (stages: ReadonlyArray<StageRegistration>): ReadonlyArray<string> =>
   stages.flatMap((stage) => [...(stage.after ?? [])])
 
@@ -795,6 +829,60 @@ describe('fire lifecycle stage integration', () => {
         }),
       ])
     }),
+  )
+
+  it.effect('burns a player who stands in fire that no gameplay rule lit', () =>
+    Effect.gen(function* () {
+      const { state, store, stages } = yield* builtStages
+      // The double player's feet are in this cell, and the lifecycle knows no fire.
+      const position = fixtureBlockPosition(0, 64, 0)
+      yield* store.api.setBlock(position, FIRE)
+      const fireStage = stages.find((stage) => stage.id === GAMEPLAY_STAGE_IDS.fire)!
+      const run = fireStage.run(DeltaTimeSecs(FIRE_TICK_INTERVAL_SECS)).pipe(Effect.provide(FrameServicesLayer))
+
+      yield* run
+      expect((yield* drainPlayerDamages(state)).map(({ damage }) => damage)).toStrictEqual([
+        { amount: 1, cause: 'in_fire' },
+      ])
+      const lifecycle = yield* Ref.get(state.fireLifecycle)
+      expect(lifecycle.fires).toStrictEqual([])
+      expect(lifecycle.burningActors).toMatchObject([{ id: 'player', position }])
+      expect(yield* store.blockAt(position)).toBe(FIRE)
+    }),
+  )
+
+  it.effect.each([
+    { change: 'the fire appears in the next frame', offsetX: 0, dimension: 'overworld' as const },
+    { change: 'the player moves to another cell', offsetX: 1, dimension: 'overworld' as const },
+    { change: 'the player changes dimension', offsetX: 0, dimension: 'nether' as const },
+  ])('reads the cell again for placed fire when $change', ({ change, offsetX, dimension }) =>
+    Effect.gen(function* () {
+      const { state, store, commit, stages } = yield* builtStages
+      const stage = (id: StageId) =>
+        stages.find((candidate) => candidate.id === id)!.run(DeltaTimeSecs(FIRE_TICK_INTERVAL_SECS))
+      // The portal step sees no fire at the player's feet.
+      yield* stage(GAMEPLAY_STAGE_IDS.interactions)
+      if (change === 'the fire appears in the next frame') yield* stage(GAMEPLAY_STAGE_IDS.fire)
+      expect(yield* drainPlayerDamages(state)).toStrictEqual([])
+
+      const player = yield* commit.coordinator.snapshot(commit.playerOwnerId, PlayerServiceSnapshotSchema)
+      const feetPosition = {
+        ...player.state.pose.feetPosition,
+        x: PositionAxis(player.state.pose.feetPosition.x + offsetX),
+        dimension,
+      }
+      yield* commit.coordinator.commit({
+        expectedRevision: player.revision,
+        expectedDimensions: [],
+        changes: [{ ownerId: commit.playerOwnerId, state: { pose: { ...player.state.pose, feetPosition } } }],
+      })
+      yield* store.api.setBlock(fixtureBlockPosition(offsetX, 64, 0), FIRE)
+
+      yield* stage(GAMEPLAY_STAGE_IDS.fire)
+      expect((yield* drainPlayerDamages(state)).map(({ damage }) => damage)).toStrictEqual([
+        { amount: 1, cause: 'in_fire' },
+      ])
+    }).pipe(Effect.provide(FrameServicesLayer)),
   )
 
   it('commits fire entity damage from the registered owner once for bounded health values', async () => {
@@ -1561,6 +1649,154 @@ describe('stage behaviour', () => {
     }).pipe(Effect.provide(FrameServicesLayer)),
   )
 
+  describe('blocks a flow breaks', () => {
+    const TORCH = Option.getOrThrow(blockIdOf('torch'))
+    const DANDELION = Option.getOrThrow(blockIdOf('dandelion'))
+    const POTATO_CROP = Option.getOrThrow(blockIdOf('potato_crop'))
+    const LAVA = Option.getOrThrow(blockIdOf('lava'))
+    const origin = fixtureBlockPosition(0, 64, 0)
+    const beside = fixtureBlockPosition(1, 64, 0)
+    const floor: ReadonlyArray<readonly [BlockPosition, BlockId]> = [
+      [fixtureBlockPosition(0, 63, 0), STONE],
+      [fixtureBlockPosition(1, 63, 0), STONE],
+    ]
+    const droppedItems = (commit: GameplayStageCommitServices) =>
+      Effect.map(
+        commit.coordinator.snapshot(GAMEPLAY_DROPPED_ITEMS_OWNER_ID, DroppedItemOwnerSnapshotSchema),
+        ({ state }) => state.items,
+      )
+    const flow = (harness: Effect.Success<ReturnType<typeof builtStagesInWorld>>, kind: 'water' | 'lava') =>
+      Effect.gen(function* () {
+        const fluids = harness.stages.find((stage) => stage.id === GAMEPLAY_STAGE_IDS.fluids)!
+        yield* Ref.set(harness.state.fluidFrontier, [{ key: positionKey('0,64,0'), kind }])
+        // Lava only moves on every fourth tick.
+        yield* Ref.set(harness.state.tickCount, 3)
+        yield* fluids.run(DeltaTimeSecs(0.016)).pipe(Effect.provide(FrameServicesLayer))
+      })
+
+    it.effect('water washes a torch away and leaves it in the middle of the cell', () =>
+      Effect.gen(function* () {
+        const harness = yield* builtStagesInWorld(world([[origin, WATER], [beside, TORCH], ...floor]))
+        yield* flow(harness, 'water')
+
+        expect(yield* harness.store.blockAt(beside)).toBe(WATER)
+        expect(yield* droppedItems(harness.commit)).toMatchObject([{
+          feetPosition: { x: 1.5, y: 64.5, z: 0.5 },
+          dimension: 'overworld',
+          behaviour: { _tag: 'DroppedItem', item: 'torch', count: 1 },
+        }])
+        expect(yield* Ref.get(harness.state.rollSeed)).not.toBe(DEFAULT_ROLL_SEED)
+        expect(yield* Ref.get(harness.state.fluidFrontier)).toContainEqual({ key: '1,64,0', kind: 'water' })
+        expect(yield* Ref.get(harness.state.operationFailures)).toStrictEqual([])
+      }),
+    )
+
+    it.effect('water falls through a flower below and leaves the torch beside it', () =>
+      Effect.gen(function* () {
+        const below = fixtureBlockPosition(0, 63, 0)
+        const harness = yield* builtStagesInWorld(world([[origin, WATER], [below, DANDELION], [beside, TORCH]]))
+        yield* flow(harness, 'water')
+
+        expect(yield* harness.store.blockAt(below)).toBe(WATER)
+        expect(yield* harness.store.blockAt(beside)).toBe(TORCH)
+        expect((yield* droppedItems(harness.commit)).map(({ behaviour }) => behaviour))
+          .toMatchObject([{ item: 'dandelion', count: 1 }])
+      }),
+    )
+
+    for (const { kind, block, drops } of [
+      { kind: 'water', block: WATER, drops: ['potato'] },
+      { kind: 'lava', block: LAVA, drops: [] },
+    ] as const) {
+      it.effect(`${kind} breaks a ripe crop, forgets its growth, and drops ${drops.length === 0 ? 'nothing' : 'its harvest'}`, () =>
+        Effect.gen(function* () {
+          const elsewhere = { dimension: 'nether', position: beside, crop: 'potato_crop', growthSecs: 0 } as const
+          const harness = yield* builtStagesInWorld(
+            world([[origin, block], [beside, POTATO_CROP], ...floor]),
+            ['0,0'],
+            { crops: [
+              { dimension: 'overworld', position: beside, crop: 'potato_crop', growthSecs: POTATO_MATURITY_SECS },
+              elsewhere,
+            ] },
+          )
+          yield* flow(harness, kind)
+
+          expect(yield* harness.store.blockAt(beside)).toBe(block)
+          expect((yield* harness.commit.coordinator.snapshot(GAMEPLAY_CROPS_OWNER_ID, CropSnapshotSchema)).state.crops)
+            .toStrictEqual([elsewhere])
+          const dropped = (yield* droppedItems(harness.commit)).map(({ behaviour }) => behaviour)
+          expect(dropped.map(({ item }) => item)).toStrictEqual(drops)
+          // An unripe or unrecorded potato would drop exactly one.
+          for (const { count } of dropped) expect(count).toBeGreaterThan(1)
+        }),
+      )
+    }
+
+    it.effect('washes a block without a crop owner', () =>
+      Effect.gen(function* () {
+        const harness = yield* builtStagesInWorld(
+          world([[origin, WATER], [beside, TORCH], ...floor]),
+          undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+          { cropOwnerId: undefined },
+        )
+        yield* flow(harness, 'water')
+
+        expect(yield* harness.store.blockAt(beside)).toBe(WATER)
+        expect(yield* droppedItems(harness.commit)).toHaveLength(1)
+      }),
+    )
+
+    it.effect('still flows, and reports the lost item, without a dropped-item owner', () =>
+      Effect.gen(function* () {
+        const harness = yield* builtStagesInWorld(
+          world([[origin, WATER], [beside, TORCH], ...floor]),
+          undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+          { droppedItemsOwnerId: undefined },
+        )
+        yield* flow(harness, 'water')
+
+        expect(yield* harness.store.blockAt(beside)).toBe(WATER)
+        expect(yield* Ref.get(harness.state.unsupportedOperations)).toStrictEqual([
+          { _tag: 'Unsupported', action: 'WashBlock', reason: 'OwnerRegistrationUnavailable' },
+        ])
+      }),
+    )
+
+    it.effect('keeps the block and tries again when the dropped-item owner cannot be read', () =>
+      Effect.gen(function* () {
+        const harness = yield* builtStagesInWorld(world([[origin, WATER], [beside, TORCH], ...floor]))
+        yield* Ref.set(harness.failSnapshotOwnerId, GAMEPLAY_DROPPED_ITEMS_OWNER_ID)
+        yield* flow(harness, 'water')
+
+        expect(yield* harness.store.blockAt(beside)).toBe(TORCH)
+        expect(yield* Ref.get(harness.state.rollSeed)).toBe(DEFAULT_ROLL_SEED)
+        expect(yield* Ref.get(harness.state.fluidFrontier)).toStrictEqual([{ key: '0,64,0', kind: 'water', deferred: 1 }])
+        expect(yield* Ref.get(harness.state.operationFailures)).toMatchObject([
+          { _tag: 'Failed', operation: 'CandidateBuild', subject: 'Fluid' },
+        ])
+      }),
+    )
+
+    it.effect('keeps the block and reports a commit that no retry can fix', () =>
+      Effect.gen(function* () {
+        const harness = yield* builtStagesInWorld(
+          world([[origin, WATER], [beside, TORCH], ...floor]),
+          ['0,0', '-1,0', '0,-1'],
+        )
+        yield* Ref.set(harness.rejectCommits, true)
+        yield* flow(harness, 'water')
+
+        expect(yield* harness.store.blockAt(beside)).toBe(TORCH)
+        expect(yield* droppedItems(harness.commit)).toStrictEqual([])
+        expect(yield* Ref.get(harness.state.rollSeed)).toBe(DEFAULT_ROLL_SEED)
+        expect(yield* Ref.get(harness.state.fluidFrontier)).toStrictEqual([])
+        expect(yield* Ref.get(harness.state.operationFailures)).toStrictEqual([
+          { _tag: 'Failed', operation: 'WorldCommit', subject: 'Fluid', error: expect.any(WorldCommitEmptyRequest) },
+        ])
+      }),
+    )
+  })
+
   it.effect('an unloaded chunk boundary defers a source finitely and never writes outside the loaded set', () =>
     Effect.gen(function* () {
       const origin = fixtureBlockPosition(15, 64, 0)
@@ -1863,7 +2099,7 @@ describe('stage behaviour', () => {
       expect(results[0]).toStrictEqual({
         requestId: 'hit',
         success: true,
-        target: { id: target.id, distance: 2 },
+        target: { id: target.id, distance: 1.7 },
       })
       expect(results[1]).toStrictEqual({ requestId: 'weak-follow-up', success: false })
       expect(yield* drainMeleeAttackResults(state)).toStrictEqual([])
@@ -1878,7 +2114,7 @@ describe('stage behaviour', () => {
       const target = {
         id: EntityId('melee-zero-damage-target'),
         kind: CREEPER_KIND,
-        feetPosition: fixturePosition(0, 64 - BOW_TARGET_CENTER_Y_OFFSET, 2),
+        feetPosition: fixturePosition(0, 64 - 0.9, 2),
         healthPoints: EntityHealthPoints(20),
       }
       const harness = yield* builtStagesInWorld(
@@ -2052,7 +2288,7 @@ describe('stage behaviour', () => {
         const entity = {
           id: EntityId(`melee-death-${fixture.kind}`),
           kind: EntityKind(fixture.kind),
-          feetPosition: fixturePosition(0, 64.72, -2),
+          feetPosition: fixturePosition(0, 65.62 - entityHitboxDimensionsOf(EntityKind(fixture.kind)).height / 2, -2),
           healthPoints: EntityHealthPoints(1),
         }
         const { state, commit, stages } = yield* builtStagesInWorld(
@@ -2172,7 +2408,7 @@ describe('stage behaviour', () => {
           {
             id: EntityId('target-behind-wall'),
             kind: EntityKind('creeper'),
-            feetPosition: fixturePosition(0, 64 - BOW_TARGET_CENTER_Y_OFFSET, 10 ),
+            feetPosition: fixturePosition(0, 64 - 0.9, 10 ),
             healthPoints: EntityHealthPoints(20),
             behaviour: undefined,
           },
@@ -2181,7 +2417,7 @@ describe('stage behaviour', () => {
       }
       const targetEntity = target.entities[0]!
       expect(shotTarget(
-        [{ id: targetEntity.id, feetPosition: targetEntity.feetPosition }],
+        [{ id: targetEntity.id, kind: targetEntity.kind, feetPosition: targetEntity.feetPosition }],
         fixturePosition(0, 64, 0),
         0,
         0,
@@ -2217,7 +2453,7 @@ describe('stage behaviour', () => {
         entities: [{
           id: EntityId('target-behind-unregistered-block'),
           kind: EntityKind('creeper'),
-          feetPosition: fixturePosition(0, 64 - BOW_TARGET_CENTER_Y_OFFSET, 10),
+          feetPosition: fixturePosition(0, 64 - 0.9, 10),
           healthPoints: EntityHealthPoints(20),
           behaviour: undefined,
         }],
@@ -2261,7 +2497,7 @@ describe('stage behaviour', () => {
           {
             id: EntityId('target-beyond-resident-chunk'),
             kind: EntityKind('creeper'),
-            feetPosition: fixturePosition(0, 64 - BOW_TARGET_CENTER_Y_OFFSET, 20),
+            feetPosition: fixturePosition(0, 64 - 0.9, 20),
             healthPoints: EntityHealthPoints(20),
             behaviour: undefined,
           },
@@ -2270,7 +2506,7 @@ describe('stage behaviour', () => {
       }
       const targetEntity = target.entities[0]!
       expect(shotTarget(
-        [{ id: targetEntity.id, feetPosition: targetEntity.feetPosition }],
+        [{ id: targetEntity.id, kind: targetEntity.kind, feetPosition: targetEntity.feetPosition }],
         fixturePosition(0, 64, 0),
         0,
         0,
@@ -2308,7 +2544,7 @@ describe('stage behaviour', () => {
       const target = {
         id: EntityId('bow-overflow-target'),
         kind: CREEPER_KIND,
-        feetPosition: fixturePosition(0, 64 - BOW_TARGET_CENTER_Y_OFFSET, 2),
+        feetPosition: fixturePosition(0, 64 - 0.9, 2),
         healthPoints: EntityHealthPoints(20),
       }
       const harness = yield* builtStagesInWorld(
@@ -2350,7 +2586,7 @@ describe('stage behaviour', () => {
       const target = {
         id: EntityId('bow-overflow-target'),
         kind: CREEPER_KIND,
-        feetPosition: fixturePosition(0, 64 - BOW_TARGET_CENTER_Y_OFFSET, 2),
+        feetPosition: fixturePosition(0, 64 - 0.9, 2),
         healthPoints: EntityHealthPoints(20),
       }
       const harness = yield* builtStagesInWorld(
@@ -2975,6 +3211,71 @@ describe('the module contract has caught up with this file’s shape', () => {
       expect(vitals.state.vitals.healthPoints).toBe(19)
       expect(status.state.effects.map(({ type }) => type)).toStrictEqual(['wither'])
       expect(yield* Ref.get(state.operationFailures)).toStrictEqual([])
+    }),
+  )
+
+  it.effect('names wither as the cause when the effect kills', () =>
+    Effect.gen(function* () {
+      const { state, stages, commit } = yield* builtStagesInWorld(world([]))
+      const interactions = stages.find((stage) => stage.id === GAMEPLAY_STAGE_IDS.interactions)!
+      const before = yield* commit.coordinator.snapshot(GAMEPLAY_VITALS_OWNER_ID, ExperienceOrbVitalsOwnerSnapshotSchema)
+      yield* commit.coordinator.commit({
+        expectedRevision: before.revision,
+        expectedDimensions: [],
+        changes: [{
+          ownerId: GAMEPLAY_VITALS_OWNER_ID,
+          state: { vitals: { ...before.state.vitals, healthPoints: EntityHealthPoints(1) } },
+        }],
+      })
+
+      yield* requestStatusEffect(state, { type: 'wither', durationSecs: 3, amplifier: 0 })
+      yield* interactions.run(DeltaTimeSecs(2)).pipe(Effect.provide(FrameServicesLayer))
+
+      const after = yield* commit.coordinator.snapshot(GAMEPLAY_VITALS_OWNER_ID, ExperienceOrbVitalsOwnerSnapshotSchema)
+      expect(after.state.vitals).toMatchObject({ healthPoints: 0, lastDamageCause: 'wither' })
+    }),
+  )
+
+  for (const { type, durationSecs, dealt } of [
+    { type: 'poison', durationSecs: 2, dealt: 1 },
+    { type: 'wither', durationSecs: 3, dealt: 1 },
+    { type: 'instant_damage', durationSecs: 0, dealt: 6 },
+  ] as const) {
+    it.effect(`reduces ${type} damage by Protection but not by armour points`, () =>
+      Effect.gen(function* () {
+        const { state, stages, commit } = yield* builtStagesInWorld(world([]))
+        const interactions = stages.find((stage) => stage.id === GAMEPLAY_STAGE_IDS.interactions)!
+        yield* wearProtectionFour(commit)
+
+        yield* requestStatusEffect(state, { type, durationSecs, amplifier: 0 })
+        yield* interactions.run(DeltaTimeSecs(2)).pipe(Effect.provide(FrameServicesLayer))
+
+        const { vitals } = (yield* commit.coordinator.snapshot(
+          GAMEPLAY_VITALS_OWNER_ID,
+          ExperienceOrbVitalsOwnerSnapshotSchema,
+        )).state
+        expect(vitals.healthPoints).toBeCloseTo(20 - dealt * (1 - 16 / 25), 10)
+      }),
+    )
+  }
+
+  it.effect('leaves vitals and effects alone when the armour cannot be read', () =>
+    Effect.gen(function* () {
+      const harness = yield* builtStagesInWorld(world([]))
+      const interactions = harness.stages.find((stage) => stage.id === GAMEPLAY_STAGE_IDS.interactions)!
+      yield* requestStatusEffect(harness.state, { type: 'instant_damage', durationSecs: 0 })
+      yield* Ref.set(harness.failSnapshotOwnerId, GAMEPLAY_PLAYER_STORAGE_OWNER_ID)
+      yield* interactions.run(DeltaTimeSecs(0)).pipe(Effect.provide(FrameServicesLayer))
+
+      const vitals = yield* harness.commit.coordinator.snapshot(
+        GAMEPLAY_VITALS_OWNER_ID,
+        ExperienceOrbVitalsOwnerSnapshotSchema,
+      )
+      expect(vitals.state.vitals.healthPoints).toBe(20)
+      expect(yield* Ref.get(harness.state.pendingStatusEffects)).toHaveLength(1)
+      expect(yield* Ref.get(harness.state.operationFailures)).toContainEqual(
+        expect.objectContaining({ _tag: 'Failed', operation: 'OwnerSnapshot', subject: 'Vitals' }),
+      )
     }),
   )
 
@@ -6279,6 +6580,28 @@ describe('EnderPearl uses the public enqueue route and commits registered owners
     ), { numRuns: 8 })
   })
 
+  it.effect('reduces the landing damage by Protection and Resistance, not by armour points', () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness()
+      yield* wearProtectionFour(harness.commit)
+      yield* requestStatusEffect(harness.state, { type: 'resistance', durationSecs: 10, amplifier: 0 })
+      const interactions = harness.stages.find((stage) => stage.id === GAMEPLAY_STAGE_IDS.interactions)!
+      yield* interactions.run(DeltaTimeSecs(0)).pipe(Effect.provide(FrameServicesLayer))
+      yield* enqueuePearl(harness.state, 4, 'protected-pearl')
+      yield* interactions.run(DeltaTimeSecs(0)).pipe(Effect.provide(FrameServicesLayer))
+
+      const expected = 5 * 0.8 * (1 - 16 / 25)
+      const [outcome] = yield* Ref.get(harness.state.enderPearlOutcomes)
+      expect(outcome?.damage?.cause).toBe('ender_pearl')
+      expect(outcome?.damage?.amount).toBeCloseTo(expected, 10)
+      const vitals = yield* harness.commit.coordinator.snapshot(
+        GAMEPLAY_VITALS_OWNER_ID,
+        ExperienceOrbVitalsOwnerSnapshotSchema,
+      )
+      expect(vitals.state.vitals.healthPoints).toBeCloseTo(20 - expected, 10)
+    }),
+  )
+
   it('leaves all owners, revision, seed, results, and events untouched on rejection, then retries the queued throw', async () => {
     await FastCheck.assert(FastCheck.asyncProperty(
       FastCheck.constantFrom<number | undefined>(undefined, 0, 24),
@@ -9252,7 +9575,7 @@ describe('interaction stages surface owner snapshot failures and preserve retrya
       const target = {
         id: EntityId('melee-player-snapshot-target'),
         kind: CREEPER_KIND,
-        feetPosition: fixturePosition(0, 64 - BOW_TARGET_CENTER_Y_OFFSET, 2),
+        feetPosition: fixturePosition(0, 64 - 0.9, 2),
         healthPoints: EntityHealthPoints(20),
       }
       const harness = yield* builtStagesInWorld(

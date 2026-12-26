@@ -11,6 +11,7 @@ permissions:
 
 jobs:
   sections:
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -118,7 +119,6 @@ jobs:
           exit $types
 
   mutants:
-    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -149,10 +149,9 @@ jobs:
 
       - name: Check
         run: |
-          node scripts/gr3-e-mutants.mjs ${{ matrix.shard }}/3 v9-,v4r-,v8-,v7-i,v7-j,v7-k
+          node scripts/gr3-e-mutants.mjs ${{ matrix.shard }}/3 vo-,v9-x,v9-y
 
   look:
-    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -179,17 +178,16 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - if: always()
-        name: Going on hurt, or hiding first
+        name: Going for food hurt, or hiding first
         run: |
           status=0
-          GR3E_HIDE=0 pnpm exec vitest run test/gr3e-hide.test.ts --testTimeout=600000 --disable-console-intercept &
-          pnpm exec vitest run test/gr3e-hide.test.ts --testTimeout=600000 --disable-console-intercept > with.log 2>&1 || status=1
+          GR3E_HUNT=hide pnpm exec vitest run test/gr3e-hunt.test.ts --testTimeout=600000 --disable-console-intercept > hide.log 2>&1 &
+          pnpm exec vitest run test/gr3e-hunt.test.ts --testTimeout=600000 --disable-console-intercept || status=1
           wait $! || status=1
-          cat with.log
+          cat hide.log
           exit $status
 
   autopilot-tests:
-    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -218,3 +216,36 @@ jobs:
       - name: Check
         run: |
           pnpm exec vitest run --testTimeout=60000 test/autopilot test/headless-streaming.test.ts test/headless-end.test.ts --coverage --coverage.include='src/autopilot/**/*.ts' --coverage.include='src/headless/end.ts' --coverage.include='src/headless/inventory-move.ts' --coverage.include='src/domain/end-portal-travel.ts' --coverage.reporter=text --coverage.reportOnFailure
+
+  before:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+          cache: "pnpm"
+
+      - name: Install dependencies
+        run: |
+          pnpm config set --location=global //npm.pkg.github.com/:_authToken "$NODE_AUTH_TOKEN"
+          pnpm install --frozen-lockfile
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # The new tests against the bot as it was: this step has to report failures.
+      - name: Check
+        run: |
+          rm -rf src apps
+          git checkout 97d81903 -- src apps
+          ! pnpm exec vitest run --testTimeout=60000 test/autopilot/mishaps.test.ts test/autopilot/decisions.test.ts test/autopilot/inventory-move.test.ts

@@ -59,7 +59,7 @@ export const runProgressionBot = (runtime: HeadlessRuntime, stores: ChunkStoreRe
       ...(end.dragon === undefined ? [] : [{ id: EntityId(end.dragon.id), kind: EntityKind('ender_dragon'), at: end.dragon.position, dimension: 'end' as const }]),
     ], (entity) => Effect.map(Schema.decodeUnknownEffect(WorldPositionSchema)({ ...entity.at, dimension: entity.dimension }), (position) => ({ id: entity.id, kind: entity.kind, position })))
     const entities = [
-      ...(yield* Effect.forEach(roster.state.entities, (entity) => Effect.map(Schema.decodeUnknownEffect(WorldPositionSchema)({ ...entity.feetPosition, dimension: entity.dimension }), (position) => ({ id: entity.id, kind: entity.kind, position })))),
+      ...(yield* Effect.forEach(roster.state.entities, (entity) => Effect.map(Schema.decodeUnknownEffect(WorldPositionSchema)({ ...entity.feetPosition, dimension: entity.dimension }), (position) => ({ id: entity.id, kind: entity.kind, position, behaviour: entity.behaviour })))),
       ...endEntities,
     ]
     const getBlock = stores.forDimension(player.state.pose.feetPosition.dimension).getBlock

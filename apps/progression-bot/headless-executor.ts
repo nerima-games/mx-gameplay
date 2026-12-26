@@ -13,6 +13,7 @@ import { takeMined } from '../../scripts/balance/take-mined.js'
 import { executeCraftSmelt } from './craft-smelt.js'
 import { placeHeadless } from './place.js'
 import { attackHeadless } from './attack.js'
+import { dropHeadless } from './drop.js'
 import { watchForBlows } from './blows.js'
 import { eatHeadless } from './food.js'
 import { useBlockHeadless } from './use-block.js'
@@ -40,6 +41,11 @@ export const executeHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegi
     const equipped = yield* equipHeadless(runtime, intent.location)
     if (equipped._tag === 'Equipped') return { _tag: 'Completed' } as const
     return equipped._tag === 'Failed' ? { _tag: 'Failed', reason: 'Unavailable', cause: equipped.cause } as const : { _tag: 'Failed', reason: 'Unavailable' } as const
+  }
+  if (intent._tag === 'Drop') {
+    const dropped = yield* dropHeadless(runtime, intent.location)
+    if (dropped._tag === 'Completed') state.select(dropped.selected ?? intent.location)
+    return dropped
   }
   if (intent._tag === 'Craft' || intent._tag === 'Smelt') return yield* executeCraftSmelt(runtime, stores, intent)
   if (intent._tag === 'Place') return yield* placeHeadless(runtime, stores, intent, state.selected())

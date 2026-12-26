@@ -37,7 +37,7 @@
  * is a mechanism.
  */
 
-import type { BlockPositionKey } from '@nerima-games/mc-kernel'
+import type { BlockId, BlockPositionKey } from '@nerima-games/mc-kernel'
 import type { BlockStateValues, Dimension } from '@nerima-games/mc-worldgen'
 import { Array as Arr, Option, Result } from 'effect'
 
@@ -64,6 +64,8 @@ export type FluidCell = {
 
 export type FluidProbeState =
   | 'air'
+  /** A block a flow breaks and takes the place of. */
+  | 'washable'
   | 'blocked'
   | 'same-fluid'
   | 'opposite-fluid'
@@ -78,7 +80,12 @@ export type FluidProbe =
     }
   | {
       readonly key: BlockPositionKey
-      readonly state: Exclude<FluidProbeState, 'same-fluid' | 'opposite-fluid'>
+      readonly state: 'washable'
+      readonly block: BlockId
+    }
+  | {
+      readonly key: BlockPositionKey
+      readonly state: Exclude<FluidProbeState, 'same-fluid' | 'opposite-fluid' | 'washable'>
     }
 
 export type FluidChange =
@@ -142,6 +149,8 @@ const isFluidSupported = (
   (level < FALLING_FLUID_LEVEL &&
     horizontal.some((probe) => probe.state === 'same-fluid' && fluidFlowDepth(probe.level) < level))
 
+const isOpenToFlow = ({ state }: FluidProbe): boolean => state === 'air' || state === 'washable'
+
 /** Decide one cell's propagation without performing world IO. */
 export const transitionFluidCell = (input: {
   readonly cell: FluidCell
@@ -188,7 +197,7 @@ export const transitionFluidCell = (input: {
     block: isFluidSource(probe.level) ? ('obsidian' as const) : ('cobblestone' as const),
   }))
 
-  if (below.state === 'air') {
+  if (isOpenToFlow(below)) {
     changes.push({
       _tag: 'PlaceFluid',
       cell: {
@@ -204,7 +213,7 @@ export const transitionFluidCell = (input: {
   const level = fluidFlowDepth(cell.level) + input.levelStep
   if (level <= input.maximumHorizontalLevel) {
     for (const probe of horizontal) {
-      if (probe.state !== 'air') continue
+      if (!isOpenToFlow(probe)) continue
       changes.push({
         _tag: 'PlaceFluid',
         cell: { key: probe.key, kind: cell.kind, level: fluidLevel(level) },

@@ -153,6 +153,21 @@ const every = [
   ['v8-h', 'src/autopilot/dig.ts', 'uses.slice(spared ? 1 : 0)', 'uses.slice(0)', [T('decisions')]],
   ['v8-i', 'src/autopilot/explore.ts', "last.intent._tag !== 'Place' && last.intent._tag !== 'Select') stairs", "last.intent._tag !== 'Place') stairs", [T('decisions')]],
   ['v8-j', 'src/autopilot/explore.ts', "|| barred(step.intent._tag === 'Break' ? blockKey(step.intent.target) : key)) continue", ') continue', [T('decisions')]],
+  ["vo-a", "src/autopilot/explore.ts", "!STATIONS.some((station) => station.block === block.block) && ", "", [T('mishaps'), T('decisions')]],
+  ["vo-b", "src/autopilot/chores.ts", "?? inReach[0]\n}", "&& inReach[0]\n}", [T('mishaps'), T('decisions')]],
+  ["vo-c", "src/autopilot/chores.ts", "const seen = [...observation.entities, ...(observation.distant?.entities ?? []).filter(({ id }) => !observation.entities.some((near) => near.id === id))]", "const seen = observation.entities", [T('mishaps'), T('decisions')]],
+  ["vo-d", "apps/progression-bot/full-run.ts", "{ exploring, eats: true }", "{ exploring }", [T('mishaps')]],
+  ["vo-e", "apps/progression-bot/full-run.ts", "&& !hasMeal(observation) ? 'hunt' : undefined", "&& !hasMeal(observation) ? undefined : undefined", [T('mishaps'), T('decisions')]],
+  ["vo-f", "src/autopilot/explore.ts", "return (point) => (point.x - feet.x) * (at.x - feet.x) + (point.z - feet.z) * (at.z - feet.z) > 0", "return () => false", [T('decisions')]],
+  ["vo-g", "src/autopilot/explore.ts", "if (exploration.shunned !== undefined) return searchSurface(unshunned(context), seen, wanted)", "", [T('decisions')]],
+  ["vo-h", "apps/progression-bot/full-run.ts", "if (resting.tidy !== true && isCrowded(observation)) return 'tidy'", "", [T('mishaps')]],
+  ["vo-i", "src/autopilot/chores.ts", "FILL_KEPT = 128", "FILL_KEPT = 0", [T('decisions')]],
+  ["vo-j", "src/autopilot/chores.ts", "COBBLESTONE_KEPT = 64", "COBBLESTONE_KEPT = 0", [T('decisions'), T('mishaps')]],
+  ["vo-k", "src/autopilot/chores.ts", "visited: interrupted.exploration.visited", "visited: errand.exploration.visited", [T('decisions')]],
+  ["vo-l", "apps/progression-bot/drop.ts", "yawRadians: yawRadians + Math.PI", "yawRadians", [T('inventory-move')]],
+  ["vo-m", "apps/progression-bot/full-run.ts", ": shunSide(resumed, threat, tick)", ": resumed", [T('decisions'), T('dangers')]],
+  ["vo-n", "src/autopilot/explore.ts", "return approach(made, fortressKey(wall), standoff(", "return approach(made, ExplorationKey(`block:${wall.x},50,${wall.z}`), standoff(", [T('explore')]],
+  ["vo-o", "src/autopilot/dig.ts", "if (fit === undefined && miningDurationSecsForBlock(block, usable[0]?.item ?? null) >= CUT_LIMIT_SECS) return { _tag: 'Refused' }", "", [T('dig')]],
 ]
 const only = (process.argv[3] ?? '').split(',')
 const mutants = every.filter(([id], index) => index % shards === shard && only.some((prefix) => id.startsWith(prefix)))
