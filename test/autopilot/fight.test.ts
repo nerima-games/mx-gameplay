@@ -188,6 +188,22 @@ describe('fighting an enderman', () => {
     expect(ticks).toBeLessThan(90)
   }))
 
+  it.effect('goes nearer to one that another stands in front of', () => Effect.gen(function* () {
+    const { runtime, stores } = yield* field([0.5, 64, 0.5], [{ x: 0.5, z: -1.9 }, { x: 0.5, z: 0.1 }])
+    const { entities: standing } = (yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)).state
+    const [target] = standing
+    const hold = Effect.gen(function* () {
+      const { revision, state } = yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)
+      if (state.entities.some((entity) => entity.healthPoints < 40)) return
+      yield* runtime.coordinator.commit({ expectedRevision: revision, expectedDimensions: [], changes: [{ ownerId: GAMEPLAY_ENTITIES_OWNER_ID, state: { ...state, entities: standing } }] })
+    })
+    const tick: typeof runtime.tick = (input) => Effect.andThen(runtime.tick(input), Effect.orDie(hold))
+    const held: typeof runtime = Object.create(runtime, { tick: { value: tick, enumerable: true } })
+    expect(yield* attackHeadless(held, stores, { _tag: 'Attack', target: target!.id }, undefined)).toEqual({ _tag: 'Completed' })
+    const { entities: left } = (yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)).state
+    expect(left.map(({ healthPoints }) => healthPoints < 40)).toEqual([true, false])
+  }))
+
   it.effect('does not take a blow that an enderman lives through for its end', () => Effect.gen(function* () {
     const { runtime, stores } = yield* field([0.5, 64, 0.5], [{ x: 0.5, z: -1.9 }])
     const [target] = (yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)).state.entities
