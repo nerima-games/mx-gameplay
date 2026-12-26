@@ -1,5 +1,5 @@
 import { RandomSeed } from '@nerima-games/mc-kernel'
-import { timeOfDay } from '@nerima-games/mc-sim'
+import { PlayerServiceSnapshotSchema, timeOfDay } from '@nerima-games/mc-sim'
 import { ChunkCapacity, NoiseSeed } from '@nerima-games/mc-worldgen'
 import { Effect, Result } from 'effect'
 import { makeGoalWatch, type GoalWatch } from '../../scripts/balance/goal-watch.js'
@@ -15,6 +15,7 @@ import { GoalStageId } from '../../src/domain/goal-catalog.js'
 import { makeGeneratedWorld } from '../../src/domain/in-memory-world.js'
 import { makeHeadlessRuntime, type HeadlessRuntime } from '../../src/headless/runtime.js'
 import { ChunkRadius, loadTerrainAround, withTerrainStreaming } from '../../src/headless/streaming.js'
+import { GAMEPLAY_PLAYER_OWNER_ID } from '../../src/stages/gameplay-owner-registrations.js'
 import { makeBotSession, runProgressionBot } from '../progression-bot/main.js'
 import { forkOrigin, runExposedPolicy, runShelterPolicy } from '../progression-bot/night-branches.js'
 
@@ -23,7 +24,7 @@ const SHEEP_LIMIT = 7000
 const DECISION_LIMIT = 20_000
 class StopPrefix {}
 
-export const runBalanceSeed = (seed: number, policy: PolicyShard['policy'], onWatch: (watch: GoalWatch) => void) => Effect.gen(function* () {
+export const runBalanceSeed = (seed: number, policy: PolicyShard['policy'], onWatch: (watch: GoalWatch) => void): Effect.Effect<PolicyShard['trials'][number], unknown> => Effect.gen(function* () {
   const random = RandomSeed(seed)
   const noise = Result.getOrThrow(NoiseSeed.result(seed))
   const world = yield* makeGeneratedWorld<MobBehaviour>({ seed, chunkCapacity: ChunkCapacity(4096) })
@@ -35,7 +36,8 @@ export const runBalanceSeed = (seed: number, policy: PolicyShard['policy'], onWa
   onWatch(watch)
   const initial = yield* watch.runtime.observe
   const first = GoalStageId('stone-pickaxe')
-  let memory: AutopilotMemory = { ...startAutopilot({ start: first, end: first }, random), exploration: startExploration({ pose: initial.pose, tick: initial.tick }) }
+  const player = yield* watch.runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)
+  let memory: AutopilotMemory = { ...startAutopilot({ start: first, end: first }, random), exploration: startExploration({ pose: player.state.pose, tick: initial.tick }) }
   const session = makeBotSession()
   let sheepDeadline = false
   const reasons: Partial<Record<TimedGoal, string>> = {}
