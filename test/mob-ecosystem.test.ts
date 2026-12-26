@@ -297,6 +297,15 @@ describe('mob ecosystem', () => {
     expect(ready.attack).toMatchObject({ mode: 'projectile', damage: 3 })
   })
 
+  it.each([0, 1.5, 4, 7.9, 8])('lets a skeleton %s blocks from its target shoot', (distance) => {
+    // Java Edition skeletons shoot any visible target within 15 blocks and have no minimum range.
+    // Source: https://minecraft.wiki/w/Skeleton#Behavior
+    const step = stepEcosystemMob(SKELETON_KIND, initialEcosystemMobState(), position(0), position(distance), 0.05)
+
+    expect(step.attack).toStrictEqual({ _tag: 'MobAttack', attackerKind: SKELETON_KIND, mode: 'projectile', damage: 3 })
+    expect(step.state.attackCooldownTicks).toBe(SKELETON_ATTACK_INTERVAL_TICKS)
+  })
+
   it('lets zombies attack in melee range and respects their cooldown', () => {
     const first = stepEcosystemMob(
       ZOMBIE_KIND,
@@ -548,7 +557,7 @@ describe('mob ecosystem', () => {
     expect(Math.hypot(goal.x - self.x, goal.z - self.z)).toBeCloseTo(8, 10)
     expect(step.feetPosition).toEqual(self)
     expect(step.jumping).toBe(false)
-    expect(step.attack).toBeUndefined()
+    expect(step.attack).toStrictEqual({ _tag: 'MobAttack', attackerKind: SKELETON_KIND, mode: 'projectile', damage: 3 })
   })
 })
 

@@ -167,6 +167,9 @@ const IDLE_WANDERER_KINDS: ReadonlySet<EntityKind> = new Set([
   ZOMBIFIED_PIGLIN_KIND, ENDERMITE_KIND,
 ])
 
+/** Mobs that keep shooting while they back away from a target nearer than their spacing band. */
+const CLOSE_RANGE_SHOOTER_KINDS: ReadonlySet<EntityKind> = new Set([WITCH_KIND, SKELETON_KIND])
+
 const movementPolicyFor = (kind: EntityKind): MobMovementPolicy | undefined => MOB_MOVEMENT_POLICIES.get(kind)
 
 const validPosition = (value: unknown): value is Position => {
@@ -507,7 +510,7 @@ export const stepEcosystemMob = (
   if (target === undefined) return { state: nextState(), feetPosition: self, jumping: false }
   if (policy === undefined) return { state: nextState(), feetPosition: self, jumping: false }
   if (policy._tag === 'ProvokedApproach' && !state.provoked) return { state: nextState(), feetPosition: self, jumping: false }
-  if (policy._tag === 'RangedSpacing' && cooldown === 0 && (kind === WITCH_KIND || distance >= policy.minDistance) && distance <= policy.maxDistance)
+  if (policy._tag === 'RangedSpacing' && cooldown === 0 && (CLOSE_RANGE_SHOOTER_KINDS.has(kind) || distance >= policy.minDistance) && distance <= policy.maxDistance)
     return attack(
       'projectile',
       kind === BLAZE_KIND ? 6 : SKELETON_ATTACK_DAMAGE,
