@@ -4,6 +4,7 @@ import * as FastCheck from 'fast-check'
 import { position as atPosition } from './support/coordinate-fixtures'
 import { EntityId, EntityKind, IntentPayloadSchema, type Entity } from '@nerima-games/mc-sim'
 import {
+  AngleRadians,
   DimensionIdSchema,
   EntityHealthPoints,
   SimulationTickSchema,
@@ -30,6 +31,7 @@ import {
   ZOMBIE_LOCOMOTION,
   type HostileLocomotion,
 } from '../src/domain/mob/hostile-combat'
+import { playerLookVector } from '../src/domain/player-look-vector'
 
 const pursueHorizontally = (
   from: Parameters<typeof pursueHorizontallyResult>[0],
@@ -422,7 +424,7 @@ describe(`C2 shield blocking (${SHIELD_FIXTURE.source}, ${SHIELD_FIXTURE.edition
         dimension,
         x: 0,
         y: 64,
-        z: 2,
+        z: -2,
       }),
       kind: 'melee' as const,
       amount: 3.1,
@@ -526,7 +528,7 @@ describe(`C2 shield blocking (${SHIELD_FIXTURE.source}, ${SHIELD_FIXTURE.edition
     const front = prepareHostileAttack(intent, hostileAttackInput)
     const rear = prepareHostileAttack(intent, {
       ...hostileAttackInput,
-      incoming: { ...input.incoming, attackerPosition: { ...input.incoming.attackerPosition, z: -2 } },
+      incoming: { ...input.incoming, attackerPosition: { ...input.incoming.attackerPosition, z: 2 } },
     })
     const peaceful = prepareHostileAttack(intent, { ...hostileAttackInput, difficulty: 'peaceful' })
     const zero = prepareHostileAttack(intent, {
@@ -605,7 +607,7 @@ describe(`C2 shield blocking (${SHIELD_FIXTURE.source}, ${SHIELD_FIXTURE.edition
           dimension,
           x: 0,
           y: 64,
-          z: -2,
+          z: 2,
         }),
       },
     })
@@ -617,6 +619,26 @@ describe(`C2 shield blocking (${SHIELD_FIXTURE.source}, ${SHIELD_FIXTURE.edition
     expect(Result.isSuccess(delayed) && delayed.success.blocked).toBe(false)
     expect(Result.isSuccess(behind) && behind.success.blocked).toBe(false)
     expect(Result.isSuccess(piercing) && piercing.success.blocked).toBe(false)
+  })
+
+  it.each([0, Math.PI / 2, Math.PI, -Math.PI / 2])('covers where the player looks and not their back at yaw %f', (yawRadians) => {
+    const look = playerLookVector(AngleRadians(yawRadians), AngleRadians(0))
+    const blockedFrom = (distance: number): boolean => Result.getOrThrow(prepareShieldBlocking(intent, {
+      ...input,
+      pose: { ...pose, yawRadians },
+      incoming: {
+        ...input.incoming,
+        attackerPosition: Schema.decodeUnknownSync(WorldPositionSchema)({
+          dimension,
+          x: look.x * distance,
+          y: 64,
+          z: look.z * distance,
+        }),
+      },
+    })).blocked
+
+    expect(blockedFrom(2)).toBe(true)
+    expect(blockedFrom(-2)).toBe(false)
   })
 
   it('includes the 90-degree side boundary and blocks supported explosions', () => {
