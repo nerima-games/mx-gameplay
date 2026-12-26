@@ -1,8 +1,9 @@
 import { describe, expect, it } from '@effect/vitest'
-import { BlockAxis, blockIdOf, BlockIdSchema, EntityHealthPoints, type EntityId, EntityKind, InterpolationFraction, RandomSeed, StackCount } from '@nerima-games/mc-kernel'
+import { BlockAxis, blockIdOf, BlockIdSchema, EntityHealthPoints, type EntityId, EntityKind, InterpolationFraction, NonNegativeTickCount, RandomSeed, StackCount } from '@nerima-games/mc-kernel'
 import { damageAt, itemStack, PlayerStorageSnapshotSchema, ReplicatedPlayerPoseSchema, timeOfDay } from '@nerima-games/mc-sim'
 import { Effect, Option, Result, Schema } from 'effect'
 import { interruptOf, RUN_ELEMENTS, runFullRun } from '../../apps/progression-bot/full-run.js'
+import { executeHeadless } from '../../apps/progression-bot/headless-executor.js'
 import { makeBotSession, runProgressionBot } from '../../apps/progression-bot/main.js'
 import { decideIronArmor, decideSparePickaxe, decideStockMeat, keepStairs, nextElementMemory, resumeElement } from '../../src/autopilot/chores.js'
 import { startAutopilot, type AutopilotMemory } from '../../src/autopilot/decide.js'
@@ -291,6 +292,50 @@ describe('chores', () => {
     expect(yield* countOf(runtime, 'cooked_beef')).toBe(1)
     expect(struck).toBe(true)
     expect((yield* roster).state.entities.map((entity) => entity.id)).not.toContain(visitor)
+  }))
+
+  /** Beside a furnace, struck in each of the ticks given, counted from the first. */
+  const kitchen = (blowsAt: ReadonlyArray<number>) => Effect.gen(function* () {
+    const blocks = ground('stone')
+    blocks.set('9,64,8', block('furnace'))
+    const world = yield* makeInMemoryWorld<MobBehaviour>({
+      world: { blocks, loaded: ['0,0'] },
+      inventory: items([['beef', 1], ['coal', 1]]),
+      spawnPose: { feetPosition: position(8.5, 64, 8.5), yawRadians: 0, pitchRadians: 0 },
+    })
+    const stores = { forDimension: () => world.chunkStore }
+    const real = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
+    let ticks = 0
+    const used: Array<number> = []
+    const tick: HeadlessRuntime['tick'] = (input) => Effect.tap(real.tick(input), () => Effect.sync(() => { ticks += 1 }))
+    const furnace: HeadlessRuntime['furnace'] = { ...real.furnace, operate: (intent) => { used.push(ticks); return real.furnace.operate(intent) } }
+    const snapshot = Effect.map(real.state.survivalHunger.snapshot, (hunger) => ({ ...hunger, vitals: { ...hunger.vitals, healthPoints: 20 - 3 * blowsAt.filter((at) => at <= ticks).length } }) as typeof hunger)
+    const survivalHunger: typeof real.state.survivalHunger = Object.create(real.state.survivalHunger, { snapshot: { value: snapshot, enumerable: true } })
+    const runtime: HeadlessRuntime = Object.create(real, { tick: { value: tick, enumerable: true }, furnace: { value: furnace, enumerable: true }, state: { value: { ...real.state, survivalHunger }, enumerable: true } })
+    return { runtime, stores, used, ticks: () => ticks }
+  })
+
+  it.effect.each([[[4], 'TimedOut', 4], [[5], 'Completed', 5], [[], 'Completed', 5]] as const)('with blows at %j a wait of five ticks ends as %s', ([blowsAt, ended, after]) => Effect.gen(function* () {
+    const { runtime, stores, ticks } = yield* kitchen(blowsAt)
+    expect((yield* executeHeadless(runtime, stores, { _tag: 'Wait', ticks: NonNegativeTickCount(5) }))._tag).toBe(ended)
+    expect(ticks()).toBe(after)
+  }))
+
+  it.effect.each([[[]], [[50]], [[50, 120, 190]]] as const)('leaves the meat in the furnace until it is done without the exploring layer, with blows at %j', ([blowsAt]) => Effect.gen(function* () {
+    const { runtime, stores, used } = yield* kitchen(blowsAt)
+    expect((yield* runProgressionBot(runtime, stores, cookMeat, RandomSeed(1)))._tag).toBe('Finished')
+    expect(yield* countOf(runtime, 'cooked_beef')).toBe(1)
+    expect(used).toHaveLength(3)
+    expect(used[2]! - used[1]!).toBe(201)
+  }))
+
+  it.effect('waits for the furnace again when a run stopped by a blow is taken up from its memory', () => Effect.gen(function* () {
+    const { runtime, stores, used } = yield* kitchen([50, 120])
+    const stopped = yield* runProgressionBot(runtime, stores, cookMeat, RandomSeed(1), (observation) => observation.vitals.healthPoints < 17)
+    expect(stopped).toMatchObject({ _tag: 'Stopped', memory: { smeltPhase: 'wait' } })
+    expect((yield* runProgressionBot(runtime, stores, cookMeat, RandomSeed(1), undefined, { memory: stopped.memory }))._tag).toBe('Finished')
+    expect(yield* countOf(runtime, 'cooked_beef')).toBe(1)
+    expect(used).toHaveLength(3)
   }))
 
   it.effect('ends the run when an interruption comes back over and over within one tick', () => Effect.gen(function* () {
