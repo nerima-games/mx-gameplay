@@ -29,7 +29,7 @@ item-use の失敗は、対応する結果の型付き union からも参照で�
 
 ホストは stage と同じ `GameplayFrameState` を保持し、他の保存状態と同じ frame 外のロック内で snapshot を呼ぶ。snapshot は進行の Ref を一度読む。ホストは保存 schema に結果を格納し、最初の frame と保存の開始前に検証・復元する。復元は進行全体を一度に置き換える。host の保存経路への接続は別途必要である。
 
-木材と板材は `oak_log` と `oak_planks` だけを数え、ほかの樹種では goal.1 の `logs` と `planks` は達成されない。
+goal.1 の `logs` は `oak_log`、`spruce_log`、`jungle_log`、`acacia_log` を数える。`planks` は `oak_planks` を数える。
 
 `resolveBedSleep` の拒否理由は、別次元、昼（雷雨を除く）、距離、障害物、近くの敵の順に判定する。`withinReach` は目の位置からクリックしたブロックの AABB までの最短距離が `DEFAULT_BLOCK_REACH`（4.5）以内であることを示す。`obstructed` はクリックしたセルの真上が `passable` でないことを示す。もう半分のベッドは調べず、スラブや絨毯のように `passable` でないブロックも障害物として扱う。
 

@@ -608,6 +608,18 @@ describe('blockLoot — fortune', () => {
 })
 
 describe('blockLoot — bonus lines', () => {
+  for (const species of ['spruce_leaves', 'jungle_leaves', 'acacia_leaves'] as const) {
+    it.effect(`${species} drops sticks without saplings or apples`, () =>
+      Effect.sync(() => {
+        const leavesId = Option.getOrThrow(blockIdOf(species))
+        expect(blockLoot(leavesId, NO_TOOL, ALL_LUCK)).toStrictEqual([{ item: 'stick', count: 1 }])
+        expect(blockLoot(leavesId, NO_TOOL, [0.5, LEAF_STICK_DROP_CHANCE / 2, 0, 0])).toStrictEqual([{ item: 'stick', count: 2 }])
+        expect(blockLoot(leavesId, NO_TOOL, [0.5, LEAF_STICK_DROP_CHANCE, 0, 0])).toStrictEqual([])
+        expect(blockLoot(leavesId, { silkTouch: true }, ALL_LUCK)).toStrictEqual([])
+      }),
+    )
+  }
+
   it.effect('leaves roll 1–2 sticks, saplings, and apples independently at their vanilla boundaries', () =>
     Effect.sync(() => {
       expect(ITEM_TYPES).toContain('stick')
