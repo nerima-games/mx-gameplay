@@ -59,6 +59,16 @@ describe('chore decisions', () => {
     expect(cookedMeat(meal)).toBe(1)
   })
 
+  it('eats rotten flesh once there is no cooked meat left', () => {
+    const both = see({ vitals: hungry }, [['rotten_flesh', 2], ['cooked_beef', 1]])
+    expect(act(decideEat(stage('cook-meat'), both, undefined))).toMatchObject({ _tag: 'Select', location: slot(1) })
+    const flesh = see({ vitals: hungry }, [['rotten_flesh', 2]])
+    expect(act(decideEat({ ...stage('cook-meat'), selected: slot(0) }, flesh, undefined))).toEqual({ _tag: 'UseItem' })
+    expect(interruptOf(flesh, layered())).toBe('eat')
+    // It is no stock to go underground with.
+    expect(cookedMeat(flesh)).toBe(0)
+  })
+
   it('hunts the nearest animal, with a sword when it has one', () => {
     const chase = (items: Stacks, memory: AutopilotMemory = stage('cook-meat')) => act(decideStockMeat(memory, see({ entities: [entity('pig', 14, 8), entity('cow', 10, 8)] }, items), undefined))
     expect(chase([])).toEqual({ _tag: 'Attack', target: 'cow' })
@@ -794,6 +804,9 @@ describe('digging decisions', () => {
     const out = stuck(layered())
     expect(out.exploration).toMatchObject({ banned: {}, stairs: { top: 72, escape: true } })
     expect(run(104, out).intent).toMatchObject({ _tag: expect.stringMatching(/^(Select|Break)$/) })
+    // Walks that find no first step to take come to the same.
+    const barred = [100, 101, 102, 103].reduce((carried, tick) => decideExploring(carried, see({ blocks: hollow, tick: SimulationTick(tick) }, pick), tick === 100 ? undefined : { _tag: 'Failed', reason: 'Blocked' }, (inner) => ({ _tag: 'GaveUp', memory: inner, reason: 'NoVisibleLog' })).memory, layered())
+    expect(barred.exploration).toMatchObject({ banned: {}, stairs: { top: 72, escape: true } })
     // In the open again, the search goes on; a region that is no nearer after that is given up.
     const again = run(104, out, []).memory
     expect(again.exploration?.stairs).toBeUndefined()
