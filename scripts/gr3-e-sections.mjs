@@ -1,6 +1,7 @@
 // Measurement only: every section of the way that is measured, a few at a time in one job.
 import { spawn } from 'node:child_process'
-import { createWriteStream, mkdirSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { createWriteStream, mkdirSync, readFileSync } from 'node:fs'
 import { availableParallelism } from 'node:os'
 import { join } from 'node:path'
 
@@ -22,7 +23,11 @@ const sections = [
   { seed: 206, from: 'enter-nether', through: 'blaze-rods', ticks: 60000, salt: 1, skip: '', kit: NETHER },
 ]
 const directory = process.argv[2] ?? 'traces'
-const nameOf = ({ seed, from, through, salt, rulesFrom, night }) => `trace-${seed}-${from}-${through}-${salt}${rulesFrom === undefined ? '' : `-from-${rulesFrom}`}${night === true ? '-night' : ''}`
+// The whole way from nothing, twice over: the two have to come out the same.
+const WHOLE = { seed: 206, from: '', through: 'return-portal', ticks: 240000, salt: 0, skip: '', kit: '' }
+const chosen = process.argv[3] === 'full' ? [{ ...WHOLE, copy: 1 }, { ...WHOLE, copy: 2 }] : sections
+const WALL_CLOCK_MS = 60 * 60 * 1000
+const nameOf = ({ seed, from, through, salt, rulesFrom, night, copy }) => `${copy === undefined ? '' : `full-${copy}-`}trace-${seed}-${from}-${through}-${salt}${rulesFrom === undefined ? '' : `-from-${rulesFrom}`}${night === true ? '-night' : ''}`
 
 const run = (section) => new Promise((resolve) => {
   const { seed, from, through, ticks, salt, skip, kit, rulesFrom, night } = section
@@ -38,16 +43,18 @@ const run = (section) => new Promise((resolve) => {
   })
   child.stdout.on('data', (chunk) => { log.write(chunk); last = (last + chunk).slice(-4000) })
   child.stderr.on('data', (chunk) => { log.write(chunk); last = (last + chunk).slice(-4000) })
+  const limit = setTimeout(() => { console.log(`${name}\tstopped at the wall clock limit`); child.kill() }, WALL_CLOCK_MS)
   child.on('close', (code) => {
-    log.end()
+    clearTimeout(limit)
+    log.end(() => { console.log(`${name}\tsha256 ${createHash('sha256').update(readFileSync(join(out, 'out.jsonl'))).digest('hex')}`) })
     console.log(`${name}\texit ${code}\t${((performance.now() - began) / 1000).toFixed(0)}s\t${last.trim().split('\n').at(-1)}`)
     resolve(/"type":"result"/.test(last))
   })
 })
 
-const waiting = [...sections]
+const waiting = [...chosen]
 const reported = []
-console.log(`${sections.length} sections, ${availableParallelism()} at a time`)
+console.log(`${chosen.length} sections, ${availableParallelism()} at a time`)
 await Promise.all(Array.from({ length: availableParallelism() }, async () => {
   for (let next = waiting.shift(); next !== undefined; next = waiting.shift()) reported.push(await run(next))
 }))
