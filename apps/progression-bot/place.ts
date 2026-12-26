@@ -42,7 +42,9 @@ export const placeHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegist
   const inOwnCell = intent.target.x === Math.floor(feet.x) && intent.target.y === Math.floor(feet.y) && intent.target.z === Math.floor(feet.z)
   const ground = yield* store.getBlock(blockPosition(BlockAxis(Math.floor(feet.x)), BlockAxis(Math.floor(feet.y) - 1), BlockAxis(Math.floor(feet.z))))
   const onRoof = ground._tag === 'Block' && Result.getOrUndefined(blockTypeOfId(ground.block)) === 'nether_brick' && intent.target.y < Math.floor(feet.y) - 1
-  const leans = onRoof ? LEAN_DISTANCES.length : 0
+  // Measurement only: lean out over a floor on the same level too, sneaking so as not to fall.
+  const sneaks = process.env['GR3E_LEAN'] === '1' && !onRoof && intent.target.y === Math.floor(feet.y) - 1
+  const leans = onRoof || sneaks ? LEAN_DISTANCES.length : 0
   let found = false
   if (inOwnCell) {
     for (let tick = 0; ground._tag === 'Block' && ground.block !== 0 && tick < CENTRE_TICK_LIMIT; tick += 1) {
@@ -73,8 +75,8 @@ export const placeHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegist
       if (away > LEAN_RANGE) break
       const viewpoint = { yawRadians: sideways ? Math.atan2(0, -dz) : Math.atan2(-dx, 0), pitchRadians: 0 }
       let left = away - LEAN_DISTANCES[lean - 1]!
-      for (let tick = 0; left > 0.01 && tick < LEAN_TICK_LIMIT; tick += 1) {
-        const leant = yield* Effect.result(runtime.tick({ ...idle, movement: { forward: Math.min(1, left / WALK_BLOCKS_PER_TICK), strafe: 0 }, viewpoint }))
+      for (let tick = 0; left > 0.01 && tick < (sneaks ? 40 : LEAN_TICK_LIMIT); tick += 1) {
+        const leant = yield* Effect.result(runtime.tick({ ...idle, sneak: sneaks, movement: { forward: Math.min(1, left / WALK_BLOCKS_PER_TICK), strafe: 0 }, viewpoint }))
         if (Result.isFailure(leant)) return { _tag: 'Failed', reason: 'Blocked', cause: leant.failure } as const
         const now = yield* position
         left = Math.abs(sideways ? intent.target.z + 0.5 - now.z : intent.target.x + 0.5 - now.x) - LEAN_DISTANCES[lean - 1]!
@@ -88,7 +90,7 @@ export const placeHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegist
       if (type === undefined || type === 'air' || type === 'water' || type === 'lava') continue
       const dx = support.x + 0.5 - sx * 0.49 - from.x, dy = support.y + 0.5 - sy * 0.49 - (from.y + EYE_LEVEL_OFFSET), dz = support.z + 0.5 - sz * 0.49 - from.z
       const viewpoint = { yawRadians: Math.atan2(-dx, -dz), pitchRadians: Math.atan2(dy, Math.hypot(dx, dz)) }
-      const aimed = yield* Effect.result(runtime.tick({ ...idle, viewpoint }))
+      const aimed = yield* Effect.result(runtime.tick({ ...idle, sneak: sneaks, viewpoint }))
       if (Result.isFailure(aimed)) return { _tag: 'Failed', reason: 'Blocked', cause: aimed.failure } as const
       const seen = yield* Effect.result(facing)
       if (Result.isFailure(seen)) return { _tag: 'Failed', reason: 'Unavailable', cause: seen.failure } as const

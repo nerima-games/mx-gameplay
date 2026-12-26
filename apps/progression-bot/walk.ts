@@ -11,6 +11,7 @@ import type { HeadlessRuntime } from '../../src/headless/runtime.js'
 import { requestDroppedItemPickup } from '../../src/stages/registration-core.js'
 import { GAMEPLAY_ENTITIES_OWNER_ID, GAMEPLAY_PLAYER_OWNER_ID, GameplayEntityRosterSchema } from '../../src/stages/gameplay-owner-registrations.js'
 import { watchForBlows } from './blows.js'
+import { trace } from './main.js'
 
 const ARRIVAL_DISTANCE = 0.35
 /** Within this of the middle of a one block hole, the 0.6 wide body rests on no neighbour. */
@@ -67,6 +68,12 @@ const approach = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, inten
     const below = yield* store.getBlock(blockPosition(BlockAxis(goal.x), BlockAxis(here.y - 1), BlockAxis(goal.z)))
     const dropping = Math.floor(destination.y) < here.y && below._tag === 'Block' && below.block === 0
     if (!dropping && supported && Math.hypot(destination.x - before.x, destination.z - before.z) < ARRIVAL_DISTANCE) return { _tag: 'Completed' }
+    // Measurement only: every creeper within 12 blocks, whether it is seen, and whether this walk takes no more notice of it.
+    const about = (yield* Effect.orDie(runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema))).state.entities.filter(({ kind, dimension, feetPosition: at }) => kind === 'creeper' && dimension === before.dimension && Math.hypot(at.x - before.x, at.z - before.z) <= 12)
+    if (about.length > 0) {
+      const sighted = Result.getOrElse(yield* Effect.result(creepersInSight(runtime, stores)), () => [] as ReadonlyArray<EntityId>)
+      trace(`creeper ${frame.tick} walk+${tick} at ${before.x.toFixed(1)},${before.y.toFixed(1)},${before.z.toFixed(1)} supported=${supported}${about.map(({ id, feetPosition: at }) => ` ${id}:${Math.hypot(at.x - before.x, at.z - before.z).toFixed(1)}/${(at.y - before.y).toFixed(1)}${sighted.includes(id) ? ' seen' : ''}${company?.includes(id) === true ? ' met' : ''}`).join('')}`)
+    }
     if (supported && tick % LOOKOUT_TICKS === 0) {
       const creepers = yield* Effect.result(creepersInSight(runtime, stores))
       if (Result.isFailure(creepers)) return { _tag: 'Failed', reason: 'Unavailable', cause: creepers.failure }

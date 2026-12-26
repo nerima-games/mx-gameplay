@@ -177,7 +177,13 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Going on hurt, or hiding first
+      - name: Leaning out sneaking
+        run: |
+          pnpm exec vitest run test/gr3e-lean.test.ts --disable-console-intercept || true
+          GR3E_LEAN=1 pnpm exec vitest run test/gr3e-lean.test.ts --disable-console-intercept
+
+      - if: always()
+        name: Going on hurt, or hiding first
         run: |
           pnpm exec vitest run test/gr3e-hide.test.ts --testTimeout=600000 --disable-console-intercept
           GR3E_HIDE=1 pnpm exec vitest run test/gr3e-hide.test.ts --testTimeout=600000 --disable-console-intercept
