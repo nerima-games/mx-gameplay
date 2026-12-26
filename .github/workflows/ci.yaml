@@ -402,7 +402,7 @@ jobs:
           mv status-checks.merged.json status-checks.json
       # Pinned to a commit, not a mutable tag.
       - name: Publish status
-        uses: nerima-games/mc-compose/.github/actions/status-publish@cae54a6f4d54f2f2ac30c44508d6259a02f12f28
+        uses: nerima-games/mc-compose/.github/actions/status-publish@cd2d6f4ba1484ef60f265c5b301a3aed15efb62c
         with:
           workflow: ci
           checks-file: status-checks.json
