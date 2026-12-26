@@ -17,6 +17,15 @@ const MOB = position(0, 64, 0)
 const provoked = (): EcosystemMobState => ({ ...initialEcosystemMobState(), provoked: true })
 const NO_GAZE = { target: undefined, looking: new Set<EntityId>(), visible: new Set<EntityId>() }
 
+it('lets an endermite strike for two damage within reach and observes its cooldown', () => {
+  const kind = EntityKind('endermite')
+  const target = position(1.5, 64, 0)
+  const first = stepEcosystemMob(kind, initialEcosystemMobState(), MOB, target, 0.05)
+  expect(first.attack).toMatchObject({ attackerKind: kind, mode: 'melee', damage: 2 })
+  expect(stepEcosystemMob(kind, first.state, MOB, target, 0.05).attack).toBeUndefined()
+  expect(stepEcosystemMob(kind, initialEcosystemMobState(), MOB, position(1.6, 64, 0), 0.05).attack).toBeUndefined()
+})
+
 describe.each(MELEE_KINDS)('%s melee reach', (name) => {
   const kind = EntityKind(name)
 

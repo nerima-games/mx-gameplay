@@ -107,6 +107,19 @@ describe('gameplay replicated owner registrations', () => {
     expect(saved.entities[0]?.behaviour).toMatchObject({ beeStingTicks: 17 })
   })
 
+  it('round trips a squid\'s time out of water and rejects invalid time', () => {
+    const behaviour = { _tag: 'EcosystemMob', attackCooldownTicks: 0, motionPhase: 0, provoked: false }
+    const entity = { id: 'squid-0', kind: 'squid', dimension: 'overworld', feetPosition: { x: 0, y: 64, z: 0 }, healthPoints: 10, behaviour }
+    const decode = Schema.decodeUnknownSync(GameplayEntityRosterSchema)
+    const legacy = decode({ entities: [entity], nextSerial: 1 })
+    expect(legacy.entities[0]?.behaviour).not.toHaveProperty('squidDryTicks')
+    const saved = decode({ entities: [{ ...entity, behaviour: { ...behaviour, squidDryTicks: 123 } }], nextSerial: 1 })
+    expect(decode(JSON.parse(JSON.stringify(saved))).entities[0]?.behaviour).toMatchObject({ squidDryTicks: 123 })
+    for (const squidDryTicks of [-1, 1.5, null]) {
+      expect(() => decode({ entities: [{ ...entity, behaviour: { ...behaviour, squidDryTicks } }], nextSerial: 1 })).toThrow()
+    }
+  })
+
   it('rejects malformed registration roots and owner snapshots with typed failures', () => {
     const invalidRoots: ReadonlyArray<unknown> = [undefined, null, [], { extra: true }]
     for (const initial of invalidRoots) {
