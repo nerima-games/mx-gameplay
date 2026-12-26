@@ -67,7 +67,7 @@ const isRoof = (types: Cells, x: number, y: number, z: number): boolean =>
 /** Up by one: cut what is overhead, or else jump and lay a block underfoot. */
 const rise = (observation: AutopilotObservation, selected: ItemType | undefined, types: Cells, x: number, y: number, z: number): StairStep =>
   types.get(cellKey(x, y + 2, z)) === undefined
-    ? fillStep(observation, selected, cellAt(x, y, z))
+    ? fillStep(observation, selected, cellAt(x, y, z), true)
     : cut(observation, selected, false, cellAt(x, y + 2, z))
 
 /** Down by one: cut what is underfoot, or once that is gone, off the edge that still holds the body up. */
@@ -151,7 +151,7 @@ export const enterFortress = (observation: AutopilotObservation, fortress: Fortr
     const { stand, over } = shutting(middle, fortress.shut)
     if (x !== stand.x || z !== stand.z) return { fortress, step: walk(cellAt(stand.x, y, stand.z)) }
     if (types.get(cellKey(over.x, y - 1, over.z)) !== undefined) return { fortress, step: cut(observation, selected, false, cellAt(over.x, y - 1, over.z)) }
-    return { fortress, step: fillStep(observation, selected, cellAt(over.x, y - SHUT_BELOW_ROOF, over.z)) }
+    return { fortress, step: fillStep(observation, selected, cellAt(over.x, y - SHUT_BELOW_ROOF, over.z), true) }
   }
   const hole = column(middle.x + HOLE, middle.z)
   return { fortress, step: x === hole.x && z === hole.z ? lower(observation, selected, types, x, y, z) : walk(cellAt(hole.x, y, hole.z)) }

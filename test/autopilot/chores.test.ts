@@ -193,6 +193,43 @@ describe('chores', () => {
     expect((yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints).toBeGreaterThan(8)
   }))
 
+  it.effect('leaves the pickaxe it is making to strike at a zombie that comes', () => Effect.gen(function* () {
+    const world = yield* makeInMemoryWorld<MobBehaviour>({
+      world: { blocks: ground('dirt'), loaded: ['0,0'] },
+      inventory: items([['wooden_pickaxe', 1], ['crafting_table', 1], ['stick', 8], ['stone_sword', 1]]),
+      spawnPose: { feetPosition: position(8.5, 64, 8.5), yawRadians: 0, pitchRadians: 0 },
+    })
+    const stores = { forDimension: () => world.chunkStore }
+    const real = yield* makeHeadlessRuntime(world, RandomSeed(1), stores)
+    const storage = real.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)
+    const roster = real.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)
+    /** Down the staircase, enough stone for a pickaxe comes to hand. */
+    const find = Effect.gen(function* () {
+      const { revision, state } = yield* storage
+      const free = state.inventory.slots.indexOf(undefined)
+      const slots = state.inventory.slots.map((slot, index) => index === free ? items([['cobblestone', 3]])[0] : slot)
+      yield* real.coordinator.commit({ expectedRevision: revision, expectedDimensions: [], changes: [{ ownerId: GAMEPLAY_PLAYER_STORAGE_OWNER_ID, state: { ...state, inventory: { ...state.inventory, slots } } }] })
+    })
+    const events: Array<string> = []
+    let zombie: EntityId | undefined
+    const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
+      yield* real.tick(input)
+      const feet = (yield* real.observe).pose.feetPosition
+      if (events.length === 0 && feet.y < 63.5) { events.push('found'); yield* Effect.orDie(find) }
+      if (events.length === 1 && (yield* countOf(real, 'crafting_table')) === 0) {
+        events.push('met')
+        zombie = (yield* world.entities.spawn({ kind: EntityKind('zombie'), feetPosition: position(feet.x - 1, 64, feet.z), healthPoints: EntityHealthPoints(20), behaviour: hostileMobSnapshot(undefined) })).id
+      }
+      const health = zombie === undefined ? 20 : (yield* Effect.orDie(roster)).state.entities.find(({ id }) => id === zombie)?.healthPoints ?? 0
+      if (health < 20 && !events.includes('struck')) events.push('struck')
+      if ((yield* countOf(real, 'stone_pickaxe')) > 0 && !events.includes('made')) events.push('made')
+    })
+    const runtime: HeadlessRuntime = Object.create(real, { tick: { value: tick, enumerable: true } })
+    expect(yield* runFullRun(runtime, stores, RandomSeed(1), { through: GoalStageId('stone-pickaxe') })).toEqual({ _tag: 'Finished' })
+    yield* runtime.tick({ movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, sprint: false })
+    expect(events).toEqual(['found', 'met', 'struck', 'made'])
+  }))
+
   it.effect('ends the run when no shelter can be made, even on a staircase', () => Effect.gen(function* () {
     const world = yield* makeInMemoryWorld<MobBehaviour>({
       world: { blocks: ground('dirt'), loaded: ['0,0'] },

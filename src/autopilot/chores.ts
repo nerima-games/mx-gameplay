@@ -8,7 +8,7 @@ import { VANILLA_FUEL_RULES, VANILLA_SMELTING_RECIPES, craftGrid } from '@nerima
 import { EntityKind } from '@nerima-games/mc-sim'
 import { Array as Arr, Brand, Option, Result } from 'effect'
 import { decideAutopilot, startAutopilot, type AutopilotDecision, type AutopilotMemory, type AutopilotObjective } from './decide.js'
-import { FILL, HEADINGS, fillStep, oppositeHeading, pickaxesWorn, stairStep, tunnelStep, type Heading } from './dig.js'
+import { FILL, HEADINGS, PICKAXE_STONES, fillStep, oppositeHeading, pickaxesWorn, stairStep, tunnelStep, type Heading } from './dig.js'
 import { COMPANY_DISTANCE, ExplorationCount, ExplorationDistance, ExplorationKey, resumeProgress, type AutopilotExploration } from './explore.js'
 import { freeFloor } from './free-floor.js'
 import type { AutopilotIntent, AutopilotOutcome } from './intent.js'
@@ -64,6 +64,10 @@ const FURNACE_STONES = 8
 const ARRIVED = 1
 /** Enough to swim back across a lake a day's search has led over. */
 const RETURN_WALKS = 16
+/** Blocks laid and steps back taken to shut a passage before running after all. */
+const SHUT_ACTIONS = 12
+/** Half the width of a mob and of a cell together: nearer the middle of a cell than this, a mob is partly in it. */
+const CELL_CLEARANCE = 0.8
 /** Actions spent on getting away up a staircase; one already cut takes a single action a step. */
 const RETREAT_ACTIONS = 12
 
@@ -213,11 +217,21 @@ export const decideFetchWater: Chore = (memory, observation) => {
   return holding(memory, observation, 'bucket') ?? continueWith(memory, { _tag: 'UseBlock', target: water.position })
 }
 
-/** Whether the pickaxes are nearly worn out while there is still what another one takes. */
+/**
+ * Whether there is what another pickaxe takes, and the ones in hand are nearly
+ * worn out. While one of them is still good, another is only made where that
+ * takes no looking for a place and no making of room in the pack.
+ */
 export const wantsSparePickaxe = (observation: AutopilotObservation): boolean => {
-  if (!pickaxesWorn(observation) || count(observation, 'cobblestone') < 3) return false
-  const wood = count(observation, 'oak_planks') + count(observation, 'oak_log') * 4
-  return wood >= (count(observation, 'stick') < 2 ? 2 : 0) + (count(observation, 'crafting_table') === 0 && nearestSeen(observation, 'crafting_table') === undefined ? 4 : 0)
+  if (!pickaxesWorn(observation, true) || count(observation, 'cobblestone') < PICKAXE_STONES) return false
+  const planks = count(observation, 'oak_planks')
+  const sticks = count(observation, 'stick') < 2
+  const station = nearestSeen(observation, 'crafting_table') !== undefined
+  const table = count(observation, 'crafting_table') === 0 && !station
+  if (planks + count(observation, 'oak_log') * 4 < (sticks ? 2 : 0) + (table ? 4 : 0)) return false
+  if (pickaxesWorn(observation)) return true
+  const made = [true, sticks, table, planks === 0 && (sticks || table)].filter(Boolean).length
+  return (station || freeFloor(observation).length > 0) && observation.storage.inventory.slots.filter((slot) => slot === undefined).length >= made
 }
 
 /** Make a thing at a table that takes this many sticks, putting a table down where there is none. */
@@ -382,7 +396,7 @@ export const decideHoleUp = (stay: NonNegativeTickCount = NonNegativeTickCount(0
     }
     if (phase === 'close') {
       const open = [y, y + 1].find((cy) => !solid(x - dx, cy, z - dz))
-      const step = open === undefined || (filling && failed) ? undefined : fillStep(observation, selected, blockPosition(BlockAxis(x - dx), BlockAxis(open), BlockAxis(z - dz)))
+      const step = open === undefined || (filling && failed) ? undefined : fillStep(observation, selected, blockPosition(BlockAxis(x - dx), BlockAxis(open), BlockAxis(z - dz)), true)
       filling = true
       if (step?._tag === 'Act') return next(step.intent)
       phase = open === undefined ? 'rest' : 'out'
@@ -481,6 +495,43 @@ export const decideFlee = (threats: ReadonlyArray<EntityKind>, until: Exploratio
     const dx = feet.x - threat.position.x, dz = feet.z - threat.position.z
     const length = Math.hypot(dx, dz) || 1
     return continueWith(memory, { _tag: 'Walk', destination: position(PositionAxis(feet.x + dx / length * FLEE_DISTANCE), PositionAxis(feet.y), PositionAxis(feet.z + dz / length * FLEE_DISTANCE)) })
+  }
+}
+
+/**
+ * In a passage no wider than the player, close it towards the nearest of the
+ * threats given: running would only lead down to its end. At the mouth of a
+ * staircase, or with the threat already in the next cell, that takes a step back
+ * first. Undefined out of such a passage, with nothing to close it with, and
+ * after a set number of actions.
+ */
+export const decideShutOut = (threats: ReadonlyArray<EntityKind>): ((...seen: Parameters<Chore>) => AutopilotDecision | undefined) => {
+  let actions = 0
+  return (memory, observation, lastOutcome, sighted = observation) => {
+    const threat = nearestThreat(sighted, threats, FLEE_DISTANCE)
+    if (threat === undefined || actions >= SHUT_ACTIONS) return undefined
+    actions += 1
+    const feet = observation.pose.feetPosition
+    const x = Math.floor(feet.x), y = Math.floor(feet.y), z = Math.floor(feet.z)
+    const east = threat.position.x - feet.x, south = threat.position.z - feet.z
+    const heading: Heading = Math.abs(east) > Math.abs(south) ? (east > 0 ? 0 : 2) : south > 0 ? 1 : 3
+    const [dx, dz] = HEADINGS[heading]
+    const solid = (cx: number, cy: number, cz: number) => observation.blocks.some(({ position: at }) => at.x === cx && at.y === cy && at.z === cz)
+    const walled = [y, y + 1].every((cy) => solid(x + dz, cy, z + dx) && solid(x - dz, cy, z - dx))
+    const { stairs } = memory.exploration ?? {}
+    const foot = stairs !== undefined && oppositeHeading(stairs.heading) === heading && !solid(x - dx, y - 1, z - dz) && !solid(x - dx, y, z - dz)
+    if (!walled && !foot) return undefined
+    const crowded = Math.abs(threat.position.x - x - dx - 0.5) < CELL_CLEARANCE && Math.abs(threat.position.z - z - dz - 0.5) < CELL_CLEARANCE
+    const failed = lastOutcome !== undefined && lastOutcome._tag !== 'Completed'
+    if (!walled || crowded || failed) {
+      const level = [y - 1, y, y + 1].find((cy) => !solid(x - dx, cy, z - dz) && !solid(x - dx, cy + 1, z - dz))
+      return level === undefined ? undefined : continueWith(memory, { _tag: 'Walk', destination: position(PositionAxis(x - dx + 0.5), PositionAxis(level), PositionAxis(z - dz + 0.5)) })
+    }
+    const selected = memory.selected?._tag === 'Inventory' ? observation.storage.inventory.slots[memory.selected.slotIndex]?.item : undefined
+    const sill = solid(x + dx, y, z + dz) ? y + 1 : y
+    const open = [sill, sill + 1].find((cy) => !solid(x + dx, cy, z + dz))
+    const step = open === undefined ? undefined : fillStep(observation, selected, blockPosition(BlockAxis(x + dx), BlockAxis(open), BlockAxis(z + dz)), true)
+    return step?._tag === 'Act' ? continueWith(memory, step.intent) : undefined
   }
 }
 
