@@ -107,6 +107,7 @@ import {
   PRIMED_TNT_KIND,
   initialBehaviourOfKind,
   hostileMobSnapshot,
+  STEADY_ENDERMAN,
   isHostileMobSnapshot,
   type MobBehaviour,
   type MobEntity,
@@ -118,7 +119,7 @@ import {
 import { FRESH_PRIMED_TNT } from '../src/domain/mob/primed-tnt.js'
 import { BLAZE_KIND, GHAST_KIND, initialEcosystemMobState, SHULKER_KIND, SKELETON_KIND, SPIDER_KIND, WITCH_KIND } from '../src/domain/mob/mob-ecosystem.js'
 import { ZOMBIE_KIND } from '../src/domain/mob/hostile-combat.js'
-import { COW_KIND } from '../src/domain/mob/mob-ecosystem.js'
+import { COW_KIND, ENDERMAN_KIND } from '../src/domain/mob/mob-ecosystem.js'
 import {
   GAMEPLAY_ENTITIES_OWNER_ID,
   GAMEPLAY_PLAYER_OWNER_ID,
@@ -161,6 +162,19 @@ vi.mock('../src/domain/entities/mob-movement-world.js', async (importOriginal) =
           })
         },
       }
+    },
+  }
+})
+
+const spawnAreaSpy = vi.hoisted(() => vi.fn<(area: unknown) => void>())
+
+vi.mock('../src/domain/entities/mob-frame.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/domain/entities/mob-frame.js')>()
+  return {
+    ...actual,
+    planSpawnAttemptsOnRoster: (...args: Parameters<typeof actual.planSpawnAttemptsOnRoster>) => {
+      spawnAreaSpy(args[3])
+      return actual.planSpawnAttemptsOnRoster(...args)
     },
   }
 })
@@ -838,6 +852,13 @@ describe('entities stage owner-backed MobSimulation', () => {
     expect(after.state.entities[0]?.behaviour).toMatchObject({ behaviour: {
       movementGoal: position(PositionAxis(0), PositionAxis(64), PositionAxis(0)),
     } })
+  })
+  it('counts the passive cap around the player, in the player\'s dimension', async () => {
+    const feetPosition = position(PositionAxis(20), PositionAxis(64), PositionAxis(-7))
+    const harness = await Effect.runPromise(makeHarness({ entity: null,
+      playerPose: { feetPosition, yawRadians: 0, pitchRadians: 0 } }))
+    await harness.run(makeDeltaTimeSecs(0.05))
+    expect(spawnAreaSpy).toHaveBeenLastCalledWith({ centre: feetPosition, dimension: 'overworld' })
   })
   it('does not commit following when the selected item snapshot has a stale revision', async () => {
     const harness = await Effect.runPromise(makeHarness())
@@ -7973,5 +7994,77 @@ describe('playerInvulnerable', () => {
       .pipe(Effect.provide(FrameServicesLayer)))
 
     expectDamagedUnless(playerInvulnerable, before, await playerState(harness))
+  })
+})
+
+describe('mobs that read their surroundings', () => {
+  const floor = () => Array.from({ length: 96 * 96 }, (_, index) =>
+    [blockPosition(BlockAxis(index % 96 - 48), BlockAxis(63), BlockAxis(Math.floor(index / 96) - 48)), STONE] as const)
+  const chunks = Array.from({ length: 36 }, (_, index) => `${index % 6 - 3},${Math.floor(index / 6) - 3}`)
+
+  const spiderHits = async (timeOfDay: number, sky: number) => {
+    const spider: MobEntity = {
+      id: EntityId('test:spider'), kind: SPIDER_KIND, dimension: 'overworld',
+      feetPosition: position(PositionAxis(1), PositionAxis(64), PositionAxis(0)),
+      healthPoints: EntityHealthPoints(16), behaviour: hostileMobSnapshot(initialEcosystemMobState()),
+    }
+    const harness = await Effect.runPromise(makeHarness({ entity: spider, blocks: floor(), loadedChunks: chunks }))
+    await Effect.runPromise(harness.time.setTimeOfDay(InterpolationFraction(timeOfDay)))
+    const context: GameplayStageContext = {
+      ...harness.context,
+      store: { ...harness.context.store, getLight: () => Effect.succeed({ _tag: 'Light' as const, sky, block: 0 }) },
+    }
+    await Effect.runPromise(makeEntitiesStage(context).run(makeDeltaTimeSecs(0.05)).pipe(Effect.provide(FrameServicesLayer)))
+    return (await Effect.runPromise(Ref.get(harness.state.playerDamages))).length
+  }
+
+  it('a spider leaves the player alone in daylight and attacks in the dark', async () => {
+    expect(await spiderHits(0.5, 15)).toBe(0)
+    expect(await spiderHits(0.9, 15)).toBe(1)
+    expect(await spiderHits(0.5, 0)).toBe(1)
+  })
+
+  it.each([
+    { name: 'water', timeOfDay: 0.9, ticks: 1, extra: [[blockPosition(BlockAxis(8), BlockAxis(64), BlockAxis(0)), Option.getOrThrow(blockIdOf('water'))] as const] },
+    // Daylight moves it on 4% of ticks, water on every one.
+    { name: 'daylight', timeOfDay: 0.5, ticks: 200, extra: [] },
+  ])('an idle enderman teleports out of $name', async ({ timeOfDay, ticks, extra }) => {
+    const enderman: MobEntity = {
+      id: EntityId('test:enderman'), kind: ENDERMAN_KIND, dimension: 'overworld',
+      feetPosition: position(PositionAxis(8.5), PositionAxis(64), PositionAxis(0.5)),
+      healthPoints: EntityHealthPoints(40), behaviour: STEADY_ENDERMAN,
+    }
+    const harness = await Effect.runPromise(makeHarness({ entity: enderman, blocks: [...floor(), ...extra], loadedChunks: chunks }))
+    await Effect.runPromise(harness.time.setTimeOfDay(InterpolationFraction(timeOfDay)))
+    const context: GameplayStageContext = {
+      ...harness.context,
+      store: { ...harness.context.store, getLight: () => Effect.succeed({ _tag: 'Light' as const, sky: 15, block: 0 }) },
+    }
+    const stage = makeEntitiesStage(context)
+    const distance = await Effect.runPromise(Effect.gen(function* () {
+      let moved = 0
+      for (let tick = 0; tick < ticks && moved <= 4; tick += 1) {
+        yield* stage.run(makeDeltaTimeSecs(0.05))
+        const [current] = (yield* strictRoster(harness.coordinator)).state.entities
+        moved = Math.hypot(current!.feetPosition.x - 8.5, current!.feetPosition.z - 0.5)
+      }
+      return moved
+    }).pipe(Effect.provide(FrameServicesLayer)))
+
+    expect(distance).toBeGreaterThan(4)
+  })
+
+  it('an enderman outside the block grid senses nothing and stays', async () => {
+    const feetPosition = position(PositionAxis(Number.MAX_VALUE), PositionAxis(64), PositionAxis(0))
+    const harness = await Effect.runPromise(makeHarness({
+      entity: {
+        id: EntityId('test:distant-enderman'), kind: ENDERMAN_KIND, dimension: 'overworld', feetPosition,
+        healthPoints: EntityHealthPoints(40), behaviour: STEADY_ENDERMAN,
+      },
+    }))
+    await harness.run(makeDeltaTimeSecs(0.05))
+    const [after] = (await Effect.runPromise(strictRoster(harness.coordinator))).state.entities
+
+    expect(after!.feetPosition).toStrictEqual(feetPosition)
   })
 })
