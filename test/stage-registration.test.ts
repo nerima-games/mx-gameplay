@@ -1071,9 +1071,9 @@ describe('fire lifecycle stage integration', () => {
       // Source: https://minecraft.wiki/w/Armor
       expect(damages[0]?.damage.amount).toBeCloseTo(0.94)
 
-      // `armorDurabilityWearFromPreMitigationDamage` is cause-independent
-      // (armor.ts) and reads the PRE-mitigation amount (1), which floors to a
-      // wear of exactly 1 point off the helmet's 165 maximum.
+      // `armorDurabilityWearFromPreMitigationDamage` (armor.ts) reads the
+      // PRE-mitigation amount (1), which gives a wear of exactly 1 point off
+      // the helmet's 165 maximum.
       const ownerAfter = yield* commit.coordinator.snapshot(
         commit.playerStorageOwnerId,
         PlayerStorageSnapshotSchema,
@@ -1129,9 +1129,12 @@ describe('fire lifecycle stage integration', () => {
     Effect.gen(function* () {
       const { state, store, stages, inventory, commit } = yield* builtStages
       const position = fixtureBlockPosition(0, 64, 0)
+      const unsupported = fixtureBlockPosition(3, 64, 0)
+      yield* store.api.setBlock(fixtureBlockPosition(position.x, position.y - 1, position.z), STONE)
       yield* store.api.setBlock(position, FIRE)
+      yield* store.api.setBlock(unsupported, FIRE)
       yield* Ref.set(state.fireLifecycle, {
-        fires: [{ position, ageTicks: 0 }],
+        fires: [{ position, ageTicks: 0 }, { position: unsupported, ageTicks: 0 }],
         burningActors: [{
           id: 'player',
           kind: 'player',
@@ -1162,8 +1165,8 @@ describe('fire lifecycle stage integration', () => {
         Effect.provide(FrameServicesLayer),
       )
 
-      expect(yield* store.blockAt(position)).toBeUndefined()
-      expect((yield* drainPlayerDamages(state))[0]?.damage.cause).toBe('on_fire')
+      expect(yield* store.blockAt(unsupported)).toBeUndefined()
+      expect((yield* drainPlayerDamages(state))[0]?.damage.cause).toBe('in_fire')
       const ownerAfter = yield* commit.coordinator.snapshot(
         commit.playerStorageOwnerId,
         PlayerStorageSnapshotSchema,
@@ -1177,9 +1180,12 @@ describe('fire lifecycle stage integration', () => {
     Effect.gen(function* () {
       const { state, store, stages, inventory, commit } = yield* builtStages
       const position = fixtureBlockPosition(0, 64, 0)
+      const unsupported = fixtureBlockPosition(3, 64, 0)
+      yield* store.api.setBlock(fixtureBlockPosition(position.x, position.y - 1, position.z), STONE)
       yield* store.api.setBlock(position, FIRE)
+      yield* store.api.setBlock(unsupported, FIRE)
       yield* Ref.set(state.fireLifecycle, {
-        fires: [{ position, ageTicks: 0 }],
+        fires: [{ position, ageTicks: 0 }, { position: unsupported, ageTicks: 0 }],
         burningActors: [{
           id: 'player',
           kind: 'player',
@@ -1216,8 +1222,8 @@ describe('fire lifecycle stage integration', () => {
         Effect.provide(FrameServicesLayer),
       )
 
-      expect(yield* store.blockAt(position)).toBeUndefined()
-      expect((yield* drainPlayerDamages(state))[0]?.damage.cause).toBe('on_fire')
+      expect(yield* store.blockAt(unsupported)).toBeUndefined()
+      expect((yield* drainPlayerDamages(state))[0]?.damage.cause).toBe('in_fire')
       const ownerAfter = yield* commit.coordinator.snapshot(
         commit.playerStorageOwnerId,
         PlayerStorageSnapshotSchema,
@@ -1280,14 +1286,14 @@ describe('fire lifecycle stage integration', () => {
       // must survive the fire stage's armor calculation unchanged.
       expect(damages[0]?.damage.amount).toBe(1)
 
-      // Durability wear is cause-independent (armor.ts), so it wears the
-      // helmet the same one point as the mitigated in_fire case.
+      // Armour that cannot reduce the damage is not worn by it either:
+      // https://minecraft.wiki/w/Durability
       const ownerAfter = yield* commit.coordinator.snapshot(
         commit.playerStorageOwnerId,
         PlayerStorageSnapshotSchema,
       )
       expect(ownerAfter.revision).toBe(ownerBefore.revision + 1)
-      expect(ownerAfter.state.equipment.slots.head?.durability?.current).toBe(164)
+      expect(ownerAfter.state.equipment.slots.head?.durability?.current).toBe(165)
     }),
   )
 })

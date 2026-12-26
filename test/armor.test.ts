@@ -266,10 +266,27 @@ describe('armour durability wear from pre-mitigation damage', () => {
     },
   )
 
-  it('does not use the damage cause', () => {
-    expect(armorDurabilityWearFromPreMitigationDamage({ amount: 8, cause: 'fall' })).toBe(
-      armorDurabilityWearFromPreMitigationDamage({ amount: 8, cause: 'lava' }),
-    )
+  it.each([
+    ['mob', 2],
+    ['projectile', 2],
+    ['explosion', 2],
+    ['lava', 2],
+    ['cactus', 2],
+    ['in_fire', 2],
+    ['on_fire', 0],
+    ['fall', 0],
+    ['drowning', 0],
+    ['suffocation', 0],
+    ['starvation', 0],
+    ['void', 0],
+    ['ender_pearl', 0],
+    ['poison', 0],
+    ['wither', 0],
+    ['generic', 0],
+  ] as const)('wears armour for 8 points of %s damage by %s', (cause, expectedWear) => {
+    // "Any time the player takes damage that can be reduced by armor, each piece of armor they are
+    // wearing loses 1 durability for every 4 of incoming damage": https://minecraft.wiki/w/Durability
+    expect(armorDurabilityWearFromPreMitigationDamage({ amount: 8, cause })).toBe(expectedWear)
   })
 })
 
