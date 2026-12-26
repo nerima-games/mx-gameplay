@@ -56,7 +56,8 @@ export const makeFluidsStage = (context: GameplayStageContext): StageRegistratio
             yield* runFluidPropagation(state, store, runtime, work, {
               coordinator: commit.coordinator,
               dimension,
-              changes: [],
+              cropOwnerId: commit.cropOwnerId,
+              droppedItemsOwnerId: commit.droppedItemsOwnerId,
             })
           }),
         )

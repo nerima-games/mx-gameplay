@@ -1,5 +1,6 @@
 import { GAME_MODE_PROPERTIES, type GameMode, type PositionAxis } from '@nerima-games/mc-kernel'
 import { Brand, Result } from 'effect'
+import { DamageCadenceSecs, withinDamageCadence } from './damage-cadence.js'
 import type { Damage } from './death-cause.js'
 
 export const VOID_DAMAGE_CADENCE_SECS = 0.5
@@ -57,11 +58,9 @@ export const resolveVoidDamage = (
     return Result.succeed({ state: INITIAL_VOID_DAMAGE_STATE, damages: [] })
   }
 
-  // A rewound clock starts a new cycle, as environmental contact damage does.
-  const withinCadence = last !== undefined &&
-    simulationElapsedSecs >= last &&
-    simulationElapsedSecs - last < VOID_DAMAGE_CADENCE_SECS
-  if (withinCadence) return Result.succeed({ state, damages: [] })
+  if (withinDamageCadence(last, simulationElapsedSecs, DamageCadenceSecs(VOID_DAMAGE_CADENCE_SECS))) {
+    return Result.succeed({ state, damages: [] })
+  }
 
   return Result.succeed({
     state: { lastDamageElapsedSecs: simulationElapsedSecs },

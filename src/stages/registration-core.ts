@@ -180,6 +180,7 @@ import {
   type OccupantId,
   type VehicleOperationError,
   CropSnapshotSchema,
+  isMatureCrop,
 } from '@nerima-games/mc-sim'
 import { Brand, Effect, Equal, Option, Ref, Result, Schema, SchemaParser, Semaphore } from 'effect'
 import { GameplayPickBlockTargetSchema } from '../domain/interactions/pick-block-item.js'
@@ -354,7 +355,8 @@ import { entityWorldBlockTypeAt } from '../domain/entities/entity-world-cell.js'
 import type { EntityWorldCellPosition, EntityWorldQueryFailure } from '../domain/entities/entity-world-cell.js'
 import type { MobStateRepairFailure } from '../domain/mob/mob-ecosystem.js'
 import type { Damage, DamageApplicationFailure } from '../domain/death-cause.js'
-import { prepareArmorHit } from '../domain/combat/armor.js'
+import { enchantmentSourcesForEquipment, prepareArmorHit } from '../domain/combat/armor.js'
+import { enchantmentProtectionFactor } from '../domain/enchantment.js'
 import { damageArmorWithUnbreaking } from '../domain/combat/equipment-wear.js'
 import {
   resolveHostileContacts,
@@ -987,6 +989,15 @@ const fluidRuntimeSemaphores = new WeakMap<
   Semaphore.Semaphore
 >()
 
+/**
+ * The block that the portal step read at the player's feet in this frame.
+ *
+ * The fire step asks about the same cell later in the frame, so it takes this
+ * reading and does not read the store a second time.
+ */
+type PlayerCellReading = Readonly<{ dimension: Dimension; cell: BlockPosition; reading: BlockReading }>
+const playerCellReadings = new WeakMap<GameplayFrameState, PlayerCellReading>()
+
 const fireTickAccumulators = new WeakMap<Ref.Ref<FireLifecycleState>, Ref.Ref<number>>()
 
 const fireTickAccumulatorFor = (
@@ -1058,7 +1069,10 @@ const fluidProbeAt = (
     }
     if (block.success === 'air') return { key, state: 'air' } satisfies FluidProbe
     if (block.success !== 'water' && block.success !== 'lava') {
-      return { key, state: 'blocked' } satisfies FluidProbe
+      // The type lookup above already proved the id is registered.
+      return Result.getOrThrow(capabilityOfBlockId(reading.block, 'brokenByWaterFlow'))
+        ? { key, state: 'washable', block: reading.block } satisfies FluidProbe
+        : { key, state: 'blocked' } satisfies FluidProbe
     }
 
     const stateful = yield* Effect.result(store.getBlockWithState(position))
@@ -1119,16 +1133,84 @@ const commitBlockEdits: (
     }))
   })
 
+type FluidPropagationContext = Readonly<{
+  coordinator: WorldCommitCoordinatorApi
+  dimension: Dimension
+  cropOwnerId: ReplicatedOwnerId | undefined
+  droppedItemsOwnerId: ReplicatedOwnerId | undefined
+}>
+
+type WashedCell = Readonly<{ position: BlockPosition; block: BlockId }>
+
+/**
+ * What a flow leaves behind when it breaks `washed`: water drops their items and
+ * lava destroys them. Either way a broken crop's growth record goes with it.
+ */
+const planWashedCells = (
+  state: GameplayFrameState,
+  context: FluidPropagationContext,
+  kind: FluidKind,
+  washed: ReadonlyArray<WashedCell>,
+) => Effect.gen(function* () {
+  let seed = yield* Ref.get(state.rollSeed)
+  const changes: Array<ReplicatedOwnerCandidate> = []
+  if (washed.length === 0) return { changes, seed }
+
+  const crops = context.cropOwnerId === undefined
+    ? []
+    : (yield* context.coordinator.snapshot(context.cropOwnerId, CropSnapshotSchema)).state.crops
+  const cropByKey = new Map(crops
+    .filter((crop) => crop.dimension === context.dimension)
+    .map((crop) => [blockPositionKeyOf(toKernelPosition(crop.position)), crop]))
+  const broken = new Set<(typeof crops)[number]>()
+  const drops: Array<DroppedItemSpawn> = []
+  const eligibleFromFrame = (yield* Ref.get(state.tickCount)) + DROPPED_ITEM_PICKUP_DELAY_TICKS
+  for (const { position, block } of washed) {
+    const crop = cropByKey.get(blockPositionKeyOf(toKernelPosition(position)))
+    if (crop !== undefined) broken.add(crop)
+    if (kind === 'lava') continue
+    // The frame seed and the loot-roll count are internal validated values.
+    const batch = Result.getOrThrow(drawRolls(seed, BLOCK_LOOT_ROLLS))
+    seed = batch.seed
+    const items = crop === undefined
+      ? Result.getOrThrow(blockLoot(block, NO_TOOL, batch.rolls))
+      : cropDrops(crop.crop, isMatureCrop(crop), Result.getOrThrow(rollAt(batch, 0))).drops
+    drops.push(...items.map(({ item, count }) => ({
+      item,
+      count,
+      at: {
+        x: PositionAxis(position.x + 0.5),
+        y: PositionAxis(position.y + 0.5),
+        z: PositionAxis(position.z + 0.5),
+      },
+      dimension: context.dimension,
+      eligibleFromFrame,
+    })))
+  }
+  if (context.cropOwnerId !== undefined && broken.size > 0) {
+    changes.push({ ownerId: context.cropOwnerId, state: { crops: crops.filter((crop) => !broken.has(crop)) } })
+  }
+  if (drops.length === 0) return { changes, seed }
+  if (context.droppedItemsOwnerId === undefined) {
+    yield* recordGameplayUnsupportedOperation(state, {
+      _tag: 'Unsupported', action: 'WashBlock', reason: 'OwnerRegistrationUnavailable',
+    })
+    return { changes, seed }
+  }
+  const dropped = yield* context.coordinator.snapshot(context.droppedItemsOwnerId, DroppedItemOwnerSnapshotSchema)
+  changes.push({
+    ownerId: context.droppedItemsOwnerId,
+    state: yield* Effect.fromResult(appendDroppedItemSpawns(dropped.state, drops, dropped.revision)),
+  })
+  return { changes, seed }
+})
+
 const runFluidPropagation = (
   state: GameplayFrameState,
   store: ChunkStoreApi,
   runtime: Ref.Ref<FluidRuntimeState>,
   work: ReadonlyArray<FluidWorkItem>,
-  context: Readonly<{
-    coordinator: WorldCommitCoordinatorApi
-    dimension: Dimension
-    changes: ReadonlyArray<ReplicatedOwnerCandidate>
-  }>,
+  context: FluidPropagationContext,
 ): Effect.Effect<void> =>
   Effect.gen(function* () {
     let generated: ReadonlyArray<FluidWorkItem> = []
@@ -1260,6 +1342,20 @@ const runFluidPropagation = (
 
       if (pending.size > 0) {
         const operations = [...pending.values()]
+        const washed = [belowProbe, ...horizontalProbes].flatMap((probe): ReadonlyArray<WashedCell> => {
+          const operation = pending.get(probe.key)
+          return probe.state === 'washable' && operation !== undefined
+            ? [{ position: operation.position, block: probe.block }]
+            : []
+        })
+        const plan = yield* Effect.result(planWashedCells(state, context, cell.kind, washed))
+        if (Result.isFailure(plan)) {
+          yield* recordGameplayStageFailure(state, {
+            _tag: 'Failed', operation: 'CandidateBuild', subject: 'Fluid', error: plan.failure,
+          })
+          retryCurrent()
+          continue
+        }
         const blockWrite: WorldWriteBatch = {
           world: context.coordinator.worldId,
           expectedWorldRevision: expectedRevision,
@@ -1274,15 +1370,22 @@ const runFluidPropagation = (
         const committed = yield* Effect.result(context.coordinator.commit({
           expectedRevision,
           expectedDimensions: [{ dimension: context.dimension, expectedRevision: expectedDimensionRevision }],
-          changes: context.changes,
+          changes: plan.success.changes,
           blockWrite,
         }))
         if (Result.isFailure(committed)) {
           const tag = committed.failure._tag
-          deferCurrent = deferCurrent || tag === 'WorldWriteChunkUnavailable' ||
+          if (tag === 'WorldWriteChunkUnavailable' ||
             tag === 'WorldWriteStale' || tag === 'WorldRevisionConflict' ||
-            tag === 'DimensionRevisionConflict' || tag === 'WorldCommitChunkStoreUnavailable'
+            tag === 'DimensionRevisionConflict' || tag === 'WorldCommitChunkStoreUnavailable') {
+            deferCurrent = true
+          } else {
+            yield* recordGameplayStageFailure(state, {
+              _tag: 'Failed', operation: 'WorldCommit', subject: 'Fluid', error: committed.failure,
+            })
+          }
         } else {
+          yield* Ref.set(state.rollSeed, plan.success.seed)
           for (const { change, position: changed } of operations) {
             if (change._tag === 'PlaceFluid') {
               enqueue({ key: change.cell.key, kind: change.cell.kind })
@@ -2404,6 +2507,7 @@ export type GameplayUnsupportedAction =
   | 'PlaceBlock'
   | 'IgniteTnt'
   | 'MeleeAttack'
+  | 'WashBlock'
 
 export type GameplayUnsupportedReason =
   | 'WorldCommitCoordinatorUnavailable'
@@ -2455,6 +2559,7 @@ export type GameplayStageOperationFailure = Readonly<{
     | 'ItemUse'
     | 'DroppedItem'
     | 'Fire'
+    | 'Fluid'
     | 'Fishing'
     | 'Brewing'
     | 'ExperienceOrb'
@@ -3076,6 +3181,7 @@ const stepPortalTravel = (
     const cell = cellResult.success
 
     const reading = yield* store.getBlock(cell)
+    playerCellReadings.set(state, { dimension: pose.feetPosition.dimension, cell, reading })
     const blockId = reading._tag === 'Block' ? reading.block : undefined
     // The store supplies branded ids and this build's fixed registry is already resolved.
     const block = blockId === undefined ? undefined : Result.getOrThrow(blockTypeOfId(blockId))
@@ -4295,12 +4401,27 @@ const stepStatusEffects = (
       }
       let vitals = vitalsObserved.success.state.vitals
       const initialModifiers = statusEffectModifiers(status)
+      const hurts = tick.poisonPulses + tick.witherPulses > 0 ||
+        instantEffects.some(({ type }) => type === 'instant_damage')
+      const storage = hurts
+        ? yield* Effect.result(commit.coordinator.snapshot(commit.playerStorageOwnerId, PlayerStorageSnapshotSchema))
+        : undefined
+      if (storage !== undefined && Result.isFailure(storage)) {
+        yield* recordGameplayStageFailure(state, {
+          _tag: 'Failed', operation: 'OwnerSnapshot', subject: 'Vitals', error: storage.failure,
+        })
+        return
+      }
+      // Magic and wither damage pass through armour points but not through Protection.
+      const protection = storage === undefined
+        ? 1
+        : enchantmentProtectionFactor(enchantmentSourcesForEquipment(storage.success.state.equipment), 'generic')
       for (const effect of instantEffects) {
         if (effect.type !== 'instant_damage') {
           vitals = Result.getOrThrow(applyStatusEffectInstantEffects(vitals, [effect]))
           continue
         }
-        const absorbed = absorbStatusEffectDamage(status, vitals.healthPoints > 0 ? 6 * 2 ** effect.amplifier * initialModifiers.damageTakenMultiplier : 0)
+        const absorbed = absorbStatusEffectDamage(status, vitals.healthPoints > 0 ? 6 * 2 ** effect.amplifier * initialModifiers.damageTakenMultiplier * protection : 0)
         status = absorbed.state
         if (absorbed.damage > 0) {
           vitals = applyVitalsDamage(vitals, {
@@ -4326,14 +4447,14 @@ const stepStatusEffects = (
         const damagePulses = step.poisonPulses + step.witherPulses
         if (step.modifiers.damageTakenMultiplier > 0) {
           for (let index = 0; index < damagePulses; index += 1) {
-            const absorbed = absorbStatusEffectDamage(status, vitals.healthPoints > 0 ? POISON_DAMAGE_POINTS * step.modifiers.damageTakenMultiplier : 0)
+            const absorbed = absorbStatusEffectDamage(status, vitals.healthPoints > 0 ? POISON_DAMAGE_POINTS * step.modifiers.damageTakenMultiplier * protection : 0)
             status = absorbed.state
             const healthDamage = index < step.poisonPulses
               ? Math.min(absorbed.damage, Math.max(0, vitals.healthPoints - 1))
               : absorbed.damage
             if (healthDamage > 0) {
               const amount = Result.getOrThrow(DamageAmount.result(healthDamage))
-              const causeValue = index < step.poisonPulses ? 'poison' : 'generic'
+              const causeValue = index < step.poisonPulses ? 'poison' : 'wither'
               const cause = Result.getOrThrow(DamageCause.result(causeValue))
               vitals = applyVitalsDamage(vitals, { amount, cause })
             }
@@ -4534,14 +4655,6 @@ const stepFireTick = (
 ): Effect.Effect<boolean> =>
   Effect.gen(function* () {
     const current = yield* Ref.get(state.fireLifecycle)
-    // Redundant with the caller's own gate: `stepFireLifecycle` (below) checks
-    // this identical predicate before ever entering the loop that calls
-    // `stepFireTick`, and again after every call before looping again — so
-    // every call this function receives already has at least one of
-    // `fires`/`burningActors` non-empty. `stepFireTick` has no other caller.
-    /* v8 ignore start */
-    if (current.fires.length === 0 && (current.burningActors?.length ?? 0) === 0) return true
-    /* v8 ignore stop */
 
     const [expectedRevision, expectedDimensionRevision] = yield* Effect.all([
       context.coordinator.revision,
@@ -5013,6 +5126,22 @@ const stepFireTick = (
     return true
   })
 
+const FIRE_BLOCK_ID: BlockId = Option.getOrThrow(blockIdOf('fire'))
+
+/** Fire in the world that no gameplay rule lit has no lifecycle entry, but it still burns the player. */
+const playerStandsInFire = (
+  seen: PlayerCellReading | undefined,
+  store: ChunkStoreApi,
+  { pose: { feetPosition } }: Schema.Schema.Type<typeof PlayerServiceSnapshotSchema>,
+): Effect.Effect<boolean> =>
+  Effect.gen(function* () {
+    const cell = blockPosition(Math.floor(feetPosition.x), Math.floor(feetPosition.y), Math.floor(feetPosition.z))
+    const reading = seen !== undefined && seen.dimension === feetPosition.dimension && Equal.equals(seen.cell, cell)
+      ? seen.reading
+      : yield* store.getBlock(cell)
+    return reading._tag === 'Block' && reading.block === FIRE_BLOCK_ID
+  })
+
 const stepFireLifecycle = (
   state: GameplayFrameState,
   store: ChunkStoreApi,
@@ -5032,7 +5161,12 @@ const stepFireLifecycle = (
   Effect.gen(function* () {
     const current = yield* Ref.get(state.fireLifecycle)
     const accumulator = yield* fireTickAccumulatorFor(state.fireLifecycle)
-    if (current.fires.length === 0 && (current.burningActors?.length ?? 0) === 0) {
+    const seen = playerCellReadings.get(state)
+    playerCellReadings.delete(state)
+    if (
+      current.fires.length === 0 && (current.burningActors?.length ?? 0) === 0 &&
+      !(yield* playerStandsInFire(seen, store, playerState))
+    ) {
       yield* Ref.set(accumulator, 0)
       return
     }
@@ -5054,9 +5188,9 @@ const stepFireLifecycle = (
         return
       }
       const next = yield* Ref.get(state.fireLifecycle)
-      // `stepFireTick`'s only early returns are the two proven-dead guards
-      // above (both pragma'd), so any call that reaches back here ran all the
-      // way to `stepFireTick`'s own `Ref.set`, which always writes a defined
+      // `stepFireTick`'s only early `true` is the proven-dead guard above
+      // (pragma'd), so any call that reaches back here ran all the way to
+      // `stepFireTick`'s own `Ref.set`, which always writes a defined
       // `burningActors` array (possibly empty, never omitted). `next.burningActors`
       // is therefore never `undefined` at this point, and neither is `?.`'s or
       // `?? 0`'s fallback ever consulted. Asserted (`!`, `next.burningActors!`)
