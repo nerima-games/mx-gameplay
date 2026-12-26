@@ -51,6 +51,7 @@ it('counts a squid\'s dry ticks and resets them in water', () => {
   }
   expect(step(undefined, false)).toMatchObject({ squidDryTicks: 1 })
   expect(step(299, false)).toMatchObject({ squidDryTicks: 300 })
+  expect(step(Number.MAX_SAFE_INTEGER, false)).toMatchObject({ squidDryTicks: Number.MAX_SAFE_INTEGER - 19 })
   expect(step(123, true)).toMatchObject({ squidDryTicks: 0 })
   expect(step(123, undefined)).toMatchObject({ squidDryTicks: 123 })
 })

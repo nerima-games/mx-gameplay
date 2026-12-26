@@ -2326,9 +2326,8 @@ const runMobSimulation = (
       const behaviour = snapshot?.behaviour ?? entity.behaviour
       if (behaviour?._tag !== 'EcosystemMob') return entity
       const after = squidFacts.get(entity.id)
-      const before = daylightFacts.get(entity.id)
-      if (after?.inWater !== true && !(after?.inWater === false && before?.inWater === true)) return entity
-      const updated = { ...behaviour, squidDryTicks: NonNegativeTickCount(after.inWater ? 0 : 1) }
+      if (after?.inWater !== true) return entity
+      const updated = { ...behaviour, squidDryTicks: NonNegativeTickCount(0) }
       return { ...entity, behaviour: snapshot === undefined ? updated : { ...snapshot, behaviour: updated } }
     }) }
   }
@@ -2337,9 +2336,10 @@ const runMobSimulation = (
     if (entity.kind === 'bee' && behaviour?._tag === 'EcosystemMob' && behaviour.beeStingTicks === 0) {
       return [{ id: entity.id, damage: { amount: Number(entity.healthPoints), cause: 'generic' } }]
     }
-    if (entity.kind === 'squid' && behaviour?._tag === 'EcosystemMob' && (behaviour.squidDryTicks ?? 0) >= 300) {
+    if (entity.kind === 'squid' && behaviour?._tag === 'EcosystemMob' &&
+      (behaviour.squidDryTicks ?? 0) >= 320 && (behaviour.squidDryTicks ?? 0) % 20 === 0) {
       if (squidFacts.get(entity.id)?.inWater === false) {
-        return [{ id: entity.id, damage: { amount: Number(entity.healthPoints), cause: 'generic' } }]
+        return [{ id: entity.id, damage: { amount: 2, cause: 'generic' } }]
       }
     }
     if (entity.kind !== 'zombie' && entity.kind !== 'skeleton' && entity.kind !== 'zombie_villager' && entity.kind !== 'drowned') return []

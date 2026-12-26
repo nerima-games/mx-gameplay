@@ -1526,7 +1526,8 @@ const advanceUndeadBurn = (
   if (kind === EntityKind('squid')) {
     const exposure = senses.undeadDaylight?.get(id)
     if (exposure === undefined) return state
-    const ticks = exposure.inWater ? 0 : Math.min(Number.MAX_SAFE_INTEGER, (state.squidDryTicks ?? 0) + 1)
+    const previous = state.squidDryTicks ?? 0
+    const ticks = exposure.inWater ? 0 : previous === Number.MAX_SAFE_INTEGER ? previous - 19 : previous + 1
     return { ...state, squidDryTicks: NonNegativeTickCount(ticks) }
   }
   if (kind !== ZOMBIE_KIND && kind !== SKELETON_KIND && kind !== EntityKind('zombie_villager') && kind !== EntityKind('drowned')) return state

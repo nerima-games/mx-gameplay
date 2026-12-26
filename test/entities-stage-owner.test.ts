@@ -3000,7 +3000,7 @@ describe('entities stage owner-backed MobSimulation', () => {
       id: EntityId('test:unloaded-squid'), kind: EntityKind('squid'),
       feetPosition: position(PositionAxis(8), PositionAxis(64), PositionAxis(4)),
       healthPoints: EntityHealthPoints(10), dimension: 'overworld',
-      behaviour: { ...initialEcosystemMobState(), squidDryTicks: NonNegativeTickCount(300) },
+      behaviour: { ...initialEcosystemMobState(), squidDryTicks: NonNegativeTickCount(320) },
     }
     const harness = await Effect.runPromise(makeHarness({ entity: squid, loadedChunks: [] }))
 
@@ -3008,7 +3008,7 @@ describe('entities stage owner-backed MobSimulation', () => {
 
     const roster = await Effect.runPromise(strictRoster(harness.coordinator))
     expect(roster.state.entities.find(({ id }) => id === squid.id)?.healthPoints).toBe(10)
-    expect(roster.state.entities.find(({ id }) => id === squid.id)?.behaviour).toMatchObject({ squidDryTicks: 300 })
+    expect(roster.state.entities.find(({ id }) => id === squid.id)?.behaviour).toMatchObject({ squidDryTicks: 320 })
   })
 
   it('keeps a squid in water when knockback would push it onto land', async () => {
