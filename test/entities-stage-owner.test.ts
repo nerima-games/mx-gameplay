@@ -8232,6 +8232,23 @@ describe('mobs that read their surroundings', () => {
     }))
   })
 
+  it('drowned water sensing keeps a confirmed water contact when another cell is unreadable', async () => {
+    const drowned: MobEntity = { id: EntityId('test:partial-water'), kind: EntityKind('drowned'), dimension: 'overworld',
+      feetPosition: position(PositionAxis(1), PositionAxis(64), PositionAxis(0)), healthPoints: EntityHealthPoints(20),
+      behaviour: hostileMobSnapshot(initialEcosystemMobState()) }
+    const unreadable = blockPosition(BlockAxis(0), BlockAxis(64), BlockAxis(0))
+    const water = blockPosition(BlockAxis(-1), BlockAxis(64), BlockAxis(0))
+    const blocks = [...floor(), [unreadable, STONE] as const, [water, Option.getOrThrow(blockIdOf('water'))] as const]
+    const harness = await Effect.runPromise(makeHarness({ entity: drowned, blocks, loadedChunks: chunks }))
+    await Effect.runPromise(injectRawBlockId(harness.context.store, unreadable, BlockId(65_535)))
+    await Effect.runPromise(harness.time.setTimeOfDay(InterpolationFraction(0.5)))
+    await Effect.runPromise(harness.stage.run(makeDeltaTimeSecs(0.05)).pipe(Effect.provide(FrameServicesLayer)))
+    expect((await Effect.runPromise(Ref.get(harness.state.playerDamages))).length).toBe(1)
+    expect(await Effect.runPromise(drainGameplayEntityStageFaults(harness.state))).toContainEqual(expect.objectContaining({
+      _tag: 'EntityWorldDataFault', source: 'MobMovement', failure: expect.objectContaining({ _tag: 'EntityWorldUnregisteredBlockId' }),
+    }))
+  })
+
   it('drowned water sensing records a block-state definition failure', async () => {
     const drowned: MobEntity = { id: EntityId('test:invalid-state-water'), kind: EntityKind('drowned'), dimension: 'overworld',
       feetPosition: position(PositionAxis(1), PositionAxis(64), PositionAxis(0)), healthPoints: EntityHealthPoints(20),
