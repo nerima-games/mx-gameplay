@@ -1,0 +1,61 @@
+name: K05 seed traversal probe
+
+on:
+  push:
+    branches: [takeokunn-k05-trace-probe]
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  seed-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        worldgen: ['0.14.0', '0.16.0']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '26'
+          cache: pnpm
+      - name: Configure GitHub Packages
+        run: pnpm config set --location=global //npm.pkg.github.com/:_authToken "$NODE_AUTH_TOKEN"
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Select worldgen
+        env:
+          WORLDGEN: ${{ matrix.worldgen }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFileSync, writeFileSync } from 'node:fs'
+          const version = process.env.WORLDGEN
+          if (!['0.14.0', '0.16.0'].includes(version)) throw new Error('unexpected worldgen version')
+          for (const [path, oldText, newText] of [
+            ['package.json', '"@nerima-games/mc-worldgen": "0.16.0"', `"@nerima-games/mc-worldgen": "${version}"`],
+            ['pnpm-workspace.yaml', "'@nerima-games/mc-worldgen': '0.16.0'", `'@nerima-games/mc-worldgen': '${version}'`],
+          ]) {
+            const text = readFileSync(path, 'utf8')
+            if (text.split(oldText).length !== 2) throw new Error(`unexpected version declaration in ${path}`)
+            writeFileSync(path, text.replace(oldText, newText))
+          }
+          NODE
+      - name: Install selected dependencies
+        run: pnpm install --no-frozen-lockfile
+      - name: Trace seed 206 through stone pickaxe
+        run: K05_TRACE=1 pnpm exec tsx apps/progression-bot/entrypoints/run-seed.ts --seed 206 --through stone-pickaxe --max-ticks 1000 > trace.jsonl
+      - name: Summarize traversal
+        run: node scripts/k05-probe/summarize.mjs trace.jsonl
+      - name: Save raw trace
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: seed-206-worldgen-${{ matrix.worldgen }}
+          path: trace.jsonl
+          if-no-files-found: warn

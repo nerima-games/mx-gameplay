@@ -1,9 +1,9 @@
 /** One bot run on generated terrain, reported as JSON Lines. */
 import { parseArgs } from 'node:util'
-import { RandomSeed } from '@nerima-games/mc-kernel'
-import { ChunkCapacity, generatedDimensionChunkSource, NoiseSeed, type ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
+import { blockIdOf, CHUNK_SIZE_XZ, RandomSeed } from '@nerima-games/mc-kernel'
+import { blockIndex, CHUNK_HEIGHT, ChunkCapacity, generatedDimensionChunkSource, NoiseSeed, type ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { PlayerStorageSnapshotSchema, type TimeServiceApi } from '@nerima-games/mc-sim'
-import { Effect, Ref, Result } from 'effect'
+import { Effect, Option, Ref, Result } from 'effect'
 import type { MobBehaviour } from '../../../src/domain/entities/mob-frame.js'
 import { GOAL_CATALOG, GoalStageId, updateGoalProgress, type GoalProgress } from '../../../src/domain/goal-catalog.js'
 import { makeGeneratedWorld } from '../../../src/domain/in-memory-world.js'
@@ -68,7 +68,12 @@ export const reportRun = (
   }
   const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
     if ((yield* runtime.observe).tick >= maxTicks) return yield* Effect.die(new RunCut('TickLimit'))
+    const traceBefore = process.env.K05_TRACE === '1' ? yield* runtime.observe : undefined
     yield* runtime.tick(input)
+    if (traceBefore !== undefined) {
+      const after = yield* runtime.observe
+      write({ type: 'trace_tick', tick: traceBefore.tick, input, from: traceBefore.pose.feetPosition, to: after.pose.feetPosition })
+    }
     report(yield* Ref.get(runtime.state.goalProgress), (yield* runtime.observe).tick)
     if ((yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints <= 0) return yield* Effect.die(new RunCut('Died'))
   })
@@ -114,6 +119,27 @@ const runSeed = (options: RunSeedOptions, write: Write) => Effect.gen(function* 
   const worlds = { overworld, nether, end }
   const stores: ChunkStoreRegistryApi = { forDimension: (dimension) => worlds[dimension].chunkStore }
   yield* loadTerrainAround(overworld.chunkStore, (yield* overworld.player.pose).feetPosition, RADIUS)
+  if (process.env.K05_TRACE === '1') {
+    const origin = (yield* overworld.player.pose).feetPosition
+    const ids = new Map((['oak_log', 'spruce_log', 'jungle_log', 'acacia_log'] as const).map((name) => [Number(Option.getOrThrow(blockIdOf(name))), name]))
+    let nearest: { x: number; y: number; z: number; type: string; horizontal: number; distance3d: number } | undefined
+    let logs = 0
+    const coords = yield* overworld.chunkStore.loadedCoords
+    for (const coord of coords) {
+      const chunk = yield* overworld.chunkStore.peek(coord)
+      if (chunk === undefined) continue
+      for (let x = 0; x < CHUNK_SIZE_XZ; x++) for (let z = 0; z < CHUNK_SIZE_XZ; z++) for (let y = 0; y < CHUNK_HEIGHT; y++) {
+        const type = ids.get(chunk.blocks[blockIndex(x, y, z)] ?? -1)
+        if (type === undefined) continue
+        logs++
+        const wx = coord.cx * CHUNK_SIZE_XZ + x, wz = coord.cz * CHUNK_SIZE_XZ + z
+        const horizontal = Math.hypot(wx + 0.5 - origin.x, wz + 0.5 - origin.z)
+        const distance3d = Math.hypot(horizontal, y + 0.5 - origin.y)
+        if (nearest === undefined || distance3d < nearest.distance3d) nearest = { x: wx, y, z: wz, type, horizontal, distance3d }
+      }
+    }
+    write({ type: 'trace_initial', origin, loadedChunks: coords.length, logBlocks: logs, nearest })
+  }
   const runtime = withTerrainStreaming(
     yield* makeHeadlessRuntime(overworld, RandomSeed(seed), stores, { worldSeed: noiseSeed }),
     stores,
