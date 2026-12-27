@@ -310,6 +310,7 @@ export type PlacementBody = Readonly<{ feetPosition: Position; halfWidth: BlockL
 export type PlaceRequest = {
   readonly position: BlockPosition
   readonly heldItem: PlaceableItemType
+  readonly targetedPlacement?: boolean
   readonly playerFeet?: Position
   /** The other cell of a door or bed, which must be as clear of bodies as `position`. */
   readonly alsoFills?: ReadonlyArray<BlockPosition>
@@ -433,6 +434,11 @@ export const placementVerdict = (
   }
 
   const block = Option.getOrThrow(blockIdOf(placedBlockType(request)))
+  if (request.targetedPlacement === true
+    && Result.getOrThrow(capabilityOfBlockId(block, 'passable'))
+    && (target.block === Option.getOrThrow(blockIdOf('water')) || target.block === Option.getOrThrow(blockIdOf('lava')))) {
+    return { _tag: 'Occupied', existing: target.block }
+  }
 
   const { alsoFills = [], bodies = [], playerFeet } = request
   const filled = [request.position, ...alsoFills]

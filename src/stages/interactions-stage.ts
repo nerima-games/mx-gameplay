@@ -2936,6 +2936,7 @@ const processPlacement = (
         const otherHalfDirection = blockType === 'door' ? 'up' : blockType === 'bed' ? request.targeting?.facing : undefined
         const plannedResult = yield* Effect.result(planPlaceBlock(store, {
           ...placeRequest,
+          targetedPlacement: request.targeting !== undefined,
           alsoFills: Option.toArray(Option.flatMap(
             Option.fromNullishOr(otherHalfDirection),
             (direction) => Result.getSuccess(adjacentBlockPosition(position, direction)),
