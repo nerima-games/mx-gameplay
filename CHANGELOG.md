@@ -1,5 +1,25 @@
 # @nerima-games/mx-gameplay
 
+## 0.29.0
+
+### Minor Changes
+
+- Report committed death drop entities with their identifiers and positions.
+
+### Patch Changes
+
+- Aim and mine through water and lava.
+
+- Hurt bots in range of a ghast or a witch heal behind blocks they put up on every side instead of in the open. Where a side cannot be closed, they get out of sight instead of waiting behind it.
+
+- Complete mining on the intended tick when accumulated work rounds down.
+
+- Preserve wall placement behavior without a non-null assertion.
+
+- `makeHeadlessRuntime` now lets mobs shoot: arrows, fireballs, potions and shulker bullets fly and hurt the player, as they do in the game. Before, a skeleton, blaze or ghast took aim and nothing left it, so a run made there was safer than one in the game.
+
+- Bots go for wool on the first day without looking for coal first, make a bed as soon as an evening finds them with enough of it, and take the bed along after each night.
+
 ## 0.28.0
 
 ### Minor Changes
