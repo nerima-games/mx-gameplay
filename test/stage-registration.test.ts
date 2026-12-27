@@ -5177,6 +5177,23 @@ describe('the targeted-block family resolves through the same raycast as placeme
     }
   }
 
+  it.effect.each(['ChunkNotLoaded', 'OutOfWorld'] as const)(
+    'defers placement when the adjacent cell becomes %s after aiming',
+    (tag) => Effect.gen(function* () {
+      const { state, store, commit } = yield* aimingAt(STONE)
+      const context = targetingContextFor(commit)
+      const placement = yield* requestTargetedBlockPlacement(
+        state, secondReadOf(store.api, AIMED_ADJACENT, { _tag: tag }), context, 'torch',
+      )
+      const use = yield* requestTargetedBlockUse(
+        state, secondReadOf(store.api, AIMED_ADJACENT, { _tag: tag }), context, 'adjacent-race', 'torch',
+      )
+      expect(Option.getOrUndefined(placement)?.adjacentPosition).toEqual(AIMED_ADJACENT)
+      expect(Option.getOrUndefined(use)?.adjacentPosition).toEqual(AIMED_ADJACENT)
+      expect(yield* Ref.get(state.pendingPlacements)).toHaveLength(2)
+    }),
+  )
+
   it.effect('requestTargetedBlockUse takes no action when the target chunk unloaded between aim and use', () =>
     Effect.gen(function* () {
       const { state, store, commit } = yield* aimingAt(STONE)
