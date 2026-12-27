@@ -1,7 +1,7 @@
 import { describe, expect, it } from '@effect/vitest'
-import { AIR_BLOCK_ID, DeltaTimeSecs, EntityId, blockIdOf } from '@nerima-games/mc-kernel'
+import { AIR_BLOCK_ID, DeltaTimeSecs, EntityId, MAX_PORTAL_HEIGHT, MAX_PORTAL_WIDTH, PortalHeight, PortalWidth, blockIdOf } from '@nerima-games/mc-kernel'
 import { makeReplicatedOwnerId, makeTntService, TNT_REPLICATED_OWNER_ID, WorldCommitCoordinator } from '@nerima-games/mc-sim'
-import { resolveNetherTravel } from '@nerima-games/mc-worldgen'
+import { generatePortalLayout, resolveNetherTravel } from '@nerima-games/mc-worldgen'
 import { Effect, Option, Ref } from 'effect'
 import { cellKey, chunkKey, chunkOf, makeInMemoryWorld } from '../src/domain/in-memory-world.js'
 import type { MobBehaviour } from '../src/domain/entities/mob-frame.js'
@@ -15,6 +15,23 @@ const portal = Option.getOrThrow(blockIdOf('nether_portal'))
 const obsidian = Option.getOrThrow(blockIdOf('obsidian'))
 
 describe('portal frame removal', () => {
+  it.effect('removes a generated maximum-size portal after an interior block is destroyed', () => Effect.gen(function* () {
+    const layout = generatePortalLayout(blockPosition(8, 64, 1), 'z', PortalWidth(MAX_PORTAL_WIDTH), PortalHeight(MAX_PORTAL_HEIGHT))
+    const origin = blockPosition(8, 64, 1)
+    const blocks = new Map<string, typeof portal>()
+    for (const cell of layout.frame) blocks.set(cellKey(cell), obsidian)
+    for (const cell of layout.interior) if (cellKey(cell) !== cellKey(origin)) blocks.set(cellKey(cell), portal)
+    const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,0', '0,1'] } })
+    const state = yield* makeGameplayFrameState
+    const commit = yield* makeGameplayCommitServices(world.chunkStore, world.inventory, {
+      playerPose: yield* world.player.pose, dimension: yield* world.player.dimension,
+    })
+    yield* settleNetherPortals(commit.coordinator, commit.playerStorageOwnerId, state.portalCandidates, 'overworld', [origin])
+    expect(layout.interior).toHaveLength(MAX_PORTAL_WIDTH * MAX_PORTAL_HEIGHT)
+    for (const cell of layout.interior) expect(yield* world.chunkStore.getBlock(cell)).toMatchObject({ _tag: 'Block', block: AIR_BLOCK_ID })
+    for (const cell of layout.frame) expect(yield* world.chunkStore.getBlock(cell)).toMatchObject({ _tag: 'Block', block: obsidian })
+  }))
+
   for (const axis of ['x', 'z'] as const) {
     it.effect(`removes the complete portal when the ${axis} frame is mined`, () => Effect.gen(function* () {
       const at = (horizontal: number, y: number) => axis === 'x'
