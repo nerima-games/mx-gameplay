@@ -2,7 +2,7 @@ import { describe, expect, it } from '@effect/vitest'
 import { BlockAxis, EntityId, RandomSeed, WorldPositionSchema, blockIdOf, blockPosition } from '@nerima-games/mc-kernel'
 import { EntityKind, PlayerStorageSnapshotSchema } from '@nerima-games/mc-sim'
 import { Effect, Option, Schema } from 'effect'
-import { runProgressionBot } from '../../apps/progression-bot/main.js'
+import { makeBotSession, runProgressionBot } from '../../apps/progression-bot/main.js'
 import { inventoryGoals } from '../../src/stages/goal-observation.js'
 import { decideAutopilot, startAutopilot } from '../../src/autopilot/decide.js'
 import { observeForAutopilot } from '../../src/autopilot/observation.js'
@@ -16,6 +16,72 @@ import { GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../../src/stages/gameplay-owne
 import { position } from '../support/coordinate-fixtures.js'
 
 describe('progression bot', () => {
+  it.effect('refreshes distant blocks after a successful break', () => Effect.gen(function* () {
+    const log = Option.getOrThrow(blockIdOf('oak_log'))
+    const stone = Option.getOrThrow(blockIdOf('stone'))
+    const target = blockPosition(BlockAxis(2), BlockAxis(65), BlockAxis(2))
+    const world = yield* makeInMemoryWorld<MobBehaviour>({
+      world: { blocks: new Map([['2,65,2', log], ['2,63,4', stone]]), loaded: ['0,0'] },
+      spawnPose: { feetPosition: position(2.5, 64, 4.5), yawRadians: 0, pitchRadians: 0 },
+    })
+    const stores = { forDimension: () => world.chunkStore }
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), stores)
+    const observations: Array<{ hasLog: boolean; tick: number; x: number; z: number; outcome: string | undefined }> = []
+    const result = yield* runProgressionBot(runtime, stores, { start: GoalStageId('logs'), end: GoalStageId('logs') }, RandomSeed(42), undefined, {
+      distant: true,
+      decide: (memory, seen, outcome) => {
+        observations.push({
+          hasLog: seen.distant?.blocks.some(({ position }) => position.x === target.x && position.y === target.y && position.z === target.z) ?? false,
+          tick: seen.tick,
+          x: seen.pose.feetPosition.x,
+          z: seen.pose.feetPosition.z,
+          outcome: outcome?._tag,
+        })
+        return outcome === undefined
+          ? { _tag: 'Continue', memory, intent: { _tag: 'Break', target } }
+          : { _tag: 'Finished', memory }
+      },
+    })
+    expect(result._tag).toBe('Finished')
+    expect(observations.map(({ hasLog, outcome }) => ({ hasLog, outcome }))).toEqual([
+      { hasLog: true, outcome: undefined }, { hasLog: false, outcome: 'Completed' },
+    ])
+    const [before, after] = observations
+    if (before === undefined || after === undefined) throw new Error('expected two observations')
+    expect(after.tick - before.tick).toBeLessThan(200)
+    expect(Math.hypot(after.x - before.x, after.z - before.z)).toBeLessThan(8)
+    expect(yield* world.chunkStore.getBlock(target)).toMatchObject({ _tag: 'Block', block: 0 })
+  }))
+
+  it.effect('retains distant blocks after a failed break', () => Effect.gen(function* () {
+    const stone = Option.getOrThrow(blockIdOf('stone'))
+    const world = yield* makeInMemoryWorld<MobBehaviour>({
+      world: { blocks: new Map([['2,63,4', stone]]), loaded: ['0,0'] },
+      spawnPose: { feetPosition: position(2.5, 64, 4.5), yawRadians: 0, pitchRadians: 0 },
+    })
+    const stores = { forDimension: () => world.chunkStore }
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), stores)
+    const session = makeBotSession()
+    let initial: typeof session.distant
+    let lastOutcome: string | undefined
+    const result = yield* runProgressionBot(runtime, stores, { start: GoalStageId('logs'), end: GoalStageId('logs') }, RandomSeed(42), undefined, {
+      distant: true,
+      session,
+      decide: (memory, _seen, outcome) => {
+        if (outcome === undefined) {
+          initial = session.distant
+          return { _tag: 'Continue', memory, intent: { _tag: 'Break', target: blockPosition(BlockAxis(100), BlockAxis(65), BlockAxis(100)) } }
+        }
+        lastOutcome = outcome._tag
+        return { _tag: 'Finished', memory }
+      },
+    })
+    expect(result._tag).toBe('Finished')
+    expect(lastOutcome).toBe('Failed')
+    expect(initial).toBeDefined()
+    expect(session.distant).toBe(initial)
+  }))
+
   it.effect('observes and mines three logs without item grants or position replacement', () => Effect.gen(function* () {
     const log = Option.getOrThrow(blockIdOf('oak_log'))
     const stone = Option.getOrThrow(blockIdOf('stone'))
