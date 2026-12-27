@@ -9,6 +9,7 @@ for (const path of process.argv.slice(2)) {
   const ticks = records.filter((record) => record.type === 'trace_tick' && record.tick < logs.tick)
   if (ticks.length !== logs.tick || ticks.some((tick, index) => tick.tick !== index)) throw new Error(`missing ticks: ${path}`)
   const actions = records.filter((record) => record.type === 'trace_action' && record.start < logs.tick)
+  if (actions.length === 0) throw new Error(`missing actions: ${path}`)
   const walking = actions.filter((action) => action.intent._tag === 'Walk')
   let walkTicks = 0, movingTicks = 0, stationaryTicks = 0, awayTicks = 0, distance = 0
   let failedWalkTicks = 0, changedWalkTargets = 0, switchedAfterFailureTicks = 0

@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        worldgen: ['0.14.0', '0.16.0']
+        worldgen: ['0.16.0']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -49,7 +49,7 @@ jobs:
       - name: Install selected dependencies
         run: pnpm install --no-frozen-lockfile
       - name: Trace seed 206 through stone pickaxe
-        run: K05_TRACE=1 pnpm exec tsx apps/progression-bot/entrypoints/run-seed.ts --seed 206 --through stone-pickaxe --max-ticks 1000 > trace.jsonl
+        run: K05_TRACE=1 K05_REFRESH_BREAK=1 pnpm exec tsx apps/progression-bot/entrypoints/run-seed.ts --seed 206 --through stone-pickaxe --max-ticks 1000 > trace.jsonl
       - name: Summarize traversal
         run: node scripts/k05-probe/summarize.mjs trace.jsonl
       - name: Save raw trace

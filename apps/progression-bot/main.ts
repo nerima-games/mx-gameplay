@@ -79,6 +79,7 @@ export const runProgressionBot = (runtime: HeadlessRuntime, stores: ChunkStoreRe
     options.onAction?.(memory)
     const { intent } = decision
     const outcome = yield* executeHeadless(runtime, stores, intent, session.executor)
+    if (process.env.K05_REFRESH_BREAK === '1' && intent._tag === 'Break' && outcome._tag === 'Completed') delete session.distant
     if (process.env.K05_TRACE === '1') {
       const after = yield* runtime.observe
       process.stdout.write(`${JSON.stringify({ type: 'trace_action', start: frame.tick, end: after.tick, from: frame.pose.feetPosition, to: after.pose.feetPosition, intent, outcome, exploration: memory.exploration })}\n`)
