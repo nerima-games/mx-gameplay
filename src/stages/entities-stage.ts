@@ -91,6 +91,7 @@ import {
 } from '@nerima-games/mc-sim'
 import type { ExplosionBlock, ExplosionBlockPosition, ExplosionBlockReader } from '@nerima-games/mc-sim'
 import { craterCells } from '../domain/interactions/explosion-crater.js'
+import { settleNetherPortals } from '../domain/interactions/portal-settlement.js'
 import { TNT_BLOCK_ID } from '../domain/interactions/ignite-tnt.js'
 import {
   appendDroppedItemSpawns,
@@ -1971,11 +1972,14 @@ const runTntSimulation = (
       yield* Ref.update(state.mobExperience, (pending) => [...pending, ...casualtyExperience.experience])
     }
     if (playerDamage !== undefined) yield* Ref.update(state.playerDamages, (pending) => [...pending, playerDamage])
-    const disturbed = outcome.explosion.destroyedBlocks.map(({ x, y, z }) => blockPositionKeyOf(blockPosition(
+    const destroyedPositions = outcome.explosion.destroyedBlocks.map(({ x, y, z }) => blockPosition(
       Result.getOrThrow(BlockAxis.result(x)),
       Result.getOrThrow(BlockAxis.result(y)),
       Result.getOrThrow(BlockAxis.result(z)),
-    )))
+    ))
+    const settlement = yield* Effect.result(settleNetherPortals(commit.coordinator, commit.playerStorageOwnerId, state.portalCandidates, record.dimension, destroyedPositions))
+    if (Result.isFailure(settlement)) yield* recordGameplayStageFailure(state, { _tag: 'Failed', operation: 'WorldCommit', subject: 'Tnt', error: settlement.failure })
+    const disturbed = destroyedPositions.map(blockPositionKeyOf)
     if (disturbed.length > 0) yield* Ref.update(state.fallingBlocks, (queue) => disturb(queue, disturbed))
   }
 })
@@ -2831,6 +2835,7 @@ const runMobSimulation = (
 
   const blockEdits = new Map<string, { readonly position: ReturnType<typeof blockPosition>; readonly block: BlockId }>()
   const disturbedKeys: BlockPositionKey[] = []
+  const disturbedPositions: BlockPosition[] = []
   const caughtTntCells: BlockPosition[] = []
   for (const blastEvent of activeBlastEvents) {
     // Only validated, in-dimension creepers reach this sweep; their cell and fixed blast power are valid.
@@ -2863,6 +2868,7 @@ const runMobSimulation = (
       if (blockEdits.has(key)) continue
       blockEdits.set(key, { position: cell, block: AIR_BLOCK_ID })
       disturbedKeys.push(key)
+      disturbedPositions.push(cell)
       if (reading.block === TNT_BLOCK_ID) caughtTntCells.push(cell)
     }
   }
@@ -3011,6 +3017,8 @@ const runMobSimulation = (
     }
     yield* commit.coordinator.commit(request)
   }
+  const settlement = yield* Effect.result(settleNetherPortals(commit.coordinator, commit.playerStorageOwnerId, state.portalCandidates, dimension, disturbedPositions))
+  if (Result.isFailure(settlement)) yield* recordGameplayStageFailure(state, { _tag: 'Failed', operation: 'WorldCommit', subject: 'Entities', error: settlement.failure })
   yield* Ref.update(state.pendingMobKnockbacks, (pending) => pending.slice(knockbacks.length))
   yield* Ref.set(state.rollSeed, nextRollSeed)
   yield* Ref.set(state.animalCourtship, { tick: stageTick, pairs: breedingUnavailable
