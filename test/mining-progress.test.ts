@@ -448,18 +448,25 @@ describe('mining duration', () => {
 })
 
 describe('delta-time progress', () => {
-  it('breaks iron ore with bare hands on tick 300, not before', () => {
-    const target = { position: STONE.position, blockId: registeredBlockId('iron_ore') }
+  it.each([
+    ['iron_ore', null, 300],
+    ['stone', null, 150],
+    ['stone', 'wooden_pickaxe', 23],
+    ['stone', 'diamond_pickaxe', 6],
+    ['obsidian', 'diamond_pickaxe', 188],
+    ['dirt', null, 15],
+  ] as const)('breaks %s with %s on tick %i, not before', (block, selectedItem, expectedTicks) => {
+    const target = { position: STONE.position, blockId: registeredBlockId(block) }
     let state: MiningProgressState | null = null
-    for (let tick = 1; tick <= 300; tick += 1) {
+    for (let tick = 1; tick <= expectedTicks; tick += 1) {
       const result = advanceMiningProgress({
         current: state,
         target,
         isMining: true,
-        selectedItem: null,
+        selectedItem,
         deltaSecs: deltaTimeSecs(0.05),
       })
-      expect(result.shouldBreak).toBe(tick === 300)
+      expect(result.shouldBreak).toBe(tick === expectedTicks)
       state = result.nextProgress
     }
   })

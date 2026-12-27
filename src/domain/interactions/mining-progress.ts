@@ -345,7 +345,8 @@ export const advanceMiningProgress = ({
   const availableTicks = Math.max(0, totalTicks - previousTicks)
   const damagePerTick = mining.speed / (hardness * mining.divisor)
   const remainingWork = Math.max(0, 1 - previousWork)
-  const ticksToFinish = Math.ceil(remainingWork / damagePerTick - 1e-12)
+  const roundoff = Math.min(damagePerTick / 2, Number.EPSILON * Math.max(1, previousTicks))
+  const ticksToFinish = Math.max(1, Math.ceil((remainingWork - roundoff) / damagePerTick - 1e-12))
   const consumedTicks = Math.min(availableTicks, ticksToFinish)
   const accumulatedWork = Math.min(1, previousWork + consumedTicks * damagePerTick)
   const completed = consumedTicks >= ticksToFinish
