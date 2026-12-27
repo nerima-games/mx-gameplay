@@ -1,0 +1,1226 @@
+[
+  {
+    "count": 1,
+    "file": "apps/balance-simulation/seed-run.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "Object.fromEntries(Object.entries(report.goals).map(([goal, value]) => [goal, value.status === 'exploration-failed' && reasons[goal as TimedGoal] !== undefined ? { ...value, reason: reasons[goal as TimedGoal] } : value])) as Trial['goals']"
+  },
+  {
+    "count": 2,
+    "file": "apps/balance-simulation/seed-run.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "goal as TimedGoal"
+  },
+  {
+    "count": 1,
+    "file": "apps/browser-debug/main.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "node as T"
+  },
+  {
+    "count": 1,
+    "file": "apps/preview-mining-site/options.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "HARVEST_TIERS as ReadonlyArray<string>"
+  },
+  {
+    "count": 1,
+    "file": "apps/preview-mining-site/options.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "raw as HarvestTier"
+  },
+  {
+    "count": 1,
+    "file": "apps/preview-mining-site/render.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "SCREENS as ReadonlyArray<string>"
+  },
+  {
+    "count": 1,
+    "file": "apps/preview-mining-site/render.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "VIEW_MODES as ReadonlyArray<string>"
+  },
+  {
+    "count": 1,
+    "file": "apps/preview-mining-site/screens.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "values[0] as A"
+  },
+  {
+    "count": 1,
+    "file": "apps/preview-mining-site/stats.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "Object.keys(DEATH_MESSAGES) as ReadonlyArray<DeathCause>"
+  },
+  {
+    "count": 1,
+    "file": "apps/preview-mining-site/stats.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "{ key: 'arrived-mid-stage', kind: 'water' } as FluidWorkItem"
+  },
+  {
+    "count": 1,
+    "file": "apps/preview-mining-site/world.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "'PLAINS' as ChunkBiomeType"
+  },
+  {
+    "count": 1,
+    "file": "apps/preview-mining-site/world.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "Object.freeze({ changes: Object.freeze(changes), [PREVIEW_STORE_ID]: storeIdentity, }) as unknown"
+  },
+  {
+    "count": 1,
+    "file": "apps/preview-mining-site/world.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "Object.freeze({ changes: Object.freeze(changes), [PREVIEW_STORE_ID]: storeIdentity, }) as unknown as PreparedChunkWrite"
+  },
+  {
+    "count": 1,
+    "file": "apps/preview-mining-site/world.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "candidate.position as BlockPosition"
+  },
+  {
+    "count": 1,
+    "file": "apps/preview-mining-site/world.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "candidate.position as { readonly x?: unknown; readonly y?: unknown; readonly z?: unknown }"
+  },
+  {
+    "count": 1,
+    "file": "apps/preview-mining-site/world.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "edit as { readonly position?: unknown; readonly block?: unknown }"
+  },
+  {
+    "count": 1,
+    "file": "apps/preview-mining-site/world.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "edits as ReadonlyArray<unknown>"
+  },
+  {
+    "count": 1,
+    "file": "apps/preview-mining-site/world.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "prepared as object & { readonly [PREVIEW_STORE_ID]?: unknown readonly changes?: unknown }"
+  },
+  {
+    "count": 2,
+    "file": "apps/progression-bot/full-run.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "((heading + 1) % HEADINGS.length) as Heading"
+  },
+  {
+    "count": 1,
+    "file": "apps/progression-bot/full-run.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "RUN_ELEMENTS[0] as GoalStageId"
+  },
+  {
+    "count": 1,
+    "file": "src/autopilot/chores.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "((stairs.heading + 1) % HEADINGS.length) as Heading"
+  },
+  {
+    "count": 1,
+    "file": "src/autopilot/chores.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "heading as Heading"
+  },
+  {
+    "count": 1,
+    "file": "src/autopilot/chores.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "index as Heading"
+  },
+  {
+    "count": 1,
+    "file": "src/autopilot/dig.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "((heading + 2) % 4) as Heading"
+  },
+  {
+    "count": 1,
+    "file": "src/autopilot/dig.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "heading as Heading"
+  },
+  {
+    "count": 1,
+    "file": "src/autopilot/explore.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "((heading + 1) % HEADINGS.length) as Heading"
+  },
+  {
+    "count": 2,
+    "file": "src/autopilot/explore.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "((heading + turn) % HEADINGS.length) as Heading"
+  },
+  {
+    "count": 2,
+    "file": "src/autopilot/explore.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "((stairs.heading + 1) % HEADINGS.length) as Heading"
+  },
+  {
+    "count": 1,
+    "file": "src/autopilot/explore.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "0 as Heading"
+  },
+  {
+    "count": 1,
+    "file": "src/autopilot/explore.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "heading as Heading"
+  },
+  {
+    "count": 1,
+    "file": "src/autopilot/explore.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "search.next as number"
+  },
+  {
+    "count": 1,
+    "file": "src/autopilot/fortress.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "HEADINGS.map((heading) => run(types, x, y, z, heading)) as [number, number, number, number]"
+  },
+  {
+    "count": 1,
+    "file": "src/autopilot/fortress.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "heading as Heading"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/brewing.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "value as BrewingIngredient"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/brewing.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "value as PotionType"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/combat/armor.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "armorPoints as ArmorPoints"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/combat/armor.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "points as ArmorPoints"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/enchantment.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "(0.15 * enchantmentLevel(source, 'thorns')) as EnchantmentChance"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/enchantment.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "(1 - Math.min(20, epf) / 25) as EnchantmentDamageMultiplier"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/enchantment.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "(1 / (enchantmentLevel(source, 'respiration') + 1)) as EnchantmentChance"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/enchantment.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "(2 * (Number.isFinite(experiencePoints) ? Math.max(0, Math.floor(experiencePoints)) : 0)) as MendingDurabilityRepairPoints"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/enchantment.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "(3 * enchantmentLevel(source, 'punch')) as KnockbackStrength"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/enchantment.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "(level === 0 ? 0 : 2 + level) as FrostWalkerFreezeRadius"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/enchantment.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "(level === 0 ? 0 : level / (level + 1)) as SweepingEdgeDamageMultiplier"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/enchantment.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "(offer.lapisCost - 1) as EnchantmentTableSlot"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/enchantment.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "(slot + 1) as 1 | 2 | 3"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/enchantment.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "1 as EnchantmentDamageMultiplier"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/enchantment.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "Object.fromEntries( SUPPORTED_VANILLA_ENCHANTMENT_RULES.map((rule) => [ rule.id, { ...rule, targets: targetsForItems(rule.applicableItems) }, ]), ) as Record<EnchantmentId, EnchantmentDefinition>"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/enchantment.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "armorPoints as ArmorPoints"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/enchantment.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "source as EnchantmentsComponent"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/enchantment.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "source as ReadonlyArray<Enchantment>"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/enchantment.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "value as EnchantmentId"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/entities/entity-dimensions.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "kind as MobKind"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/entities/mob-frame.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "behaviour as HostileMobSnapshot['behaviour']"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/entities/mob-frame.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "failure as { readonly _tag?: unknown }"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/entities/mob-frame.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "failure as { readonly field?: unknown }"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/entities/mob-frame.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "failure as { readonly kind?: unknown }"
+  },
+  {
+    "count": 3,
+    "file": "src/domain/entities/mob-frame.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "kind as (typeof ECOSYSTEM_MOB_KINDS)[number]"
+  },
+  {
+    "count": 2,
+    "file": "src/domain/entities/mob-frame.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "shell['openedTicks'] as number"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/entities/mob-frame.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "shulkerShellArmorPoints((shulker ?? initialShulkerState()).shell) as ArmorPoints"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/entities/mob-frame.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "state['cooldownTicks'] as number"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/entities/mob-frame.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "state['shell'] as Record<string, unknown>"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/entities/mob-frame.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "value as Partial<HostileMobSnapshotEnvelope>"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/entities/mob-frame.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "value as Record<string, unknown>"
+  },
+  {
+    "count": 3,
+    "file": "src/domain/entities/mob-frame.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "value as { readonly _tag?: unknown }"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/entities/mob-frame.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "value as { readonly burnedSecs?: unknown }"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/entities/mob-frame.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "value as { readonly failure?: unknown }"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/entities/mob-spawn-search.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "kinds as [EntityKind, ...ReadonlyArray<EntityKind>]"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/entities/xp-orb.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "(orbCountBefore - 1) as ExperienceOrbCount"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/entities/xp-orb.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "1 as ExperienceOrbCount"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/entities/xp-orb.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "VitalsSchema as Schema.Codec<Vitals, unknown>"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/entities/xp-orb.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "value as ExperienceOrbValue"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/fire-lifecycle.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "value as Partial<FireLifecycleSnapshot>"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/in-memory-world.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "value as { readonly [Symbol.iterator]?: unknown }"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/in-memory-world.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "value as { readonly blocks?: unknown; readonly loaded?: unknown }"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/in-memory-world.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "value as { readonly get?: unknown }"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/in-memory-world.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "value as { readonly has?: unknown }"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/interactions/block-state-rules.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "REDSTONE_COMPONENT_TYPES as ReadonlyArray<BlockType>"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/interactions/plant-crop.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "Object.keys(CROP_OF_SEED) as ReadonlyArray<ItemType>"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/interactions/right-click-target.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "DOOR_BLOCKS as ReadonlyArray<BlockType>"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/interactions/right-click-target.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "FURNACE_BLOCKS as ReadonlyArray<BlockType>"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/interactions/right-click-target.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "{ kind: single[1], at } as RightClickRoute"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/mob/hostile-combat.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "Result.getOrThrow(Schema.decodeUnknownResult(IntentPayloadSchema)(intent)) as ShieldBlockingIntent"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/mob/hostile-spawn.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "kind as (typeof PASSIVE_MOB_KINDS)[number]"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/mob/mob-ecosystem.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "kind as (typeof NETHER_HOSTILE_KINDS)[number]"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/mob/mob-ecosystem.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "kind as (typeof PASSIVE_MOB_KINDS)[number]"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/mob/mob-ecosystem.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "value as Partial<Position>"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/mob/mob-ecosystem.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "value as Readonly<Record<string, unknown>>"
+  },
+  {
+    "count": 2,
+    "file": "src/domain/mob/mob-ecosystem.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "value as object"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/mob/mob-ecosystem.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "value as { _tag?: unknown }"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/mob/primed-tnt.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "value as { readonly _tag?: unknown; readonly burnedSecs?: unknown }"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/status-effect.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "value as StatusEffectType"
+  },
+  {
+    "count": 2,
+    "file": "src/domain/survival-hunger.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "dt as number"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/survival-hunger.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "input as Record<string, unknown>"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/survival-hunger.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "value as Partial<SurvivalHungerState>"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/weather-gameplay.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "'zombified_piglin' as EntityKind"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/weather.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "WEATHERS as ReadonlyArray<string>"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/weather.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "value as { readonly weather?: unknown; readonly remainingSecs?: unknown }"
+  },
+  {
+    "count": 1,
+    "file": "src/headless/end.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "0 as BlockId"
+  },
+  {
+    "count": 1,
+    "file": "src/headless/portal.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "reading as { _tag: 'Block'; block: BlockId }"
+  },
+  {
+    "count": 1,
+    "file": "src/stages/entities-stage.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "[] as ReadonlyArray<MobMovementRosterFault>"
+  },
+  {
+    "count": 1,
+    "file": "src/stages/entities-stage.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "equipmentSlot as keyof PlayerStorage['equipment']['slots']"
+  },
+  {
+    "count": 1,
+    "file": "src/stages/entities-stage.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "new Map() as FailedMobPathSearches"
+  },
+  {
+    "count": 1,
+    "file": "src/stages/gameplay-owner-registrations.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "initial[field] as NonNullable<GameplayOwnerInitialState[K]>"
+  },
+  {
+    "count": 1,
+    "file": "src/stages/interactions-stage.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "command.mode as 'survival' | 'creative'"
+  },
+  {
+    "count": 1,
+    "file": "src/stages/interactions-stage.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "context as Record<string, unknown>"
+  },
+  {
+    "count": 1,
+    "file": "src/stages/interactions-stage.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "slot as 0 | 1 | 2"
+  },
+  {
+    "count": 1,
+    "file": "src/stages/registration-core.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "HOE_ITEM_TYPES as ReadonlyArray<ItemType>"
+  },
+  {
+    "count": 1,
+    "file": "src/stages/registration-core.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "candidate as BlockPlacementCommand"
+  },
+  {
+    "count": 1,
+    "file": "src/stages/registration-core.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "command as Record<string, unknown>"
+  },
+  {
+    "count": 1,
+    "file": "src/stages/registration-core.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "command.mode as BlockPlacementMode"
+  },
+  {
+    "count": 1,
+    "file": "src/stages/registration-core.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "context as Record<string, unknown>"
+  },
+  {
+    "count": 1,
+    "file": "src/stages/registration-core.ts",
+    "ruleId": "type-safety-as-assertion-ts",
+    "text": "failure as Readonly<{ _tag?: unknown; name?: unknown }>"
+  },
+  {
+    "count": 1,
+    "file": "apps/preview-mining-site/stats.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "scenarioByName('lava-pit')?.build() ?? SCENARIOS[0]!"
+  },
+  {
+    "count": 1,
+    "file": "apps/progression-bot/full-run.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "interrupted.exploration!"
+  },
+  {
+    "count": 1,
+    "file": "apps/progression-bot/full-run.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "interrupted.exploration!.stairs!"
+  },
+  {
+    "count": 1,
+    "file": "apps/progression-bot/place.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "Math.abs(sideways ? intent.target.z + 0.5 - now.z : intent.target.x + 0.5 - now.x) - leans[lean - 1]!"
+  },
+  {
+    "count": 1,
+    "file": "apps/progression-bot/place.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "away - leans[lean - 1]!"
+  },
+  {
+    "count": 1,
+    "file": "src/autopilot/chores.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "[y, y + 1, y + 2].findLast((cy) => cy === y || solid(x + dx, cy - 1, z + dz))!"
+  },
+  {
+    "count": 1,
+    "file": "src/autopilot/chores.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "pieces[0]!"
+  },
+  {
+    "count": 1,
+    "file": "src/autopilot/dig.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "HEADINGS[heading]!"
+  },
+  {
+    "count": 1,
+    "file": "src/autopilot/dig.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "blockAt(observation, target.x, target.y, target.z)!"
+  },
+  {
+    "count": 1,
+    "file": "src/autopilot/dig.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "cx + ox!"
+  },
+  {
+    "count": 1,
+    "file": "src/autopilot/dig.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "cy + oy!"
+  },
+  {
+    "count": 1,
+    "file": "src/autopilot/dig.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "cz + oz!"
+  },
+  {
+    "count": 1,
+    "file": "src/autopilot/explore.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "HEADINGS[exploration.visited.length % HEADINGS.length]!"
+  },
+  {
+    "count": 1,
+    "file": "src/autopilot/explore.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "bearing!"
+  },
+  {
+    "count": 1,
+    "file": "src/autopilot/explore.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "before.end!"
+  },
+  {
+    "count": 1,
+    "file": "src/autopilot/explore.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "ends[next]!"
+  },
+  {
+    "count": 2,
+    "file": "src/autopilot/explore.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "exploration.stairs!"
+  },
+  {
+    "count": 2,
+    "file": "src/autopilot/explore.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "rest.fortress!"
+  },
+  {
+    "count": 1,
+    "file": "src/autopilot/explore.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "search.cells[search.cells.length - 1]!"
+  },
+  {
+    "count": 1,
+    "file": "src/autopilot/explore.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "thrown.origin!"
+  },
+  {
+    "count": 1,
+    "file": "src/autopilot/fortress.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "ACROSS[shut % ACROSS.length]!"
+  },
+  {
+    "count": 1,
+    "file": "src/autopilot/fortress.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "HEADINGS[Math.floor(shut / ACROSS.length)]!"
+  },
+  {
+    "count": 1,
+    "file": "src/autopilot/fortress.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "HEADINGS[heading]!"
+  },
+  {
+    "count": 1,
+    "file": "src/autopilot/navigate.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "blockAt(cell.x, cell.y, cell.z)!"
+  },
+  {
+    "count": 1,
+    "file": "src/autopilot/navigate.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "indexOf(x, y, z)!"
+  },
+  {
+    "count": 1,
+    "file": "src/autopilot/navigate.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "queue.pop()!"
+  },
+  {
+    "count": 1,
+    "file": "src/autopilot/stages/c.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "column[0]!"
+  },
+  {
+    "count": 1,
+    "file": "src/autopilot/stages/c.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "front[0]!"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/enchantment.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "ENCHANTMENT_IDS[mixSeed(slotSeed + 1) % ENCHANTMENT_IDS.length]!"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/enchantment.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "eligible[Math.floor(roll * eligible.length)]!"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/enchantment.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "remaining.find(({ weight }) => (ticket -= weight) < 0)!"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/enchantment.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "selected.durability!"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/entities/dropped-item.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "request.radius!"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/entities/fortress-spawn.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "FORTRESS_MOB_KINDS[Math.min(FORTRESS_MOB_KINDS.length - 1, Math.floor(kindRoll * FORTRESS_MOB_KINDS.length))]!"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/entities/fortress-spawn.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "batch.rolls[0]!"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/entities/fortress-spawn.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "batch.rolls[1]!"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/entities/fortress-spawn.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "cells[(start + offset) % cells.length]!"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/entities/mob-frame.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "simResult.outcomes[0]!"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/entities/mob-spawn-search.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "batch.success.rolls[0]!"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/entities/mob-spawn-search.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "batch.success.rolls[1 + cellIndex]!"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/entities/mob-spawn-search.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "rotation + batch.success.rolls[SPAWN_RING_CELLS]!"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/mob/animal-breeding.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "ecosystemOf(entity)!"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/mob/animal-breeding.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "next.entities.find((entity) => entity.id === first)!"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/mob/animal-breeding.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "state.animal!"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/mob/animal-courtship.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "byId.get(pair.first)!"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/mob/animal-courtship.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "byId.get(pair.second)!"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/mob/mob-ecosystem.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "headings[0]!"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/vehicle/vehicle-frame.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "blockAt(readings, cell)!"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/vehicle/vehicle-frame.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "blockAt(readings, position)!"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/vehicle/vehicle-frame.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "cells[index]!"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/villager-trade.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "LEVEL_STARTS.findLast((start) => start < levelEnd)!"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/villager-trade.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "templates[(index + offset) % templates.length]!"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/weather-gameplay.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "ignitionTargets[seed % ignitionTargets.length]!"
+  },
+  {
+    "count": 1,
+    "file": "src/domain/weather-gameplay.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "targets[seed % targets.length]!"
+  },
+  {
+    "count": 1,
+    "file": "src/headless/runtime.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "stagesFor(currentStore)[index]!"
+  },
+  {
+    "count": 1,
+    "file": "src/stages/entities-stage.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "commit!"
+  },
+  {
+    "count": 1,
+    "file": "src/stages/entities-stage.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "commit.entitiesOwnerId!"
+  },
+  {
+    "count": 1,
+    "file": "src/stages/entities-stage.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "commit.projectileOwnerId!"
+  },
+  {
+    "count": 1,
+    "file": "src/stages/entities-stage.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "commit.vitalsOwnerId!"
+  },
+  {
+    "count": 1,
+    "file": "src/stages/entities-stage.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "context.commit!"
+  },
+  {
+    "count": 1,
+    "file": "src/stages/entities-stage.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "damagePlan.roster.entities.find(({ id }) => id === hit.entityId)!"
+  },
+  {
+    "count": 1,
+    "file": "src/stages/entities-stage.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "merged.success!"
+  },
+  {
+    "count": 1,
+    "file": "src/stages/entities-stage.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "next[nearbyIndex]!"
+  },
+  {
+    "count": 2,
+    "file": "src/stages/entities-stage.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "projectileCommit.droppedItemsOwnerId!"
+  },
+  {
+    "count": 1,
+    "file": "src/stages/entities-stage.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "projectileCommit.entitiesOwnerId!"
+  },
+  {
+    "count": 1,
+    "file": "src/stages/entities-stage.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "projectileCommit.playerOwnerId!"
+  },
+  {
+    "count": 2,
+    "file": "src/stages/entities-stage.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "projectileCommit.playerStorageOwnerId!"
+  },
+  {
+    "count": 1,
+    "file": "src/stages/entities-stage.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "projectileCommit.projectileOwnerId!"
+  },
+  {
+    "count": 1,
+    "file": "src/stages/entities-stage.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "projectileCommit.statusEffectsOwnerId!"
+  },
+  {
+    "count": 2,
+    "file": "src/stages/entities-stage.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "projectileCommit.vitalsOwnerId!"
+  },
+  {
+    "count": 1,
+    "file": "src/stages/entities-stage.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "projectileStatus!"
+  },
+  {
+    "count": 1,
+    "file": "src/stages/entities-stage.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "repair.repairedCandidate!"
+  },
+  {
+    "count": 1,
+    "file": "src/stages/entities-stage.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "repairedCandidate.durability!"
+  },
+  {
+    "count": 1,
+    "file": "src/stages/entities-stage.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "storage!"
+  },
+  {
+    "count": 1,
+    "file": "src/stages/entities-stage.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "storage.equipment.slots[slot]!"
+  },
+  {
+    "count": 1,
+    "file": "src/stages/entities-stage.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "vitals!"
+  },
+  {
+    "count": 1,
+    "file": "src/stages/entities-stage.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "world!"
+  },
+  {
+    "count": 1,
+    "file": "src/stages/gameplay-owner-registrations.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "entity.dimension!"
+  },
+  {
+    "count": 1,
+    "file": "src/stages/gameplay-owner-registrations.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "prior.dimension!"
+  },
+  {
+    "count": 1,
+    "file": "src/stages/interactions-stage.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "HOTBAR_SELECTIONS[slotIndex - hotbarStart]!"
+  },
+  {
+    "count": 1,
+    "file": "src/stages/interactions-stage.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "casualtyExperience!"
+  },
+  {
+    "count": 2,
+    "file": "src/stages/interactions-stage.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "commit.droppedItemsOwnerId!"
+  },
+  {
+    "count": 2,
+    "file": "src/stages/interactions-stage.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "commit.entitiesOwnerId!"
+  },
+  {
+    "count": 2,
+    "file": "src/stages/interactions-stage.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "commit.playerStorageOwnerId!"
+  },
+  {
+    "count": 2,
+    "file": "src/stages/interactions-stage.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "drops!"
+  },
+  {
+    "count": 1,
+    "file": "src/stages/interactions-stage.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "entities.success.state.entities.find( (entity) => entity.id === initialPreparation.success.target.id, )!"
+  },
+  {
+    "count": 1,
+    "file": "src/stages/interactions-stage.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "item!"
+  },
+  {
+    "count": 1,
+    "file": "src/stages/interactions-stage.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "request.requestId!"
+  },
+  {
+    "count": 1,
+    "file": "src/stages/interactions-stage.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "storageOwnerId!"
+  },
+  {
+    "count": 1,
+    "file": "src/stages/registration-core.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "next.fires.length === 0 && next.burningActors!"
+  },
+  {
+    "count": 1,
+    "file": "src/stages/registration-core.ts",
+    "ruleId": "type-safety-non-null-ts",
+    "text": "shieldCooldowns.get(state.shieldBlocking)!"
+  }
+]

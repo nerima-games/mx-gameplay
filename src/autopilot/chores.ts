@@ -566,13 +566,15 @@ export const decideWallIn = ({ doorway, until = SimulationTick(0) }: Readonly<{ 
       const at = from ?? feet
       const towards = ([dx, dz]: (typeof HEADINGS)[number]) => dx * (at.x - feet.x) + dz * (at.z - feet.z)
       const open = openBeside(observation, [...HEADINGS].sort((a, b) => towards(b) - towards(a))).find((cell) => (missed.get(keyOf(cell)) ?? 0) < WALL_TRIES)
-      const step = open === undefined ? undefined : fillStep(observation, selected, open, true)
-      if (step?._tag === 'Act') {
-        if (step.intent._tag === 'Place') {
-          filling = open
-          if (open!.y < y) home = blockPosition(BlockAxis(x), BlockAxis(y), BlockAxis(z))
+      if (open !== undefined) {
+        const step = fillStep(observation, selected, open, true)
+        if (step._tag === 'Act') {
+          if (step.intent._tag === 'Place') {
+            filling = open
+            if (open.y < y) home = blockPosition(BlockAxis(x), BlockAxis(y), BlockAxis(z))
+          }
+          return continueWith(memory, step.intent)
         }
-        return continueWith(memory, step.intent)
       }
       const ticks = NonNegativeTickCount(HOLE_WAIT_TICKS)
       const rest = mend(memory, observation, ticks) ?? (observation.tick < until ? continueWith(memory, { _tag: 'Wait', ticks }) : undefined)

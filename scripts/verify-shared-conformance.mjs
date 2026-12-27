@@ -83,6 +83,46 @@ function runSharedRuleTests() {
   }
 }
 
+function runTypeSafetyConformance() {
+  const testResult = run('ast-grep', [
+    'test',
+    '--config',
+    join(rulesRoot, 'type-safety', 'sgconfig.yml'),
+  ])
+
+  if (testResult.stdout !== '') process.stdout.write(testResult.stdout)
+  if (testResult.stderr !== '') process.stderr.write(testResult.stderr)
+  if (testResult.status !== 0) {
+    throw new Error(
+      `Pinned type-safety rule tests failed with exit status ${testResult.status}`,
+    )
+  }
+
+  const scanResult = run(
+    'bash',
+    [
+      join(rulesRoot, 'scan.sh'),
+      repositoryRoot,
+      '.github/conformance/type-safety-baseline.json',
+    ],
+    {
+      env: {
+        ...process.env,
+        GITHUB_ACTION_PATH: rulesRoot,
+        TYPE_SAFETY_SCAN: '1',
+      },
+    },
+  )
+
+  if (scanResult.stdout !== '') process.stdout.write(scanResult.stdout)
+  if (scanResult.stderr !== '') process.stderr.write(scanResult.stderr)
+  if (scanResult.status !== 0) {
+    throw new Error(
+      `Pinned type-safety baseline scan failed with exit status ${scanResult.status}`,
+    )
+  }
+}
+
 function scan(category, targetRoot) {
   const result = run(
     'ast-grep',
@@ -240,6 +280,7 @@ function reportMatches(category, matches, scanRoot) {
 
 try {
   runSharedRuleTests()
+  runTypeSafetyConformance()
 
   const currentRoot = repositoryRoot
   const current = new Map(
