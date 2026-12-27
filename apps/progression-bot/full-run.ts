@@ -7,7 +7,7 @@ import { isNight, PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, time
 import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { Effect } from 'effect'
 import { constructShelter } from '../../scripts/balance/shelter.js'
-import { afloat, attackerInReach, decideEat, decideFetchWater, decideFindFood, decideFlee, decidePack, decideReturnTo, decideEyes, decideHoleUp, decideShutOut, decideTakeCover, joinedBy, leaveQuarry, decideLeaveNether, decideSparePickaxe, decideSpareSwords, decideIronArmor, decideStockMeat, decideStockNetherMeat, decideStrike, decideTidy, isCrowded, resumeElsewhere, EAT_HEALTH, EAT_HUNGER, FED_HUNGER, hasMeal, forgetStairs, isArmed, keepStairs, nearestThreat, nextElementMemory, resumeElement, resumePhases, wantsSparePickaxe, decideRetreat, turnStairs, type Chore } from '../../src/autopilot/chores.js'
+import { afloat, attackerInReach, decideEat, decideFetchWater, decideFindFood, decideFlee, decidePack, decideReturnTo, decideEyes, decideHoleUp, decideShutOut, decideTakeCover, decideWallIn, canWallIn, sniperInRange, joinedBy, leaveQuarry, decideLeaveNether, decideSparePickaxe, decideSpareSwords, decideIronArmor, decideStockMeat, decideStockNetherMeat, decideStrike, decideTidy, isCrowded, resumeElsewhere, EAT_HEALTH, EAT_HUNGER, FED_HUNGER, hasMeal, forgetStairs, isArmed, keepStairs, nearestThreat, nextElementMemory, resumeElement, resumePhases, wantsSparePickaxe, decideRetreat, turnStairs, type Chore } from '../../src/autopilot/chores.js'
 import { startAutopilot, type AutopilotMemory, type AutopilotObjective } from '../../src/autopilot/decide.js'
 import { buriedCell, HEADINGS, stairStep, type Heading } from '../../src/autopilot/dig.js'
 import { COMPANY_DISTANCE, countKill, ExplorationDistance, shunEndermen, shunSide, startExploration } from '../../src/autopilot/explore.js'
@@ -153,14 +153,22 @@ const nightFalls = (observation: AutopilotObservation): boolean => {
   return isNight(observation.time) || timeOfDay(observation.time) >= NIGHT_START_FRACTION - SHELTER_LEAD_TICKS / observation.time.dayLengthTicks
 }
 
-/** In the nether, a fight that another joins is broken off, and wounds are seen to: out of reach of an enderman whatever there is to eat, and with none near where they can heal. */
-const needsCover = (observation: AutopilotObservation, memory: AutopilotMemory): boolean =>
-  observation.pose.feetPosition.dimension === 'nether'
-  && (joinedBy(memory, observation) !== undefined || (observation.vitals.healthPoints <= EAT_HEALTH && (nearestThreat(observation, ENDERMEN, COMPANY_DISTANCE) !== undefined || observation.vitals.hungerPoints >= FED_HUNGER || hasMeal(observation))))
+const canHeal = (observation: AutopilotObservation): boolean => observation.vitals.hungerPoints >= FED_HUNGER || hasMeal(observation)
+
+/**
+ * In the nether, a fight that another joins is broken off, and wounds are seen to: out of reach of an enderman whatever there is to eat, and with none near where they can heal.
+ * Elsewhere they are seen to out of sight of a witch, once nobody nearer has to be struck or run from.
+ */
+const needsCover = (observation: AutopilotObservation, memory: AutopilotMemory, cornered: boolean): boolean => {
+  const wounded = observation.vitals.healthPoints <= EAT_HEALTH
+  if (observation.pose.feetPosition.dimension === 'nether') return joinedBy(memory, observation) !== undefined || (wounded && (nearestThreat(observation, ENDERMEN, COMPANY_DISTANCE) !== undefined || canHeal(observation)))
+  return wounded && canHeal(observation) && sniperInRange(observation) !== undefined && canWallIn(observation)
+    && attackerInReach(observation, ATTACKERS) === undefined && (cornered || nearestThreat(observation, CREEPERS, CREEPER_DISTANCE) === undefined)
+}
 
 /** What has to be seen to before the current element goes on. A half-done smelt or pour is only left to run away or strike back. */
 export const interruptOf = (observation: AutopilotObservation, memory: AutopilotMemory, resting: Resting = { flee: false, strike: false }, healthBefore: number = observation.vitals.healthPoints): Interrupt | undefined => {
-  if (resting.cover !== true && needsCover(observation, memory)) return 'cover'
+  if (resting.cover !== true && needsCover(observation, memory, resting.flee)) return 'cover'
   if (!resting.strike && strikesFirst(observation)) return 'strike'
   if (!resting.flee && threatened(observation)) return 'flee'
   if (!resting.strike && attackerInReach(observation, ATTACKERS) !== undefined) return 'strike'
@@ -295,7 +303,8 @@ export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi
   /** See to a danger met on the way, and make ready to go on from where it was met. */
   const face = (danger: Danger, met: AutopilotObservation, interrupted: AutopilotMemory) => Effect.gen(function* () {
     if (danger === 'cover') {
-      const hidden = yield* attempt(meal, decideTakeCover(), { answers: DANGERS, exploring: false })
+      const below = met.pose.feetPosition.dimension === 'nether'
+      const hidden = yield* attempt(meal, below ? decideTakeCover() : decideWallIn(), { answers: below ? DANGERS : ['cover'], exploring: false })
       if (hidden.result._tag === 'GaveUp') covered = (yield* runtime.observe).tick + COVER_REST_TICKS
       memory = shunEndermen(resumeElement(leaveQuarry(interrupted), memory), interrupted, met, (yield* runtime.observe).tick)
     } else if (danger === 'flee') {
