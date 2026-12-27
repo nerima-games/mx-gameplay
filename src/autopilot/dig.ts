@@ -57,7 +57,7 @@ const typeAt = (observation: AutopilotObservation, x: number, y: number, z: numb
 }
 
 /** Plants and the like are in sight but hold nobody up. */
-const holdsUp = (observation: AutopilotObservation, x: number, y: number, z: number): boolean => {
+export const holdsUp = (observation: AutopilotObservation, x: number, y: number, z: number): boolean => {
   const block = blockAt(observation, x, y, z)
   return block !== undefined && Result.getOrThrow(resolvedBlockOfId(block))?.properties.collisionShape !== 'none'
 }

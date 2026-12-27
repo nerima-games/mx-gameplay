@@ -2,7 +2,7 @@ import { describe, expect, it } from '@effect/vitest'
 import { blockIdOf, BlockAxis, EntityId, ITEM_TYPES, NonNegativeTickCount, RandomSeed, SimulationTick, StackCount, WorldPositionSchema } from '@nerima-games/mc-kernel'
 import { craftGrid, EntityKind, equipmentItem, itemStack, PlayerStorageSnapshotSchema, ReplicatedPlayerPoseSchema, SPAWN_VITALS } from '@nerima-games/mc-sim'
 import { Effect, Option, Result, Schema } from 'effect'
-import { attackerInReach, cookedMeat, afloat, decideEat, decideFetchWater, decideFindFood, decideFlee, decideEyes, decideHoleUp, decideIronArmor, decideLeaveNether, decideTakeCover, joinedBy, leaveQuarry, decidePack, decideReturnTo, decideShutOut, decideSparePickaxe, decideSpareSwords, decideStockMeat, decideStockNetherMeat, decideStrike, decideTidy, forgetStairs, isCrowded, keepStairs, nextElementMemory, resumeElement, resumeElsewhere, resumePhases, decideRetreat, turnStairs, wantsSparePickaxe } from '../../src/autopilot/chores.js'
+import { attackerInReach, cookedMeat, afloat, decideEat, decideFetchWater, decideFindFood, decideFlee, decideEyes, decideHoleUp, decideIronArmor, decideLeaveNether, decideTakeCover, decideWallIn, joinedBy, leaveQuarry, decidePack, decideReturnTo, decideShutOut, decideSparePickaxe, decideSpareSwords, decideStockMeat, decideStockNetherMeat, decideStrike, decideTidy, forgetStairs, isCrowded, keepStairs, nextElementMemory, resumeElement, resumeElsewhere, resumePhases, decideRetreat, turnStairs, wantsSparePickaxe } from '../../src/autopilot/chores.js'
 import { decideAutopilot, startAutopilot, type AutopilotDecision, type AutopilotMemory } from '../../src/autopilot/decide.js'
 import { cellBefore, fillStep, gatherStep, HEADINGS, headingTowards, poolCellOf, roomStep, stairStep, tunnelEnds, tunnelStep, type Column, type Heading } from '../../src/autopilot/dig.js'
 import { countKill, crossingOf, decideExploring, ExplorationCount, ExplorationDistance, ExplorationKey, RECUT_LIMIT, shunEndermen, shunSide, startExploration, type AutopilotExploration } from '../../src/autopilot/explore.js'
@@ -1749,6 +1749,36 @@ describe('portal and hunt decisions', () => {
     const chased = decideTakeCover()
     const chase = Array.from({ length: 41 }, (_, step) => chased(memory, see({ pose: poseAt(8.5 - step * 3, 64, 8.5), vitals: vitals(8, 20), entities: [entity('blaze', 13.5 - step * 3, 8.5)] }), undefined)._tag)
     expect(chase).toEqual([...Array.from({ length: 40 }, () => 'Continue'), 'GaveUp'])
+  })
+
+  it('puts a wall up towards whoever shoots, waits behind it no longer than it may, and opens it again', () => {
+    const memory = stage('cook-meat')
+    const vitals = { ...SPAWN_VITALS, healthPoints: 8 as typeof SPAWN_VITALS.healthPoints }
+    const fill: Stacks = [['cobblestone', 9]]
+    const inHand = { ...memory, selected: slot(0) }
+    const open = see({ vitals, entities: [entity('ghast', 8.5, 20.5)] }, fill)
+    expect(act(decideWallIn()(memory, see({ vitals, entities: [entity('ghast', 8.5, 20.5)] }, [['cobblestone', 8]]), undefined))).toBe('NoPlacementSpace')
+    expect(act(decideWallIn()(memory, open, undefined))).toMatchObject({ _tag: 'Select' })
+    const wall = decideWallIn()
+    expect(act(wall(inHand, open, undefined))).toMatchObject({ _tag: 'Place', target: { x: 8, y: 64, z: 9 } })
+    const sides = [[7, 8], [9, 8], [8, 7], [8, 9]] as const
+    const closed = see({ vitals, blocks: sides.flatMap(([x, z]) => [cube(x, 64, z, 'cobblestone'), cube(x, 65, z, 'cobblestone')]) }, fill)
+    const behind = Array.from({ length: 46 }, () => act(wall(inHand, closed, { _tag: 'Completed' })))
+    expect(behind.slice(0, 39)).toEqual(Array.from({ length: 39 }, () => ({ _tag: 'Wait', ticks: 100 })))
+    expect(behind.slice(39, 45)).toEqual(Array.from({ length: 6 }, () => ({ _tag: 'Break', target: blockPosition(8, 65, 9) })))
+    expect(behind[45]).toBe('Finished')
+  })
+
+  it('breaks off for a witch above ground once hurt, but not with a creeper to run from or nothing to hide behind', () => {
+    const witch = (healthPoints: number, blocks: number, others: AutopilotObservation['entities'] = [], fled = false) => interruptOf(see({
+      time: noon, vitals: { ...SPAWN_VITALS, healthPoints: healthPoints as typeof SPAWN_VITALS.healthPoints }, distant: { blocks: [], entities: [entity('witch', 22.5, 8.5), ...others] },
+    }, [['cobblestone', blocks]]), layered(), { flee: fled, strike: false })
+    expect(witch(12, 9)).toBe('cover')
+    expect(witch(13, 9)).toBeUndefined()
+    expect(witch(12, 8)).toBeUndefined()
+    const creeper = [entity('creeper', 13.5, 8.5)]
+    expect(witch(12, 9, creeper)).toBe('flee')
+    expect(witch(12, 9, creeper, true)).toBe('cover')
   })
 
   it('hunts around the gate it came through, and there again once it has been everywhere', () => {
