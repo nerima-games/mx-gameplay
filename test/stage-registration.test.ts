@@ -5009,7 +5009,7 @@ describe('the targeted-block family resolves through the same raycast as placeme
     ['lava', 'torch', false],
     ['water', 'stone', true],
     ['lava', 'stone', true],
-  ] as const)('placing %s through %s preserves the fluid rule', ([fluid, heldItem, allowed]) =>
+  ] as const)('placing through %s with %s preserves the fluid rule', ([fluid, heldItem, allowed]) =>
     Effect.gen(function* () {
       const { state, store, commit } = yield* aimingAt(STONE)
       yield* store.api.setBlock(AIMED_ADJACENT, Option.getOrThrow(blockIdOf(fluid)))
