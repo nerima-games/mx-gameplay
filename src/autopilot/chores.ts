@@ -3,13 +3,13 @@
  * from danger. Each is a pure decision in the shape of `decideAutopilot`, so the
  * exploring layer can search and retry for it too.
  */
-import { BlockAxis, NonNegativeTickCount, PositionAxis, SimulationTick, StackCount, blockPosition, blockTypeOfId, position, type ItemType } from '@nerima-games/mc-kernel'
+import { BlockAxis, NonNegativeTickCount, PositionAxis, SimulationTick, StackCount, blockPosition, blockTypeOfId, position, type BlockPosition, type ItemType } from '@nerima-games/mc-kernel'
 import { VANILLA_FUEL_RULES, VANILLA_SMELTING_RECIPES, craftGrid } from '@nerima-games/mc-sim'
 import { EntityKind } from '@nerima-games/mc-sim'
 import { Array as Arr, Brand, Option, Result } from 'effect'
 import { struckBy } from './aim.js'
 import { decideAutopilot, startAutopilot, type AutopilotDecision, type AutopilotMemory, type AutopilotObjective } from './decide.js'
-import { FILL, HEADINGS, PICKAXE_STONES, fillStep, oppositeHeading, pickaxesWorn, stairStep, tunnelStep, type Heading } from './dig.js'
+import { cut, FILL, HEADINGS, holdsUp, PICKAXE_STONES, fillStep, oppositeHeading, pickaxesWorn, stairStep, tunnelStep, type Heading } from './dig.js'
 import { COMPANY_DISTANCE, ExplorationCount, ExplorationDistance, ExplorationKey, resumeProgress, seenBy, type AutopilotExploration } from './explore.js'
 import { freeFloor } from './free-floor.js'
 import type { AutopilotIntent, AutopilotOutcome } from './intent.js'
@@ -58,6 +58,22 @@ const HEALED = 18
 const ENDERMEN: ReadonlyArray<EntityKind> = [EntityKind('enderman')]
 /** The others in the nether that attack unprovoked. */
 const NETHER_ATTACKERS: ReadonlyArray<EntityKind> = [EntityKind('blaze'), EntityKind('wither_skeleton'), EntityKind('ghast')]
+/** Those that shoot at whoever they can see, from as far off as this. */
+const SNIPERS = [
+  { kind: EntityKind('ghast'), range: ExplorationDistance(32) },
+  { kind: EntityKind('witch'), range: ExplorationDistance(16) },
+] as const
+/** A fireball on its way when the wall goes up takes a block out of it again. */
+const WALL_SPARE = 1
+/** Waits to land from a jump or a fall before the blocks are put up from wherever the player is. */
+const LANDING_WAITS = 3
+const LANDING_TICKS = 5
+/** Misses at one cell before it is left open: sliding into its way or a fireball going by costs one. */
+const WALL_TRIES = 2
+/** Whoever stands higher than this for each block they are off looks down over a wall two blocks high. */
+const WALL_SLOPE = 0.5
+/** What opening one side of it may take, a pickaxe taken in hand included. */
+const WALL_OPENING_ACTIONS = 6
 /** An enderman that was looked in the eyes stays angry no longer than this. */
 const ANGER_TICKS = 780
 /** An enderman nearer than this gets to the player before a hole is cut and closed. */
@@ -475,6 +491,105 @@ export const decideHoleUp = (stay: NonNegativeTickCount = NonNegativeTickCount(0
   }
 }
 
+/** One that shoots from afar, in sight and near enough to. */
+export const sniperInRange = (observation: AutopilotObservation): Entity | undefined =>
+  SNIPERS.map(({ kind, range }) => nearestThreat(observation, [kind], range)).find((sniper) => sniper !== undefined)
+
+/** The cells beside the player still to be filled, side by side, with the floor there first for the rest to stand on. The one beside the feet is out of sight behind the one beside the head. */
+const openBeside = (observation: AutopilotObservation, headings: ReadonlyArray<(typeof HEADINGS)[number]> = HEADINGS): ReadonlyArray<BlockPosition> => {
+  const feet = observation.pose.feetPosition
+  const x = Math.floor(feet.x), y = Math.floor(feet.y), z = Math.floor(feet.z)
+  return headings.map(([dx, dz]) => [y + 1, y, y - 1].map((cy) => blockPosition(BlockAxis(x + dx), BlockAxis(cy), BlockAxis(z + dz))))
+    .flatMap((side) => {
+      const held = side.findIndex((cell) => holdsUp(observation, cell))
+      return side.slice(0, held < 0 ? side.length : held).reverse()
+    })
+}
+
+/** Whether there is enough to close every side with that is open where the player stands. */
+export const canWallIn = (observation: AutopilotObservation): boolean => {
+  const open = openBeside(observation).length
+  return open === 0 || FILL.reduce((sum, item) => sum + count(observation, item), 0) >= open + WALL_SPARE
+}
+
+/**
+ * Put blocks up on every side of the player, on the side of whoever shoots from
+ * afar first, eat and heal behind them, and take the side laid last down again:
+ * the one furthest round from where they were last seen. A cell that cannot be
+ * filled is left open and tried again after a rest or from another cell. Gets
+ * away from whoever can still see in, or could with the blocks there are. Gives
+ * up at once with too few blocks and nobody to get away from, and ends after a
+ * set number of actions whatever happens. Taking over a hole that is closed
+ * already, it stays until the tick given and opens the doorway instead.
+ */
+export const decideWallIn = ({ doorway, until = SimulationTick(0) }: Readonly<{ doorway?: BlockPosition | undefined; until?: SimulationTick }> = {}): Chore => {
+  const missed = new Map<string, number>()
+  const laid: Array<BlockPosition> = []
+  const away = decideFlee(SNIPERS.map(({ kind }) => kind), SNIPERS[0].range)
+  let leaving = false
+  let stood: string | undefined
+  let home: BlockPosition | undefined
+  let filling: BlockPosition | undefined
+  let from: Entity['position'] | undefined
+  let actions = 0
+  let openings = 0
+  return (memory, observation, lastOutcome, sighted = observation) => {
+    const sniper = sniperInRange(sighted)
+    if (actions === 0 && !canWallIn(observation)) {
+      if (sniper === undefined) return { _tag: 'GaveUp', memory, reason: 'NoPlacementSpace' }
+      leaving = true
+    }
+    const gaps = openBeside(observation).length
+    const shut = doorway !== undefined && openings < WALL_OPENING_ACTIONS && [0, 1].map((up) => Math.floor(observation.pose.feetPosition.y) + up).some((cy) => holdsUp(observation, blockPosition(doorway.x, BlockAxis(cy), doorway.z)))
+    if (leaving && !shut && (sniper === undefined || gaps > 0)) return sniper === undefined ? { _tag: 'Finished', memory } : away(memory, observation, lastOutcome, sighted)
+    const feet = observation.pose.feetPosition
+    const x = Math.floor(feet.x), y = Math.floor(feet.y), z = Math.floor(feet.z)
+    const selected = memory.selected?._tag === 'Inventory' ? observation.storage.inventory.slots[memory.selected.slotIndex]?.item : undefined
+    const keyOf = (cell: BlockPosition) => `${cell.x},${cell.y},${cell.z}`
+    const here = keyOf(blockPosition(BlockAxis(x), BlockAxis(y), BlockAxis(z)))
+    if (filling !== undefined && lastOutcome?._tag !== 'Completed') missed.set(keyOf(filling), (missed.get(keyOf(filling)) ?? 0) + 1)
+    else if (filling !== undefined && filling.y >= y) laid.push(filling)
+    filling = undefined
+    actions += 1
+    // Laying a floor takes the player out over it.
+    const back = home
+    home = undefined
+    if (back !== undefined && here !== keyOf(back)) return continueWith(memory, { _tag: 'Walk', destination: position(PositionAxis(back.x + 0.5), PositionAxis(back.y), PositionAxis(back.z + 0.5)) })
+    if (here !== stood) missed.clear()
+    stood = here
+    if (actions <= LANDING_WAITS && feet.y > y) return continueWith(memory, { _tag: 'Wait', ticks: NonNegativeTickCount(LANDING_TICKS) })
+    if (!leaving && openings === 0 && actions <= HOLE_ACTIONS) {
+      from = sniper?.position ?? from
+      const at = from ?? feet
+      const towards = ([dx, dz]: (typeof HEADINGS)[number]) => dx * (at.x - feet.x) + dz * (at.z - feet.z)
+      const open = openBeside(observation, [...HEADINGS].sort((a, b) => towards(b) - towards(a))).find((cell) => (missed.get(keyOf(cell)) ?? 0) < WALL_TRIES)
+      const step = open === undefined ? undefined : fillStep(observation, selected, open, true)
+      if (step?._tag === 'Act') {
+        if (step.intent._tag === 'Place') {
+          filling = open
+          if (open!.y < y) home = blockPosition(BlockAxis(x), BlockAxis(y), BlockAxis(z))
+        }
+        return continueWith(memory, step.intent)
+      }
+      const ticks = NonNegativeTickCount(HOLE_WAIT_TICKS)
+      const rest = mend(memory, observation, ticks) ?? (observation.tick < until ? continueWith(memory, { _tag: 'Wait', ticks }) : undefined)
+      if (rest?._tag === 'Continue' && rest.intent._tag === 'Wait') {
+        // Whoever is in sight with every side up is seen past a corner, and cannot shoot through it.
+        leaving = sniper !== undefined && (gaps > 0 || sniper.position.y - feet.y > WALL_SLOPE * Math.hypot(sniper.position.x - feet.x, sniper.position.z - feet.z))
+        if (leaving && !shut && gaps > 0) return away(memory, observation, lastOutcome, sighted)
+        missed.clear()
+      }
+      if (rest !== undefined && !leaving) return rest
+    }
+    openings += 1
+    const side = doorway ?? laid.at(-1)
+    const next = side === undefined ? undefined : [y + 1, y].map((cy) => blockPosition(side.x, BlockAxis(cy), side.z)).find((cell) => holdsUp(observation, cell))
+    const step = next === undefined || openings > WALL_OPENING_ACTIONS ? undefined : cut(observation, selected, true, next)
+    if (step?._tag === 'Act') return continueWith(memory, step.intent)
+    return leaving ? { _tag: 'GaveUp', memory, reason: 'SearchExhausted' } : { _tag: 'Finished', memory }
+  }
+}
+
 /** Whether the player is swimming. */
 export const afloat = (observation: AutopilotObservation): boolean => {
   const feet = observation.pose.feetPosition
@@ -652,17 +767,23 @@ const clearWay = (observation: AutopilotObservation, threat: Entity): AutopilotI
 /**
  * Get away from the endermen and into a wall until they have calmed down. Where
  * there is no wall, keep walking away. One that has jumped out of sight is still
- * angry; where none has been near at all, rest in the open out of the way of the
- * other attackers.
+ * angry; where none has been near at all, rest out of the way of the other
+ * attackers: behind blocks put up on the spot in range of one that shoots from
+ * afar, and in the open otherwise.
  */
 export const decideTakeCover = (): Chore => {
   const holeUp = decideHoleUp(NonNegativeTickCount(ANGER_TICKS))
   const flee = decideFlee(ENDERMEN, COMPANY_DISTANCE)
   const evade = decideFlee(NETHER_ATTACKERS)
+  let wallIn = decideWallIn()
   let actions = 0
   let inside = false
+  let doorway: BlockPosition | undefined
+  let closed: SimulationTick | undefined
+  let walled = false
   let met = false
   return (memory, observation, lastOutcome, sighted = observation) => {
+    if (walled) return wallIn(memory, observation, lastOutcome, sighted)
     const away = inside || actions >= COVER_ACTIONS ? undefined : flee(memory, observation, lastOutcome, sighted)
     const barred = lastOutcome !== undefined && lastOutcome._tag !== 'Completed'
     const threat = nearestThreat(sighted, ENDERMEN, COMPANY_DISTANCE)
@@ -673,11 +794,24 @@ export const decideTakeCover = (): Chore => {
     if (met) {
       const hole = holeUp(memory, observation, inside ? lastOutcome : undefined)
       inside ||= hole._tag === 'Continue'
-      if (inside) return hole
+      if (inside) {
+        // Whoever shoots sees in where the wall was thinner than the hole is wide.
+        if (hole._tag !== 'Continue') return hole
+        if (hole.intent._tag === 'Place') doorway = hole.intent.target
+        if (hole.intent._tag !== 'Wait') return hole
+        closed ??= observation.tick
+        if (sniperInRange(sighted) === undefined) return hole
+        walled = true
+        wallIn = decideWallIn({ doorway, until: SimulationTick(closed + ANGER_TICKS) })
+        return wallIn(memory, observation, undefined, sighted)
+      }
     }
     // Neither hidden nor well after all that: there may be time to eat or to strike back before it is tried again.
     if (away === undefined) return { _tag: 'GaveUp', memory, reason: 'SearchExhausted' }
     if (away._tag === 'Finished') {
+      const wall = sniperInRange(sighted) === undefined ? undefined : wallIn(memory, observation, undefined, sighted)
+      walled = wall?._tag === 'Continue'
+      if (wall !== undefined && walled) return wall
       const evaded = evade(memory, observation, lastOutcome, sighted)
       return evaded._tag === 'Finished' ? mend(memory, observation, NonNegativeTickCount(REST_TICKS)) ?? { _tag: 'Finished', memory } : evaded
     }
