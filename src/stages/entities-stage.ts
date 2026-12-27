@@ -52,6 +52,7 @@ import {
   blockIdOf,
   blockPosition,
   blockPositionKeyOf,
+  defaultBlockState,
   position,
   resistsExplosion,
   type BlockPosition,
@@ -2062,6 +2063,44 @@ const runMobSimulation = (
   }
   const timeOfDay = yield* context.time.timeOfDay
   const daytime = dimension === 'overworld' && !(yield* context.time.isNight)
+  const thunderstorm = (yield* Ref.get(state.weather)).weather === 'thunder'
+  let playerInWater = false
+  if (daytime && !thunderstorm && tickRoster.entities.some(({ kind }) => kind === 'drowned')) {
+    const window = yield* openChunkWindow(store, chunkCoordsAround(playerPosition, 1))
+    const halfWidth = PLAYER_DIMENSIONS.width / 2
+    for (let x = Math.floor(playerPosition.x - halfWidth); x <= Math.floor(playerPosition.x + halfWidth - 1e-7); x += 1) {
+      for (let y = Math.floor(playerPosition.y); y <= Math.floor(playerPosition.y + PLAYER_DIMENSIONS.height - 1e-7); y += 1) {
+        for (let z = Math.floor(playerPosition.z - halfWidth); z <= Math.floor(playerPosition.z + halfWidth - 1e-7); z += 1) {
+          const cell = mobMovementCell(position(PositionAxis(x), PositionAxis(y), PositionAxis(z)))
+          if (cell === undefined) continue
+          const sampled = entityWorldCellAt(window, cell)
+          if (Result.isFailure(sampled)) {
+            yield* recordEntityWorldDataFault(state, 'MobMovement', sampled.failure)
+          } else if (sampled.success._tag === 'Loaded' && sampled.success.properties.fluid === 'water') {
+            playerInWater = true
+          } else if (sampled.success._tag === 'Loaded') {
+            const defaults = defaultBlockState(sampled.success.blockId)
+            if (Result.isFailure(defaults)) {
+              yield* recordGameplayEntityStageFault(state, {
+                _tag: 'WorldDataFailure', source: 'MobMovement', operation: 'ReadBlockState', position: cell, reason: defaults.failure,
+              })
+            } else if (defaults.success.waterlogged !== undefined) {
+              const reading = yield* Effect.result(store.getBlockWithState(cell))
+              if (Result.isFailure(reading)) {
+                yield* recordGameplayEntityStageFault(state, {
+                  _tag: 'WorldDataFailure', source: 'MobMovement', operation: 'ReadBlockState', position: cell, reason: reading.failure,
+                })
+              } else if (reading.success._tag === 'Block' && reading.success.block === sampled.success.blockId &&
+                reading.success.state?.waterlogged === true) {
+                playerInWater = true
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  const drownedTarget = { daytime, playerInWater, thunderstorm }
   const invalidMovementEntities = tickRoster.entities.filter((entity) =>
     (entity.dimension === undefined || entity.dimension === dimension) &&
     MOB_MOVEMENT_POLICIES.has(entity.kind) &&
@@ -2203,6 +2242,7 @@ const runMobSimulation = (
     simulationTick: stageTick,
     endermanGaze: { target: endermanTarget, looking: endermanLooking, visible: endermanVisible },
     dt,
+    drownedTarget,
     undeadDaylight: daylightFacts,
     obscuredCreepers,
   }, RandomSeed(seed))
@@ -2255,7 +2295,7 @@ const runMobSimulation = (
     : Result.getOrThrow(planMobMovementRoster(
       planMobKnockbackRoster(courtshipRoster, knockbacks, movementWorld),
       playerPosition, movementWorld, stageTick, dimension,
-      { target: endermanTarget, looking: endermanLooking, visible: endermanVisible }, failedPathSearches))
+      { target: endermanTarget, looking: endermanLooking, visible: endermanVisible }, failedPathSearches, drownedTarget))
   // No rollback if the commit below fails: every record is re-checked against the world before use.
   yield* Ref.set(state.failedPathSearches, movement.failedSearches)
   const movementFaultEntityIds = new Set(movement.faults.map(({ entityId }) => entityId))

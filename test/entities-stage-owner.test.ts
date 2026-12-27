@@ -11,6 +11,7 @@ import {
   DamageAmountSchema,
   DeltaTimeSecs as makeDeltaTimeSecs,
   DimensionIdSchema,
+  DimensionRevisionSchema,
   EntityHealthPoints,
   EntitySerial,
   InterpolationFraction,
@@ -922,6 +923,7 @@ describe('entities stage owner-backed MobSimulation', () => {
     const reading = await Effect.runPromise(harness.store.api.getBlock(cell))
     expect(reading).toMatchObject({ _tag: 'Block', block: expectedSheared ? floor : dirt })
   })
+
   it('lets only one sheep consume the same grass block', async () => {
     const cell = blockPosition(BlockAxis(4), BlockAxis(63), BlockAxis(4))
     const sheep = (id: string): MobEntity => ({
@@ -8188,6 +8190,44 @@ describe('mobs that read their surroundings', () => {
   const floor = () => Array.from({ length: 96 * 96 }, (_, index) =>
     [blockPosition(BlockAxis(index % 96 - 48), BlockAxis(63), BlockAxis(Math.floor(index / 96) - 48)), STONE] as const)
   const chunks = Array.from({ length: 36 }, (_, index) => `${index % 6 - 3},${Math.floor(index / 6) - 3}`)
+
+  it('drowned targeting: waterlogged stairs count as water', async () => {
+    const drowned: MobEntity = {
+      id: EntityId('test:drowned-waterlogged'), kind: EntityKind('drowned'), dimension: 'overworld',
+      feetPosition: position(PositionAxis(1), PositionAxis(64), PositionAxis(0)),
+      healthPoints: EntityHealthPoints(20), behaviour: hostileMobSnapshot(initialEcosystemMobState()),
+    }
+    const stairs = Option.getOrThrow(blockIdOf('oak_stairs'))
+    const blocks = [...floor(), [blockPosition(BlockAxis(0), BlockAxis(64), BlockAxis(0)), stairs] as const]
+    const harness = await Effect.runPromise(makeHarness({ entity: drowned, blocks, loadedChunks: chunks }))
+    await Effect.runPromise(harness.time.setTimeOfDay(InterpolationFraction(0.5)))
+    const context: GameplayStageContext = { ...harness.context, store: { ...harness.context.store,
+      getBlockWithState: () => Effect.succeed({ _tag: 'Block' as const, block: stairs,
+        state: { waterlogged: true }, dimensionRevision: Schema.decodeUnknownSync(DimensionRevisionSchema)(0) }),
+    } }
+    await Effect.runPromise(makeEntitiesStage(context).run(makeDeltaTimeSecs(0.05)).pipe(Effect.provide(FrameServicesLayer)))
+    expect((await Effect.runPromise(Ref.get(harness.state.playerDamages))).length).toBe(1)
+  })
+
+  it.each([
+    ['day on land', 0.5, false, false, 0],
+    ['day in water', 0.5, true, false, 1],
+    ['night on land', 0.9, false, false, 1],
+    ['thunderstorm on land', 0.5, false, true, 1],
+  ] as const)('drowned targeting: %s', async (_name, timeOfDay, inWater, thunderstorm, attacks) => {
+    const drowned: MobEntity = {
+      id: EntityId('test:drowned'), kind: EntityKind('drowned'), dimension: 'overworld',
+      feetPosition: position(PositionAxis(1), PositionAxis(64), PositionAxis(0)),
+      healthPoints: EntityHealthPoints(20), behaviour: hostileMobSnapshot(initialEcosystemMobState()),
+    }
+    const water = Option.getOrThrow(blockIdOf('water'))
+    const blocks = inWater ? [...floor(), [blockPosition(BlockAxis(0), BlockAxis(64), BlockAxis(0)), water] as const] : floor()
+    const harness = await Effect.runPromise(makeHarness({ entity: drowned, blocks, loadedChunks: chunks }))
+    await Effect.runPromise(harness.time.setTimeOfDay(InterpolationFraction(timeOfDay)))
+    if (thunderstorm) await Effect.runPromise(Ref.set(harness.state.weather, { weather: 'thunder' as const, remainingSecs: 100 }))
+    await Effect.runPromise(makeEntitiesStage(harness.context).run(makeDeltaTimeSecs(0.05)).pipe(Effect.provide(FrameServicesLayer)))
+    expect((await Effect.runPromise(Ref.get(harness.state.playerDamages))).length).toBe(attacks)
+  })
 
   const spiderHits = async (timeOfDay: number, sky: number) => {
     const spider: MobEntity = {

@@ -111,6 +111,11 @@ export type SpawnTickFailure = { readonly _tag: 'InvalidSpawnTick' }
 export type SkyLightLevel = number & Brand.Brand<'SkyLightLevel'>
 export const SkyLightLevel: Brand.Constructor<SkyLightLevel> = Brand.nominal<SkyLightLevel>()
 
+export const drownedNaturalSpawnAllowed = (biome: ChunkBiomeType, feetY: number, seaLevel: number, roll: number): boolean => {
+  const river = biome === 'RIVER' || biome === 'river' || biome === 'frozen_river'
+  return (river || feetY < seaLevel - 5) && roll >= 0 && roll < 1 / (river ? 15 : 40)
+}
+
 export const hostileSpawnSearchDue = (
   currentTick: SimulationTick,
   lastSpawnTick: SimulationTick,

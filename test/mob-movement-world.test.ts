@@ -44,6 +44,23 @@ const makeWorldPort = (entries: ReadonlyArray<readonly [ReturnType<typeof block>
   })
 
 describe('SM3 mob movement world', () => {
+  it.effect('does not follow a stale drowned goal on dry land during the day', () => Effect.gen(function* () {
+    const floor = Array.from({ length: 8 }, (_, x) => [block(x + 1, 63, 2), STONE] as const)
+    const port = yield* makeWorldPort(floor)
+    const target = at(2.5, 64, 2.5)
+    const entity = { id: EntityId('test:calm-drowned'), kind: EntityKind('drowned'), feetPosition: at(6.5, 64, 2.5),
+      healthPoints: EntityHealthPoints(20), dimension: 'overworld' as const,
+      behaviour: { ...initialEcosystemMobState(), movementGoal: target } }
+    const roster = { entities: [entity], nextSerial: EntitySerial(1) }
+    const calm = Result.getOrThrow(planMobMovementRoster(roster, target, port, SimulationTick(1), 'overworld', PLAYER_OBSERVATION,
+      new Map(), { daytime: true, playerInWater: false, thunderstorm: false }))
+    expect(calm.faults).toEqual([])
+    expect(calm.roster.entities[0]?.feetPosition).toEqual(entity.feetPosition)
+    const hostile = Result.getOrThrow(planMobMovementRoster(roster, target, port, SimulationTick(1), 'overworld', PLAYER_OBSERVATION,
+      new Map(), { daytime: false, playerInWater: false, thunderstorm: false }))
+    expect(hostile.faults).toEqual([])
+    expect(hostile.roster.entities[0]?.feetPosition.x).toBeLessThan(entity.feetPosition.x)
+  }))
   it.effect('lets a squid in air fall', () => Effect.gen(function* () {
     const port = yield* makeWorldPort([])
     const entity = { id: EntityId('test:dry-squid'), kind: EntityKind('squid'), feetPosition: at(8.5, 68, 8.5),

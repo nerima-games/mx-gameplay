@@ -65,6 +65,7 @@
 import { Effect, Result } from 'effect'
 import {
   CHUNK_HEIGHT,
+  SEA_LEVEL,
   blockIndex,
   biomeAt,
   type ChunkStoreApi,
@@ -99,6 +100,7 @@ import {
 import {
   biomeAllowsMob,
   canMobSpawnAt,
+  drownedNaturalSpawnAllowed,
   MAX_SPAWN_DISTANCE_BLOCKS,
   MIN_SPAWN_DISTANCE_BLOCKS,
   SkyLightLevel,
@@ -260,10 +262,13 @@ export const searchSpawnCandidates = (
         const biome = biomeAt(chunk, local.lx, local.lz)
         const kinds = spawnKinds.filter((kind) => biomeAllowsMob(kind, biome))
         if (kinds.length === 0) continue
+        const kindRoll = batch.success.rolls[1 + cellIndex]!
         const kind = kindForRoll(
-          batch.success.rolls[1 + cellIndex]!,
+          kindRoll,
           kinds as [EntityKind, ...ReadonlyArray<EntityKind>],
         )
+        const drownedRoll = (kindRoll * kinds.length) % 1
+        if (kind === 'drowned' && !drownedNaturalSpawnAllowed(biome, 0, SEA_LEVEL, drownedRoll)) continue
         let columnUnreadable = false
         const attemptsBeforeColumn = attempts.length
         // A body centred on the column stays inside the cells checked below. The ghast's
@@ -275,6 +280,7 @@ export const searchSpawnCandidates = (
 
         for (let groundY = CHUNK_HEIGHT - 3; groundY >= 0; groundY -= 1) {
           const positionY = PositionAxis(groundY + 1)
+          if (kind === 'drowned' && !drownedNaturalSpawnAllowed(biome, positionY, SEA_LEVEL, drownedRoll)) continue
         const groundIndex = blockIndex(local.lx, groundY, local.lz)
         const footIndex = blockIndex(local.lx, groundY + 1, local.lz)
         const headIndex = blockIndex(local.lx, groundY + 2, local.lz)
