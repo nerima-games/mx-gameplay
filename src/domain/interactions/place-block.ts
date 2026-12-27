@@ -189,6 +189,19 @@ export const placedBlockType = (request: PlaceRequest): BlockType => {
   return type === 'redstone_torch' && request.wallFacing !== undefined ? 'redstone_wall_torch' : type
 }
 
+const waterPlants = new Set((['kelp', 'seagrass'] as const).map((name) => Option.getOrThrow(blockIdOf(name))))
+const unchangedFluidBlocks = new Set(
+  (['end_rod', 'chorus_flower', 'chorus_plant', 'wither_skeleton_skull'] as const)
+    .map((name) => Option.getOrThrow(blockIdOf(name))),
+)
+
+export const blocksFluidReplacement = (block: BlockId): boolean => {
+  if (waterPlants.has(block)) return false
+  const passable = Result.getOrThrow(capabilityOfBlockId(block, 'passable'))
+  return passable || (!unchangedFluidBlocks.has(block)
+    && Result.getOrThrow(capabilityOfBlockId(block, 'brokenByWaterFlow')))
+}
+
 /**
  * A side click means "hang it there" only if the clicked block can hold it;
  * otherwise the torch goes on the floor. An unreadable wall is left to planning.
@@ -435,7 +448,7 @@ export const placementVerdict = (
 
   const block = Option.getOrThrow(blockIdOf(placedBlockType(request)))
   if (request.targetedPlacement === true
-    && Result.getOrThrow(capabilityOfBlockId(block, 'passable'))
+    && blocksFluidReplacement(block)
     && (target.block === Option.getOrThrow(blockIdOf('water')) || target.block === Option.getOrThrow(blockIdOf('lava')))) {
     return { _tag: 'Occupied', existing: target.block }
   }

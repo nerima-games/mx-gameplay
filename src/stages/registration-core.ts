@@ -423,7 +423,7 @@ import {
   type BlockLootContext,
   type BlockLootFailure,
 } from '../domain/interactions/block-loot.js'
-import type { PlaceOutcome } from '../domain/interactions/place-block.js'
+import { blocksFluidReplacement, type PlaceOutcome } from '../domain/interactions/place-block.js'
 import {
   StairHitHeightSchema,
   type BlockStateRuleRequest,
@@ -5335,7 +5335,7 @@ const canTargetPlacement = (
   heldItem: PlaceableItemType,
 ): Effect.Effect<boolean> => Effect.gen(function* () {
   const block = Option.getOrThrow(blockIdOf(blockOfPlaceableItem(heldItem)))
-  if (Result.getOrThrow(capabilityOfBlockId(block, 'passable')) !== true) return true
+  if (!blocksFluidReplacement(block)) return true
   const adjacent = target.adjacentPosition
   const reading = yield* store.getBlock(blockPosition(adjacent.x, adjacent.y, adjacent.z))
   if (reading._tag !== 'Block') return true

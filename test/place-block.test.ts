@@ -203,6 +203,18 @@ describe('placeBlock — the target cell', () => {
     }),
   )
 
+  it.effect.each(
+    [WATER, LAVA].flatMap((fluid) =>
+      (['redstone_torch', 'redstone_dust', 'lever', 'stone_button', 'repeater', 'comparator'] as const)
+        .map((heldItem) => [fluid, heldItem] as const)),
+  )('refuses a targeted %s replacement with %s at commit', ([fluid, heldItem]) =>
+    Effect.gen(function* () {
+      const store = yield* storeWith([[target, fluid], [below, STONE]])
+      const plan = yield* planPlaceBlock(store.api, { position: target, heldItem, targetedPlacement: true })
+      expect(plan).toStrictEqual({ outcome: { _tag: 'Occupied', existing: fluid }, edits: [] })
+    }),
+  )
+
   // REGRESSION. `block-service-place-load.ts:48-58` asks
   // `existing === 'AIR' || existing === 'WATER'`, so a lava cell was refused as
   // occupied. This asks `replaceable`, which is kernel's capability, and lava
