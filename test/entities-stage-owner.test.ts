@@ -8266,6 +8266,20 @@ describe('mobs that read their surroundings', () => {
     }))
   })
 
+  it.each(['kelp', 'seagrass'] as const)('drowned targeting: %s counts as water', async (plant) => {
+    const drowned: MobEntity = {
+      id: EntityId('test:drowned-water-plant'), kind: EntityKind('drowned'), dimension: 'overworld',
+      feetPosition: position(PositionAxis(1), PositionAxis(64), PositionAxis(0)),
+      healthPoints: EntityHealthPoints(20), behaviour: hostileMobSnapshot(initialEcosystemMobState()),
+    }
+    const block = Option.getOrThrow(blockIdOf(plant))
+    const blocks = [...floor(), [blockPosition(BlockAxis(0), BlockAxis(64), BlockAxis(0)), block] as const]
+    const harness = await Effect.runPromise(makeHarness({ entity: drowned, blocks, loadedChunks: chunks }))
+    await Effect.runPromise(harness.time.setTimeOfDay(InterpolationFraction(0.5)))
+    await Effect.runPromise(makeEntitiesStage(harness.context).run(makeDeltaTimeSecs(0.05)).pipe(Effect.provide(FrameServicesLayer)))
+    expect(await Effect.runPromise(Ref.get(harness.state.playerDamages))).toHaveLength(1)
+  })
+
   it('drowned targeting: waterlogged stairs count as water', async () => {
     const drowned: MobEntity = {
       id: EntityId('test:drowned-waterlogged'), kind: EntityKind('drowned'), dimension: 'overworld',

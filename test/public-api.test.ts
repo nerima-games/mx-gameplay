@@ -108,6 +108,7 @@ describe('public API surface', () => {
         'getShieldView',
         'requestUseEmptyMap',
         'setPortalCandidates',
+        'settleNetherPortals',
         'drainPortalTravels',
         'drainFluidUpdates',
         'DEFAULT_MELEE_DAMAGE',

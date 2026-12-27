@@ -327,6 +327,7 @@ const sensesSurroundings = (kind: import('@nerima-games/mc-sim').EntityKind): bo
   burnsByDay(kind) || kind === 'spider' || kind === 'enderman' || kind === 'squid'
 
 const SPIDER_EYE_HEIGHT = 0.65
+const DROWNED_TARGET_WATER_PLANTS = new Set((['kelp', 'seagrass'] as const).map((name) => Option.getOrThrow(blockIdOf(name))))
 
 const hasUndeadDaylightCandidates = (roster: GameplayEntityRoster, dimension: string): boolean =>
   roster.entities.some((entity) => entity.dimension === dimension && sensesSurroundings(entity.kind))
@@ -2086,7 +2087,8 @@ const runMobSimulation = (
             const sampled = entityWorldCellAt(window, cell)
             if (Result.isFailure(sampled)) {
               yield* recordEntityWorldDataFault(state, 'MobMovement', sampled.failure)
-            } else if (sampled.success._tag === 'Loaded' && sampled.success.properties.fluid === 'water') {
+            } else if (sampled.success._tag === 'Loaded' &&
+              (sampled.success.properties.fluid === 'water' || DROWNED_TARGET_WATER_PLANTS.has(sampled.success.blockId))) {
               playerInWater = true
             } else if (sampled.success._tag === 'Loaded') {
               const defaults = defaultBlockState(sampled.success.blockId)
