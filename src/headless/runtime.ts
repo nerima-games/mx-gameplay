@@ -1,10 +1,10 @@
 import { BlockAxis, DeltaTimeSecs, EpochMillis, FixedClockLayer, MonotonicTimeSecs, PositionAxis, RandomSeed, SimulationTick, WorldIdSchema, blockPosition, blockTypeOfId, position } from '@nerima-games/mc-kernel'
 import {
-  makeCropService, makeSimFrameState, makeSimInputPort, makeWorldCommitCoordinator, PlayerStorageSnapshotSchema, simStages,
+  DomainEventBus, makeCropService, makeProjectileService, makeSimFrameState, makeSimInputPort, makeWorldCommitCoordinator, PlayerStorageSnapshotSchema, PROJECTILE_REPLICATED_OWNER_ID, simStages, WorldCommitCoordinator,
   type MovementIntent, type PlayerPose, type PlayerServiceApi, type TimeState, type SimFrameState, type SimPhysicsConfig,
   type WorldCommitCoordinatorApi,
 } from '@nerima-games/mc-sim'
-import { Effect, Option, Ref, Result, Schema, type Brand } from 'effect'
+import { Effect, Option, Ref, Result, Schema, Stream, type Brand } from 'effect'
 import { BlockLength, BlocksPerSecond } from '@nerima-games/mc-physics'
 import type { ChunkStoreRegistryApi, NoiseSeed } from '@nerima-games/mc-worldgen'
 import { chunkCoordsAround, openChunkWindow } from '../domain/chunk-window.js'
@@ -69,6 +69,10 @@ export const makeHeadlessRuntime = (world: InMemoryWorld<MobBehaviour>, seed: Ra
   let physics = runtimePhysics(initialWindow, physicsOptions)
   yield* Ref.set(sim.physicsConfig, Option.some(physics))
   const crops = yield* makeCropService()
+  const projectileService = yield* makeProjectileService().pipe(
+    Effect.provideService(WorldCommitCoordinator, coordinator),
+    Effect.provideService(DomainEventBus, { publish: () => Effect.void, events: Stream.empty }),
+  )
   const commit = {
     coordinator,
     playerOwnerId: GAMEPLAY_PLAYER_OWNER_ID,
@@ -80,6 +84,8 @@ export const makeHeadlessRuntime = (world: InMemoryWorld<MobBehaviour>, seed: Ra
     statusEffectsOwnerId: GAMEPLAY_STATUS_EFFECTS_OWNER_ID,
     villagerTradesOwnerId: GAMEPLAY_VILLAGER_TRADES_OWNER_ID,
     brewingOwnerId: GAMEPLAY_BREWING_OWNER_ID,
+    projectileOwnerId: PROJECTILE_REPLICATED_OWNER_ID,
+    projectileService,
   }
   const simulationStages = simStages(sim, world.time, player, crops)
   const blockStateWorld = runtimeBlockStateWorld(stores, coordinator)
