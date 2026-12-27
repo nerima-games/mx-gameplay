@@ -40,7 +40,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: nerima-games/.github
-          ref: 5ea5e287f71193d6fa9be27c943bde3df4d96742
+          ref: d0106e8765a6c0fec2812b819f0e6094409c54cd
           path: .github/shared-conformance
           persist-credentials: false
           fetch-depth: 1
