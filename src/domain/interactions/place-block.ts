@@ -238,11 +238,14 @@ const OPPOSITE_WALL = {
 /** Half a unit cube. Written down because it appears three times below and means one thing. */
 const BLOCK_HALF = 0.5
 
+/** Physics rests a body's centre at a block's face plus or minus half its extent, so the edges are worked out, and rounded, the same way. */
+const reachesInto = (cell: number, centre: number, half: number): boolean => centre > cell - half && centre < cell + 2 * BLOCK_HALF + half
+
 /** Would a block in this cell overlap the body? Touching faces do not. */
 export const blockOverlapsBody = (block: BlockPosition, { feetPosition, halfWidth, halfHeight }: PlacementBody): boolean =>
-  Math.abs(block.x + BLOCK_HALF - feetPosition.x) < BLOCK_HALF + halfWidth &&
-  Math.abs(block.y + BLOCK_HALF - (feetPosition.y + halfHeight)) < BLOCK_HALF + halfHeight &&
-  Math.abs(block.z + BLOCK_HALF - feetPosition.z) < BLOCK_HALF + halfWidth
+  reachesInto(block.x, feetPosition.x, halfWidth) &&
+  reachesInto(block.y, feetPosition.y + halfHeight, halfHeight) &&
+  reachesInto(block.z, feetPosition.z, halfWidth)
 
 /**
  * Would a block in this cell overlap the player's body?
