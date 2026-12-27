@@ -1,5 +1,11 @@
 # @nerima-games/mx-gameplay
 
+## 0.30.0
+
+### Minor Changes
+
+- Export `settleNetherPortals` and `PortalSettlementFailure`, so a host that removes blocks itself (bed and Wither explosions) can extinguish the nether portals it broke with the same rule the gameplay stages use.
+
 ## 0.29.1
 
 ### Patch Changes
