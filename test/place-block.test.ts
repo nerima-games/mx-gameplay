@@ -449,6 +449,26 @@ describe('blockOverlapsPlayer — the suffocation guard', () => {
     )
   }
 
+  for (const at of [8, 33, 64]) {
+    it.effect(`at ${at}, a floor or a wall the body only touches does not overlap it`, () =>
+      Effect.sync(() => {
+        const [floor, west, north] = [blockPosition(at, at - 1, at), blockPosition(at - 1, at, at), blockPosition(at, at, at - 1)]
+        expect(blockOverlapsPlayer(floor, fixturePosition(at + 0.5, at, at + 0.5))).toBe(false)
+        expect(blockOverlapsPlayer(west, fixturePosition(at + 0.3, at, at + 0.5))).toBe(false)
+        expect(blockOverlapsPlayer(north, fixturePosition(at + 0.5, at, at + 0.3))).toBe(false)
+      }),
+    )
+
+    it.effect.each([0.001, 5e-7])(`at ${at}, a floor or a wall %s inside the body overlaps it`, (depth) =>
+      Effect.sync(() => {
+        const [floor, west, north] = [blockPosition(at, at - 1, at), blockPosition(at - 1, at, at), blockPosition(at, at, at - 1)]
+        expect(blockOverlapsPlayer(floor, fixturePosition(at + 0.5, at - depth, at + 0.5))).toBe(true)
+        expect(blockOverlapsPlayer(west, fixturePosition(at + 0.3 - depth, at, at + 0.5))).toBe(true)
+        expect(blockOverlapsPlayer(north, fixturePosition(at + 0.5, at, at + 0.3 - depth))).toBe(true)
+      }),
+    )
+  }
+
   // TOTAL, and the direction is chosen rather than accidental: an unmeasurable
   // pose must not lock a player out of building everywhere, silently and with no
   // message. `domain/interactions/place-block.ts` argues it next to
