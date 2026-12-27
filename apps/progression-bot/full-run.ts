@@ -7,10 +7,11 @@ import { isNight, PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, time
 import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { Effect } from 'effect'
 import { constructShelter } from '../../scripts/balance/shelter.js'
-import { afloat, attackerInReach, decideEat, decideFetchWater, decideFindFood, decideFlee, decidePack, decideReturnTo, decideEyes, decideHoleUp, decideShutOut, decideTakeCover, decideSleep, decideTakeBed, carriesBed, wantsBed, decideWallIn, canHeal, HEALED, sniperInRange, joinedBy, leaveQuarry, decideLeaveNether, decidePassGate, cookedMeat, decideSparePickaxe, decideSpareSwords, decideIronArmor, decideStockMeat, decideStockNetherMeat, decideStrike, decideTidy, isCrowded, resumeElsewhere, EAT_HEALTH, EAT_HUNGER, FED_HUNGER, hasMeal, forgetStairs, isArmed, keepStairs, nearestThreat, nextElementMemory, resumeElement, resumePhases, wantsSparePickaxe, decideRetreat, turnStairs, type Chore } from '../../src/autopilot/chores.js'
+import { afloat, attackerInReach, decideEat, decideFetchWater, decideFindFood, decideFlee, decidePack, decideReturnTo, decideEyes, decideHoleUp, decideShutOut, decideTakeCover, decideSleep, decideTakeBed, carriesBed, wantsBed, decideWallIn, canHeal, HEALED, sniperInRange, joinedBy, leaveQuarry, decideLeaveNether, cookedMeat, decideSparePickaxe, decideSpareSwords, decideIronArmor, decideStockMeat, decideStockNetherMeat, decideStrike, decideTidy, isCrowded, resumeElsewhere, EAT_HEALTH, EAT_HUNGER, FED_HUNGER, hasMeal, forgetStairs, isArmed, keepStairs, nearestThreat, nextElementMemory, resumeElement, resumePhases, wantsSparePickaxe, decideRetreat, turnStairs, type Chore } from '../../src/autopilot/chores.js'
 import { startAutopilot, type AutopilotMemory, type AutopilotObjective } from '../../src/autopilot/decide.js'
 import { buriedCell, HEADINGS, stairStep, type Heading } from '../../src/autopilot/dig.js'
 import { rules } from '../../src/autopilot/probe-rules.js'
+import { wayHome, type WayHome } from '../../src/autopilot/gate-home.js'
 import { gateKey, COMPANY_DISTANCE, countKill, ExplorationDistance, shunEndermen, shunSide, startExploration } from '../../src/autopilot/explore.js'
 import type { AutopilotObservation } from '../../src/autopilot/observation.js'
 import { decideBed, DRAIN_LIMIT_TICKS } from '../../src/autopilot/stages/b.js'
@@ -429,7 +430,7 @@ export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi
     let resumed: AttemptOptions['resumed']
     /** What was broken off to go for something to eat. */
     let errand: AttemptOptions['resumed']
-    let home = false
+    let home: WayHome | undefined
     for (;;) {
       if (element === 'first-night') {
         if (nights === 0) {
@@ -441,15 +442,23 @@ export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi
       }
       if (optional && nights > 0) { skipped = true; break }
       const observed = yield* runtime.observe
-      if (!home && hungryAbroad({ pose: yield* poseOf(runtime), storage: yield* storageNow }, memory.exploration)) {
-        home = true
+      const pose = yield* poseOf(runtime)
+      const gate = memory.exploration?.places[gateKey('nether')]
+      if (home === undefined && gate !== undefined && hungryAbroad({ pose, storage: yield* storageNow }, memory.exploration)) {
+        home = wayHome(gate)
         resumed = undefined
         trace(`home ${observed.tick}`)
       }
-      const { result, interrupt } = yield* attempt(home ? { start: stage('insert-eye'), end: stage('insert-eye') } : errand === undefined ? objective : meal, home ? decidePassGate('overworld', memory.exploration?.places[gateKey('nether')]) : errand === undefined ? CHORES[element] : decideFindFood, { everything: true, ...(resumed === undefined ? {} : { resumed }) })
+      const passing = home?.inside(pose.feetPosition) === true
+      const { result, interrupt } = yield* (home === undefined ? attempt(errand === undefined ? objective : meal, errand === undefined ? CHORES[element] : decideFindFood, { everything: true, ...(resumed === undefined ? {} : { resumed }) })
+        : attempt({ start: stage('insert-eye'), end: stage('insert-eye') }, passing ? home.pass : home.approach, { everything: true, exploring: !passing, answers: passing ? ['cover'] : [], ...(resumed === undefined ? {} : { resumed }) }))
       const interrupted = result._tag === 'Stopped' ? countKill(memory, result.lastOutcome) : memory
       if (result._tag !== 'Finished' && covers + blows() - endured >= SETBACK_LIMIT) return { _tag: 'GaveUp', reason: 'driven back over and over', element }
-      if (home && result._tag !== 'Stopped') return { _tag: 'GaveUp', reason: result._tag === 'Finished' ? 'went home for food' : `found no way home: ${result.reason}`, element }
+      if (home !== undefined && !passing && result._tag === 'Finished' && (yield* poseOf(runtime)).feetPosition.dimension === 'nether') {
+        resumed = undefined
+        continue
+      }
+      if (home !== undefined && result._tag !== 'Stopped') return { _tag: 'GaveUp', reason: result._tag === 'Finished' ? 'went home for food' : `found no way home: ${result.reason}`, element }
       if (result._tag === 'Stopped') {
         const { tick } = result.observation
         idle = { tick, count: tick === idle.tick ? idle.count + 1 : 0 }

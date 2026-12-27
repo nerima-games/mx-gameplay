@@ -74,6 +74,7 @@ const snipers = () => rules.on ? [...SNIPERS, { kind: EntityKind('skeleton'), ra
 const WALL_SPARE = 1
 /** Waits to land from a jump or a fall before the blocks are put up from wherever the player is. */
 const LANDING_WAITS = 3
+const HIDE_TICKS = 200
 const LANDING_TICKS = 5
 /** Misses at one cell before it is left open: sliding into its way or a fireball going by costs one. */
 const WALL_TRIES = 2
@@ -571,6 +572,7 @@ const heldUpFrom = (observation: AutopilotObservation): ReturnType<typeof positi
  */
 export const decideWallIn = ({ doorway: entrance, until = SimulationTick(0) }: Readonly<{ doorway?: BlockPosition | undefined; until?: SimulationTick }> = {}): Chore => {
   let doorway = entrance
+  let hidden: SimulationTick | undefined
   const missed = new Map<string, number>()
   const laid: Array<BlockPosition> = []
   const away = decideFlee(snipers().map(({ kind }) => kind), SNIPERS[0].range)
@@ -585,12 +587,12 @@ export const decideWallIn = ({ doorway: entrance, until = SimulationTick(0) }: R
   let openings = 0
   return (memory, observation, lastOutcome, sighted = observation) => {
     const sniper = sniperInRange(sighted)
-    if (actions === 0 && !(canWallIn(observation) && (doorway !== undefined || canHeal(observation)))) {
+    if (actions === 0 && !(canWallIn(observation) && (doorway !== undefined || rules.on || canHeal(observation)))) {
       if (sniper === undefined) return { _tag: 'GaveUp', memory, reason: 'NoPlacementSpace' }
       leaving = true
     }
     if (leaving) left ??= observation.pose.feetPosition
-    if (rules.on && leaving && left !== undefined && sniper !== undefined && actions <= HOLE_ACTIONS && canWallIn(observation) && canHeal(observation) && !seesOver(sniper, observation.pose.feetPosition)
+    if (rules.on && leaving && left !== undefined && sniper !== undefined && actions <= HOLE_ACTIONS && canWallIn(observation) && !seesOver(sniper, observation.pose.feetPosition)
       && Math.hypot(observation.pose.feetPosition.x - left.x, observation.pose.feetPosition.z - left.z) >= WALL_ANEW_DISTANCE) {
       leaving = false
       left = undefined
@@ -642,7 +644,10 @@ export const decideWallIn = ({ doorway: entrance, until = SimulationTick(0) }: R
         }
       }
       const ticks = NonNegativeTickCount(HOLE_WAIT_TICKS)
-      const rest = mend(memory, observation, ticks) ?? (observation.tick < until ? continueWith(memory, { _tag: 'Wait', ticks }) : undefined)
+      const healing = mend(memory, observation, ticks)
+      // On trial: with nothing to heal on, out of sight for a while all the same.
+      if (rules.on && healing === undefined && observation.vitals.healthPoints < HEALED) hidden ??= SimulationTick(observation.tick + HIDE_TICKS)
+      const rest = healing ?? (observation.tick < Math.max(until, hidden ?? 0) ? continueWith(memory, { _tag: 'Wait', ticks }) : undefined)
       if (rest?._tag === 'Continue' && rest.intent._tag === 'Wait') {
         // Whoever is in sight with every side up is seen past a corner, and cannot shoot through it.
         leaving = sniper !== undefined && (gaps > 0 || seesOver(sniper, feet))

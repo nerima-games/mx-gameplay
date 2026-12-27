@@ -95,13 +95,13 @@ describe('fighting an enderman', () => {
   const healthOf = (runtime: Effect.Success<ReturnType<typeof makeHeadlessRuntime>>) => Effect.map(runtime.state.survivalHunger.snapshot, ({ vitals }) => vitals.healthPoints)
 
   it.effect('counts every heavy blow, even one that falls in a tick that heals', () => Effect.gen(function* () {
-    const { runtime } = yield* field([0.5, 64, 0.5], [])
+    const { runtime, stores } = yield* field([0.5, 64, 0.5], [])
     const real = yield* runtime.state.survivalHunger.snapshot
     const healths = [20, 13, 14, 8, 8, 4, 11, 4]
     let asked = 0
     const snapshot = Effect.sync(() => ({ ...real, vitals: { ...real.vitals, healthPoints: healths[asked++] } }) as typeof real)
     const survivalHunger: typeof runtime.state.survivalHunger = Object.create(runtime.state.survivalHunger, { snapshot: { value: snapshot, enumerable: true } })
-    const counted = yield* countBlows({ ...runtime, state: { ...runtime.state, survivalHunger }, tick: () => Effect.void })
+    const counted = yield* countBlows({ ...runtime, state: { ...runtime.state, survivalHunger }, tick: () => Effect.void }, stores)
     const counts = yield* Effect.forEach(healths.slice(1), () => Effect.map(counted.runtime.tick({ movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, sprint: false }), counted.blows))
     expect(counts).toEqual([1, 1, 2, 2, 2, 2, 3])
   }))

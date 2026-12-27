@@ -1,6 +1,6 @@
 /** One bot run on generated terrain, reported as JSON Lines. */
 import { parseArgs } from 'node:util'
-import { RandomSeed, StackCount } from '@nerima-games/mc-kernel'
+import { BlockAxis, blockPosition, blockTypeOfId, RandomSeed, StackCount } from '@nerima-games/mc-kernel'
 import { ChunkCapacity, generatedDimensionChunkSource, NoiseSeed, type ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { itemStack, PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, type TimeServiceApi } from '@nerima-games/mc-sim'
 import { Effect, Ref, Result } from 'effect'
@@ -71,6 +71,26 @@ export const reportRun = (
       write({ type: 'stage', stage, tick: at })
     }
   }
+  /** Measurement only: the cells of the gate about the player, and what was going on when one of them changed. */
+  const gate = new Map<string, Readonly<{ x: number; y: number; z: number; dimension: string }>>()
+  const watchGate = (events: string) => Effect.gen(function* () {
+    const { tick: now, pose } = yield* runtime.observe
+    const at = (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)).state.pose.feetPosition
+    const blockAt = (dimension: string, x: number, y: number, z: number) => Effect.map(stores.forDimension(dimension as Parameters<typeof stores.forDimension>[0]).getBlock(blockPosition(BlockAxis(x), BlockAxis(y), BlockAxis(z))), (read) => read._tag === 'Block' ? String(Result.getOrThrow(blockTypeOfId(read.block))) : read._tag)
+    for (const [key, cell] of gate) {
+      const found = yield* blockAt(cell.dimension, cell.x, cell.y, cell.z)
+      if (found === 'nether_portal') continue
+      gate.delete(key)
+      const doing = traced().findLast((line) => line.startsWith('start '))?.slice(0, 120)
+      const roster = (yield* rosterOf).filter(({ kind, dimension, feetPosition: from }) => kind === 'ghast' && dimension === cell.dimension && Math.hypot(from.x - at.x, from.z - at.z) <= 48).length
+      trace(`gate ${now} lost ${key} to ${found} feet=${pose.feetPosition.x.toFixed(1)},${pose.feetPosition.y.toFixed(1)},${pose.feetPosition.z.toFixed(1)} left=${gate.size} events=${events} ghasts=${roster} doing=${doing}`)
+    }
+    if (now % 20 !== 0) return
+    for (let dx = -3; dx <= 3; dx += 1) for (let dz = -3; dz <= 3; dz += 1) for (let dy = -1; dy <= 3; dy += 1) {
+      const x = Math.floor(at.x) + dx, y = Math.floor(at.y) + dy, z = Math.floor(at.z) + dz
+      if (y >= 0 && !gate.has(`${x},${y},${z}`) && (yield* blockAt(at.dimension, x, y, z)) === 'nether_portal') gate.set(`${x},${y},${z}`, { x, y, z, dimension: at.dimension })
+    }
+  })
   // Falls, drowning and the dragon deal damage without an event, and starving does so out of reach of this.
   const dealt: Array<string> = []
   const hunger = runtime.state.survivalHunger
@@ -89,6 +109,7 @@ export const reportRun = (
     const damages = yield* Ref.get(runtime.state.playerDamages)
     const events = damages.slice(recorded)
     recorded = damages.length
+    yield* watchGate(events.map((event) => `${event._tag}:${'kind' in event ? event.kind : event.damage.cause}`).join('+'))
     if (healthAfter < healthBefore || events.length > 0 || dealt.length > 0) {
       const { tick: hurtAt, grounded } = yield* runtime.observe
       const at = (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)).state.pose.feetPosition
