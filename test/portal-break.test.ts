@@ -1,10 +1,11 @@
 import { describe, expect, it } from '@effect/vitest'
 import { AIR_BLOCK_ID, DeltaTimeSecs, EntityId, blockIdOf } from '@nerima-games/mc-kernel'
-import { makeTntService, TNT_REPLICATED_OWNER_ID, WorldCommitCoordinator } from '@nerima-games/mc-sim'
+import { makeReplicatedOwnerId, makeTntService, TNT_REPLICATED_OWNER_ID, WorldCommitCoordinator } from '@nerima-games/mc-sim'
 import { resolveNetherTravel } from '@nerima-games/mc-worldgen'
 import { Effect, Option, Ref } from 'effect'
 import { cellKey, chunkKey, chunkOf, makeInMemoryWorld } from '../src/domain/in-memory-world.js'
 import type { MobBehaviour } from '../src/domain/entities/mob-frame.js'
+import { settleNetherPortals } from '../src/domain/interactions/portal-settlement.js'
 import { gameplayStages, makeGameplayFrameState, requestBlockBreak } from '../src/stages/registration.js'
 import { blockPosition, position } from './support/coordinate-fixtures.js'
 import { runFrame } from './support/frame-runner.js'
@@ -86,6 +87,35 @@ describe('portal frame removal', () => {
     for (const cell of interior) expect(yield* world.chunkStore.getBlock(cell)).toMatchObject({ _tag: 'Block', block: AIR_BLOCK_ID })
   }))
 
+  it.effect('removes two maximum portals when their shared frame is mined', () => Effect.gen(function* () {
+    const blocks = new Map<string, typeof portal>()
+    const interior = []
+    for (const start of [1, 23]) {
+      for (let x = start; x < start + 21; x += 1) {
+        for (let y = 64; y < 85; y += 1) {
+          const cell = blockPosition(x, y, 8)
+          blocks.set(cellKey(cell), portal)
+          interior.push(cell)
+        }
+        for (const y of [63, 85]) blocks.set(cellKey(blockPosition(x, y, 8)), obsidian)
+      }
+      for (const x of [start - 1, start + 21]) for (let y = 64; y < 85; y += 1) blocks.set(cellKey(blockPosition(x, y, 8)), obsidian)
+    }
+    const world = yield* makeInMemoryWorld<MobBehaviour>({
+      world: { blocks, loaded: ['0,0', '1,0', '2,0'] },
+      spawnPose: { feetPosition: position(4, 64, 4), yawRadians: 0, pitchRadians: 0 },
+    })
+    const state = yield* makeGameplayFrameState
+    const commit = yield* makeGameplayCommitServices(world.chunkStore, world.inventory, {
+      playerPose: yield* world.player.pose, dimension: yield* world.player.dimension,
+    })
+    const stages = gameplayStages(state, world.chunkStore, world.entities, world.inventory, world.player, world.time, undefined, {}, commit)
+    yield* requestBlockBreak(state, blockPosition(22, 74, 8))
+    yield* runFrame(stages)
+    expect(yield* world.chunkStore.getBlock(blockPosition(22, 74, 8))).toMatchObject({ _tag: 'Block', block: AIR_BLOCK_ID })
+    for (const cell of interior) expect(yield* world.chunkStore.getBlock(cell)).toMatchObject({ _tag: 'Block', block: AIR_BLOCK_ID })
+  }))
+
   it.effect('removes the loaded side when its floor is mined beside an unloaded chunk', () => Effect.gen(function* () {
     const blocks = new Map<string, typeof portal>()
     for (const x of [15, 16]) {
@@ -127,6 +157,19 @@ describe('portal frame removal', () => {
     const candidates = (yield* Ref.get(state.portalCandidates)).get('overworld') ?? []
     expect(candidates).toEqual([])
     expect(Option.isSome(resolveNetherTravel('nether', blockPosition(1, 64, 1), candidates).portalToCreate)).toBe(true)
+  }))
+
+  it.effect('forgets a directly destroyed candidate when observation fails', () => Effect.gen(function* () {
+    const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks: new Map(), loaded: ['0,0'] } })
+    const state = yield* makeGameplayFrameState
+    const commit = yield* makeGameplayCommitServices(world.chunkStore, world.inventory, {
+      playerPose: yield* world.player.pose, dimension: yield* world.player.dimension,
+    })
+    const origin = blockPosition(8, 64, 8)
+    yield* Ref.set(state.portalCandidates, new Map([['overworld', [origin]]]))
+    const result = yield* Effect.result(settleNetherPortals(commit.coordinator, makeReplicatedOwnerId('test:missing-owner'), state.portalCandidates, 'overworld', [origin]))
+    expect(result._tag).toBe('Failure')
+    expect((yield* Ref.get(state.portalCandidates)).get('overworld')).toEqual([])
   }))
 
   it.effect('keeps a portal with an unloaded neighboring column when nearby dirt is mined', () => Effect.gen(function* () {

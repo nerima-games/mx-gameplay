@@ -27,6 +27,13 @@ export const settleNetherPortals = (
   origins: ReadonlyArray<BlockPosition>,
 ): Effect.Effect<void, PortalSettlementFailure> => Effect.gen(function* () {
   if (origins.length === 0) return
+  const forget = (keys: ReadonlySet<string>) => Ref.update(candidates, (current) => {
+    const next = new Map(current)
+    const positions = current.get(dimension)
+    if (positions !== undefined) next.set(dimension, positions.filter((position) => !keys.has(blockPositionKeyOf(position))))
+    return next
+  })
+  yield* forget(new Set(origins.map(blockPositionKeyOf)))
   const revision = yield* coordinator.revision
   const dimensionRevision = yield* coordinator.dimensionRevision(dimension)
   const cache = new Map<string, Reading>()
@@ -35,7 +42,7 @@ export const settleNetherPortals = (
   for (const origin of origins) for (const neighbor of adjacent(origin)) {
     if (neighbor !== undefined) frontier.set(blockPositionKeyOf(neighbor), neighbor)
   }
-  const limit = MAX_PORTAL_WIDTH * MAX_PORTAL_HEIGHT * origins.length
+  const limit = MAX_PORTAL_WIDTH * MAX_PORTAL_HEIGHT * offsets.length * origins.length
   while (frontier.size > 0) {
     const reads = new Map<string, BlockPosition>()
     for (const cell of frontier.values()) for (const position of [cell, ...adjacent(cell)]) {
@@ -81,11 +88,5 @@ export const settleNetherPortals = (
         expectedDimensionRevision: dimensionRevision, edits: [...removed.values()].map((position) => ({ position, block: AIR_BLOCK_ID })) },
     })
   }
-  const forgotten = new Set([...origins.map(blockPositionKeyOf), ...removed.keys()])
-  yield* Ref.update(candidates, (current) => {
-    const next = new Map(current)
-    const positions = current.get(dimension)
-    if (positions !== undefined) next.set(dimension, positions.filter((position) => !forgotten.has(blockPositionKeyOf(position))))
-    return next
-  })
+  yield* forget(new Set(removed.keys()))
 })
