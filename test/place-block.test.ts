@@ -194,6 +194,27 @@ describe('placeBlock — the target cell', () => {
     }),
   )
 
+  it.effect.each([WATER, LAVA])('refuses a targeted torch when fluid %s occupies its destination', (fluid) =>
+    Effect.gen(function* () {
+      const store = yield* storeWith([[target, fluid], [below, STONE]])
+      const plan = yield* planPlaceBlock(store.api, { position: target, heldItem: 'torch', targetedPlacement: true })
+      expect(plan).toStrictEqual({ outcome: { _tag: 'Occupied', existing: fluid }, edits: [] })
+      expect(yield* store.blockAt(target)).toBe(fluid)
+    }),
+  )
+
+  it.effect.each(
+    [WATER, LAVA].flatMap((fluid) =>
+      (['redstone_torch', 'redstone_dust', 'lever', 'stone_button', 'repeater', 'comparator'] as const)
+        .map((heldItem) => [fluid, heldItem] as const)),
+  )('refuses a targeted %s replacement with %s at commit', ([fluid, heldItem]) =>
+    Effect.gen(function* () {
+      const store = yield* storeWith([[target, fluid], [below, STONE]])
+      const plan = yield* planPlaceBlock(store.api, { position: target, heldItem, targetedPlacement: true })
+      expect(plan).toStrictEqual({ outcome: { _tag: 'Occupied', existing: fluid }, edits: [] })
+    }),
+  )
+
   // REGRESSION. `block-service-place-load.ts:48-58` asks
   // `existing === 'AIR' || existing === 'WATER'`, so a lava cell was refused as
   // occupied. This asks `replaceable`, which is kernel's capability, and lava
@@ -1250,6 +1271,25 @@ describe('placement at the top of the world', () => {
 })
 
 describe('placement into a mob', () => {
+  it.effect('refuses a targeted torch if water enters the destination after the request', () =>
+    Effect.gen(function* () {
+      const { store, state, stages } = yield* stagedSlice([[below, STONE]])
+      yield* requestBlockPlacementCommand(state, {
+        requestId: 'fluid-after-aim',
+        positionKey: blockPositionKeyOf(target),
+        heldItem: 'torch',
+        mode: 'creative',
+        targeting: { facing: 'north', hitFace: 'up', hitY: Schema.decodeUnknownSync(StairHitHeightSchema)(0.5), fluidRay: true },
+      })
+      yield* store.api.setBlock(target, WATER)
+      yield* runFrame(stages)
+      expect(yield* drainBlockPlacementResults(state)).toMatchObject([{
+        success: false, consumed: false, outcome: { _tag: 'Occupied', existing: WATER },
+      }])
+      expect(yield* store.blockAt(target)).toBe(WATER)
+    }),
+  )
+
   const mob = (
     kind: string,
     feetPosition: Position = fixturePosition(target.x + 0.5, target.y, target.z + 0.5),

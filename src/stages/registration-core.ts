@@ -94,6 +94,7 @@ import {
   blockPosition as kernelBlockPosition,
   blockPositionKeyOf,
   blockPositionOfKey,
+  blockOfPlaceableItem,
   blockTypeOfId,
   capabilityOfBlockId,
   decodeBlockPositionKey,
@@ -422,7 +423,7 @@ import {
   type BlockLootContext,
   type BlockLootFailure,
 } from '../domain/interactions/block-loot.js'
-import type { PlaceOutcome } from '../domain/interactions/place-block.js'
+import { blocksFluidReplacement, type PlaceOutcome } from '../domain/interactions/place-block.js'
 import {
   StairHitHeightSchema,
   type BlockStateRuleRequest,
@@ -1623,6 +1624,7 @@ export type PlacementRequest = {
     facing: HorizontalBlockStateFacing
     hitFace: BlockFace
     hitY: StairHitHeight
+    fluidRay?: true
     /** Set when the player looks more than 45 degrees up or down. */
     verticalLook?: 'up' | 'down'
   }>
@@ -5324,8 +5326,22 @@ const targetingForPlacement = (
   const verticalLook = direction.y > Math.SQRT1_2 ? 'up' as const
     : direction.y < -Math.SQRT1_2 ? 'down' as const
       : undefined
-  return { facing, hitFace, hitY, ...(verticalLook === undefined ? {} : { verticalLook }) }
+  return { facing, hitFace, hitY, fluidRay: true, ...(verticalLook === undefined ? {} : { verticalLook }) }
 }
+
+const canTargetPlacement = (
+  store: ChunkStoreApi,
+  target: BlockTarget,
+  heldItem: PlaceableItemType,
+): Effect.Effect<boolean> => Effect.gen(function* () {
+  const block = Option.getOrThrow(blockIdOf(blockOfPlaceableItem(heldItem)))
+  if (!blocksFluidReplacement(block)) return true
+  const adjacent = target.adjacentPosition
+  const reading = yield* store.getBlock(blockPosition(adjacent.x, adjacent.y, adjacent.z))
+  if (reading._tag !== 'Block') return true
+  return reading.block !== Option.getOrThrow(blockIdOf('water'))
+    && reading.block !== Option.getOrThrow(blockIdOf('lava'))
+})
 
 /** Resolve the block under the crosshair and enqueue placement in its adjacent cell. */
 export const requestTargetedBlockPlacement = (
@@ -5342,9 +5358,10 @@ export const requestTargetedBlockPlacement = (
     const snapshots = yield* readGameplayTargetingSnapshots(context)
     const pose = snapshots.player.state.pose
     const target = yield* Effect.fromResult(
-      targetBlockFromPlayerPose(pose, maxDistance, targetabilityFromStore(store)),
+      targetBlockFromPlayerPose(pose, maxDistance, targetabilityFromStore(store, heldItem === 'lily_pad')),
     )
     if (Option.isSome(target)) {
+      if (!(yield* canTargetPlacement(store, target.value, heldItem))) return Option.none()
       const targeting = targetingForPlacement(pose, target.value)
       yield* requestBlockPlacement(state, {
         positionKey: blockPositionKeyOf(blockPosition(target.value.adjacentPosition.x, target.value.adjacentPosition.y, target.value.adjacentPosition.z)),
@@ -5374,7 +5391,7 @@ export const requestTargetedBlockUse = (
     const snapshots = yield* readGameplayTargetingSnapshots(context)
     const pose = snapshots.player.state.pose
     const target = yield* Effect.fromResult(
-      targetBlockFromPlayerPose(pose, maxDistance, targetabilityFromStore(store)),
+      targetBlockFromPlayerPose(pose, maxDistance, targetabilityFromStore(store, heldItem === 'lily_pad')),
     )
     if (Option.isNone(target)) {
       return target
@@ -5400,6 +5417,7 @@ export const requestTargetedBlockUse = (
         })
         break
       case 'NotLever': {
+        if (!(yield* canTargetPlacement(store, target.value, heldItem))) return Option.none()
         const targeting = targetingForPlacement(pose, target.value)
         yield* requestBlockPlacement(state, {
           positionKey: blockPositionKeyOf(blockPosition(target.value.adjacentPosition.x, target.value.adjacentPosition.y, target.value.adjacentPosition.z)),

@@ -7,6 +7,7 @@
  * violated with STRINGS rather than with imports.
  */
 import { cropCellAbove } from '../src/domain/interactions/plant-crop.js'
+import { planPlaceBlock } from '../src/domain/interactions/place-block.js'
 import { describe, expect, it } from '@effect/vitest'
 import { getGoalProgressView } from '../src/stages/goal-observation.js'
 import { SkyLightLevel } from '../src/domain/mob/hostile-spawn'
@@ -4978,9 +4979,95 @@ describe('the targeted-block family resolves through the same raycast as placeme
       expect(placements[0]).toMatchObject({
         positionKey: positionKey('0,1,1'),
         heldItem: 'sand',
-        targeting: { facing: 'north', hitFace: 'south' },
+        targeting: { facing: 'north', hitFace: 'south', fluidRay: true },
       })
       expect(placements[0]?.targeting?.hitY).toBeCloseTo(0.62)
+    }),
+  )
+
+  it.effect('targets the water surface for lily pads in both placement paths', () =>
+    Effect.gen(function* () {
+      const water = Option.getOrThrow(blockIdOf('water'))
+      const harness = yield* builtStagesInWorld(
+        world([[AIMED_AT, water]]), ['0,0'], undefined, undefined, undefined,
+        undefined, undefined, undefined, undefined,
+        { playerPose: { feetPosition: fixturePosition(0.5, 2, 0.5), yawRadians: 0, pitchRadians: -Math.PI / 2 } },
+      )
+      const context = targetingContextFor(harness.commit)
+      const above = fixtureBlockPosition(0, 2, 0)
+      const placement = yield* requestTargetedBlockPlacement(harness.state, harness.store.api, context, 'lily_pad')
+      expect(Option.getOrUndefined(placement)?.position).toEqual(AIMED_AT)
+      expect(Option.getOrUndefined(placement)?.adjacentPosition).toEqual(above)
+      const use = yield* requestTargetedBlockUse(harness.state, harness.store.api, context, 'lily-use', 'lily_pad')
+      expect(Option.getOrUndefined(use)?.position).toEqual(AIMED_AT)
+      expect((yield* Ref.get(harness.state.pendingPlacements)).map((item) => item.positionKey))
+        .toEqual([positionKey('0,2,0'), positionKey('0,2,0')])
+    }),
+  )
+
+  it.effect.each([
+    ['water', 'torch', false],
+    ['lava', 'torch', false],
+    ['water', 'stone', true],
+    ['lava', 'stone', true],
+  ] as const)('placing through %s with %s preserves the fluid rule', ([fluid, heldItem, allowed]) =>
+    Effect.gen(function* () {
+      const { state, store, commit } = yield* aimingAt(STONE)
+      yield* store.api.setBlock(AIMED_ADJACENT, Option.getOrThrow(blockIdOf(fluid)))
+      const context = targetingContextFor(commit)
+      const placement = yield* requestTargetedBlockPlacement(state, store.api, context, heldItem)
+      const use = yield* requestTargetedBlockUse(state, store.api, context, 'fluid-use', heldItem)
+      expect(Option.isSome(placement)).toBe(allowed)
+      expect(Option.isSome(use)).toBe(allowed)
+      expect(yield* Ref.get(state.pendingPlacements)).toHaveLength(allowed ? 2 : 0)
+    }),
+  )
+
+  it.effect.each(['kelp', 'seagrass'] as const)('aims at the floor to place %s into water', (heldItem) =>
+    Effect.gen(function* () {
+      const { state, store, commit } = yield* aimingAt(STONE)
+      yield* store.api.setBlock(AIMED_ADJACENT, Option.getOrThrow(blockIdOf('water')))
+      yield* store.api.setBlock(fixtureBlockPosition(0, 0, 1), Option.getOrThrow(blockIdOf('sand')))
+      const context = targetingContextFor(commit)
+      const placement = yield* requestTargetedBlockPlacement(state, store.api, context, heldItem)
+      const use = yield* requestTargetedBlockUse(state, store.api, context, 'water-plant', heldItem)
+      expect(Option.getOrUndefined(placement)?.adjacentPosition).toEqual(AIMED_ADJACENT)
+      expect(Option.getOrUndefined(use)?.adjacentPosition).toEqual(AIMED_ADJACENT)
+      expect(yield* Ref.get(state.pendingPlacements)).toMatchObject([
+        { positionKey: positionKey('0,1,1'), heldItem },
+        { positionKey: positionKey('0,1,1'), heldItem },
+      ])
+      expect(yield* planPlaceBlock(store.api, { position: AIMED_ADJACENT, heldItem, targetedPlacement: true }))
+        .toMatchObject({ outcome: { _tag: 'Placed' }, edits: [{ position: AIMED_ADJACENT }] })
+    }),
+  )
+
+  it.effect.each(
+    (['water', 'lava'] as const).flatMap((fluid) =>
+      (['redstone_torch', 'redstone_dust', 'lever', 'stone_button', 'repeater', 'comparator'] as const)
+        .map((heldItem) => [fluid, heldItem] as const)),
+  )('does not aim a %s replacement with %s', ([fluid, heldItem]) =>
+    Effect.gen(function* () {
+      const { state, store, commit } = yield* aimingAt(STONE)
+      yield* store.api.setBlock(AIMED_ADJACENT, Option.getOrThrow(blockIdOf(fluid)))
+      const context = targetingContextFor(commit)
+      expect(Option.isNone(yield* requestTargetedBlockPlacement(state, store.api, context, heldItem))).toBe(true)
+      expect(Option.isNone(yield* requestTargetedBlockUse(state, store.api, context, 'redstone-fluid', heldItem))).toBe(true)
+      expect(yield* Ref.get(state.pendingPlacements)).toEqual([])
+    }),
+  )
+
+  it.effect.each(
+    (['water', 'lava'] as const).flatMap((fluid) =>
+      (['end_rod', 'chorus_flower', 'chorus_plant', 'wither_skeleton_skull'] as const)
+        .map((heldItem) => [fluid, heldItem] as const)),
+  )('keeps existing %s replacement targeting for %s', ([fluid, heldItem]) =>
+    Effect.gen(function* () {
+      const { state, store, commit } = yield* aimingAt(STONE)
+      yield* store.api.setBlock(AIMED_ADJACENT, Option.getOrThrow(blockIdOf(fluid)))
+      const context = targetingContextFor(commit)
+      expect(Option.isSome(yield* requestTargetedBlockPlacement(state, store.api, context, heldItem))).toBe(true)
+      expect(Option.isSome(yield* requestTargetedBlockUse(state, store.api, context, 'unchanged-fluid', heldItem))).toBe(true)
     }),
   )
 
@@ -5089,6 +5176,23 @@ describe('the targeted-block family resolves through the same raycast as placeme
       },
     }
   }
+
+  it.effect.each(['ChunkNotLoaded', 'OutOfWorld'] as const)(
+    'defers placement when the adjacent cell becomes %s after aiming',
+    (tag) => Effect.gen(function* () {
+      const { state, store, commit } = yield* aimingAt(STONE)
+      const context = targetingContextFor(commit)
+      const placement = yield* requestTargetedBlockPlacement(
+        state, secondReadOf(store.api, AIMED_ADJACENT, { _tag: tag }), context, 'torch',
+      )
+      const use = yield* requestTargetedBlockUse(
+        state, secondReadOf(store.api, AIMED_ADJACENT, { _tag: tag }), context, 'adjacent-race', 'torch',
+      )
+      expect(Option.getOrUndefined(placement)?.adjacentPosition).toEqual(AIMED_ADJACENT)
+      expect(Option.getOrUndefined(use)?.adjacentPosition).toEqual(AIMED_ADJACENT)
+      expect(yield* Ref.get(state.pendingPlacements)).toHaveLength(2)
+    }),
+  )
 
   it.effect('requestTargetedBlockUse takes no action when the target chunk unloaded between aim and use', () =>
     Effect.gen(function* () {
