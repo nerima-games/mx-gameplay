@@ -2,7 +2,7 @@ import { describe, expect, it } from '@effect/vitest'
 import { blockIdOf, BlockAxis, EntityId, ITEM_TYPES, NonNegativeTickCount, RandomSeed, SimulationTick, StackCount, WorldPositionSchema } from '@nerima-games/mc-kernel'
 import { craftGrid, EntityKind, equipmentItem, itemStack, PlayerStorageSnapshotSchema, ReplicatedPlayerPoseSchema, SPAWN_VITALS } from '@nerima-games/mc-sim'
 import { Effect, Option, Result, Schema } from 'effect'
-import { attackerInReach, cookedMeat, afloat, decideEat, decideFetchWater, decideFindFood, decideFlee, decideEyes, decideHoleUp, decideIronArmor, decideLeaveNether, decideTakeCover, decideWallIn, joinedBy, leaveQuarry, decidePack, decideReturnTo, decideShutOut, decideSparePickaxe, decideSpareSwords, decideStockMeat, decideStockNetherMeat, decideStrike, decideTidy, forgetStairs, isCrowded, keepStairs, nextElementMemory, resumeElement, resumeElsewhere, resumePhases, decideRetreat, turnStairs, wantsSparePickaxe } from '../../src/autopilot/chores.js'
+import { attackerInReach, cookedMeat, afloat, decideEat, decideFetchWater, decideFindFood, decideFlee, decideEyes, decideHoleUp, decideIronArmor, decideLeaveNether, decideTakeCover, decideWallIn, decideSleep, decideTakeBed, wantsBed, joinedBy, leaveQuarry, decidePack, decideReturnTo, decideShutOut, decideSparePickaxe, decideSpareSwords, decideStockMeat, decideStockNetherMeat, decideStrike, decideTidy, forgetStairs, isCrowded, keepStairs, nextElementMemory, resumeElement, resumeElsewhere, resumePhases, decideRetreat, turnStairs, wantsSparePickaxe } from '../../src/autopilot/chores.js'
 import { decideAutopilot, startAutopilot, type AutopilotDecision, type AutopilotMemory } from '../../src/autopilot/decide.js'
 import { cellBefore, fillStep, gatherStep, HEADINGS, headingTowards, poolCellOf, roomStep, stairStep, tunnelEnds, tunnelStep, type Column, type Heading } from '../../src/autopilot/dig.js'
 import { countKill, crossingOf, decideExploring, ExplorationCount, ExplorationDistance, ExplorationKey, RECUT_LIMIT, shunEndermen, shunSide, startExploration, type AutopilotExploration } from '../../src/autopilot/explore.js'
@@ -1885,6 +1885,23 @@ describe('portal and hunt decisions', () => {
     const creeper = [entity('creeper', 13.5, 8.5)]
     expect(witch(12, 9, creeper)).toBe('flee')
     expect(witch(12, 9, creeper, true)).toBe('cover')
+  })
+
+  it('works on until dark with a bed in the pack, and sleeps in none that is not at hand', () => {
+    const evening = (fraction: number, items: Stacks = []) => interruptOf(see({ time: { ticks: 24000 * fraction, dayLengthTicks: 24000 } as AutopilotObservation['time'] }, items), layered())
+    expect(evening(1.72)).toBe('night')
+    expect(evening(1.72, [['bed', 1]])).toBeUndefined()
+    expect(evening(1.76, [['bed', 1]])).toBe('night')
+    const time = { ticks: 18500, dayLengthTicks: 24000 } as AutopilotObservation['time']
+    expect(act(decideSleep(stage('morning'), see({ time }), undefined))).toBe('UnsupportedObjective')
+    expect(act(decideSleep(stage('morning'), see({ time }, [['bed', 1]]), undefined))).toMatchObject({ _tag: 'Select' })
+    expect(act(decideSleep(stage('morning'), see({ time, blocks: [cube(9, 64, 8, 'bed')] }), undefined))).toMatchObject({ _tag: 'UseBlock' })
+    expect(act(decideSleep({ ...stage('morning'), nightSeen: true }, see({ time: noon }), undefined))).toBe('Finished')
+    expect([[['wool', 3]], [['wool', 2]], [['wool', 3], ['bed', 1]]].map((items) => wantsBed(see({}, items as unknown as Stacks)))).toEqual([true, false, false])
+    const take = decideTakeBed()
+    const beside = see({ blocks: [cube(9, 64, 8, 'bed')] })
+    expect(Array.from({ length: 4 }, () => act(take(stage('morning'), beside, undefined))).map((intent) => typeof intent === 'string' ? intent : intent._tag)).toEqual(['Break', 'Break', 'Break', 'Finished'])
+    expect(act(decideTakeBed()(stage('morning'), see(), undefined))).toBe('Finished')
   })
 
   it('hunts around the gate it came through, and there again once it has been everywhere', () => {
