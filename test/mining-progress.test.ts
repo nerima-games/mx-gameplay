@@ -448,6 +448,22 @@ describe('mining duration', () => {
 })
 
 describe('delta-time progress', () => {
+  it('breaks iron ore with bare hands on tick 300, not before', () => {
+    const target = { position: STONE.position, blockId: registeredBlockId('iron_ore') }
+    let state: MiningProgressState | null = null
+    for (let tick = 1; tick <= 300; tick += 1) {
+      const result = advanceMiningProgress({
+        current: state,
+        target,
+        isMining: true,
+        selectedItem: null,
+        deltaSecs: deltaTimeSecs(0.05),
+      })
+      expect(result.shouldBreak).toBe(tick === 300)
+      state = result.nextProgress
+    }
+  })
+
   const runPartitions = (parts: ReadonlyArray<number>): MiningProgressState | null => {
     let state: MiningProgressState | null = null
     for (const deltaSecs of parts) {
