@@ -1,5 +1,5 @@
 import {
-  AIR_BLOCK_ID, BlockAxis, DimensionIdSchema, MAX_PORTAL_HEIGHT, MAX_PORTAL_WIDTH,
+  AIR_BLOCK_ID, BlockAxis, DimensionIdSchema,
   blockIdOf, blockPosition, blockPositionKeyOf,
   type BlockId, type BlockPosition, type Dimension,
 } from '@nerima-games/mc-kernel'
@@ -10,7 +10,7 @@ const portal = Option.getOrThrow(blockIdOf('nether_portal'))
 const obsidian = Option.getOrThrow(blockIdOf('obsidian'))
 const offsets = [[-1, 0, 0], [1, 0, 0], [0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1]] as const
 type Reading = BlockId | 'unloaded'
-type PortalSettlementFailure = WorldCommitCoordinatorError | Readonly<{ _tag: 'PortalSettlementIncomplete' | 'PortalSettlementLimitExceeded' }>
+type PortalSettlementFailure = WorldCommitCoordinatorError | Readonly<{ _tag: 'PortalSettlementIncomplete' }>
 
 const adjacent = (cell: BlockPosition): ReadonlyArray<BlockPosition | undefined> => offsets.map(([dx, dy, dz]) => {
   const x = Result.getOrUndefined(BlockAxis.result(cell.x + dx))
@@ -42,7 +42,6 @@ export const settleNetherPortals = (
   for (const origin of origins) for (const neighbor of adjacent(origin)) {
     if (neighbor !== undefined) frontier.set(blockPositionKeyOf(neighbor), neighbor)
   }
-  const limit = MAX_PORTAL_WIDTH * MAX_PORTAL_HEIGHT * offsets.length * origins.length
   while (frontier.size > 0) {
     const reads = new Map<string, BlockPosition>()
     for (const cell of frontier.values()) for (const position of [cell, ...adjacent(cell)]) {
@@ -73,7 +72,6 @@ export const settleNetherPortals = (
       const axis = (a: Reading | undefined, b: Reading | undefined) => supported(a) && supported(b) && (isPortal(a) || isPortal(b))
       if (supported(neighbors[2]) && supported(neighbors[3]) && (axis(neighbors[0], neighbors[1]) || axis(neighbors[4], neighbors[5]))) continue
       removed.set(key, cell)
-      if (removed.size > limit) return yield* Effect.fail({ _tag: 'PortalSettlementLimitExceeded' as const })
       for (const neighbor of adjacent(cell)) if (neighbor !== undefined) next.set(blockPositionKeyOf(neighbor), neighbor)
     }
     frontier = next

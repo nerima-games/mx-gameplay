@@ -74,26 +74,6 @@ describe('portal settlement failure boundaries', () => {
     expect(yield* world.chunkStore.getBlock(cell)).toMatchObject({ _tag: 'Block', block: AIR_BLOCK_ID })
   }))
 
-  it.effect('rejects a malformed portal larger than the settlement bound without partial writes', () => Effect.gen(function* () {
-    const blocks = new Map<string, typeof portal>()
-    for (let x = 1; x <= 130; x += 1) {
-      for (let y = 64; y < 85; y += 1) blocks.set(cellKey(blockPosition(x, y, 8)), portal)
-      for (const y of [63, 85]) blocks.set(cellKey(blockPosition(x, y, 8)), obsidian)
-    }
-    for (let y = 64; y < 85; y += 1) {
-      if (y !== 74) blocks.set(cellKey(blockPosition(0, y, 8)), obsidian)
-      blocks.set(cellKey(blockPosition(131, y, 8)), obsidian)
-    }
-    const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: Array.from({ length: 9 }, (_, x) => `${x},0`) } })
-    const state = yield* makeGameplayFrameState
-    const commit = yield* makeGameplayCommitServices(world.chunkStore, world.inventory, {
-      playerPose: yield* world.player.pose, dimension: yield* world.player.dimension,
-    })
-    const result = yield* Effect.result(settleNetherPortals(commit.coordinator, commit.playerStorageOwnerId, state.portalCandidates, 'overworld', [blockPosition(0, 74, 8)]))
-    expect(result).toMatchObject({ _tag: 'Failure', failure: { _tag: 'PortalSettlementLimitExceeded' } })
-    expect(yield* world.chunkStore.getBlock(blockPosition(1, 74, 8))).toMatchObject({ _tag: 'Block', block: portal })
-  }))
-
   it.effect('rejects a changed world revision before writing portal blocks', () => Effect.gen(function* () {
     const { world, state, commit } = yield* fixture()
     const base = commit.coordinator
