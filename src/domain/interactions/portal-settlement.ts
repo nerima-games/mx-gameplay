@@ -10,7 +10,7 @@ const portal = Option.getOrThrow(blockIdOf('nether_portal'))
 const obsidian = Option.getOrThrow(blockIdOf('obsidian'))
 const offsets = [[-1, 0, 0], [1, 0, 0], [0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1]] as const
 type Reading = BlockId | 'unloaded'
-type PortalSettlementFailure = WorldCommitCoordinatorError | Readonly<{ _tag: 'PortalSettlementIncomplete' }>
+export type PortalSettlementFailure = WorldCommitCoordinatorError | Readonly<{ _tag: 'PortalSettlementIncomplete' }>
 
 const adjacent = (cell: BlockPosition): ReadonlyArray<BlockPosition | undefined> => offsets.map(([dx, dy, dz]) => {
   const x = Result.getOrUndefined(BlockAxis.result(cell.x + dx))
@@ -19,6 +19,13 @@ const adjacent = (cell: BlockPosition): ReadonlyArray<BlockPosition | undefined>
   return x === undefined || y === undefined || z === undefined ? undefined : blockPosition(x, y, z)
 })
 
+/**
+ * Extinguish every nether portal that the removal of `origins` left without a complete frame,
+ * and drop the removed cells from `candidates`.
+ *
+ * Call it after the write that removed `origins` has committed. A failure leaves that write in
+ * place and removes no portal block.
+ */
 export const settleNetherPortals = (
   coordinator: WorldCommitCoordinatorApi,
   ownerId: ReplicatedOwnerId,

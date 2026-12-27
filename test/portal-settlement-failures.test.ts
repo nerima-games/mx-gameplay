@@ -4,7 +4,7 @@ import { DomainEventBus, PlayerStorageSnapshotSchema, TNT_REPLICATED_OWNER_ID, T
 import { Effect, Option, Ref, Schema, Stream } from 'effect'
 import { cellKey, makeInMemoryWorld } from '../src/domain/in-memory-world.js'
 import type { MobBehaviour } from '../src/domain/entities/mob-frame.js'
-import { settleNetherPortals } from '../src/domain/interactions/portal-settlement.js'
+import { settleNetherPortals } from '../src/index.js'
 import { GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema } from '../src/stages/gameplay-owner-registrations.js'
 import { gameplayStages, makeGameplayFrameState, requestBlockBreak } from '../src/stages/registration.js'
 import { blockPosition } from './support/coordinate-fixtures.js'
