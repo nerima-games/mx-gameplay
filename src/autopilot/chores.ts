@@ -150,7 +150,7 @@ const mealIn = (observation: AutopilotObservation): ItemType | undefined => {
   return [...COOKED_MEATS, ...raw, 'rotten_flesh' as const].find((item) => count(observation, item) > 0)
 }
 export const hasMeal = (observation: AutopilotObservation): boolean => mealIn(observation) !== undefined
-export const cookedMeat = (observation: AutopilotObservation): MeatCount => MeatCount(COOKED_MEATS.reduce((sum, item) => sum + count(observation, item), 0))
+export const cookedMeat = (observation: Pick<AutopilotObservation, 'storage'>): MeatCount => MeatCount(COOKED_MEATS.reduce((sum, item) => sum + count(observation, item), 0))
 
 /** A new objective searches afresh: regions gone through for something else may hold what it wants. */
 const nextExploration = (exploration: AutopilotExploration, sameObjective: boolean): AutopilotExploration => {
@@ -545,7 +545,7 @@ const canWallIn = (observation: AutopilotObservation): boolean => {
 const seesOver = ({ position: at }: Entity, feet: AutopilotObservation['pose']['feetPosition']): boolean => at.y - feet.y > WALL_SLOPE * Math.hypot(at.x - feet.x, at.z - feet.z)
 
 /** The middle of the cell whose floor holds the player up, who leans out of it over a drop. */
-const heldUpFrom = (observation: AutopilotObservation): Entity['position'] | undefined => {
+const heldUpFrom = (observation: AutopilotObservation): ReturnType<typeof position> | undefined => {
   const feet = observation.pose.feetPosition
   const x = Math.floor(feet.x), y = Math.floor(feet.y), z = Math.floor(feet.z)
   const cell = (cx: number, cy: number, cz: number) => blockPosition(BlockAxis(cx), BlockAxis(cy), BlockAxis(cz))
@@ -602,7 +602,8 @@ export const decideWallIn = ({ doorway: entrance, until = SimulationTick(0) }: R
       missed.clear()
     }
     const gaps = openBeside(observation).length
-    const shut = doorway !== undefined && openings < WALL_OPENING_ACTIONS && [0, 1].map((up) => Math.floor(observation.pose.feetPosition.y) + up).some((cy) => holdsUp(observation, blockPosition(doorway.x, BlockAxis(cy), doorway.z)))
+    const way = doorway
+    const shut = way !== undefined && openings < WALL_OPENING_ACTIONS && [0, 1].map((up) => Math.floor(observation.pose.feetPosition.y) + up).some((cy) => holdsUp(observation, blockPosition(way.x, BlockAxis(cy), way.z)))
     if (leaving && !shut && (sniper === undefined || gaps > 0)) return sniper === undefined ? { _tag: 'Finished', memory } : away(memory, observation, lastOutcome, sighted)
     const feet = observation.pose.feetPosition
     const x = Math.floor(feet.x), y = Math.floor(feet.y), z = Math.floor(feet.z)

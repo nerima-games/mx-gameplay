@@ -281,6 +281,10 @@ const climbTo = (surface: number): Chore => {
   }
 }
 
+/** On trial: too little left to eat to stay in the nether, and a way known out of it. */
+const hungryAbroad = (observation: Pick<AutopilotObservation, 'pose' | 'storage'>, exploration: AutopilotMemory['exploration']): boolean =>
+  rules.on && observation.pose.feetPosition.dimension === 'nether' && cookedMeat(observation) <= 4 && exploration?.places[gateKey('nether')] !== undefined
+
 export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi, seed: RandomSeed, options: FullRunOptions): Effect.Effect<FullRunResult, RunError> => Effect.gen(function* () {
   const { runtime, blows, poisoned } = yield* countBlows(world, stores)
   const session: BotSession = makeBotSession()
@@ -322,7 +326,7 @@ export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi
       const [nearby, afar] = [close(observation.entities), close(observation.distant?.entities ?? [])]
       if (nearby !== '' || afar !== '') trace(`look ${observation.tick} hp${observation.vitals.healthPoints} found=${found} interrupt=${interrupt} rested=${rested} missed=${missed?.until} near=${nearby} distant=${afar}`)
       health = observation.vitals.healthPoints
-      return interrupt !== undefined
+      return interrupt !== undefined || (everything && objective.end !== 'insert-eye' && hungryAbroad(observation, current.exploration))
     }, { memory: exploring ? next : plain, session, distant: true, guarded: !answers.includes('cover'), ...(chore === undefined ? {} : { decide: chore }) })
     // Without the layer, what was learnt before is kept as it was.
     memory = exploring || exploration === undefined ? result.memory : { ...result.memory, exploration }
@@ -336,7 +340,13 @@ export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi
   const face = (danger: Danger, met: AutopilotObservation, interrupted: AutopilotMemory) => Effect.gen(function* () {
     if (danger === 'cover') {
       const below = met.pose.feetPosition.dimension === 'nether'
-      const hidden = yield* attempt(meal, below ? decideTakeCover() : decideWallIn(), { answers: below ? DANGERS : ['cover'], exploring: false })
+      const hide = () => attempt(meal, below ? decideTakeCover() : decideWallIn(), { answers: below ? DANGERS : ['cover'], exploring: false })
+      let hidden = yield* hide()
+      // On trial: not back to what was broken off while there are wounds and something to heal them on.
+      for (let again = 0; rules.on && again < 5 && hidden.result._tag !== 'Stopped' && hidden.looked !== undefined && hidden.looked.vitals.healthPoints < HEALED && canHeal(hidden.looked); again += 1) {
+        trace(`again ${hidden.looked.tick} hp${hidden.looked.vitals.healthPoints}`)
+        hidden = yield* hide()
+      }
       if (hidden.result._tag === 'GaveUp') covered = (yield* runtime.observe).tick + COVER_REST_TICKS
       const { tick } = yield* runtime.observe
       const sniper = sniperInRange(met)
@@ -431,7 +441,7 @@ export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi
       }
       if (optional && nights > 0) { skipped = true; break }
       const observed = yield* runtime.observe
-      if (rules.on && !home && observed.pose.feetPosition.dimension === 'nether' && cookedMeat({ storage: yield* storageNow } as AutopilotObservation) <= 4 && memory.exploration?.places[gateKey('nether')] !== undefined) {
+      if (!home && hungryAbroad({ pose: yield* poseOf(runtime), storage: yield* storageNow }, memory.exploration)) {
         home = true
         resumed = undefined
         trace(`home ${observed.tick}`)

@@ -1,6 +1,6 @@
 /** Measurement only: the rules under trial, which take over from the tick given in `RULES_FROM`. */
 const asked = process.env['RULES_FROM'] ?? ''
-export const rules = { on: false, from: asked === '' ? Number.POSITIVE_INFINITY : Number(asked) }
+export const rules: { on: boolean; readonly from: number } = { on: false, from: asked === '' ? Number.POSITIVE_INFINITY : Number(asked) }
 
 /** What is thrown out of a tick to stop the action it belongs to. */
 export class Halted {
