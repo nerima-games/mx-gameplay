@@ -35,11 +35,18 @@ export const mobsInSight = (runtime: Pick<HeadlessRuntime, 'coordinator'>, store
 const healthOf = (runtime: Pick<HeadlessRuntime, 'state'>): Effect.Effect<number> =>
   runtime.state.survivalHunger.snapshot.pipe(Effect.map(({ vitals }): number => vitals.healthPoints), Effect.orElseSucceed(() => 0))
 
+const isHeavy = (lost: number): boolean => lost >= HEAVY_BLOW - HEALED
+
+/** Whether health lost in one tick was lost to a blow. */
+const isBlow = (runtime: Pick<HeadlessRuntime, 'coordinator'>, stores: ChunkStoreRegistryApi, lost: number): Effect.Effect<boolean> =>
+  lost <= 0 || lost >= LIGHT_BLOW ? Effect.succeed(lost > 0)
+    : mobsInSight(runtime, stores, HOSTILE_KINDS, SHOT_DISTANCE).pipe(Effect.map((seen) => seen.length > 0), Effect.orElseSucceed(() => true))
+
 /** Asked once a tick, tells whether a heavy blow has fallen since it was last asked. Health that cannot be read counts as lost. */
 export const watchForHeavyBlows = (runtime: Pick<HeadlessRuntime, 'state'>): Effect.Effect<Effect.Effect<boolean>> => Effect.gen(function* () {
   let last = yield* healthOf(runtime)
   return Effect.map(healthOf(runtime), (now) => {
-    const struck = last - now >= HEAVY_BLOW - HEALED
+    const struck = isHeavy(last - now)
     last = now
     return struck
   })
@@ -56,27 +63,27 @@ export const watchForBlows = (runtime: Pick<HeadlessRuntime, 'state' | 'coordina
     const now = yield* healthOf(runtime)
     const lost = last - now
     last = now
-    if (lost <= 0 || lost >= LIGHT_BLOW) return lost > 0
-    return yield* mobsInSight(runtime, stores, HOSTILE_KINDS, SHOT_DISTANCE).pipe(Effect.map((seen) => seen.length > 0), Effect.orElseSucceed(() => true))
+    return yield* isBlow(runtime, stores, lost)
   })
 })
 
 /** The same runtime, with the heavy blows that fall in its ticks counted, and whether the player is poisoned after the last of them, as the icon on their screen tells them. */
 const SHOOTERS = [['ghast', 32], ['witch', 16], ['skeleton', 16], ['blaze', 24]] as const
 export const countBlows = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi): Effect.Effect<Readonly<{ runtime: HeadlessRuntime; blows: () => number; poisoned: () => boolean }>> => Effect.gen(function* () {
-  const struck = yield* watchForHeavyBlows(runtime)
-  const hit = yield* watchForBlows(runtime, stores)
+  let last = yield* healthOf(runtime)
   let count = 0
   let poisoned = false
   const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
     yield* runtime.tick(input)
-    if (yield* struck) count += 1
+    const health = yield* healthOf(runtime)
+    const lost = last - health
+    last = health
+    if (isHeavy(lost)) count += 1
     poisoned = (yield* Effect.orDie(runtime.coordinator.snapshot(GAMEPLAY_STATUS_EFFECTS_OWNER_ID, ValidatedStatusEffectStateSchema))).state.effects.some(({ type }) => type === 'poison')
     const { tick: now, grounded } = yield* runtime.observe
     if (!rules.on && now >= rules.from) { rules.on = true; trace(`rules on at ${now}`) }
     if (!rules.on) return
-    const hurt = yield* hit
-    const health = yield* healthOf(runtime)
+    const hurt = yield* isBlow(runtime, stores, lost)
     if (!hurt && health >= WELL && !guard.pending) return
     const seen = (yield* Effect.orDie(Effect.forEach(SHOOTERS, ([kind, range]) => Effect.map(mobsInSight(runtime, stores, HOSTILE_KINDS.filter((other) => other === kind), ExplorationDistance(range)), (ids) => ids.map((id) => `${kind}#${id}`))))).flat()
     if (hurt) trace(`struck ${now} hp${health} active=${guard.active} known=${guard.known} seen=${seen.join()}`)

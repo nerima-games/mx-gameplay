@@ -2,6 +2,7 @@ import { describe, expect, it } from '@effect/vitest'
 import { BlockAxis, EntityHealthPoints, RandomSeed, StackCount, blockIdOf, blockPosition, type BlockId, type ItemType } from '@nerima-games/mc-kernel'
 import { EntityKind, itemStack, PlayerServiceSnapshotSchema } from '@nerima-games/mc-sim'
 import { Effect, Option, Result } from 'effect'
+import { runFullRun } from '../../apps/progression-bot/full-run.js'
 import { runProgressionBot, traced } from '../../apps/progression-bot/main.js'
 import { decidePassGate, decideTakeCover, type Chore } from '../../src/autopilot/chores.js'
 import { startAutopilot } from '../../src/autopilot/decide.js'
@@ -28,9 +29,9 @@ const cellAt = (cell: string) => {
   return blockPosition(BlockAxis(x), BlockAxis(y), BlockAxis(8))
 }
 
-type Scene = Readonly<{ gone?: ReadonlyArray<string>; ghasts?: ReadonlyArray<readonly [number, number, number]>; at?: readonly [number, number]; healthPoints?: number; hungry?: number; ledge?: boolean; collapses?: boolean }>
+type Scene = Readonly<{ gone?: ReadonlyArray<string>; ghasts?: ReadonlyArray<readonly [number, number, number]>; at?: readonly [number, number]; healthPoints?: number; hungry?: number; ledge?: boolean; collapses?: boolean; shotOutAt?: number }>
 
-const nether = ({ gone = [], ghasts = [], at: [x0, z0] = [8.5, 12.5], healthPoints = 20, hungry = 0, ledge = false, collapses = false }: Scene, limit: number) => Effect.gen(function* () {
+const nether = ({ gone = [], ghasts = [], at: [x0, z0] = [8.5, 12.5], healthPoints = 20, hungry = 0, ledge = false, collapses = false, shotOutAt }: Scene, limit: number) => Effect.gen(function* () {
   const blocks = new Map<string, BlockId>()
   for (let x = -32; x < 48; x += 1) for (let z = -32; z < 48; z += 1) if (!ledge || z >= 8) blocks.set(`${x},32,${z}`, id('netherrack'))
   for (const x of [7, 10]) for (let y = 32; y < 37; y += 1) blocks.set(`${x},${y},8`, id('obsidian'))
@@ -56,6 +57,7 @@ const nether = ({ gone = [], ghasts = [], at: [x0, z0] = [8.5, 12.5], healthPoin
     seen.ticks += 1
     const now = (yield* Effect.orDie(real.state.survivalHunger.snapshot)).vitals.healthPoints
     if (now < before) seen.blows.push(seen.ticks)
+    if (seen.ticks === shotOutAt) yield* Effect.forEach(ALL, (cell) => world.chunkStore.setBlock(cellAt(cell), id('air')))
     // What the gate would do if losing one cell put it out, as it does in the game this one is modelled on.
     if (collapses) {
       const left = yield* Effect.filter(ALL, (cell) => Effect.map(world.chunkStore.getBlock(cellAt(cell)), (read) => read._tag === 'Block' && read.block === id('nether_portal')))
@@ -76,7 +78,7 @@ const nether = ({ gone = [], ghasts = [], at: [x0, z0] = [8.5, 12.5], healthPoin
     const memory = exploring ? { ...start, exploration: { ...exploration, places: { ...exploration.places, [gateKey('nether')]: KNOWN } } } : start
     return yield* runProgressionBot(runtime, stores, { start: insertEye, end: insertEye }, RandomSeed(1), undefined, { decide: chore, distant: true, memory })
   })
-  return { run, seen, pose }
+  return { run, seen, pose, runtime, stores }
 })
 
 const goHome = (scene: Scene, limit = 1500) => Effect.gen(function* () {
@@ -88,6 +90,46 @@ const goHome = (scene: Scene, limit = 1500) => Effect.gen(function* () {
   const result = there._tag === 'Finished' ? yield* run(way.pass) : there
   if (process.env['SHOW'] === '1') console.log(traced().slice(from).filter((line) => line.includes('->')).map((line) => line.slice(0, 210)).join('\n'))
   return { result: result._tag, dimension: (yield* pose).feetPosition.dimension, seen }
+})
+
+/** The whole run from the hunt in the nether on, with nothing left to eat. */
+const huntHungry = (scene: Scene) => Effect.gen(function* () {
+  rules.on = true
+  const { runtime, stores, seen, pose } = yield* nether(scene, 3000)
+  const from = traced().length
+  const before = process.env['FROM']
+  const result = yield* Effect.acquireUseRelease(
+    Effect.sync(() => { process.env['FROM'] = 'ender-pearls' }),
+    () => runFullRun(runtime, stores, RandomSeed(1), { through: GoalStageId('ender-pearls') }),
+    () => Effect.sync(() => { if (before === undefined) delete process.env['FROM']; else process.env['FROM'] = before }),
+  )
+  const lines = traced().slice(from)
+  if (process.env['SHOW'] === '1') console.log(lines.filter((line) => line.includes('->') || line.startsWith('home') || line.startsWith('mode')).map((line) => line.slice(0, 190)).join('\n'))
+  return { result, seen, lines, dimension: (yield* pose).feetPosition.dimension }
+})
+
+const wentHome = { _tag: 'GaveUp', reason: 'went home for food', element: 'ender-pearls' }
+
+describe('a full run with nothing left to eat in the nether', () => {
+  it.effect.each<readonly [string, Scene, number]>([
+    ['through the gate it came by', {}, 0],
+    ['through a gate that goes out on the way there', { shotOutAt: 10 }, 1],
+    ['through a gate that goes out while it waits in it', { shotOutAt: 140 }, 1],
+    ['through a gate that is shot out by a ghast', { ghasts: [[8.5, 38, 30.5]], collapses: true }, 1],
+    ['past a ghast that has hurt it, without hiding inside the gate', { ghasts: [[8.5, 38, -22.5]], collapses: true, healthPoints: 19, hungry: 20 }, 1],
+  ])('goes home %s', ([, scene, least]) => Effect.gen(function* () {
+    const { result, dimension, lines, seen } = yield* huntHungry(scene)
+    expect(result).toEqual(wentHome)
+    expect(dimension).toBe('overworld')
+    expect(lines.filter((line) => line.startsWith('start') && line.includes('UseBlock')).length).toBeGreaterThanOrEqual(least)
+    expect(seen.lowest).toBeGreaterThan(0)
+  }))
+
+  it.effect('says that it found no way home where only the top of the gate is left', () => Effect.gen(function* () {
+    const { result, dimension } = yield* huntHungry({ gone: ['8,33', '9,33', '8,34'] })
+    expect(result).toEqual({ ...wentHome, reason: 'found no way home: SearchExhausted' })
+    expect(dimension).toBe('nether')
+  }))
 })
 
 describe('the way home through a gate under fire', () => {
