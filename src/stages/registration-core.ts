@@ -2574,6 +2574,7 @@ export type GameplayStageOperationFailure = Readonly<{
     | 'Weather'
   requestId?: string
   error:
+    | Readonly<{ _tag: 'PortalSettlementIncomplete' | 'PortalSettlementLimitExceeded' }>
     | import('@nerima-games/mc-sim').ItemStackFailure
     | import('@nerima-games/mc-sim').PlayerStorageFailure
     | import('@nerima-games/mc-sim').CameraPoseError
