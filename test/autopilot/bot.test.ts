@@ -31,7 +31,7 @@ describe('progression bot', () => {
       distant: true,
       decide: (memory, seen, outcome) => {
         observations.push({
-          hasLog: seen.distant?.blocks.some(({ position }) => position.x === target.x && position.y === target.y && position.z === target.z) ?? false,
+          hasLog: seen.distant?.blocks.some(({ position: observed }) => observed.x === target.x && observed.y === target.y && observed.z === target.z) ?? false,
           tick: seen.tick,
           x: seen.pose.feetPosition.x,
           z: seen.pose.feetPosition.z,
