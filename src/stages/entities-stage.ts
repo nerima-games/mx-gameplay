@@ -2835,6 +2835,7 @@ const runMobSimulation = (
 
   const blockEdits = new Map<string, { readonly position: ReturnType<typeof blockPosition>; readonly block: BlockId }>()
   const disturbedKeys: BlockPositionKey[] = []
+  const disturbedPositions: BlockPosition[] = []
   const caughtTntCells: BlockPosition[] = []
   for (const blastEvent of activeBlastEvents) {
     // Only validated, in-dimension creepers reach this sweep; their cell and fixed blast power are valid.
@@ -2867,6 +2868,7 @@ const runMobSimulation = (
       if (blockEdits.has(key)) continue
       blockEdits.set(key, { position: cell, block: AIR_BLOCK_ID })
       disturbedKeys.push(key)
+      disturbedPositions.push(cell)
       if (reading.block === TNT_BLOCK_ID) caughtTntCells.push(cell)
     }
   }
@@ -3015,11 +3017,7 @@ const runMobSimulation = (
     }
     yield* commit.coordinator.commit(request)
   }
-  const settlement = yield* Effect.result(settleNetherPortals(commit.coordinator, commit.playerStorageOwnerId, state.portalCandidates, dimension,
-    disturbedKeys.flatMap((key) => {
-      const edit = blockEdits.get(key)
-      return edit === undefined ? [] : [edit.position]
-    })))
+  const settlement = yield* Effect.result(settleNetherPortals(commit.coordinator, commit.playerStorageOwnerId, state.portalCandidates, dimension, disturbedPositions))
   if (Result.isFailure(settlement)) yield* recordGameplayStageFailure(state, { _tag: 'Failed', operation: 'WorldCommit', subject: 'Entities', error: settlement.failure })
   yield* Ref.update(state.pendingMobKnockbacks, (pending) => pending.slice(knockbacks.length))
   yield* Ref.set(state.rollSeed, nextRollSeed)

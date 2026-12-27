@@ -66,7 +66,7 @@ export const settleNetherPortals = (
       const neighbors = adjacent(cell).map((position): Reading => {
         if (position === undefined) return AIR_BLOCK_ID
         const neighborKey = blockPositionKeyOf(position)
-        return removed.has(neighborKey) ? AIR_BLOCK_ID : cache.get(neighborKey) ?? AIR_BLOCK_ID
+        return removed.has(neighborKey) ? AIR_BLOCK_ID : Option.getOrThrow(Option.fromNullishOr(cache.get(neighborKey)))
       })
       const supported = (reading: Reading | undefined) => reading === portal || reading === obsidian || reading === 'unloaded'
       const isPortal = (reading: Reading | undefined) => reading === portal || reading === 'unloaded'
