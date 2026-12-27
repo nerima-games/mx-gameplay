@@ -3521,6 +3521,7 @@ const runPlayerDeathDrops = (context: GameplayStageContext): Effect.Effect<void>
       return
     }
     const drops = deathDrops.success
+    const eligibleFromFrame = (yield* Ref.get(state.tickCount)) + DROPPED_ITEM_PICKUP_DELAY_TICKS
     let createdDrops: DroppedItemOwnerSnapshot['items'] = []
     const changes: ReplicatedOwnerCandidate[] = [{
       ownerId: commit.playerStorageOwnerId,
@@ -3565,7 +3566,6 @@ const runPlayerDeathDrops = (context: GameplayStageContext): Effect.Effect<void>
       }
       // Death drops without slot metadata carry no custom name, their enchantments were
       // decoded by the same schema, and their durability comes from the decoded player storage snapshot.
-      const eligibleFromFrame = (yield* Ref.get(state.tickCount)) + DROPPED_ITEM_PICKUP_DELAY_TICKS
       const appended = Result.getOrThrow(appendPlayerDeathDropSpawns(
         droppedSnapshot.success.state,
         drops.map((drop) => ({ ...drop, dimension: feetPosition.dimension, eligibleFromFrame })),
@@ -3600,9 +3600,7 @@ const runPlayerDeathDrops = (context: GameplayStageContext): Effect.Effect<void>
         item: behaviour.item,
         count: behaviour.count,
         durability: behaviour.durability,
-        ...(behaviour.eligibleFromFrame === undefined ? {} : { eligibleFromFrame: behaviour.eligibleFromFrame }),
-        ...(behaviour.customName === undefined ? {} : { customName: behaviour.customName }),
-        ...(behaviour.itemComponents === undefined ? {} : { itemComponents: behaviour.itemComponents }),
+        eligibleFromFrame,
         ...(behaviour.enchantments === undefined ? {} : { enchantments: behaviour.enchantments }),
       })),
     }])

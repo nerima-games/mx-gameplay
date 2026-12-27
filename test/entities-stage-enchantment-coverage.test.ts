@@ -407,19 +407,21 @@ describe('full-composition enchantment coverage', () => {
       yield* runFrame(stages, DeltaTimeSecs(0.25))
       const events = yield* drainPlayerDeathDrops(state)
       expect(events).toHaveLength(1)
-      expect(events[0]).toMatchObject({
-        position: player.state.pose.feetPosition,
-        dimension: player.state.pose.feetPosition.dimension,
-        drops: expect.arrayContaining([
-          expect.objectContaining({ item: 'bread', count: 2 }),
-          expect.objectContaining({ item: 'diamond_pickaxe', count: 1 }),
-        ]),
-      })
+      expect(events[0]?.drops).toEqual(expect.arrayContaining([
+        expect.objectContaining({ item: 'bread', count: 2 }),
+        expect.objectContaining({ item: 'diamond_pickaxe', count: 1 }),
+      ]))
       expect(events[0]?.drops).toHaveLength(2)
       expect(events[0]?.drops.map(({ id }) => id)).not.toContain(oldId)
       const committedDrops = yield* coordinator.snapshot(GAMEPLAY_DROPPED_ITEMS_OWNER_ID, DroppedItemOwnerSnapshotSchema)
-      expect(events[0]?.drops.map(({ id }) => id)).toEqual(committedDrops.state.items.filter(({ id }) => id !== oldId).map(({ id }) => id))
-      for (const drop of events[0]?.drops ?? []) expect(drop).not.toHaveProperty('_tag')
+      expect(events[0]).toStrictEqual({
+        position: player.state.pose.feetPosition,
+        dimension: player.state.pose.feetPosition.dimension,
+        drops: committedDrops.state.items.filter(({ id }) => id !== oldId).map(({ id, feetPosition, behaviour }) => {
+          const { _tag, ...stack } = behaviour
+          return { id, at: feetPosition, ...stack }
+        }),
+      })
       yield* runFrame(stages, DeltaTimeSecs(0.25))
       expect(yield* drainPlayerDeathDrops(state)).toStrictEqual([])
     }).pipe(Effect.provide(Layer.orDie(productionWorld))),
