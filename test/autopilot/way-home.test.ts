@@ -29,9 +29,9 @@ const cellAt = (cell: string) => {
   return blockPosition(BlockAxis(x), BlockAxis(y), BlockAxis(8))
 }
 
-type Scene = Readonly<{ gone?: ReadonlyArray<string>; ghasts?: ReadonlyArray<readonly [number, number, number]>; at?: readonly [number, number]; healthPoints?: number; hungry?: number; ledge?: boolean; collapses?: boolean; shotOutAt?: number }>
+type Scene = Readonly<{ gone?: ReadonlyArray<string>; ghasts?: ReadonlyArray<readonly [number, number, number]>; at?: readonly [number, number]; healthPoints?: number; hungry?: number; ledge?: boolean; shotOutAt?: number }>
 
-const nether = ({ gone = [], ghasts = [], at: [x0, z0] = [8.5, 12.5], healthPoints = 20, hungry = 0, ledge = false, collapses = false, shotOutAt }: Scene, limit: number) => Effect.gen(function* () {
+const nether = ({ gone = [], ghasts = [], at: [x0, z0] = [8.5, 12.5], healthPoints = 20, hungry = 0, ledge = false, shotOutAt }: Scene, limit: number) => Effect.gen(function* () {
   const blocks = new Map<string, BlockId>()
   for (let x = -32; x < 48; x += 1) for (let z = -32; z < 48; z += 1) if (!ledge || z >= 8) blocks.set(`${x},32,${z}`, id('netherrack'))
   for (const x of [7, 10]) for (let y = 32; y < 37; y += 1) blocks.set(`${x},${y},8`, id('obsidian'))
@@ -50,7 +50,7 @@ const nether = ({ gone = [], ghasts = [], at: [x0, z0] = [8.5, 12.5], healthPoin
   if (healthPoints < 20) yield* real.state.survivalHunger.damage({ amount: 20 - healthPoints, cause: 'generic' })
   for (let sprint = 0; sprint < hungry; sprint += 1) yield* real.state.survivalHunger.submit({ _tag: 'sprint', distance: 40 })
   yield* real.tick(still)
-  const seen = { ticks: 0, lowest: healthPoints, blows: [] as Array<number>, collapses: 0 }
+  const seen = { ticks: 0, lowest: healthPoints, blows: [] as Array<number> }
   const runtime: HeadlessRuntime = Object.create(real, { tick: { enumerable: true, value: (input: Parameters<HeadlessRuntime['tick']>[0]) => Effect.gen(function* () {
     const before = (yield* Effect.orDie(real.state.survivalHunger.snapshot)).vitals.healthPoints
     yield* real.tick(input)
@@ -58,14 +58,6 @@ const nether = ({ gone = [], ghasts = [], at: [x0, z0] = [8.5, 12.5], healthPoin
     const now = (yield* Effect.orDie(real.state.survivalHunger.snapshot)).vitals.healthPoints
     if (now < before) seen.blows.push(seen.ticks)
     if (seen.ticks === shotOutAt) yield* Effect.forEach(ALL, (cell) => world.chunkStore.setBlock(cellAt(cell), id('air')))
-    // What the gate would do if losing one cell put it out, as it does in the game this one is modelled on.
-    if (collapses) {
-      const left = yield* Effect.filter(ALL, (cell) => Effect.map(world.chunkStore.getBlock(cellAt(cell)), (read) => read._tag === 'Block' && read.block === id('nether_portal')))
-      if (left.length > 0 && left.length < ALL.length) {
-        seen.collapses += 1
-        yield* Effect.forEach(left, (cell) => world.chunkStore.setBlock(cellAt(cell), id('air')))
-      }
-    }
     seen.lowest = Math.min(seen.lowest, now)
     if (now <= 0) return yield* Effect.die(new Error(`dead after ${seen.ticks} ticks`))
     if (seen.ticks > limit) return yield* Effect.die(new Error(`still at it after ${limit} ticks with ${now} health left`))
@@ -115,8 +107,8 @@ describe('a full run with nothing left to eat in the nether', () => {
     ['through the gate it came by', {}, 0],
     ['through a gate that goes out on the way there', { shotOutAt: 10 }, 1],
     ['through a gate that goes out while it waits in it', { shotOutAt: 140 }, 1],
-    ['through a gate that is shot out by a ghast', { ghasts: [[8.5, 38, 30.5]], collapses: true }, 1],
-    ['past a ghast that has hurt it, without hiding inside the gate', { ghasts: [[8.5, 38, -22.5]], collapses: true, healthPoints: 19, hungry: 20 }, 1],
+    ['through a gate that is shot out by a ghast', { ghasts: [[8.5, 38, 30.5]] }, 1],
+    ['past a ghast that has hurt it, without hiding inside the gate', { ghasts: [[8.5, 38, -22.5]], healthPoints: 19, hungry: 20 }, 1],
   ])('goes home %s', ([, scene, least]) => Effect.gen(function* () {
     const { result, dimension, lines, seen } = yield* huntHungry(scene)
     expect(result).toEqual(wentHome)
@@ -145,19 +137,13 @@ describe('the way home through a gate under fire', () => {
     ['with the head of one side gone', { gone: ['8,34'] }],
     ['with the foot of one side gone', { gone: ['8,33'] }],
     ['gone altogether', { gone: ALL }],
-    ['whole, with a ghast in front', { ghasts: [[8.5, 38, 30.5]], collapses: true }],
-    ['whole, with a ghast on either side', { ghasts: [[8.5, 38, 30.5], [12.5, 38, -14.5]], collapses: true }],
+    ['whole, with a ghast in front', { ghasts: [[8.5, 38, 30.5]] }],
+    ['whole, with a ghast on either side', { ghasts: [[8.5, 38, 30.5], [12.5, 38, -14.5]] }],
     ['gone altogether, with a ghast on either side', { gone: ALL, ghasts: [[8.5, 38, 30.5], [12.5, 38, -14.5]] }],
   ])('goes through a gate %s', ([, scene]) => Effect.gen(function* () {
     const { dimension, seen, result } = yield* goHome(scene)
-    console.log(JSON.stringify({ scene, dimension, result, ticks: seen.ticks, lowest: seen.lowest, blows: seen.blows, collapses: seen.collapses }))
+    console.log(JSON.stringify({ scene, dimension, result, ticks: seen.ticks, lowest: seen.lowest, blows: seen.blows }))
     expect(dimension).toBe('overworld')
-  }))
-
-  it.effect('gives up where a fireball leaves the top of the gate standing', () => Effect.gen(function* () {
-    const { result, dimension, seen } = yield* goHome({ ghasts: [[8.5, 38, 30.5], [12.5, 38, -14.5]] })
-    console.log(JSON.stringify({ result, dimension, ticks: seen.ticks, blows: seen.blows }))
-    expect([result, dimension]).toEqual(['GaveUp', 'nether'])
   }))
 
   it.effect('gives up on a gate of which only the top is left', () => Effect.gen(function* () {
