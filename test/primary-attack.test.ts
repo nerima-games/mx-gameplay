@@ -1,12 +1,15 @@
 import { describe, expect, it } from '@effect/vitest'
-import { Brand, Effect, Ref, Result, Schema } from 'effect'
-import { AttackRangeDistance, DimensionIdSchema, EntityHealthPoints, WorldIdSchema } from '@nerima-games/mc-kernel'
+import { Brand, Effect, Option, Ref, Result, Schema } from 'effect'
+import { AttackRangeDistance, blockIdOf, DimensionIdSchema, EntityHealthPoints, WorldIdSchema } from '@nerima-games/mc-kernel'
 import { CREEPER_KIND, type MobBehaviour } from '../src/domain/entities/mob-frame'
 import { meleeDamageForItem } from '../src/domain/interactions/melee-attack'
 import {
   type GameplayFrameState,
   makeGameplayFrameState,
   requestTargetedPrimaryAttack,
+  requestTargetedBlockBreak,
+  requestBucketUse,
+  resolveTargetedBlock,
   resolveTargetedPrimaryAttack,
 } from '../src/stages/registration'
 import { makeChunkStoreDouble, STONE, world } from './support/chunk-store-double'
@@ -96,6 +99,36 @@ const inboxSizes = (state: GameplayFrameState) =>
   })
 
 describe('targeted primary attack', () => {
+  it.effect.each([
+    ['water', [4], 3, true],
+    ['water', [5, 4], 3, true],
+    ['water', [4, 3, 2], 1, true],
+    ['lava', [4, 3], 2, true],
+    ['water', [4, 3, 2, 1], 0, false],
+  ] as const)('aims through %s cells %s toward z=%s within reach=%s', (fluid, fluidZ, solidZ, reached) =>
+    Effect.gen(function* () {
+      const context = yield* makeContext()
+      const fluidId = Option.getOrThrow(blockIdOf(fluid))
+      for (const z of fluidZ) yield* context.store.api.setBlock(blockPosition(0, 65, z), fluidId)
+      const solid = blockPosition(0, 65, solidZ)
+      yield* context.store.api.setBlock(solid, STONE)
+
+      const primary = yield* resolveTargetedPrimaryAttack(context.store.api, context.targeting, { blockReach: 4 })
+      const aim = yield* resolveTargetedBlock(context.store.api, context.targeting, 4)
+      const mining = yield* requestTargetedBlockBreak(context.state, context.store.api, context.targeting, 4)
+      expect(primary._tag).toBe(reached ? 'Block' : 'None')
+      if (primary._tag === 'Block') expect(primary.target.position).toEqual(solid)
+      expect(Option.getOrUndefined(aim)?.position).toEqual(reached ? solid : undefined)
+      expect(Option.getOrUndefined(mining)?.position).toEqual(reached ? solid : undefined)
+      expect(yield* Ref.get(context.state.pendingBreaks)).toHaveLength(reached ? 1 : 0)
+      const source = blockPosition(0, 65, fluidZ[0])
+      yield* requestBucketUse(context.state, 'bucket-test', source, 'bucket', 'overworld')
+      expect(yield* Ref.get(context.state.pendingItemUses)).toMatchObject([{
+        action: 'UseBucket', positionKey: `0,65,${String(fluidZ[0])}`, heldItem: 'bucket',
+      }])
+    }),
+  )
+
   it.effect('resolves the full melee request without writing either inbox', () =>
     Effect.gen(function* () {
       const context = yield* makeContext()
