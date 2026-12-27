@@ -16,12 +16,28 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        section: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        include:
+          - { bot: v10, ref: cbaa8685da9e880152215f5d14cf71a74fe522e6, section: 0, name: v10-6 }
+          - { bot: v10, ref: cbaa8685da9e880152215f5d14cf71a74fe522e6, section: 1, name: v10-7 }
+          - { bot: v10, ref: cbaa8685da9e880152215f5d14cf71a74fe522e6, section: 2, name: v10-8 }
+          - { bot: v10, ref: cbaa8685da9e880152215f5d14cf71a74fe522e6, section: 3, name: v10-9 }
+          - { bot: v10, ref: cbaa8685da9e880152215f5d14cf71a74fe522e6, section: 4, name: v10-10 }
+          - { bot: v10, ref: cbaa8685da9e880152215f5d14cf71a74fe522e6, section: 5, name: v10-11 }
+          - { bot: v10, ref: cbaa8685da9e880152215f5d14cf71a74fe522e6, section: 6, name: v10-12 }
+          - { bot: v11, ref: ac888f1e129940ff1c71234f1852e8739bbc8296, section: 0, name: v11-1 }
+          - { bot: v11, ref: ac888f1e129940ff1c71234f1852e8739bbc8296, section: 1, name: v11-2 }
+          - { bot: v11, ref: ac888f1e129940ff1c71234f1852e8739bbc8296, section: 2, name: v11-6 }
+          - { bot: v11, ref: ac888f1e129940ff1c71234f1852e8739bbc8296, section: 3, name: v11-7 }
+          - { bot: v11, ref: ac888f1e129940ff1c71234f1852e8739bbc8296, section: 4, name: v11-8 }
+          - { bot: v11, ref: ac888f1e129940ff1c71234f1852e8739bbc8296, section: 5, name: v11-9 }
+          - { bot: v11, ref: ac888f1e129940ff1c71234f1852e8739bbc8296, section: 6, name: v11-10 }
+          - { bot: v11, ref: ac888f1e129940ff1c71234f1852e8739bbc8296, section: 7, name: v11-12 }
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ matrix.ref }}
 
       - name: Setup pnpm
         uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
@@ -47,7 +63,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: traces-${{ matrix.section }}
+          name: traces-${{ matrix.name }}
           path: traces
           retention-days: 3
 
