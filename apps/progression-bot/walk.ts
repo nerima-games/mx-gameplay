@@ -81,7 +81,7 @@ const approach = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, inten
         const reading = yield* store.getBlock(blockPosition(BlockAxis(x), BlockAxis(y), BlockAxis(z)))
         nearby.push({ x, y, z, block: reading._tag === 'Block' ? Result.getOrUndefined(blockTypeOfId(reading.block)) : reading._tag })
       }
-      process.stdout.write(`${JSON.stringify({ type: 'trace_footing', tick: frame.tick, here, target, destination, nearby })}\n`)
+      process.stdout.write(`${JSON.stringify({ type: 'trace_footing', tick: frame.tick, here, target, destination, nearby, known: [...known] })}\n`)
     }
 
     // In the destination's column, steer to the exact point; otherwise to the middle of the next cell.
