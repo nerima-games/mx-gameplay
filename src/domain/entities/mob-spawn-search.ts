@@ -79,6 +79,7 @@ import {
   BlockId,
   BlockStateIndex,
   BlockStateLength,
+  InterpolationFraction,
   PositionAxis,
   chunkCoordOfBlock,
   localCoordOfBlock,
@@ -267,8 +268,8 @@ export const searchSpawnCandidates = (
           kindRoll,
           kinds as [EntityKind, ...ReadonlyArray<EntityKind>],
         )
-        const drownedRoll = (kindRoll * kinds.length) % 1
-        if (kind === 'drowned' && !drownedNaturalSpawnAllowed(biome, 0, SEA_LEVEL, drownedRoll)) continue
+        const drownedRoll = InterpolationFraction((kindRoll * kinds.length) % 1)
+        if (kind === 'drowned' && !drownedNaturalSpawnAllowed(biome, PositionAxis(0), PositionAxis(SEA_LEVEL), drownedRoll)) continue
         let columnUnreadable = false
         const attemptsBeforeColumn = attempts.length
         // A body centred on the column stays inside the cells checked below. The ghast's
@@ -280,7 +281,7 @@ export const searchSpawnCandidates = (
 
         for (let groundY = CHUNK_HEIGHT - 3; groundY >= 0; groundY -= 1) {
           const positionY = PositionAxis(groundY + 1)
-          if (kind === 'drowned' && !drownedNaturalSpawnAllowed(biome, positionY, SEA_LEVEL, drownedRoll)) continue
+          if (kind === 'drowned' && !drownedNaturalSpawnAllowed(biome, positionY, PositionAxis(SEA_LEVEL), drownedRoll)) continue
         const groundIndex = blockIndex(local.lx, groundY, local.lz)
         const footIndex = blockIndex(local.lx, groundY + 1, local.lz)
         const headIndex = blockIndex(local.lx, groundY + 2, local.lz)

@@ -93,7 +93,7 @@ import { isPrimedTnt } from '../src/domain/mob/primed-tnt'
 import { canMobSpawnAt, drownedNaturalSpawnAllowed, SkyLightLevel, type SpawnCandidate } from '../src/domain/mob/hostile-spawn'
 import { CREEPER_FUSE_SECS, DORMANT_FUSE } from '../src/domain/mob/creeper-fuse'
 import { FRESH_PRIMED_TNT } from '../src/domain/mob/primed-tnt'
-import { AIR_BLOCK_ID, BlockAxis, BlockId, blockPosition as makeBlockPosition, DeltaTimeSecs, EntityHealthPoints, EntitySerial, SimulationTick, RandomSeed } from '@nerima-games/mc-kernel'
+import { AIR_BLOCK_ID, BlockAxis, BlockId, blockPosition as makeBlockPosition, DeltaTimeSecs, EntityHealthPoints, EntitySerial, InterpolationFraction, PositionAxis, SimulationTick, RandomSeed } from '@nerima-games/mc-kernel'
 import { EnchantmentLevel } from '@nerima-games/mc-kernel/domain/quantities'
 import { durabilityForItem, EntityId, EntityKind, MobMovementStateSchema, spawnEntity, type Entity, type EntityRoster } from '@nerima-games/mc-sim'
 import { makeChunkStoreDouble, STONE, world } from './support/chunk-store-double'
@@ -156,11 +156,11 @@ describe('drowned targeting conditions', () => {
     expect(planMobRosterSweep(damaged, senses, RandomSeed(7)).attacks).toHaveLength(1)
   })
   it('applies ocean depth and biome-specific spawn chances at their boundaries', () => {
-    expect(drownedNaturalSpawnAllowed('OCEAN', 57, 63, 0)).toBe(true)
-    expect(drownedNaturalSpawnAllowed('OCEAN', 58, 63, 0)).toBe(false)
-    expect(drownedNaturalSpawnAllowed('OCEAN', 57, 63, 1 / 40)).toBe(false)
-    expect(drownedNaturalSpawnAllowed('RIVER', 63, 63, 1 / 40)).toBe(true)
-    expect(drownedNaturalSpawnAllowed('RIVER', 63, 63, 1 / 15)).toBe(false)
+    expect(drownedNaturalSpawnAllowed('OCEAN', PositionAxis(57), PositionAxis(63), InterpolationFraction(0))).toBe(true)
+    expect(drownedNaturalSpawnAllowed('OCEAN', PositionAxis(58), PositionAxis(63), InterpolationFraction(0))).toBe(false)
+    expect(drownedNaturalSpawnAllowed('OCEAN', PositionAxis(57), PositionAxis(63), InterpolationFraction(1 / 40))).toBe(false)
+    expect(drownedNaturalSpawnAllowed('RIVER', PositionAxis(63), PositionAxis(63), InterpolationFraction(1 / 40))).toBe(true)
+    expect(drownedNaturalSpawnAllowed('RIVER', PositionAxis(63), PositionAxis(63), InterpolationFraction(1 / 15))).toBe(false)
   })
   it.each([
     ['day on land', true, false, false, 0],

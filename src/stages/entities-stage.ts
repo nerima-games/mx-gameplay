@@ -2066,33 +2066,44 @@ const runMobSimulation = (
   const thunderstorm = (yield* Ref.get(state.weather)).weather === 'thunder'
   let playerInWater = false
   if (daytime && !thunderstorm && tickRoster.entities.some(({ kind }) => kind === 'drowned')) {
-    const window = yield* openChunkWindow(store, chunkCoordsAround(playerPosition, 1))
     const halfWidth = PLAYER_DIMENSIONS.width / 2
-    for (let x = Math.floor(playerPosition.x - halfWidth); x <= Math.floor(playerPosition.x + halfWidth - 1e-7); x += 1) {
-      for (let y = Math.floor(playerPosition.y); y <= Math.floor(playerPosition.y + PLAYER_DIMENSIONS.height - 1e-7); y += 1) {
-        for (let z = Math.floor(playerPosition.z - halfWidth); z <= Math.floor(playerPosition.z + halfWidth - 1e-7); z += 1) {
-          const cell = mobMovementCell(position(PositionAxis(x), PositionAxis(y), PositionAxis(z)))
-          if (cell === undefined) continue
-          const sampled = entityWorldCellAt(window, cell)
-          if (Result.isFailure(sampled)) {
-            yield* recordEntityWorldDataFault(state, 'MobMovement', sampled.failure)
-          } else if (sampled.success._tag === 'Loaded' && sampled.success.properties.fluid === 'water') {
-            playerInWater = true
-          } else if (sampled.success._tag === 'Loaded') {
-            const defaults = defaultBlockState(sampled.success.blockId)
-            if (Result.isFailure(defaults)) {
-              yield* recordGameplayEntityStageFault(state, {
-                _tag: 'WorldDataFailure', source: 'MobMovement', operation: 'ReadBlockState', position: cell, reason: defaults.failure,
-              })
-            } else if (defaults.success.waterlogged !== undefined) {
-              const reading = yield* Effect.result(store.getBlockWithState(cell))
-              if (Result.isFailure(reading)) {
+    const minX = Math.floor(playerPosition.x - halfWidth)
+    const maxX = Math.floor(playerPosition.x + halfWidth - 1e-7)
+    const minY = Math.floor(playerPosition.y)
+    const maxY = Math.floor(playerPosition.y + PLAYER_DIMENSIONS.height - 1e-7)
+    const minZ = Math.floor(playerPosition.z - halfWidth)
+    const maxZ = Math.floor(playerPosition.z + halfWidth - 1e-7)
+    if (![minX, maxX, minY, maxY, minZ, maxZ].every(Number.isSafeInteger)) {
+      yield* recordEntityWorldDataFault(state, 'MobMovement', {
+        _tag: 'EntityWorldInvalidCell', reason: 'not-block-coordinate', position: playerPosition,
+      })
+    } else {
+      const window = yield* openChunkWindow(store, chunkCoordsAround(playerPosition, 1))
+      for (let x = minX; x <= maxX; x += 1) {
+        for (let y = minY; y <= maxY; y += 1) {
+          for (let z = minZ; z <= maxZ; z += 1) {
+            const cell = blockPosition(BlockAxis(x), BlockAxis(y), BlockAxis(z))
+            const sampled = entityWorldCellAt(window, cell)
+            if (Result.isFailure(sampled)) {
+              yield* recordEntityWorldDataFault(state, 'MobMovement', sampled.failure)
+            } else if (sampled.success._tag === 'Loaded' && sampled.success.properties.fluid === 'water') {
+              playerInWater = true
+            } else if (sampled.success._tag === 'Loaded') {
+              const defaults = defaultBlockState(sampled.success.blockId)
+              if (Result.isFailure(defaults)) {
                 yield* recordGameplayEntityStageFault(state, {
-                  _tag: 'WorldDataFailure', source: 'MobMovement', operation: 'ReadBlockState', position: cell, reason: reading.failure,
+                  _tag: 'WorldDataFailure', source: 'MobMovement', operation: 'ReadBlockState', position: cell, reason: defaults.failure,
                 })
-              } else if (reading.success._tag === 'Block' && reading.success.block === sampled.success.blockId &&
-                reading.success.state?.waterlogged === true) {
-                playerInWater = true
+              } else if (defaults.success.waterlogged !== undefined) {
+                const reading = yield* Effect.result(store.getBlockWithState(cell))
+                if (Result.isFailure(reading)) {
+                  yield* recordGameplayEntityStageFault(state, {
+                    _tag: 'WorldDataFailure', source: 'MobMovement', operation: 'ReadBlockState', position: cell, reason: reading.failure,
+                  })
+                } else if (reading.success._tag === 'Block' && reading.success.block === sampled.success.blockId &&
+                  reading.success.state?.waterlogged === true) {
+                  playerInWater = true
+                }
               }
             }
           }
