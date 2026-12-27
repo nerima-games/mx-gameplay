@@ -46,6 +46,9 @@ const SWORDS = ['diamond_sword', 'iron_sword', 'stone_sword', 'wooden_sword'] as
 const LOG_STOCK = 12
 /** A hunt in the nether wears out more than one. */
 const SWORD_STOCK = 3
+const BED_WOOL = 3
+/** Tries at breaking the bed slept in. */
+const BED_TRIES = 3
 /** Two are thrown to find the stronghold, and twelve fill its frame. */
 const EYE_STOCK = 14
 /** How far into a wall the player goes to eat, and the actions and waits that may take. */
@@ -131,7 +134,7 @@ type Entity = AutopilotObservation['entities'][number]
 /** `sighted` still has the targets the exploring layer has given up on, which `observation` leaves out. */
 export type Chore = (memory: AutopilotMemory, observation: AutopilotObservation, lastOutcome: AutopilotOutcome | undefined, sighted?: AutopilotObservation) => AutopilotDecision
 
-const count = (observation: AutopilotObservation, item: ItemType): number => observation.storage.inventory.slots.reduce((sum, slot) => sum + (slot?.item === item ? slot.count : 0), 0)
+const count = (observation: Pick<AutopilotObservation, 'storage'>, item: ItemType): number => observation.storage.inventory.slots.reduce((sum, slot) => sum + (slot?.item === item ? slot.count : 0), 0)
 export type MeatCount = number & Brand.Brand<'MeatCount'>
 export const MeatCount: Brand.Constructor<MeatCount> = Brand.nominal<MeatCount>()
 /** Something to eat now: cooked meat, raw meat rather than none while hurt, or what zombies leave behind. */
@@ -556,6 +559,31 @@ export const decideWallIn = (): Chore => {
     const next = side === undefined ? undefined : [y + 1, y].map((cy) => blockPosition(side.x, BlockAxis(cy), side.z)).find((cell) => holdsUp(observation, cell.x, cell.y, cell.z))
     const step = next === undefined || openings > WALL_OPENING_ACTIONS ? undefined : cut(observation, selected, true, next)
     return step?._tag === 'Act' ? continueWith(memory, step.intent) : { _tag: 'Finished', memory }
+  }
+}
+
+/** Whether there is a bed in the pack. */
+export const carriesBed = (observation: Pick<AutopilotObservation, 'storage'>): boolean => count(observation, 'bed') > 0
+
+const bedAtHand = (observation: AutopilotObservation): boolean => carriesBed(observation) || nearestSeen(observation, 'bed') !== undefined
+
+/** Put the bed down, wait for the night and sleep until dawn. Gives up without a bed rather than look for wool in the dark. */
+export const decideSleep: Chore = (memory, observation, lastOutcome) => {
+  const slept = decideAutopilot(memory, observation, lastOutcome)
+  return slept._tag === 'Finished' || bedAtHand(observation) ? slept : { _tag: 'GaveUp', memory, reason: 'UnsupportedObjective' }
+}
+
+/** Whether there is wool enough for a bed and none has been made of it. */
+export const wantsBed = (observation: Pick<AutopilotObservation, 'storage'>): boolean => !carriesBed(observation) && count(observation, 'wool') >= BED_WOOL
+
+/** Take the bed slept in along for the next night; left behind after a few tries. */
+export const decideTakeBed = (): Chore => {
+  let tries = 0
+  return (memory, observation) => {
+    const bed = nearestSeen(observation, 'bed')
+    if (bed === undefined || tries >= BED_TRIES) return { _tag: 'Finished', memory }
+    tries += 1
+    return continueWith(memory, { _tag: 'Break', target: bed.position })
   }
 }
 
