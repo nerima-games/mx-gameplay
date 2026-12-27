@@ -7,7 +7,7 @@ import { isNight, PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, time
 import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { Effect } from 'effect'
 import { constructShelter } from '../../scripts/balance/shelter.js'
-import { afloat, attackerInReach, decideEat, decideFetchWater, decideFindFood, decideFlee, decidePack, decideReturnTo, decideEyes, decideHoleUp, decideShutOut, decideTakeCover, decideSleep, decideTakeBed, carriesBed, wantsBed, decideWallIn, canWallIn, sniperInRange, joinedBy, leaveQuarry, decideLeaveNether, decideSparePickaxe, decideSpareSwords, decideIronArmor, decideStockMeat, decideStockNetherMeat, decideStrike, decideTidy, isCrowded, resumeElsewhere, EAT_HEALTH, EAT_HUNGER, FED_HUNGER, hasMeal, forgetStairs, isArmed, keepStairs, nearestThreat, nextElementMemory, resumeElement, resumePhases, wantsSparePickaxe, decideRetreat, turnStairs, type Chore } from '../../src/autopilot/chores.js'
+import { afloat, attackerInReach, decideEat, decideFetchWater, decideFindFood, decideFlee, decidePack, decideReturnTo, decideEyes, decideHoleUp, decideShutOut, decideTakeCover, decideSleep, decideTakeBed, carriesBed, wantsBed, decideWallIn, canHeal, HEALED, sniperInRange, joinedBy, leaveQuarry, decideLeaveNether, decideSparePickaxe, decideSpareSwords, decideIronArmor, decideStockMeat, decideStockNetherMeat, decideStrike, decideTidy, isCrowded, resumeElsewhere, EAT_HEALTH, EAT_HUNGER, FED_HUNGER, hasMeal, forgetStairs, isArmed, keepStairs, nearestThreat, nextElementMemory, resumeElement, resumePhases, wantsSparePickaxe, decideRetreat, turnStairs, type Chore } from '../../src/autopilot/chores.js'
 import { startAutopilot, type AutopilotMemory, type AutopilotObjective } from '../../src/autopilot/decide.js'
 import { buriedCell, HEADINGS, stairStep, type Heading } from '../../src/autopilot/dig.js'
 import { COMPANY_DISTANCE, countKill, ExplorationDistance, shunEndermen, shunSide, startExploration } from '../../src/autopilot/explore.js'
@@ -15,7 +15,7 @@ import type { AutopilotObservation } from '../../src/autopilot/observation.js'
 import { decideBed, DRAIN_LIMIT_TICKS } from '../../src/autopilot/stages/b.js'
 import { NIGHT_START_FRACTION } from '../../src/domain/day-night.js'
 import { HOSTILE_KINDS } from '../../src/domain/entities/mob-frame.js'
-import { OVERWORLD_ECOSYSTEM_HOSTILE_KINDS } from '../../src/domain/mob/mob-ecosystem.js'
+import { MOB_MOVEMENT_POLICIES, OVERWORLD_ECOSYSTEM_HOSTILE_KINDS } from '../../src/domain/mob/mob-ecosystem.js'
 import { GoalStageId } from '../../src/domain/goal-catalog.js'
 import type { HeadlessRuntime } from '../../src/headless/runtime.js'
 import { GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../../src/stages/gameplay-owner-registrations.js'
@@ -45,6 +45,10 @@ const SHELTER_LEAD_TICKS = 1200
 const FLEE_HEALTH = 8
 /** Nearer than this, a creeper could light its fuse before a blow at something else is over. */
 const BLOW_CLEARANCE = ExplorationDistance(5)
+/** Of several nearer than this, a second is there before the first is struck down. */
+const PACK_DISTANCE = ExplorationDistance(8)
+/** From here an attacker would be at the blocks around the player before they had healed behind them. */
+const PURSUIT_DISTANCE = ExplorationDistance(16)
 /** A creeper follows a player up to 16 blocks off. */
 const SHAKEN_OFF_DISTANCE = ExplorationDistance(17)
 /** A flight that got nowhere is not tried again for this long. */
@@ -100,6 +104,24 @@ const ENDERMEN = HOSTILE_KINDS.filter((kind) => kind === 'enderman')
 
 /** Those a player with a sword gets the better of one at a time. */
 const ATTACKERS = [...HOSTILE_KINDS.filter((kind) => kind === 'zombie'), ...OVERWORLD_ECOSYSTEM_HOSTILE_KINDS]
+/** Those of them that have to come up to the player. */
+const STRIKERS = ATTACKERS.filter((kind) => MOB_MOVEMENT_POLICIES.get(kind)?._tag !== 'RangedSpacing')
+
+const attackersWithin = (observation: AutopilotObservation, within: ExplorationDistance, kinds: typeof ATTACKERS): number => {
+  const feet = observation.pose.feetPosition
+  return new Set([...observation.entities, ...(observation.distant?.entities ?? [])]
+    .filter(({ kind, position: at }) => kinds.includes(kind) && Math.hypot(at.x - feet.x, at.z - feet.z) <= within).map(({ id }) => id)).size
+}
+
+/** Shot at, with someone else on the way who strikes through the blocks that would stop the shots. */
+const pursuedUnderFire = (observation: AutopilotObservation): boolean =>
+  sniperInRange(observation) !== undefined && attackersWithin(observation, PURSUIT_DISTANCE, STRIKERS) > 0
+
+/** Hurt, with a second attacker or poison to add to the blows of the first: the wounds would come faster than it is struck down. Blocks around the player would not help, as blows land through them. */
+const outnumbered = (observation: AutopilotObservation, poisoned: boolean): boolean => {
+  const coming = attackersWithin(observation, pursuedUnderFire(observation) ? PURSUIT_DISTANCE : PACK_DISTANCE, ATTACKERS)
+  return poisoned && coming > 0 ? observation.vitals.healthPoints < HEALED : coming > 1 && observation.vitals.healthPoints <= EAT_HEALTH
+}
 
 const threatened = (observation: AutopilotObservation): boolean =>
   (observation.vitals.healthPoints <= FLEE_HEALTH && observation.entities.some((entity) => HOSTILE_KINDS.includes(entity.kind)))
@@ -125,6 +147,7 @@ const runFrom = (observation: AutopilotObservation): Chore => {
     const shut = decideShutOut(CREEPERS), away = decideFlee(CREEPERS, SHAKEN_OFF_DISTANCE)
     return (...seen) => shut(...seen) ?? away(...seen)
   }
+  if (pursuedUnderFire(observation)) return decideFlee(HOSTILE_KINDS, PURSUIT_DISTANCE, HOSTILE_KINDS)
   const clear = decideFlee(HOSTILE_KINDS)
   if (!enderman(observation)) return clear
   const further = decideFlee(ENDERMEN, COMPANY_DISTANCE)
@@ -154,22 +177,23 @@ const nightFalls = (observation: AutopilotObservation): boolean => {
   return isNight(observation.time) || !carriesBed(observation) && timeOfDay(observation.time) >= NIGHT_START_FRACTION - SHELTER_LEAD_TICKS / observation.time.dayLengthTicks
 }
 
-const canHeal = (observation: AutopilotObservation): boolean => observation.vitals.hungerPoints >= FED_HUNGER || hasMeal(observation)
-
 /**
  * In the nether, a fight that another joins is broken off, and wounds are seen to: out of reach of an enderman whatever there is to eat, and with none near where they can heal.
- * Elsewhere they are seen to out of sight of a witch, once nobody nearer has to be struck or run from.
+ * Elsewhere, once nobody has to be struck or run from who could strike through the blocks, they are seen to out of sight of a witch, or away from her with nothing to heal on.
  */
-const needsCover = (observation: AutopilotObservation, memory: AutopilotMemory, cornered: boolean): boolean => {
-  const wounded = observation.vitals.healthPoints <= EAT_HEALTH
+const needsCover = (observation: AutopilotObservation, memory: AutopilotMemory, cornered: boolean, poisoned: boolean): boolean => {
+  const { healthPoints } = observation.vitals
+  const wounded = healthPoints <= EAT_HEALTH
   if (observation.pose.feetPosition.dimension === 'nether') return joinedBy(memory, observation) !== undefined || (wounded && (nearestThreat(observation, ENDERMEN, COMPANY_DISTANCE) !== undefined || canHeal(observation)))
-  return wounded && canHeal(observation) && sniperInRange(observation) !== undefined && canWallIn(observation)
-    && attackerInReach(observation, ATTACKERS) === undefined && (cornered || nearestThreat(observation, CREEPERS, CREEPER_DISTANCE) === undefined)
+  if (attackerInReach(observation, ATTACKERS) !== undefined) return false
+  if (!cornered && (nearestThreat(observation, CREEPERS, CREEPER_DISTANCE) !== undefined || (outnumbered(observation, poisoned) && pursuedUnderFire(observation)))) return false
+  return sniperInRange(observation) !== undefined && (wounded || (poisoned && healthPoints < HEALED))
 }
 
 /** What has to be seen to before the current element goes on. A half-done smelt or pour is only left to run away or strike back. */
-export const interruptOf = (observation: AutopilotObservation, memory: AutopilotMemory, resting: Resting = { flee: false, strike: false }, healthBefore: number = observation.vitals.healthPoints): Interrupt | undefined => {
-  if (resting.cover !== true && needsCover(observation, memory, resting.flee)) return 'cover'
+export const interruptOf = (observation: AutopilotObservation, memory: AutopilotMemory, resting: Resting = { flee: false, strike: false }, healthBefore: number = observation.vitals.healthPoints, poisoned = false): Interrupt | undefined => {
+  if (resting.cover !== true && needsCover(observation, memory, resting.flee, poisoned)) return 'cover'
+  if (!resting.flee && outnumbered(observation, poisoned)) return 'flee'
   if (!resting.strike && strikesFirst(observation)) return 'strike'
   if (!resting.flee && threatened(observation)) return 'flee'
   if (!resting.strike && attackerInReach(observation, ATTACKERS) !== undefined) return 'strike'
@@ -256,7 +280,7 @@ const climbTo = (surface: number): Chore => {
 }
 
 export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi, seed: RandomSeed, options: FullRunOptions): Effect.Effect<FullRunResult, RunError> => Effect.gen(function* () {
-  const { runtime, blows } = yield* countBlows(world)
+  const { runtime, blows, poisoned } = yield* countBlows(world)
   const session: BotSession = makeBotSession()
   const start = yield* runtime.observe
   const first = RUN_ELEMENTS[0] as GoalStageId
@@ -286,9 +310,9 @@ export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi
       options.watch?.(observation)
       looked = observation
       swimming = afloat(observation)
-      menaced = threatened(observation)
+      menaced = threatened(observation) || outnumbered(observation, poisoned())
       if (!swimming) ashore = observation.pose.feetPosition
-      const found = interruptOf(observation, current, { flee: observation.tick < rested, strike: outOfReach(observation), tool: observation.tick < retooled, cover: observation.tick < covered, hunt: observation.tick < hunted, tidy: observation.tick < tidied }, health)
+      const found = interruptOf(observation, current, { flee: observation.tick < rested, strike: outOfReach(observation), tool: observation.tick < retooled, cover: observation.tick < covered, hunt: observation.tick < hunted, tidy: observation.tick < tidied }, health, poisoned())
       interrupt = isDanger(found) ? answers.includes(found) ? undefined : found : everything || eats && found === 'eat' ? found : undefined
       health = observation.vitals.healthPoints
       return interrupt !== undefined
@@ -299,7 +323,7 @@ export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi
   })
 
   const meal = { start: stage('cook-meat'), end: stage('cook-meat') }
-  const strikesNow = (seen: AutopilotObservation) => !outOfReach(seen) && strikesFirst(seen)
+  const strikesNow = (seen: AutopilotObservation) => !outOfReach(seen) && strikesFirst(seen) && !outnumbered(seen, poisoned())
 
   /** See to a danger met on the way, and make ready to go on from where it was met. */
   const face = (danger: Danger, met: AutopilotObservation, interrupted: AutopilotMemory) => Effect.gen(function* () {
@@ -307,7 +331,10 @@ export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi
       const below = met.pose.feetPosition.dimension === 'nether'
       const hidden = yield* attempt(meal, below ? decideTakeCover() : decideWallIn(), { answers: below ? DANGERS : ['cover'], exploring: false })
       if (hidden.result._tag === 'GaveUp') covered = (yield* runtime.observe).tick + COVER_REST_TICKS
-      memory = shunEndermen(resumeElement(leaveQuarry(interrupted), memory), interrupted, met, (yield* runtime.observe).tick)
+      const { tick } = yield* runtime.observe
+      const sniper = sniperInRange(met)
+      const resumed = shunEndermen(resumeElement(leaveQuarry(interrupted), memory), interrupted, met, tick)
+      memory = sniper === undefined ? resumed : shunSide(resumed, sniper, tick)
     } else if (danger === 'flee') {
       const fled = yield* attempt(meal, fleeFrom(met, strikesNow), { answers: ['flee'] })
       // Cornered out of a creeper's reach, it runs again as soon as the creeper comes near.

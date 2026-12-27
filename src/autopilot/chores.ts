@@ -15,6 +15,7 @@ import { freeFloor } from './free-floor.js'
 import type { AutopilotIntent, AutopilotOutcome } from './intent.js'
 import type { AutopilotObservation } from './observation.js'
 import { heldLog, LOG_TYPES, logCount, plankGrid } from './logs.js'
+import { refilledHand } from './stages/a.js'
 
 const RAW_MEATS = ['beef', 'porkchop', 'chicken', 'mutton'] as const
 /** Raw chicken may upset the stomach, so it comes last. */
@@ -36,6 +37,7 @@ export const FED_HUNGER = 18
 const FLEE_DISTANCE = ExplorationDistance(8)
 /** Walks away that gain less than this are misses, and so many of them in a row mean the way is barred. */
 const FLEE_HEADWAY = 1
+const FLEE_TURNS = [0, Math.PI / 4, -Math.PI / 4, Math.PI / 2, -Math.PI / 2]
 const FLEE_MISSES = 3
 /** Between two that both follow, getting away from one leads to the other. */
 const FLEE_WALKS = 40
@@ -57,7 +59,7 @@ const HOLE_ACTIONS = 40
 /** What it takes to close the way in, one block for the feet and one for the head. */
 const DOORWAY_BLOCKS = 2
 const HOLE_WAIT_TICKS = 100
-const HEALED = 18
+export const HEALED = 18
 const ENDERMEN: ReadonlyArray<EntityKind> = [EntityKind('enderman')]
 /** The others in the nether that attack unprovoked. */
 const NETHER_ATTACKERS: ReadonlyArray<EntityKind> = [EntityKind('blaze'), EntityKind('wither_skeleton'), EntityKind('ghast')]
@@ -225,6 +227,12 @@ const holding = (memory: AutopilotMemory, observation: AutopilotObservation, ite
   return selected === item ? undefined : continueWith(memory, { _tag: 'Select', location: { _tag: 'Inventory', slotIndex: slots.findIndex((slot) => slot?.item === item) } })
 }
 
+/** Strike with what is in hand, once there is something in it. */
+const strike = (memory: AutopilotMemory, observation: AutopilotObservation, target: Entity['id']): AutopilotDecision => {
+  const location = refilledHand(memory, observation)
+  return continueWith(memory, location === undefined ? { _tag: 'Attack', target } : { _tag: 'Select', location })
+}
+
 const nearestSeen = (observation: AutopilotObservation, ...types: ReadonlyArray<string>): AutopilotObservation['blocks'][number] | undefined => {
   const feet = observation.pose.feetPosition
   const away = ({ position: at }: AutopilotObservation['blocks'][number]) => Math.hypot(at.x + 0.5 - feet.x, at.z + 0.5 - feet.z)
@@ -310,7 +318,7 @@ export const decideEyes: Chore = (memory, observation) => {
   const feet = observation.pose.feetPosition
   const away = (entity: AutopilotObservation['entities'][number]) => Math.hypot(entity.position.x - feet.x, entity.position.z - feet.z)
   const enderman = observation.entities.filter((entity) => entity.kind === 'enderman').sort((a, b) => away(a) - away(b))[0]
-  return enderman === undefined ? { _tag: 'GaveUp', memory, reason: 'NoVisibleMob' } : continueWith(memory, { _tag: 'Attack', target: enderman.id })
+  return enderman === undefined ? { _tag: 'GaveUp', memory, reason: 'NoVisibleMob' } : strike(memory, observation, enderman.id)
 }
 
 /** Go back through the gate; the stage rules head for it once the eyes are made. */
@@ -389,7 +397,7 @@ const hunt = (memory: AutopilotMemory, observation: AutopilotObservation): Autop
     .sort((a, b) => Math.hypot(a.position.x - feet.x, a.position.z - feet.z) - Math.hypot(b.position.x - feet.x, b.position.z - feet.z))[0]
   if (animal === undefined) return { _tag: 'GaveUp', memory, reason: 'NoVisibleAnimal' }
   const weapon = (['iron_sword', 'stone_sword'] as const).find((item) => count(observation, item) > 0)
-  return (weapon === undefined ? undefined : holding(memory, observation, weapon)) ?? continueWith(memory, { _tag: 'Attack', target: animal.id })
+  return (weapon === undefined ? undefined : holding(memory, observation, weapon)) ?? strike(memory, observation, animal.id)
 }
 
 /** Hunt for no more than it takes to get well on. */
@@ -431,6 +439,9 @@ export const decideIronArmor: Chore = (memory, observation) => {
   const furnace = nearestSeen(observation, 'furnace') !== undefined || count(observation, 'furnace') > 0
   return furnace || count(observation, 'cobblestone') < FURNACE_STONES ? smeltLoad(memory, observation, 'raw_iron', short) : makeTool(memory, observation, furnaceGrid, 0)
 }
+
+/** Whether there is anything to heal on: a full stomach, or a meal. */
+export const canHeal = (observation: AutopilotObservation): boolean => observation.vitals.hungerPoints >= FED_HUNGER || hasMeal(observation)
 
 /** Eat or wait until fed and healed; undefined once that is done or can get no further. */
 const mend = (memory: AutopilotMemory, observation: AutopilotObservation, ticks: NonNegativeTickCount): AutopilotDecision | undefined => {
@@ -510,7 +521,7 @@ const openBeside = (observation: AutopilotObservation, headings: ReadonlyArray<(
 }
 
 /** Whether there is enough to close every side with that is open where the player stands. */
-export const canWallIn = (observation: AutopilotObservation): boolean => {
+const canWallIn = (observation: AutopilotObservation): boolean => {
   const open = openBeside(observation).length
   return open === 0 || FILL.reduce((sum, item) => sum + count(observation, item), 0) >= open + WALL_SPARE
 }
@@ -520,10 +531,11 @@ export const canWallIn = (observation: AutopilotObservation): boolean => {
  * afar first, eat and heal behind them, and take the side laid last down again:
  * the one furthest round from where they were last seen. A cell that cannot be
  * filled is left open and tried again after a rest or from another cell. Gets
- * away from whoever can still see in, or could with the blocks there are. Gives
- * up at once with too few blocks and nobody to get away from, and ends after a
- * set number of actions whatever happens. Taking over a hole that is closed
- * already, it stays until the tick given and opens the doorway instead.
+ * away from whoever can still see in, or could with the blocks there are, or
+ * would outlast what there is to heal on. Gives up at once when it cannot hide
+ * and heal and nobody shoots, and ends after a set number of actions whatever
+ * happens. Taking over a hole that is closed already, it stays until the tick
+ * given and opens the doorway instead.
  */
 export const decideWallIn = ({ doorway, until = SimulationTick(0) }: Readonly<{ doorway?: BlockPosition | undefined; until?: SimulationTick }> = {}): Chore => {
   const missed = new Map<string, number>()
@@ -538,7 +550,7 @@ export const decideWallIn = ({ doorway, until = SimulationTick(0) }: Readonly<{ 
   let openings = 0
   return (memory, observation, lastOutcome, sighted = observation) => {
     const sniper = sniperInRange(sighted)
-    if (actions === 0 && !canWallIn(observation)) {
+    if (actions === 0 && !(canWallIn(observation) && (doorway !== undefined || canHeal(observation)))) {
       if (sniper === undefined) return { _tag: 'GaveUp', memory, reason: 'NoPlacementSpace' }
       leaving = true
     }
@@ -678,8 +690,9 @@ export const decideStrike = (attackers: ReadonlyArray<EntityKind>): Chore => {
     const sword = SWORDS.find((item) => count(observation, item) > 0)
     const select = sword === undefined ? undefined : holding(memory, observation, sword)
     if (select !== undefined) return select
-    struck = true
-    return continueWith(memory, { _tag: 'Attack', target: attacker.id })
+    const blow = strike(memory, observation, attacker.id)
+    struck = blow._tag === 'Continue' && blow.intent._tag === 'Attack'
+    return blow
   }
 }
 
@@ -698,8 +711,9 @@ export const decideRetreat = (heading: Heading): Chore => {
 /**
  * Walk directly away from the nearest of the threats given until it is far enough
  * off, or until walking gets nowhere. One given up on as a target is still a threat.
+ * With kinds to keep clear of, it turns aside where that leaves more room to all of them.
  */
-export const decideFlee = (threats: ReadonlyArray<EntityKind>, until: ExplorationDistance = FLEE_DISTANCE): Chore => {
+export const decideFlee = (threats: ReadonlyArray<EntityKind>, until: ExplorationDistance = FLEE_DISTANCE, clearOf: ReadonlyArray<EntityKind> = []): Chore => {
   let from: AutopilotObservation['pose']['feetPosition'] | undefined
   let misses = 0
   let walks = 0
@@ -713,7 +727,13 @@ export const decideFlee = (threats: ReadonlyArray<EntityKind>, until: Exploratio
     from = feet
     const dx = feet.x - threat.position.x, dz = feet.z - threat.position.z
     const length = Math.hypot(dx, dz) || 1
-    return continueWith(memory, { _tag: 'Walk', destination: position(PositionAxis(feet.x + dx / length * FLEE_DISTANCE), PositionAxis(feet.y), PositionAxis(feet.z + dz / length * FLEE_DISTANCE)) })
+    const others = [...sighted.entities, ...(sighted.distant?.entities ?? [])].filter(({ kind }) => clearOf.includes(kind))
+    const way = (others.length === 0 ? [0] : FLEE_TURNS).map((turn) => {
+      const x = feet.x + (dx * Math.cos(turn) - dz * Math.sin(turn)) / length * FLEE_DISTANCE
+      const z = feet.z + (dx * Math.sin(turn) + dz * Math.cos(turn)) / length * FLEE_DISTANCE
+      return { x, z, room: Math.min(...[threat, ...others].map(({ position: at }) => Math.hypot(x - at.x, z - at.z))) }
+    }).reduce((best, other) => other.room > best.room ? other : best)
+    return continueWith(memory, { _tag: 'Walk', destination: position(PositionAxis(way.x), PositionAxis(feet.y), PositionAxis(way.z)) })
   }
 }
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from '@effect/vitest'
 import { blockIdOf, BlockAxis, EntityId, ITEM_TYPES, NonNegativeTickCount, RandomSeed, SimulationTick, StackCount, WorldPositionSchema } from '@nerima-games/mc-kernel'
 import { craftGrid, EntityKind, equipmentItem, itemStack, PlayerStorageSnapshotSchema, ReplicatedPlayerPoseSchema, SPAWN_VITALS } from '@nerima-games/mc-sim'
 import { Effect, Option, Result, Schema } from 'effect'
-import { attackerInReach, cookedMeat, afloat, decideEat, decideFetchWater, decideFindFood, decideFlee, decideEyes, decideHoleUp, decideIronArmor, decideLeaveNether, decideTakeCover, decideWallIn, decideSleep, decideTakeBed, wantsBed, joinedBy, leaveQuarry, decidePack, decideReturnTo, decideShutOut, decideSparePickaxe, decideSpareSwords, decideStockMeat, decideStockNetherMeat, decideStrike, decideTidy, forgetStairs, isCrowded, keepStairs, nextElementMemory, resumeElement, resumeElsewhere, resumePhases, decideRetreat, turnStairs, wantsSparePickaxe } from '../../src/autopilot/chores.js'
+import { type Chore, attackerInReach, cookedMeat, afloat, decideEat, decideFetchWater, decideFindFood, decideFlee, decideEyes, decideHoleUp, decideIronArmor, decideLeaveNether, decideTakeCover, decideWallIn, decideSleep, decideTakeBed, wantsBed, joinedBy, leaveQuarry, decidePack, decideReturnTo, decideShutOut, decideSparePickaxe, decideSpareSwords, decideStockMeat, decideStockNetherMeat, decideStrike, decideTidy, forgetStairs, isCrowded, keepStairs, nextElementMemory, resumeElement, resumeElsewhere, resumePhases, decideRetreat, turnStairs, wantsSparePickaxe } from '../../src/autopilot/chores.js'
 import { decideAutopilot, startAutopilot, type AutopilotDecision, type AutopilotMemory } from '../../src/autopilot/decide.js'
 import { cellBefore, fillStep, gatherStep, HEADINGS, headingTowards, poolCellOf, roomStep, stairStep, tunnelEnds, tunnelStep, type Column, type Heading } from '../../src/autopilot/dig.js'
 import { countKill, crossingOf, decideExploring, ExplorationCount, ExplorationDistance, ExplorationKey, RECUT_LIMIT, shunEndermen, shunSide, startExploration, type AutopilotExploration } from '../../src/autopilot/explore.js'
@@ -163,6 +163,16 @@ describe('chore decisions', () => {
     expect(flee(stage('cook-meat'), see(), undefined)._tag).toBe('Finished')
     expect(act(flee(stage('cook-meat'), see({ entities: [entity('zombie', 2, 8.5, 'far'), entity('zombie', 9.5, 8.5, 'near')] }), undefined))).toMatchObject({ destination: { x: 0.5, z: 8.5 } })
     expect(act(flee(stage('cook-meat'), see({ entities: [entity('zombie', 8.5, 8.5)] }), undefined))).toMatchObject({ destination: { x: 8.5, z: 8.5 } })
+  })
+
+  it('turns aside from those it is to keep clear of', () => {
+    const zombies = [EntityKind('zombie')], witches = [EntityKind('witch')]
+    const heading = (...others: AutopilotObservation['entities']) =>
+      act(decideFlee(zombies, undefined, witches)(stage('cook-meat'), see({ entities: [entity('zombie', 2.5, 8.5)], distant: { blocks: [], entities: others } }), undefined))
+    expect(heading()).toMatchObject({ destination: { x: 16.5, z: 8.5 } })
+    expect(heading(entity('witch', -3.5, 8.5))).toMatchObject({ destination: { x: 16.5, z: 8.5 } })
+    expect(heading(entity('witch', 13.5, 10.5))).toMatchObject({ destination: { x: expect.closeTo(8.5), z: expect.closeTo(0.5) } })
+    expect(heading(entity('witch', 13.5, 6.5))).toMatchObject({ destination: { x: expect.closeTo(8.5), z: expect.closeTo(16.5) } })
   })
 
   it('runs from a creeper until it no longer follows, and from the others only a little way', () => {
@@ -476,6 +486,17 @@ describe('chore decisions', () => {
     expect(missed(stage('logs'), see(beside), { _tag: 'Failed', reason: 'OutOfReach' })._tag).toBe('GaveUp')
     // Without a tick going by, a sword that cannot be taken in hand would be asked for again for ever.
     expect(decideStrike(zombies)(stage('logs'), armed, { _tag: 'Failed', reason: 'Unavailable' })._tag).toBe('GaveUp')
+  })
+
+  it('takes something in hand before it strikes, once the slot it had there is empty', () => {
+    const near = { entities: [entity('zombie', 10.5, 8.5, 'near'), entity('cow', 10.5, 8.5, 'cow'), entity('enderman', 10.5, 8.5, 'tall')] }
+    const chores: ReadonlyArray<readonly [Chore, string]> = [[decideStrike([EntityKind('zombie')]), 'near'], [decideFindFood, 'cow'], [decideEyes, 'tall']]
+    for (const [chore, target] of chores) {
+      const spent = { ...stage('cook-meat'), selected: slot(5) }
+      expect(act(chore(spent, see(near, [['dirt', 1]]), undefined))).toEqual({ _tag: 'Select', location: slot(0) })
+      expect(act(chore({ ...spent, selected: slot(0) }, see(near, [['dirt', 1]]), { _tag: 'Completed' }))).toEqual({ _tag: 'Attack', target })
+    }
+    expect(act(decideStrike([EntityKind('zombie')])({ ...stage('cook-meat'), selected: slot(5) }, see(near), undefined))).toEqual({ _tag: 'Attack', target: 'near' })
   })
 
   it('strikes whoever a blow at the nearest attacker would land on, but nobody that does no harm', () => {
@@ -1875,16 +1896,61 @@ describe('portal and hunt decisions', () => {
     expect(step(10.5, [...rock, cube(9, 63, 8, 'netherrack')], ghast)).toMatchObject({ _tag: 'Walk' })
   })
 
-  it('breaks off for a witch above ground once hurt, but not with a creeper to run from or nothing to hide behind', () => {
-    const witch = (healthPoints: number, blocks: number, others: AutopilotObservation['entities'] = [], fled = false) => interruptOf(see({
+  it('breaks off for a witch above ground once hurt, but not with a creeper to run from', () => {
+    const witch = (healthPoints: number, blocks: number, others: AutopilotObservation['entities'] = [], fled = false, poisoned = false) => interruptOf(see({
       blocks: floorBeside, time: noon, vitals: { ...SPAWN_VITALS, healthPoints: healthPoints as typeof SPAWN_VITALS.healthPoints }, distant: { blocks: [], entities: [entity('witch', 22.5, 8.5), ...others] },
-    }, [['cobblestone', blocks]]), layered(), { flee: fled, strike: false })
+    }, [['cobblestone', blocks]]), layered(), { flee: fled, strike: false }, undefined, poisoned)
     expect(witch(12, 9)).toBe('cover')
     expect(witch(13, 9)).toBeUndefined()
-    expect(witch(12, 8)).toBeUndefined()
+    expect(witch(17, 9, [], false, true)).toBe('cover')
+    expect(witch(18, 9, [], false, true)).toBeUndefined()
+    expect(witch(12, 1)).toBe('cover')
     const creeper = [entity('creeper', 13.5, 8.5)]
     expect(witch(12, 9, creeper)).toBe('flee')
     expect(witch(12, 9, creeper, true)).toBe('cover')
+  })
+
+  it('runs from those who strike through walls rather than hide from a witch among them', () => {
+    const met = (healthPoints: number, others: AutopilotObservation['entities'], poisoned = false, fled = false) => interruptOf(see({
+      blocks: floorBeside, time: noon, vitals: { ...SPAWN_VITALS, healthPoints: healthPoints as typeof SPAWN_VITALS.healthPoints }, distant: { blocks: [], entities: [entity('witch', 14.5, 8.5), ...others] },
+    }, [['cobblestone', 9]]), layered(), { flee: fled, strike: false }, undefined, poisoned)
+    const zombies = [entity('zombie', 2.5, 8.5), entity('zombie_villager', 2.5, 9.5)]
+    expect(met(12, zombies)).toBe('flee')
+    expect(met(12, zombies, false, true)).toBe('cover')
+    expect(met(17, zombies.slice(1), true)).toBe('flee')
+    expect(met(12, zombies.slice(1))).toBe('flee')
+    expect(met(12, [entity('zombie', -7, 8.5)])).toBe('flee')
+    expect(met(12, [entity('zombie', -8, 8.5)])).toBe('cover')
+    expect(met(17, [], true)).toBe('cover')
+  })
+
+  it('runs from two rather than strike once it is hurt, unless running got nowhere', () => {
+    const beset = (healthPoints: number, second: number, fled = false) => interruptOf(see({ time: noon, vitals: { ...SPAWN_VITALS, healthPoints: healthPoints as typeof SPAWN_VITALS.healthPoints }, entities: [entity('zombie', 9.5, 8.5, 'one'), entity('zombie', second, 8.5, 'two')] }, [['stone_sword', 1]]), layered(), { flee: fled, strike: false })
+    expect(beset(12, 10)).toBe('flee')
+    expect(beset(12, 10, true)).toBe('strike')
+    expect(beset(13, 10)).toBe('strike')
+    expect(beset(12, 17)).toBe('strike')
+  })
+
+  it('runs before several attackers reach it once it is hurt, or before one while it is poisoned', () => {
+    const met = (entities: AutopilotObservation['entities'], healthPoints: number, poisoned = false) => interruptOf(see({
+      time: noon, vitals: { ...SPAWN_VITALS, healthPoints: healthPoints as typeof SPAWN_VITALS.healthPoints }, distant: { blocks: [], entities },
+    }), layered(), undefined, undefined, poisoned)
+    const one = entity('zombie', 15.5, 8.5, 'one'), two = entity('zombie_villager', 1.5, 8.5, 'two')
+    expect(met([one, two], 12)).toBe('flee')
+    expect(met([one, two], 13)).toBeUndefined()
+    expect(met([one, one], 12)).toBeUndefined()
+    expect(met([one, entity('zombie', 17, 8.5, 'two')], 12)).toBeUndefined()
+    expect(met([one], 17, true)).toBe('flee')
+    expect(met([one], 18, true)).toBeUndefined()
+    expect(met([], 17, true)).toBeUndefined()
+  })
+
+  it('gets away from a witch with nothing to heal on, and does not hide from anyone else', () => {
+    const memory = { ...stage('cook-meat'), selected: slot(0) }
+    const unfed = (entities: AutopilotObservation['entities']) => see({ blocks: floorBeside, entities, vitals: { ...SPAWN_VITALS, healthPoints: 8 as typeof SPAWN_VITALS.healthPoints, hungerPoints: 17 as typeof SPAWN_VITALS.hungerPoints } }, [['cobblestone', 16]])
+    expect(act(decideWallIn()(memory, unfed([entity('witch', 18.5, 8.5)]), undefined))).toMatchObject({ _tag: 'Walk', destination: { x: 0.5, z: 8.5 } })
+    expect(act(decideWallIn()(memory, unfed([entity('zombie', 14.5, 8.5)]), undefined))).toBe('NoPlacementSpace')
   })
 
   it('works on until dark with a bed in the pack, and sleeps in none that is not at hand', () => {
