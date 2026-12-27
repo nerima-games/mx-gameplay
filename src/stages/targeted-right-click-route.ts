@@ -89,6 +89,7 @@ export const targetedRightClickRoute = (
         } satisfies TargetedRightClickRouteFailure)
       }
 
+      if (blockType === 'water' || blockType === 'lava') continue
       return rightClickRoute(position, blockType)
     }
 

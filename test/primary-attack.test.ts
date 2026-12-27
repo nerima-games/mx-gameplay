@@ -105,7 +105,7 @@ describe('targeted primary attack', () => {
     ['water', [4, 3, 2], 1, true],
     ['lava', [4, 3], 2, true],
     ['water', [4, 3, 2, 1], 0, false],
-  ] as const)('aims through %s cells %s toward z=%s within reach=%s', (fluid, fluidZ, solidZ, reached) =>
+  ] as const)('aims through %s cells %s toward z=%s within reach=%s', ([fluid, fluidZ, solidZ, reached]) =>
     Effect.gen(function* () {
       const context = yield* makeContext()
       const fluidId = Option.getOrThrow(blockIdOf(fluid))

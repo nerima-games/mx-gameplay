@@ -4984,6 +4984,44 @@ describe('the targeted-block family resolves through the same raycast as placeme
     }),
   )
 
+  it.effect('targets the water surface for lily pads in both placement paths', () =>
+    Effect.gen(function* () {
+      const water = Option.getOrThrow(blockIdOf('water'))
+      const harness = yield* builtStagesInWorld(
+        world([[AIMED_AT, water]]), ['0,0'], undefined, undefined, undefined,
+        undefined, undefined, undefined, undefined,
+        { playerPose: { feetPosition: fixturePosition(0.5, 2, 0.5), yawRadians: 0, pitchRadians: -Math.PI / 2 } },
+      )
+      const context = targetingContextFor(harness.commit)
+      const above = fixtureBlockPosition(0, 2, 0)
+      const placement = yield* requestTargetedBlockPlacement(harness.state, harness.store.api, context, 'lily_pad')
+      expect(Option.getOrUndefined(placement)?.position).toEqual(AIMED_AT)
+      expect(Option.getOrUndefined(placement)?.adjacentPosition).toEqual(above)
+      const use = yield* requestTargetedBlockUse(harness.state, harness.store.api, context, 'lily-use', 'lily_pad')
+      expect(Option.getOrUndefined(use)?.position).toEqual(AIMED_AT)
+      expect((yield* Ref.get(harness.state.pendingPlacements)).map((item) => item.positionKey))
+        .toEqual([positionKey('0,2,0'), positionKey('0,2,0')])
+    }),
+  )
+
+  it.effect.each([
+    ['water', 'torch', false],
+    ['lava', 'torch', false],
+    ['water', 'stone', true],
+    ['lava', 'stone', true],
+  ] as const)('placing %s through %s preserves the fluid rule', ([fluid, heldItem, allowed]) =>
+    Effect.gen(function* () {
+      const { state, store, commit } = yield* aimingAt(STONE)
+      yield* store.api.setBlock(AIMED_ADJACENT, Option.getOrThrow(blockIdOf(fluid)))
+      const context = targetingContextFor(commit)
+      const placement = yield* requestTargetedBlockPlacement(state, store.api, context, heldItem)
+      const use = yield* requestTargetedBlockUse(state, store.api, context, 'fluid-use', heldItem)
+      expect(Option.isSome(placement)).toBe(allowed)
+      expect(Option.isSome(use)).toBe(allowed)
+      expect(yield* Ref.get(state.pendingPlacements)).toHaveLength(allowed ? 2 : 0)
+    }),
+  )
+
   it.effect('requestTargetedSoilTill enqueues a hoe use against the targeted cell itself', () =>
     Effect.gen(function* () {
       const { state, store, commit } = yield* aimingAt(STONE)

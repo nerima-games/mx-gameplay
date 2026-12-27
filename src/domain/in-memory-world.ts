@@ -615,7 +615,7 @@ const WATER_TARGET_BLOCK_ID = Option.getOrThrow(blockIdOf('water'))
 const LAVA_TARGET_BLOCK_ID = Option.getOrThrow(blockIdOf('lava'))
 
 export const targetabilityFromStore =
-  (store: ChunkStoreApi) =>
+  (store: ChunkStoreApi, targetWater = false) =>
   (x: number, y: number, z: number): boolean => {
     const blockX = Result.getOrUndefined(BlockAxis.result(x))
     const blockY = Result.getOrUndefined(BlockAxis.result(y))
@@ -623,5 +623,5 @@ export const targetabilityFromStore =
     if (blockX === undefined || blockY === undefined || blockZ === undefined) return false
     const reading = Effect.runSync(store.getBlock(blockPosition(blockX, blockY, blockZ)))
     return reading._tag === 'Block' && reading.block !== 0
-      && reading.block !== WATER_TARGET_BLOCK_ID && reading.block !== LAVA_TARGET_BLOCK_ID
+      && (targetWater || reading.block !== WATER_TARGET_BLOCK_ID) && reading.block !== LAVA_TARGET_BLOCK_ID
   }
