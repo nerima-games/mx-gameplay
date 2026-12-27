@@ -5204,6 +5204,7 @@ const stepFireLifecycle = (
     }
   })
 
+/** Apply death drop events before merge events; read current counts and positions from the owner snapshot. */
 export type PlayerDeathDropsEvent = Readonly<{
   position: Position
   dimension: Dimension

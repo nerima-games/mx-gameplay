@@ -3594,7 +3594,17 @@ const runPlayerDeathDrops = (context: GameplayStageContext): Effect.Effect<void>
     yield* Ref.update(state.playerDeathDrops, (events) => [...events, {
       position: feetPosition,
       dimension: feetPosition.dimension,
-      drops: createdDrops.map(({ id, feetPosition, behaviour }) => ({ ...behaviour, id, at: feetPosition })),
+      drops: createdDrops.map(({ id, feetPosition, behaviour }) => ({
+        id,
+        at: feetPosition,
+        item: behaviour.item,
+        count: behaviour.count,
+        durability: behaviour.durability,
+        ...(behaviour.eligibleFromFrame === undefined ? {} : { eligibleFromFrame: behaviour.eligibleFromFrame }),
+        ...(behaviour.customName === undefined ? {} : { customName: behaviour.customName }),
+        ...(behaviour.itemComponents === undefined ? {} : { itemComponents: behaviour.itemComponents }),
+        ...(behaviour.enchantments === undefined ? {} : { enchantments: behaviour.enchantments }),
+      })),
     }])
   })
 

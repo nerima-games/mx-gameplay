@@ -80,6 +80,7 @@ import {
 import {
   makeGameplayFrameStateForOwner,
   drainPlayerDeathDrops,
+  drainDroppedItemMergeEvents,
   drainDroppedItemPickupExecutions,
   drainExperienceOrbAbsorptionExecutions,
   requestDroppedItemPickup,
@@ -392,6 +393,17 @@ describe('full-composition enchantment coverage', () => {
     Effect.gen(function* () {
       const { coordinator, stages, state } = yield* makeDeadPlayerEntityScenario(vanishingCurseStorage())
       const player = yield* coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)
+      const oldDrops = yield* coordinator.snapshot(GAMEPLAY_DROPPED_ITEMS_OWNER_ID, DroppedItemOwnerSnapshotSchema)
+      const oldId = EntityId('existing-drop')
+      yield* coordinator.commit({
+        expectedRevision: oldDrops.revision,
+        expectedDimensions: [],
+        changes: [{ ownerId: GAMEPLAY_DROPPED_ITEMS_OWNER_ID, state: { items: [{
+          id: oldId,
+          feetPosition: position(PositionAxis(0), PositionAxis(64), PositionAxis(0)),
+          behaviour: { _tag: 'DroppedItem', item: 'cobblestone', count: StackCount(1), durability: null },
+        }] } }],
+      })
       yield* runFrame(stages, DeltaTimeSecs(0.25))
       const events = yield* drainPlayerDeathDrops(state)
       expect(events).toHaveLength(1)
@@ -404,10 +416,31 @@ describe('full-composition enchantment coverage', () => {
         ]),
       })
       expect(events[0]?.drops).toHaveLength(2)
+      expect(events[0]?.drops.map(({ id }) => id)).not.toContain(oldId)
       const committedDrops = yield* coordinator.snapshot(GAMEPLAY_DROPPED_ITEMS_OWNER_ID, DroppedItemOwnerSnapshotSchema)
-      expect(events[0]?.drops).toEqual(committedDrops.state.items.map(({ id, feetPosition, behaviour }) => ({ ...behaviour, id, at: feetPosition })))
+      expect(events[0]?.drops.map(({ id }) => id)).toEqual(committedDrops.state.items.filter(({ id }) => id !== oldId).map(({ id }) => id))
+      for (const drop of events[0]?.drops ?? []) expect(drop).not.toHaveProperty('_tag')
       yield* runFrame(stages, DeltaTimeSecs(0.25))
       expect(yield* drainPlayerDeathDrops(state)).toStrictEqual([])
+    }).pipe(Effect.provide(Layer.orDie(productionWorld))),
+  )
+
+  it.effect('reports both death drops before their same-frame merge', () =>
+    Effect.gen(function* () {
+      const empty = emptyPlayerStorage()
+      const bread = Result.getOrThrow(itemStack('bread', StackCount(2)))
+      const storage = Result.getOrThrow(withInventory(empty, { slots: [bread, bread, ...empty.inventory.slots.slice(2)] }))
+      const { coordinator, stages, state } = yield* makeDeadPlayerEntityScenario(storage)
+      yield* runFrame(stages, DeltaTimeSecs(0.25))
+      const events = yield* drainPlayerDeathDrops(state)
+      const merges = yield* drainDroppedItemMergeEvents(state)
+      const current = yield* coordinator.snapshot(GAMEPLAY_DROPPED_ITEMS_OWNER_ID, DroppedItemOwnerSnapshotSchema)
+      expect(events[0]?.drops).toHaveLength(2)
+      expect(merges).toHaveLength(1)
+      expect(events[0]?.drops.map(({ id }) => id)).toEqual(expect.arrayContaining([merges[0]?.sourceId, merges[0]?.targetId]))
+      expect(current.state.items).toHaveLength(1)
+      expect(current.state.items[0]?.id).toBe(merges[0]?.targetId)
+      expect(current.state.items[0]?.behaviour.count).toBe(4)
     }).pipe(Effect.provide(Layer.orDie(productionWorld))),
   )
 
