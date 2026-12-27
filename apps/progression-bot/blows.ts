@@ -1,28 +1,65 @@
-import { Effect } from 'effect'
+import { type EntityId, type EntityKind, WorldPositionSchema } from '@nerima-games/mc-kernel'
+import { PlayerServiceSnapshotSchema, type ReplicatedOwnerUnknown } from '@nerima-games/mc-sim'
+import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
+import { Effect, Schema } from 'effect'
+import { ExplorationDistance } from '../../src/autopilot/explore.js'
+import { observeDistant } from '../../src/autopilot/observation.js'
+import { HOSTILE_KINDS } from '../../src/domain/entities/mob-frame.js'
 import type { HeadlessRuntime } from '../../src/headless/runtime.js'
+import { GAMEPLAY_ENTITIES_OWNER_ID, GAMEPLAY_PLAYER_OWNER_ID, GameplayEntityRosterSchema } from '../../src/stages/gameplay-owner-registrations.js'
 
 /** What an enderman takes at a blow, once a second: three of them kill. */
 const HEAVY_BLOW = 7
-/** What a spider takes, the least of all that strike; hunger takes less at a time. */
+/** What a spider takes from a player without armour, the least of all that strike; hunger takes less at a time. */
 const LIGHT_BLOW = 2
 /** What may be healed in the tick a blow falls. */
 const HEALED = 1
+/** A skeleton shoots from as far off as this. */
+const SHOT_DISTANCE = ExplorationDistance(16)
 
-/** Asked once a tick, tells whether a heavy blow, or any blow, has fallen since it was last asked. Health that cannot be read counts as lost. */
-export const watchForBlows = (runtime: Pick<HeadlessRuntime, 'state'>, weight: 'Any' | 'Heavy' = 'Heavy'): Effect.Effect<Effect.Effect<boolean>> => Effect.gen(function* () {
-  const healthPoints = runtime.state.survivalHunger.snapshot.pipe(Effect.map(({ vitals }): number => vitals.healthPoints), Effect.orElseSucceed(() => 0))
-  const least = weight === 'Any' ? LIGHT_BLOW : HEAVY_BLOW - HEALED
-  let last = yield* healthPoints
-  return Effect.map(healthPoints, (now) => {
-    const struck = last - now >= least
+/** The mobs of these kinds the player can see within a distance. */
+export const mobsInSight = (runtime: Pick<HeadlessRuntime, 'coordinator'>, stores: ChunkStoreRegistryApi, kinds: ReadonlyArray<EntityKind>, within: ExplorationDistance): Effect.Effect<ReadonlyArray<EntityId>, Schema.SchemaError | ReplicatedOwnerUnknown> => Effect.gen(function* () {
+  const { pose } = (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)).state
+  const feet = pose.feetPosition
+  const near = (yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)).state.entities
+    .filter(({ kind, dimension, feetPosition: at }) => kinds.includes(kind) && dimension === feet.dimension && Math.hypot(at.x - feet.x, at.z - feet.z) <= within)
+  if (near.length === 0) return []
+  const entities = yield* Effect.forEach(near, ({ id, kind, dimension, feetPosition }) => Effect.map(Schema.decodeUnknownEffect(WorldPositionSchema)({ ...feetPosition, dimension }), (position) => ({ id, kind, position })))
+  return (yield* observeDistant({ pose, entities, getBlock: stores.forDimension(feet.dimension).getBlock, blocks: [] })).entities.map(({ id }) => id)
+})
+
+const healthOf = (runtime: Pick<HeadlessRuntime, 'state'>): Effect.Effect<number> =>
+  runtime.state.survivalHunger.snapshot.pipe(Effect.map(({ vitals }): number => vitals.healthPoints), Effect.orElseSucceed(() => 0))
+
+/** Asked once a tick, tells whether a heavy blow has fallen since it was last asked. Health that cannot be read counts as lost. */
+export const watchForHeavyBlows = (runtime: Pick<HeadlessRuntime, 'state'>): Effect.Effect<Effect.Effect<boolean>> => Effect.gen(function* () {
+  let last = yield* healthOf(runtime)
+  return Effect.map(healthOf(runtime), (now) => {
+    const struck = last - now >= HEAVY_BLOW - HEALED
     last = now
     return struck
   })
 })
 
+/**
+ * Asked once a tick, tells whether any blow has fallen since it was last asked.
+ * Armour lets as little through as hunger takes, so any loss with an attacker in
+ * sight is a blow, and so is one too great for hunger with none.
+ */
+export const watchForBlows = (runtime: Pick<HeadlessRuntime, 'state' | 'coordinator'>, stores: ChunkStoreRegistryApi): Effect.Effect<Effect.Effect<boolean>> => Effect.gen(function* () {
+  let last = yield* healthOf(runtime)
+  return Effect.gen(function* () {
+    const now = yield* healthOf(runtime)
+    const lost = last - now
+    last = now
+    if (lost <= 0 || lost >= LIGHT_BLOW) return lost > 0
+    return yield* mobsInSight(runtime, stores, HOSTILE_KINDS, SHOT_DISTANCE).pipe(Effect.map((seen) => seen.length > 0), Effect.orElseSucceed(() => true))
+  })
+})
+
 /** The same runtime, with the heavy blows that fall in its ticks counted. */
 export const countBlows = (runtime: HeadlessRuntime): Effect.Effect<Readonly<{ runtime: HeadlessRuntime; blows: () => number }>> => Effect.gen(function* () {
-  const struck = yield* watchForBlows(runtime)
+  const struck = yield* watchForHeavyBlows(runtime)
   let count = 0
   const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
     yield* runtime.tick(input)
