@@ -1267,7 +1267,7 @@ describe('placement into a mob', () => {
         positionKey: blockPositionKeyOf(target),
         heldItem: 'torch',
         mode: 'creative',
-        targeting: { facing: 'north', hitFace: 'up', hitY: Schema.decodeUnknownSync(StairHitHeightSchema)(0.5) },
+        targeting: { facing: 'north', hitFace: 'up', hitY: Schema.decodeUnknownSync(StairHitHeightSchema)(0.5), fluidRay: true },
       })
       yield* store.api.setBlock(target, WATER)
       yield* runFrame(stages)

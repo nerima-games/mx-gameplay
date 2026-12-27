@@ -1624,6 +1624,7 @@ export type PlacementRequest = {
     facing: HorizontalBlockStateFacing
     hitFace: BlockFace
     hitY: StairHitHeight
+    fluidRay?: true
     /** Set when the player looks more than 45 degrees up or down. */
     verticalLook?: 'up' | 'down'
   }>
@@ -5325,7 +5326,7 @@ const targetingForPlacement = (
   const verticalLook = direction.y > Math.SQRT1_2 ? 'up' as const
     : direction.y < -Math.SQRT1_2 ? 'down' as const
       : undefined
-  return { facing, hitFace, hitY, ...(verticalLook === undefined ? {} : { verticalLook }) }
+  return { facing, hitFace, hitY, fluidRay: true, ...(verticalLook === undefined ? {} : { verticalLook }) }
 }
 
 const canTargetPlacement = (

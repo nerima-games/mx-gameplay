@@ -4978,7 +4978,7 @@ describe('the targeted-block family resolves through the same raycast as placeme
       expect(placements[0]).toMatchObject({
         positionKey: positionKey('0,1,1'),
         heldItem: 'sand',
-        targeting: { facing: 'north', hitFace: 'south' },
+        targeting: { facing: 'north', hitFace: 'south', fluidRay: true },
       })
       expect(placements[0]?.targeting?.hitY).toBeCloseTo(0.62)
     }),
