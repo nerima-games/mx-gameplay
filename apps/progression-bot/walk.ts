@@ -75,6 +75,14 @@ const approach = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, inten
         if (target === undefined) return { _tag: 'Failed', reason: 'Blocked' }
       }
     }
+    if (process.env.K05_TRACE === '1' && frame.tick === 60 && tick === 0) {
+      const nearby = []
+      for (let x = -1; x <= 3; x++) for (let z = -1; z <= 3; z++) for (let y = 80; y <= 85; y++) {
+        const reading = yield* store.getBlock(blockPosition(BlockAxis(x), BlockAxis(y), BlockAxis(z)))
+        nearby.push({ x, y, z, block: reading._tag === 'Block' ? Result.getOrUndefined(blockTypeOfId(reading.block)) : reading._tag })
+      }
+      process.stdout.write(`${JSON.stringify({ type: 'trace_footing', tick: frame.tick, here, target, destination, nearby })}\n`)
+    }
 
     // In the destination's column, steer to the exact point; otherwise to the middle of the next cell.
     // Until the body has dropped there, the middle: nearer an edge it stays up on the neighbour.
