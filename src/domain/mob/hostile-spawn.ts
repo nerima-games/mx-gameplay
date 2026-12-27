@@ -62,7 +62,7 @@
  * still does not encode structure-only spawn locations.
  */
 import { Brand, Result, Schema } from 'effect'
-import { AIR_BLOCK_ID, blockTypeOfId, capabilityOfBlockId, type BlockId, type SimulationTick } from '@nerima-games/mc-kernel'
+import { AIR_BLOCK_ID, blockTypeOfId, capabilityOfBlockId, type BlockId, type InterpolationFraction, type PositionAxis, type SimulationTick } from '@nerima-games/mc-kernel'
 import { hostileSpawnsAllowed } from '../day-night.js'
 import type { DayNightInputFailure } from '../day-night.js'
 import type { EntityKind } from '@nerima-games/mc-sim'
@@ -110,6 +110,11 @@ export type SpawnTickFailure = { readonly _tag: 'InvalidSpawnTick' }
 
 export type SkyLightLevel = number & Brand.Brand<'SkyLightLevel'>
 export const SkyLightLevel: Brand.Constructor<SkyLightLevel> = Brand.nominal<SkyLightLevel>()
+
+export const drownedNaturalSpawnAllowed = (biome: ChunkBiomeType, feetY: PositionAxis, seaLevel: PositionAxis, roll: InterpolationFraction): boolean => {
+  const river = biome === 'RIVER' || biome === 'river' || biome === 'frozen_river'
+  return (river || feetY < seaLevel - 5) && roll < 1 / (river ? 15 : 40)
+}
 
 export const hostileSpawnSearchDue = (
   currentTick: SimulationTick,

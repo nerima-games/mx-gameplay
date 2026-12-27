@@ -13,6 +13,7 @@
  */
 import { describe, expect, it } from '@effect/vitest'
 import { vi } from 'vitest'
+import * as hostileSpawn from '../src/domain/mob/hostile-spawn'
 import { position as atPosition } from './support/coordinate-fixtures'
 import {
   EntityId,
@@ -248,7 +249,7 @@ describe('the spawn ring', () => {
       expect(found.attempts.some((attempt) => attempt.kind === 'ghast' && attempt.feetPosition.y === 64)).toBe(allowed)
     }
   }))
-  it.effect('finds squid and drowned in a two-block ocean column', () =>
+  it.effect('finds squid but no drowned in a shallow ocean column', () =>
     Effect.gen(function* () {
       const water = BlockId(6)
       const cells = Array.from({ length: 96 * 96 }, (_, index) => {
@@ -263,16 +264,47 @@ describe('the spawn ring', () => {
       const biomes = biomeWorld(Array.from({ length: 96 * 96 }, (_, index) =>
         [blockPosition(index % 96 - 48, 0, Math.floor(index / 96) - 48), 'OCEAN'] as const))
       const store = yield* makeChunkStoreDouble(world(cells), RESIDENT_CHUNKS, new Map(), biomes)
+      const squid = yield* searchSpawnCandidates(store.api, PLAYER, MIDNIGHT, RandomSeed(7), 'overworld', 'passive')
+      const aquatic = squid.attempts.filter((attempt) => attempt.kind === 'squid')
+      expect(aquatic.length).toBeGreaterThan(0)
+      for (const attempt of aquatic) {
+        expect(attempt.candidate.footBlock).toBe(water)
+        expect(attempt.candidate.headBlock).toBe(water)
+        expect(attempt.feetPosition.y).toBe(63)
+      }
+      const drowned = yield* searchSpawnCandidates(store.api, PLAYER, MIDNIGHT, RandomSeed(4), 'overworld', 'hostile')
+      expect(drowned.attempts.filter((attempt) => attempt.kind === 'drowned')).toHaveLength(0)
+    }),
+  )
+  it.effect('applies the drowned roll before scanning and finds drowned in deep ocean', () =>
+    Effect.gen(function* () {
+      const water = BlockId(6)
+      const cells = Array.from({ length: 96 * 96 }, (_, index) => {
+        const x = index % 96 - 48
+        const z = Math.floor(index / 96) - 48
+        return [
+          [blockPosition(x, 56, z), STONE] as const,
+          [blockPosition(x, 57, z), water] as const,
+          [blockPosition(x, 58, z), water] as const,
+        ]
+      }).flat()
+      const biomes = biomeWorld(Array.from({ length: 96 * 96 }, (_, index) =>
+        [blockPosition(index % 96 - 48, 0, Math.floor(index / 96) - 48), 'OCEAN'] as const))
+      const store = yield* makeChunkStoreDouble(world(cells), RESIDENT_CHUNKS, new Map(), biomes)
+      const gate = vi.spyOn(hostileSpawn, 'drownedNaturalSpawnAllowed')
       for (const [mode, kind] of [['passive', 'squid'], ['hostile', 'drowned']] as const) {
-        const found = yield* searchSpawnCandidates(store.api, PLAYER, MIDNIGHT, RandomSeed(7), 'overworld', mode)
+        const found = yield* searchSpawnCandidates(store.api, PLAYER, MIDNIGHT, RandomSeed(kind === 'drowned' ? 4 : 7), 'overworld', mode)
         const aquatic = found.attempts.filter((attempt) => attempt.kind === kind)
         expect(aquatic.length, kind).toBeGreaterThan(0)
         for (const attempt of aquatic) {
           expect(attempt.candidate.footBlock).toBe(water)
           expect(attempt.candidate.headBlock).toBe(water)
-          expect(attempt.feetPosition.y).toBe(63)
+          expect(attempt.feetPosition.y).toBe(57)
         }
+        if (kind === 'drowned') expect(aquatic).toHaveLength(1)
       }
+      expect(gate.mock.calls.some(([, y]) => y === 0)).toBe(true)
+      gate.mockRestore()
     }),
   )
   it.effect('is the reference’s sixteen angles by four radii', () =>

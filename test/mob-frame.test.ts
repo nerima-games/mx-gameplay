@@ -90,10 +90,10 @@ import {
 } from '../src/domain/mob/explosion'
 import { ZOMBIE_KIND } from '../src/domain/mob/hostile-combat'
 import { isPrimedTnt } from '../src/domain/mob/primed-tnt'
-import { canMobSpawnAt, SkyLightLevel, type SpawnCandidate } from '../src/domain/mob/hostile-spawn'
+import { canMobSpawnAt, drownedNaturalSpawnAllowed, SkyLightLevel, type SpawnCandidate } from '../src/domain/mob/hostile-spawn'
 import { CREEPER_FUSE_SECS, DORMANT_FUSE } from '../src/domain/mob/creeper-fuse'
 import { FRESH_PRIMED_TNT } from '../src/domain/mob/primed-tnt'
-import { AIR_BLOCK_ID, BlockAxis, BlockId, blockPosition as makeBlockPosition, DeltaTimeSecs, EntityHealthPoints, EntitySerial, SimulationTick, RandomSeed } from '@nerima-games/mc-kernel'
+import { AIR_BLOCK_ID, BlockAxis, BlockId, blockPosition as makeBlockPosition, DeltaTimeSecs, EntityHealthPoints, EntitySerial, InterpolationFraction, PositionAxis, SimulationTick, RandomSeed } from '@nerima-games/mc-kernel'
 import { EnchantmentLevel } from '@nerima-games/mc-kernel/domain/quantities'
 import { durabilityForItem, EntityId, EntityKind, MobMovementStateSchema, spawnEntity, type Entity, type EntityRoster } from '@nerima-games/mc-sim'
 import { makeChunkStoreDouble, STONE, world } from './support/chunk-store-double'
@@ -144,6 +144,39 @@ const blockPosition = (x: number, y: number, z: number) =>
   makeBlockPosition(BlockAxis(x), BlockAxis(y), BlockAxis(z))
 
 const ORIGIN: Position = atPosition(0, 64, 0 )
+
+describe('drowned targeting conditions', () => {
+  it('retaliates on land during the day after a player hit', () => {
+    const mob = mobEntity('test:provoked-drowned', EntityKind('drowned'), 20, initialEcosystemMobState(), away(1))
+    const hit = { id: mob.id, damage: { amount: 1, cause: 'mob' as const }, killCredit: 'player' as const, lastHitTick: SimulationTick(1) }
+    const damaged = planMobDamageRoster(mobRoster([mob]), [hit], SimulationTick(1)).roster
+    const senses = { target: ORIGIN, simulationTick: SimulationTick(2), dt: DeltaTimeSecs(0.05),
+      endermanGaze: { target: undefined, looking: new Set<EntityId>(), visible: new Set<EntityId>() },
+      drownedTarget: { daytime: true, playerInWater: false, thunderstorm: false } }
+    expect(planMobRosterSweep(damaged, senses, RandomSeed(7)).attacks).toHaveLength(1)
+  })
+  it('applies ocean depth and biome-specific spawn chances at their boundaries', () => {
+    expect(drownedNaturalSpawnAllowed('OCEAN', PositionAxis(57), PositionAxis(63), InterpolationFraction(0))).toBe(true)
+    expect(drownedNaturalSpawnAllowed('OCEAN', PositionAxis(58), PositionAxis(63), InterpolationFraction(0))).toBe(false)
+    expect(drownedNaturalSpawnAllowed('OCEAN', PositionAxis(57), PositionAxis(63), InterpolationFraction(1 / 40))).toBe(false)
+    expect(drownedNaturalSpawnAllowed('RIVER', PositionAxis(63), PositionAxis(63), InterpolationFraction(1 / 40))).toBe(true)
+    expect(drownedNaturalSpawnAllowed('RIVER', PositionAxis(63), PositionAxis(63), InterpolationFraction(1 / 15))).toBe(false)
+  })
+  it.each([
+    ['day on land', true, false, false, 0],
+    ['day in water', true, true, false, 1],
+    ['night on land', false, false, false, 1],
+    ['thunderstorm on land', true, false, true, 1],
+  ] as const)('%s', (_name, daytime, playerInWater, thunderstorm, attacks) => {
+    const mob = mobEntity('test:drowned-target', EntityKind('drowned'), 20, initialEcosystemMobState(), away(1))
+    const senses = {
+      target: ORIGIN, simulationTick: SimulationTick(1), dt: DeltaTimeSecs(0.05),
+      endermanGaze: { target: undefined, looking: new Set<EntityId>(), visible: new Set<EntityId>() },
+      drownedTarget: { daytime, playerInWater, thunderstorm },
+    }
+    expect(planMobRosterSweep(mobRoster([mob]), senses, RandomSeed(7)).attacks).toHaveLength(attacks)
+  })
+})
 const NO_ENDERMAN_OBSERVATION = {
   simulationTick: SimulationTick(0),
   endermanGaze: { target: undefined, looking: new Set<EntityId>(), visible: new Set<EntityId>() },
