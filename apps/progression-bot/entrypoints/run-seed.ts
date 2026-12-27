@@ -17,6 +17,11 @@ import { RUN_ELEMENTS, runFullRun, type RunElement } from '../full-run.js'
 import { writeFileSync } from 'node:fs'
 import { inspect } from 'node:util'
 import { runProgressionBot, trace, traced } from '../main.js'
+import { runFullRun as runTrial, RUN_ELEMENTS as TRIAL_ELEMENTS } from '../../trial-bot/full-run.js'
+
+/** Measurement only: thrown out of the first tick that belongs to the rules on trial. */
+class Handover {}
+const handoverAt = (process.env['RULES_FROM'] ?? '') === '' ? Number.POSITIVE_INFINITY : Number(process.env['RULES_FROM'])
 
 // Measurement only: one stopped at the wall clock limit leaves its trace behind as well.
 process.on('SIGTERM', () => { writeFileSync(process.env['TRACE'] ?? 'trace.txt', traced().join('\n')); process.exit(143) })
@@ -63,6 +68,9 @@ export const reportRun = (
   { seed, objective, maxTicks, through }: RunSeedOptions,
   write: Write,
 ): Effect.Effect<RunOutcome, unknown> => Effect.gen(function* () {
+  let handedOver = false
+  let lastElement: string | undefined
+  const noted: Write = (record) => { if (record['type'] === 'element') lastElement = String(record['element']); write(record) }
   const reached = new Set<GoalStageId>()
   const report = (progress: GoalProgress, at: number): void => {
     for (const stage of Object.values(progress).flatMap((done) => [...(done ?? [])])) {
@@ -80,6 +88,7 @@ export const reportRun = (
   const rosterOf = Effect.map(runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema), (roster) => roster.state.entities)
   const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
     if ((yield* runtime.observe).tick >= maxTicks) return yield* Effect.die(new RunCut('TickLimit'))
+    if (!handedOver && (yield* runtime.observe).tick >= handoverAt) { handedOver = true; return yield* Effect.die(new Handover()) }
     const healthBefore = (yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints
     const poseBefore = (yield* runtime.observe).pose.feetPosition
     const rosterBefore = yield* rosterOf
@@ -121,7 +130,17 @@ export const reportRun = (
     outcome: result._tag,
     ...(result._tag === 'GaveUp' ? { reason: result.reason, ...(result.reason === 'ActionFailed' ? { failure: result.outcome } : {}) } : {}),
   })))
-  const full = (last: RunElement) => runFullRun(limited, stores, RandomSeed(seed + Number(process.env['SALT'] ?? 0) * 1000), { through: last, note: write, watch }).pipe(Effect.map((result) => ({
+  const full = (last: RunElement) => runFullRun(limited, stores, RandomSeed(seed + Number(process.env['SALT'] ?? 0) * 1000), { through: last, note: noted, watch }).pipe(
+    Effect.catchDefect((defect) => {
+      if (!(defect instanceof Handover)) return Effect.die(defect)
+      const skipped = (process.env['SKIP'] ?? '').split(',')
+      const first = TRIAL_ELEMENTS.findIndex((element) => element === process.env['FROM'])
+      const next = TRIAL_ELEMENTS.findIndex((element, index) => index >= first && index > (lastElement === undefined ? -1 : TRIAL_ELEMENTS.lastIndexOf(lastElement as RunElement)) && !skipped.includes(element))
+      process.env['FROM'] = TRIAL_ELEMENTS[next]!
+      trace(`handover to the rules on trial at ${TRIAL_ELEMENTS[next]!}`)
+      return runTrial(limited, stores, RandomSeed(seed + Number(process.env['SALT'] ?? 0) * 1000), { through: last, note: write, watch })
+    }),
+    Effect.map((result) => ({
     outcome: result._tag,
     ...(result._tag === 'GaveUp' ? { reason: result.reason, element: result.element, ...(result.outcome === undefined ? {} : { failure: result.outcome }) } : {}),
   })))
