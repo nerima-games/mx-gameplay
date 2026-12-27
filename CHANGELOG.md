@@ -1,5 +1,41 @@
 # @nerima-games/mx-gameplay
 
+## 0.28.0
+
+### Minor Changes
+
+- Route smoker and blast furnace interactions with their cooking station type.
+
+- Publish committed dropped-item merge identities for consumers tracking individual drops.
+
+- Expose committed player death drops for host presentation.
+
+### Patch Changes
+
+- Measure daytime progression before branching into the first night's shelter and exposed policies.
+
+- Bots after blazes climb onto a fortress, shut its corridors, fight the blazes from inside and leave again.
+
+- Count and use spruce, jungle, and acacia logs in progression, and allow their leaves to drop sticks.
+
+- Bots on a whole run make a suit of iron armor after the bucket and wear it from then on. They cut ore that a stone pickaxe cannot mine with the iron one when they have it.
+
+- Bots aim at the mob that stands in the way of a blow, eat while they wait for the night to pass, go for a few pieces of meat when hurt with nothing to eat, make for nothing on the side of a mob they have just fled from, leave their table and furnace standing when they make room, and dig themselves out of sand or gravel that has come down on them.
+  
+  `AutopilotIntent` has a new member, `{ _tag: 'Drop', location }`, to throw away the whole stack held there. Bots use it when their pack is nearly full, for nothing but the deepslate, dirt, netherrack and cobblestone they have more than enough of. Anything that handles every intent has to handle this one as well.
+
+- Bots answer a mob whatever else they are doing, strike again as soon as one they could not hit has moved, eat raw meat when hurt with nothing cooked, heal behind a closed wall where there is rock beside them, cut no wall that holds back lava, and cut a staircase again further off where it goes no deeper.
+
+- Endermites damage nearby players. Squid fall outside water and retain their time out of water across saves.
+
+- Block the full amount of a blockable hit and aim bow shots along the player view.
+
+- Bots leave the pickaxe they are making when a mob comes and go back to the table for it, wall a creeper out of a staircase instead of running down to its end, keep enough stone for a spare pickaxe, and no longer dig up and lay the same floor over and over.
+
+- `makeHeadlessRuntime` now passes `sneak` on to walking: a sneaking player goes at a slower pace and stops at the edge of what it stands on instead of falling. Before, `sneak` only made it sink in water. The progression bot uses this to lean out and lay the floor beside its own.
+
+- Hungry bots walk instead of sprinting, eat rotten flesh once their cooked meat is gone, and climb out of a hollow as soon as they find no way to walk out of it.
+
 ## 0.27.0
 
 ### Minor Changes
