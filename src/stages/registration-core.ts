@@ -5207,7 +5207,7 @@ const stepFireLifecycle = (
 export type PlayerDeathDropsEvent = Readonly<{
   position: Position
   dimension: Dimension
-  drops: ReadonlyArray<Pick<import('../domain/entities/dropped-item.js').PlayerDeathDropSpawn, 'item' | 'count'>>
+  drops: ReadonlyArray<import('../domain/entities/dropped-item.js').PlayerDeathDropSpawn & Readonly<{ id: EntityId }>>
 }>
 
 /** Drain player death drops after their world commit succeeds. */

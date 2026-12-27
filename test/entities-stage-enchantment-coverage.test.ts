@@ -404,6 +404,8 @@ describe('full-composition enchantment coverage', () => {
         ]),
       })
       expect(events[0]?.drops).toHaveLength(2)
+      const committedDrops = yield* coordinator.snapshot(GAMEPLAY_DROPPED_ITEMS_OWNER_ID, DroppedItemOwnerSnapshotSchema)
+      expect(events[0]?.drops).toEqual(committedDrops.state.items.map(({ id, feetPosition, behaviour }) => ({ ...behaviour, id, at: feetPosition })))
       yield* runFrame(stages, DeltaTimeSecs(0.25))
       expect(yield* drainPlayerDeathDrops(state)).toStrictEqual([])
     }).pipe(Effect.provide(Layer.orDie(productionWorld))),

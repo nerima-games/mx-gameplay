@@ -3521,6 +3521,7 @@ const runPlayerDeathDrops = (context: GameplayStageContext): Effect.Effect<void>
       return
     }
     const drops = deathDrops.success
+    let createdDrops: DroppedItemOwnerSnapshot['items'] = []
     const changes: ReplicatedOwnerCandidate[] = [{
       ownerId: commit.playerStorageOwnerId,
       state: emptyPlayerStorage(),
@@ -3570,6 +3571,7 @@ const runPlayerDeathDrops = (context: GameplayStageContext): Effect.Effect<void>
         drops.map((drop) => ({ ...drop, dimension: feetPosition.dimension, eligibleFromFrame })),
         playerSnapshot.revision,
       ))
+      createdDrops = appended.items.slice(droppedSnapshot.success.state.items.length)
       changes.push({ ownerId: commit.droppedItemsOwnerId, state: appended })
     }
 
@@ -3592,7 +3594,7 @@ const runPlayerDeathDrops = (context: GameplayStageContext): Effect.Effect<void>
     yield* Ref.update(state.playerDeathDrops, (events) => [...events, {
       position: feetPosition,
       dimension: feetPosition.dimension,
-      drops: drops.map(({ item, count }) => ({ item, count })),
+      drops: createdDrops.map(({ id, feetPosition, behaviour }) => ({ ...behaviour, id, at: feetPosition })),
     }])
   })
 
