@@ -9,6 +9,8 @@ import { observeDistant, observeForAutopilot, type AutopilotObservation } from '
 import type { HeadlessRuntime } from '../../src/headless/runtime.js'
 import { GAMEPLAY_ENTITIES_OWNER_ID, GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID, GameplayEntityRosterSchema } from '../../src/stages/gameplay-owner-registrations.js'
 import { executeHeadless, makeExecutorState, type ExecutorState } from './headless-executor.js'
+import { sniperInRange, HEALED } from '../../src/autopilot/chores.js'
+import { guard, Halted, rules } from '../../src/autopilot/probe-rules.js'
 import { inventoryGoals } from '../../src/stages/goal-observation.js'
 
 /** Probe only: keep the head and the tail of what was decided. */
@@ -36,6 +38,8 @@ export type BotOptions = Readonly<{
   session?: BotSession
   /** Look into the distance even without the exploring layer. */
   distant?: true
+  /** Measurement only: stop an action when a danger comes up in it. */
+  guarded?: boolean
   onAction?: (memory: AutopilotMemory) => void
 }>
 
@@ -105,7 +109,9 @@ export const runProgressionBot = (runtime: HeadlessRuntime, stores: ChunkStoreRe
       pillar.push(cell._tag === 'Block' ? cell.block === 0 ? '-' : String(Result.getOrThrow(blockTypeOfId(cell.block))) : '?')
     }
     if (pillar[1] !== '-' && pillar[1] !== 'water' || pillar[2] !== '-' && pillar[2] !== 'water' || pillar.slice(3).some((name) => name === 'sand' || name === 'gravel')) trace(`pillar ${frame.tick} ${[body.x, body.y, body.z].map((value) => value.toFixed(3)).join()} ${pillar.join()} sees=${observation.blocks.length} at=${observation.blocks.filter(({ position: at }) => at.x === Math.floor(body.x) && at.z === Math.floor(body.z)).map(({ position: at, block }) => `${at.y}:${String(Result.getOrThrow(blockTypeOfId(block)))}`).join('/')}`)
-    const outcome = yield* executeHeadless(runtime, stores, intent, session.executor)
+    Object.assign(guard, { active: rules.on && options.guarded === true, pending: false, known: vitals.healthPoints < HEALED && sniperInRange(observation) !== undefined })
+    const outcome = yield* executeHeadless(runtime, stores, intent, session.executor).pipe(Effect.catchDefect((defect): Effect.Effect<AutopilotOutcome> => defect instanceof Halted ? Effect.succeed({ _tag: 'TimedOut' }) : Effect.die(defect)))
+    guard.active = false
     const cutShort = intent._tag === 'Wait' && outcome._tag === 'TimedOut'
     // A blow is no failure of the wait: the rules look again, and what is in the furnace still needs its time.
     lastOutcome = cutShort ? undefined : outcome

@@ -3,6 +3,9 @@ import { PlayerServiceSnapshotSchema, type ReplicatedOwnerUnknown } from '@nerim
 import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { Effect, Schema } from 'effect'
 import { ExplorationDistance } from '../../src/autopilot/explore.js'
+import { guard, Halted, rules } from '../../src/autopilot/probe-rules.js'
+import { HEALED as WELL } from '../../src/autopilot/chores.js'
+import { trace } from './main.js'
 import { observeDistant } from '../../src/autopilot/observation.js'
 import { HOSTILE_KINDS } from '../../src/domain/entities/mob-frame.js'
 import { ValidatedStatusEffectStateSchema } from '../../src/domain/status-effect.js'
@@ -59,14 +62,27 @@ export const watchForBlows = (runtime: Pick<HeadlessRuntime, 'state' | 'coordina
 })
 
 /** The same runtime, with the heavy blows that fall in its ticks counted, and whether the player is poisoned after the last of them, as the icon on their screen tells them. */
-export const countBlows = (runtime: HeadlessRuntime): Effect.Effect<Readonly<{ runtime: HeadlessRuntime; blows: () => number; poisoned: () => boolean }>> => Effect.gen(function* () {
+const SHOOTERS = [['ghast', 32], ['witch', 16], ['skeleton', 16], ['blaze', 24]] as const
+export const countBlows = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi): Effect.Effect<Readonly<{ runtime: HeadlessRuntime; blows: () => number; poisoned: () => boolean }>> => Effect.gen(function* () {
   const struck = yield* watchForHeavyBlows(runtime)
+  const hit = yield* watchForBlows(runtime, stores)
   let count = 0
   let poisoned = false
   const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
     yield* runtime.tick(input)
     if (yield* struck) count += 1
     poisoned = (yield* Effect.orDie(runtime.coordinator.snapshot(GAMEPLAY_STATUS_EFFECTS_OWNER_ID, ValidatedStatusEffectStateSchema))).state.effects.some(({ type }) => type === 'poison')
+    const { tick: now, grounded } = yield* runtime.observe
+    if (!rules.on && now >= rules.from) { rules.on = true; trace(`rules on at ${now}`) }
+    if (!rules.on) return
+    const hurt = yield* hit
+    const health = yield* healthOf(runtime)
+    if (!hurt && health >= WELL && !guard.pending) return
+    const seen = (yield* Effect.orDie(Effect.forEach(SHOOTERS, ([kind, range]) => Effect.map(mobsInSight(runtime, stores, HOSTILE_KINDS.filter((other) => other === kind), ExplorationDistance(range)), (ids) => ids.map((id) => `${kind}#${id}`))))).flat()
+    if (hurt) trace(`struck ${now} hp${health} active=${guard.active} known=${guard.known} seen=${seen.join()}`)
+    if (!guard.active) return
+    guard.pending ||= hurt || (seen.length > 0 && health < WELL && !guard.known)
+    if (guard.pending && grounded) { trace(`halted ${now} hp${health} hurt=${hurt} seen=${seen.join()}`); return yield* Effect.die(new Halted(now)) }
   })
   const counted: HeadlessRuntime = Object.create(runtime, { tick: { value: tick, enumerable: true } })
   return { runtime: counted, blows: () => count, poisoned: () => poisoned }

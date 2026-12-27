@@ -14,6 +14,7 @@ import { COMPANY_DISTANCE, ExplorationCount, ExplorationDistance, ExplorationKey
 import { freeFloor } from './free-floor.js'
 import type { AutopilotIntent, AutopilotOutcome } from './intent.js'
 import type { AutopilotObservation } from './observation.js'
+import { rules } from './probe-rules.js'
 import { heldLog, LOG_TYPES, logCount, plankGrid } from './logs.js'
 import { refilledHand } from './stages/a.js'
 
@@ -68,6 +69,7 @@ const SNIPERS = [
   { kind: EntityKind('ghast'), range: ExplorationDistance(32) },
   { kind: EntityKind('witch'), range: ExplorationDistance(16) },
 ] as const
+const snipers = () => rules.on ? [...SNIPERS, { kind: EntityKind('skeleton'), range: ExplorationDistance(16) }, { kind: EntityKind('blaze'), range: ExplorationDistance(24) }] : SNIPERS
 /** A fireball on its way when the wall goes up takes a block out of it again. */
 const WALL_SPARE = 1
 /** Waits to land from a jump or a fall before the blocks are put up from wherever the player is. */
@@ -77,6 +79,8 @@ const LANDING_TICKS = 5
 const WALL_TRIES = 2
 /** Whoever stands higher than this for each block they are off looks down over a wall two blocks high. */
 const WALL_SLOPE = 0.5
+/** Walls that did not close, or were seen in over, are tried again once this far from where they stood. */
+const WALL_ANEW_DISTANCE = ExplorationDistance(8)
 /** What opening one side of it may take, a pickaxe taken in hand included. */
 const WALL_OPENING_ACTIONS = 6
 /** An enderman that was looked in the eyes stays angry no longer than this. */
@@ -325,6 +329,17 @@ export const decideEyes: Chore = (memory, observation) => {
 export const decideLeaveNether: Chore = (memory, observation, lastOutcome) =>
   observation.pose.feetPosition.dimension === 'overworld' ? { _tag: 'Finished', memory } : decideAutopilot(memory, observation, lastOutcome)
 
+/** Go through the gate to the other side, whatever is still to be done on this one. */
+export const decidePassGate = (to: 'overworld' | 'nether', known: BlockPosition | undefined): Chore => (memory, observation) => {
+  const feet = observation.pose.feetPosition
+  if (feet.dimension === to) return { _tag: 'Finished', memory }
+  const gate = nearestSeen(observation, 'nether_portal')?.position ?? known
+  if (gate === undefined) return { _tag: 'GaveUp', memory, reason: 'NoVisibleMob' }
+  const column = observation.blocks.filter(({ block, position: at }) => Result.getOrUndefined(blockTypeOfId(block)) === 'nether_portal' && at.x === gate.x && at.z === gate.z)
+  if (gate.x === Math.floor(feet.x) && gate.z === Math.floor(feet.z) && column.some(({ position: at }) => at.y === Math.floor(feet.y))) return continueWith(memory, { _tag: 'Wait', ticks: NonNegativeTickCount(HOLE_WAIT_TICKS) })
+  return continueWith(memory, { _tag: 'Walk', destination: position(PositionAxis(gate.x + 0.5), PositionAxis(Math.min(gate.y, ...column.map(({ position: at }) => at.y))), PositionAxis(gate.z + 0.5)) })
+}
+
 /** Eat until well fed, cooked meat first. */
 export const decideEat: Chore = (memory, observation) => {
   const meal = mealIn(observation)
@@ -507,7 +522,7 @@ export const decideHoleUp = (stay: NonNegativeTickCount = NonNegativeTickCount(0
 
 /** One that shoots from afar, in sight and near enough to. */
 export const sniperInRange = (observation: AutopilotObservation): Entity | undefined =>
-  SNIPERS.map(({ kind, range }) => nearestThreat(observation, [kind], range)).find((sniper) => sniper !== undefined)
+  snipers().map(({ kind, range }) => nearestThreat(observation, [kind], range)).find((sniper) => sniper !== undefined)
 
 /** The cells beside the player still to be filled, side by side, with the floor there first for the rest to stand on. The one beside the feet is out of sight behind the one beside the head. */
 const openBeside = (observation: AutopilotObservation, headings: ReadonlyArray<(typeof HEADINGS)[number]> = HEADINGS): ReadonlyArray<BlockPosition> => {
@@ -526,22 +541,42 @@ const canWallIn = (observation: AutopilotObservation): boolean => {
   return open === 0 || FILL.reduce((sum, item) => sum + count(observation, item), 0) >= open + WALL_SPARE
 }
 
+/** Whether someone stands so high that they look down over a wall. */
+const seesOver = ({ position: at }: Entity, feet: AutopilotObservation['pose']['feetPosition']): boolean => at.y - feet.y > WALL_SLOPE * Math.hypot(at.x - feet.x, at.z - feet.z)
+
+/** The middle of the cell whose floor holds the player up, who leans out of it over a drop. */
+const heldUpFrom = (observation: AutopilotObservation): Entity['position'] | undefined => {
+  const feet = observation.pose.feetPosition
+  const x = Math.floor(feet.x), y = Math.floor(feet.y), z = Math.floor(feet.z)
+  const cell = (cx: number, cy: number, cz: number) => blockPosition(BlockAxis(cx), BlockAxis(cy), BlockAxis(cz))
+  if (holdsUp(observation, cell(x, y - 1, z))) return undefined
+  const off = (cx: number, cz: number) => Math.max(Math.abs(cx + 0.5 - feet.x), Math.abs(cz + 0.5 - feet.z))
+  const [held] = [-1, 0, 1].flatMap((dx) => [-1, 0, 1].map((dz) => [x + dx, z + dz] as const))
+    .filter(([cx, cz]) => off(cx, cz) < CELL_CLEARANCE && holdsUp(observation, cell(cx, y - 1, cz)) && ![y, y + 1].some((cy) => holdsUp(observation, cell(cx, cy, cz))))
+    .sort(([ax, az], [bx, bz]) => off(ax, az) - off(bx, bz))
+  return held === undefined ? undefined : position(PositionAxis(held[0] + 0.5), PositionAxis(feet.y), PositionAxis(held[1] + 0.5))
+}
+
 /**
  * Put blocks up on every side of the player, on the side of whoever shoots from
  * afar first, eat and heal behind them, and take the side laid last down again:
  * the one furthest round from where they were last seen. A cell that cannot be
  * filled is left open and tried again after a rest or from another cell. Gets
  * away from whoever can still see in, or could with the blocks there are, or
- * would outlast what there is to heal on. Gives up at once when it cannot hide
+ * would outlast what there is to heal on, and tries again further off if there
+ * is enough of both. Gives up at once when it cannot hide
  * and heal and nobody shoots, and ends after a set number of actions whatever
  * happens. Taking over a hole that is closed already, it stays until the tick
  * given and opens the doorway instead.
  */
-export const decideWallIn = ({ doorway, until = SimulationTick(0) }: Readonly<{ doorway?: BlockPosition | undefined; until?: SimulationTick }> = {}): Chore => {
+export const decideWallIn = ({ doorway: entrance, until = SimulationTick(0) }: Readonly<{ doorway?: BlockPosition | undefined; until?: SimulationTick }> = {}): Chore => {
+  let doorway = entrance
   const missed = new Map<string, number>()
   const laid: Array<BlockPosition> = []
-  const away = decideFlee(SNIPERS.map(({ kind }) => kind), SNIPERS[0].range)
+  const away = decideFlee(snipers().map(({ kind }) => kind), SNIPERS[0].range)
   let leaving = false
+  let left: Entity['position'] | undefined
+  let steadied = 0
   let stood: string | undefined
   let home: BlockPosition | undefined
   let filling: BlockPosition | undefined
@@ -553,6 +588,18 @@ export const decideWallIn = ({ doorway, until = SimulationTick(0) }: Readonly<{ 
     if (actions === 0 && !(canWallIn(observation) && (doorway !== undefined || canHeal(observation)))) {
       if (sniper === undefined) return { _tag: 'GaveUp', memory, reason: 'NoPlacementSpace' }
       leaving = true
+    }
+    if (leaving) left ??= observation.pose.feetPosition
+    if (rules.on && leaving && left !== undefined && sniper !== undefined && actions <= HOLE_ACTIONS && canWallIn(observation) && canHeal(observation) && !seesOver(sniper, observation.pose.feetPosition)
+      && Math.hypot(observation.pose.feetPosition.x - left.x, observation.pose.feetPosition.z - left.z) >= WALL_ANEW_DISTANCE) {
+      leaving = false
+      left = undefined
+      doorway = undefined
+      openings = 0
+      filling = undefined
+      home = undefined
+      laid.length = 0
+      missed.clear()
     }
     const gaps = openBeside(observation).length
     const shut = doorway !== undefined && openings < WALL_OPENING_ACTIONS && [0, 1].map((up) => Math.floor(observation.pose.feetPosition.y) + up).some((cy) => holdsUp(observation, blockPosition(doorway.x, BlockAxis(cy), doorway.z)))
@@ -573,6 +620,11 @@ export const decideWallIn = ({ doorway, until = SimulationTick(0) }: Readonly<{ 
     if (here !== stood) missed.clear()
     stood = here
     if (actions <= LANDING_WAITS && feet.y > y) return continueWith(memory, { _tag: 'Wait', ticks: NonNegativeTickCount(LANDING_TICKS) })
+    const steady = rules.on && steadied < WALL_TRIES ? heldUpFrom(observation) : undefined
+    if (steady !== undefined) {
+      steadied += 1
+      return continueWith(memory, { _tag: 'Walk', destination: steady })
+    }
     if (!leaving && openings === 0 && actions <= HOLE_ACTIONS) {
       from = sniper?.position ?? from
       const at = from ?? feet
@@ -592,7 +644,7 @@ export const decideWallIn = ({ doorway, until = SimulationTick(0) }: Readonly<{ 
       const rest = mend(memory, observation, ticks) ?? (observation.tick < until ? continueWith(memory, { _tag: 'Wait', ticks }) : undefined)
       if (rest?._tag === 'Continue' && rest.intent._tag === 'Wait') {
         // Whoever is in sight with every side up is seen past a corner, and cannot shoot through it.
-        leaving = sniper !== undefined && (gaps > 0 || sniper.position.y - feet.y > WALL_SLOPE * Math.hypot(sniper.position.x - feet.x, sniper.position.z - feet.z))
+        leaving = sniper !== undefined && (gaps > 0 || seesOver(sniper, feet))
         if (leaving && !shut && gaps > 0) return away(memory, observation, lastOutcome, sighted)
         missed.clear()
       }
