@@ -1,4 +1,4 @@
-import { BlockAxis, blockPosition, blockTypeOfId, type BlockId, type BlockPosition, type BlockPositionKey, EntityId, EntityKind, SimulationTick } from '@nerima-games/mc-kernel'
+import { BlockAxis, blockPosition, blockPositionKeyOf, blockTypeOfId, resolvedBlockOfId, type BlockId, type BlockPosition, type BlockPositionKey, EntityId, EntityKind, SimulationTick } from '@nerima-games/mc-kernel'
 import { PlayerServiceSnapshotSchema } from '@nerima-games/mc-sim'
 import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { Effect, Result } from 'effect'
@@ -70,6 +70,15 @@ const approach = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, inten
       if (here.x === goal.x && here.z === goal.z) target = here
       else {
         for (const [key, block] of yield* seeFooting(store.getBlock, before)) known.set(key, block)
+        if (process.env.K05_SKIP_FIRST_BLOCKED_WALK === '1' && frame.tick === 60 && tick === 0) {
+          const collides = (y: number) => {
+            const block = known.get(blockPositionKeyOf(blockPosition(BlockAxis(goal.x), BlockAxis(y), BlockAxis(goal.z))))
+            return block !== undefined && Result.getOrUndefined(resolvedBlockOfId(block))?.properties.collisionShape === 'full'
+          }
+          if (!collides(here.y) || !collides(here.y + 2)) throw new Error('the expected visible obstruction is absent')
+          process.stdout.write(`${JSON.stringify({ type: 'trace_intervention', tick: frame.tick, goal, reason: 'visible-blocked-goal' })}\n`)
+          return { _tag: 'Failed', reason: 'Blocked' }
+        }
         walked.push(here)
         target = nextStep(known, here, destination, walked)
         if (target === undefined) return { _tag: 'Failed', reason: 'Blocked' }
