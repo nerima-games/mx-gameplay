@@ -18,7 +18,15 @@ const stonePickaxeGrid = Result.getOrThrow(craftGrid(3, 3, ['cobblestone', 'cobb
 const stoneSwordGrid = Result.getOrThrow(craftGrid(1, 3, ['cobblestone', 'cobblestone', 'stick']))
 const furnaceGrid = Result.getOrThrow(craftGrid(3, 3, ['cobblestone', 'cobblestone', 'cobblestone', 'cobblestone', undefined, 'cobblestone', 'cobblestone', 'cobblestone', 'cobblestone']))
 
-/** The slot of the strongest weapon that out-damages the one in hand, if any; equal damage never triggers a swap, so no two tools can be selected in turn forever. */
+/** Something to strike with in place of a slot that is empty by now, which no blow can be struck from. */
+export const refilledHand = (memory: AutopilotMemory, observation: AutopilotObservation): StorageLocation | undefined => {
+  const slots = observation.storage.inventory.slots
+  if (memory.selected?._tag !== 'Inventory' || slots[memory.selected.slotIndex] !== undefined) return undefined
+  const slotIndex = slots.findIndex((slot) => slot !== undefined)
+  return slotIndex < 0 ? undefined : { _tag: 'Inventory', slotIndex }
+}
+
+/** The slot of the strongest weapon that out-damages the one in hand, if any; equal damage never triggers a swap, so no two tools can be selected in turn forever. A hand that is empty by now takes whatever there is. */
 export const betterWeapon = (memory: AutopilotMemory, observation: AutopilotObservation): StorageLocation | undefined => {
   const slots = observation.storage.inventory.slots
   const selected = memory.selected
@@ -28,7 +36,7 @@ export const betterWeapon = (memory: AutopilotMemory, observation: AutopilotObse
     const damage = slot === undefined ? 0 : Result.getOrThrow(meleeDamageForItem(slot.item))
     if (damage > bestDamage) { best = { _tag: 'Inventory', slotIndex: index }; bestDamage = damage }
   }
-  return best
+  return best ?? refilledHand(memory, observation)
 }
 
 type Seen = AutopilotObservation['entities'][number]
