@@ -1,5 +1,15 @@
 # @nerima-games/mx-gameplay
 
+## 0.29.1
+
+### Patch Changes
+
+- Extinguish damaged Nether portals after explosions or frame mining, so they can be lit again.
+
+- Blocks can be placed under and beside a player who only touches them at every height, where rounding used to refuse some.
+
+- Bots get away from a witch when they have nothing to heal on, rather than wait behind blocks.
+
 ## 0.29.0
 
 ### Minor Changes
