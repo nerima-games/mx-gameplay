@@ -7,12 +7,12 @@ import { isNight, PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, time
 import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { Effect } from 'effect'
 import { constructShelter } from '../../scripts/balance/shelter.js'
-import { afloat, attackerInReach, decideEat, decideFetchWater, decideFindFood, decideFlee, decidePack, decideReturnTo, decideEyes, decideHoleUp, decideShutOut, decideTakeCover, decideWallIn, canWallIn, sniperInRange, joinedBy, leaveQuarry, decideLeaveNether, decideSparePickaxe, decideSpareSwords, decideIronArmor, decideStockMeat, decideStockNetherMeat, decideStrike, decideTidy, isCrowded, resumeElsewhere, EAT_HEALTH, EAT_HUNGER, FED_HUNGER, hasMeal, forgetStairs, isArmed, keepStairs, nearestThreat, nextElementMemory, resumeElement, resumePhases, wantsSparePickaxe, decideRetreat, turnStairs, type Chore } from '../../src/autopilot/chores.js'
+import { afloat, attackerInReach, decideEat, decideFetchWater, decideFindFood, decideFlee, decidePack, decideReturnTo, decideEyes, decideHoleUp, decideShutOut, decideTakeCover, decideSleep, decideTakeBed, carriesBed, wantsBed, decideWallIn, canWallIn, sniperInRange, joinedBy, leaveQuarry, decideLeaveNether, decideSparePickaxe, decideSpareSwords, decideIronArmor, decideStockMeat, decideStockNetherMeat, decideStrike, decideTidy, isCrowded, resumeElsewhere, EAT_HEALTH, EAT_HUNGER, FED_HUNGER, hasMeal, forgetStairs, isArmed, keepStairs, nearestThreat, nextElementMemory, resumeElement, resumePhases, wantsSparePickaxe, decideRetreat, turnStairs, type Chore } from '../../src/autopilot/chores.js'
 import { startAutopilot, type AutopilotMemory, type AutopilotObjective } from '../../src/autopilot/decide.js'
 import { buriedCell, HEADINGS, stairStep, type Heading } from '../../src/autopilot/dig.js'
 import { COMPANY_DISTANCE, countKill, ExplorationDistance, shunEndermen, shunSide, startExploration } from '../../src/autopilot/explore.js'
 import type { AutopilotObservation } from '../../src/autopilot/observation.js'
-import { DRAIN_LIMIT_TICKS } from '../../src/autopilot/stages/b.js'
+import { decideBed, DRAIN_LIMIT_TICKS } from '../../src/autopilot/stages/b.js'
 import { NIGHT_START_FRACTION } from '../../src/domain/day-night.js'
 import { HOSTILE_KINDS } from '../../src/domain/entities/mob-frame.js'
 import { OVERWORLD_ECOSYSTEM_HOSTILE_KINDS } from '../../src/domain/mob/mob-ecosystem.js'
@@ -38,7 +38,7 @@ export const RUN_ELEMENTS: ReadonlyArray<RunElement> = [
 /** What is only worth doing until the first night: wool for a bed, and wood while trees are at hand. The wood is seen to again later. */
 const EVENING: ReadonlyArray<RunElement> = ['pack', stage('shelter-or-bed')]
 
-const CHORES: Readonly<Record<string, Chore>> = { 'stock-meat': decideStockMeat, 'stock-nether-meat': decideStockNetherMeat, pack: decidePack, 'fetch-water': decideFetchWater, 'iron-armor': decideIronArmor, 'spare-swords': decideSpareSwords, eyes: decideEyes, 'leave-nether': decideLeaveNether }
+const CHORES: Readonly<Record<string, Chore>> = { 'stock-meat': decideStockMeat, 'stock-nether-meat': decideStockNetherMeat, pack: decidePack, 'shelter-or-bed': decideBed, 'fetch-water': decideFetchWater, 'iron-armor': decideIronArmor, 'spare-swords': decideSpareSwords, eyes: decideEyes, 'leave-nether': decideLeaveNether }
 
 /** The shelter has to be closed before night, and building it takes a while. */
 const SHELTER_LEAD_TICKS = 1200
@@ -148,9 +148,10 @@ export const resumeFromFlight = (interrupted: AutopilotMemory, detour: Autopilot
   return threat === undefined ? resumed : shunSide(resumed, threat, tick)
 }
 
+/** Whoever carries a bed goes on until it is dark enough to sleep. */
 const nightFalls = (observation: AutopilotObservation): boolean => {
   if (observation.pose.feetPosition.dimension !== 'overworld') return false
-  return isNight(observation.time) || timeOfDay(observation.time) >= NIGHT_START_FRACTION - SHELTER_LEAD_TICKS / observation.time.dayLengthTicks
+  return isNight(observation.time) || !carriesBed(observation) && timeOfDay(observation.time) >= NIGHT_START_FRACTION - SHELTER_LEAD_TICKS / observation.time.dayLengthTicks
 }
 
 const canHeal = (observation: AutopilotObservation): boolean => observation.vitals.hungerPoints >= FED_HUNGER || hasMeal(observation)
@@ -350,14 +351,17 @@ export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi
     return undefined
   })
 
-  /** See the night through, in a bed when there is one. */
+  const storageNow = Effect.map(runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema), ({ state }) => state)
+
+  /** See the night through, in a bed when there is one or the wool for one, and in a shelter when no sleep is to be had. */
   const passNight = () => Effect.gen(function* () {
     const night = { start: stage('morning'), end: stage('morning') }
-    const storage = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)
-    const bed = storage.state.inventory.slots.some((slot) => slot?.item === 'bed')
-    if (!bed) return yield* shelter()
-    const slept = yield* seeThrough(night, undefined, true)
-    return slept._tag === 'Finished' ? undefined : 'could not sleep through the night'
+    if (wantsBed({ storage: yield* storageNow })) yield* seeThrough({ start: stage('shelter-or-bed'), end: stage('shelter-or-bed') }, decideBed)
+    if (!carriesBed({ storage: yield* storageNow })) return yield* shelter()
+    const slept = yield* seeThrough(night, decideSleep, true)
+    yield* seeThrough(night, decideTakeBed())
+    options.note?.({ type: 'bed', tick: (yield* runtime.observe).tick, ended: slept._tag })
+    return slept._tag === 'Finished' ? undefined : yield* shelter()
   })
 
   let nights = 0
