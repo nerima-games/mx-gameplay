@@ -403,8 +403,7 @@ export type PlaceOutcome =
 /**
  * Decide, given what the store said is in the target cell and what is under it.
  *
- * PURE, TOTAL and separate from the store calls, which is `./explosion-crater`'s
- * split for `craterCells` and the same reason: the DECISION is the part worth
+ * PURE, TOTAL and separate from the store calls: the DECISION is the part worth
  * enumerating in a test and the store call is the part worth counting. It also
  * means the three refusals can be tested without a double.
  *

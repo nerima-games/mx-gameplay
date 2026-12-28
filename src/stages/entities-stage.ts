@@ -34,7 +34,6 @@ import {
   AIR_BLOCK_ID,
   AngleRadians,
   BlockAxis,
-  BlockBlastResistance,
   InterpolationFraction,
   DeltaTimeSecs,
   DimensionIdSchema,
@@ -54,7 +53,6 @@ import {
   blockPositionKeyOf,
   defaultBlockState,
   position,
-  resistsExplosion,
   type BlockPosition,
   type BlockId,
   type BlockType,
@@ -69,9 +67,7 @@ import {
 import {
   DamageAmount,
   DamageCause,
-  ExplosionPower,
-  explosionBlockOf,
-  explosionBlockReach,
+  planExplosion,
   EntityId,
   EntitySerial,
   PlayerServiceSnapshotSchema,
@@ -94,7 +90,8 @@ import {
   type ProjectileHit,
 } from '@nerima-games/mc-sim'
 import type { ExplosionBlock, ExplosionBlockPosition, ExplosionBlockReader } from '@nerima-games/mc-sim'
-import { craterCells } from '../domain/interactions/explosion-crater.js'
+import { blockCenterBeforeEntry } from '../domain/interactions/blast-impact.js'
+import { explosionBlockReader, explosionReadPositions } from '../domain/interactions/blast-blocks.js'
 import { settleNetherPortals } from '../domain/interactions/portal-settlement.js'
 import { TNT_BLOCK_ID } from '../domain/interactions/ignite-tnt.js'
 import {
@@ -1551,63 +1548,6 @@ const resolveMobProjectileImpacts = (
   return retryRevisionConflict(2)
 }
 
-const explosionReadPositions = (
-  center: Readonly<{ x: number; y: number; z: number }>,
-): Effect.Effect<ReadonlyArray<BlockPosition>, unknown> => Effect.gen(function* () {
-  const reach = explosionBlockReach(ExplosionPower(TNT_EXPLOSION_POWER))
-  const axisRange = (coordinate: number) => Effect.gen(function* () {
-    const first = BlockAxis.result(Math.floor(coordinate - reach))
-    const last = BlockAxis.result(Math.floor(coordinate + reach))
-    if (Result.isFailure(first)) return yield* Effect.fail(first.failure)
-    if (Result.isFailure(last)) return yield* Effect.fail(last.failure)
-    const values: Array<BlockPosition['x']> = []
-    for (let index = 0; index <= last.success - first.success; index += 1) {
-      values.push(Result.getOrThrow(BlockAxis.result(first.success + index)))
-    }
-    return values
-  })
-  const [xs, ys, zs] = yield* Effect.all([
-    axisRange(center.x),
-    axisRange(center.y),
-    axisRange(center.z),
-  ])
-  const positions: BlockPosition[] = []
-  for (const x of xs) {
-    for (const y of ys) {
-      for (const z of zs) positions.push(blockPosition(x, y, z))
-    }
-  }
-  return positions
-})
-
-const explosionBlockReader = (
-  blocks: ReadonlyArray<Readonly<{
-    position: BlockPosition
-    reading: Readonly<{ _tag: 'Block'; block: import('@nerima-games/mc-kernel').BlockId }>
-      | Readonly<{ _tag: 'ChunkNotLoaded' }>
-      | Readonly<{ _tag: 'OutOfWorld' }>
-  }>>,
-): Result.Result<ExplosionBlockReader, EntityWorldQueryFailure> => {
-  const resolved = Result.all(blocks.map(({ position: cell, reading }) => reading._tag === 'Block'
-    ? Result.map(
-        Result.mapError(explosionBlockOf(reading.block, { blueSkull: false }), (failure): EntityWorldQueryFailure =>
-          failure._tag === 'ExplosionValidationFailure'
-            ? { _tag: 'EntityWorldUnregisteredBlockId', cell, blockId: reading.block }
-            : { _tag: 'EntityWorldRegistryFailure', cell, failure }),
-        (block) => ({ cell, block }),
-      )
-    : Result.succeed(undefined)))
-  return Result.map(resolved, (entries) => {
-    const byPosition = new Map<string, ExplosionBlock>()
-    for (const entry of entries) {
-      if (entry === undefined) continue
-      const { cell, block } = entry
-      byPosition.set(blockPositionKeyOf(cell), block)
-    }
-    return ({ x, y, z }) => byPosition.get(`${String(x)},${String(y)},${String(z)}`)
-  })
-}
-
 const EMPTY_EXPLOSION_BLOCKS: ReadonlyMap<ExplosionBlockPosition, ExplosionBlock> = new Map()
 
 const runTntSimulation = (
@@ -1692,7 +1632,7 @@ const runTntSimulation = (
         yield* unsupportedMobSimulation(state, 'EntityRosterOwnerUnavailable')
         return
       }
-      const readPositions = yield* Effect.result(explosionReadPositions(record.center))
+      const readPositions = yield* Effect.result(explosionReadPositions(record.center, TNT_EXPLOSION_POWER))
       if (Result.isFailure(readPositions)) {
         yield* recordEntityWorldDataFault(state, 'TntExplosion', {
           _tag: 'EntityWorldInvalidCell',
@@ -2335,11 +2275,12 @@ const runMobSimulation = (
   }
   const ghastImpactIds = new Set(ghastImpacts.map(({ id }) => id))
   const activeBlastEvents = [
-    ...sweep.blasts.filter(({ source }) => !stageFaultEntityIds.has(source)),
+    ...sweep.blasts.filter(({ source }) => !stageFaultEntityIds.has(source)).map((blast) => ({ ...blast, impact: undefined })),
     ...ghastImpacts.map((impact) => ({
       source: impact.source, kind: GHAST_KIND,
       at: position(PositionAxis(impact.hit.point.x), PositionAxis(impact.hit.point.y), PositionAxis(impact.hit.point.z)),
       explosion: { source: 'ghast' as const, power: 1 },
+      impact,
     })),
   ]
   const activeAttacks = sweep.attacks.filter(({ source }) => !stageFaultEntityIds.has(source))
@@ -2892,33 +2833,43 @@ const runMobSimulation = (
   const disturbedKeys: BlockPositionKey[] = []
   const disturbedPositions: BlockPosition[] = []
   const caughtTntCells: BlockPosition[] = []
+  const blastProjectiles = ghastImpacts.length === 0
+    ? undefined
+    : yield* commit.coordinator.snapshot(commit.projectileOwnerId!, ProjectileServiceSnapshotSchema)
+  if (blastProjectiles !== undefined && blastProjectiles.revision !== expectedRevision) {
+    return yield* Effect.fail(new WorldRevisionConflict({ expected: expectedRevision, actual: blastProjectiles.revision }))
+  }
   for (const blastEvent of activeBlastEvents) {
-    // Only validated, in-dimension creepers reach this sweep; their cell and fixed blast power are valid.
-    const power = Result.getOrThrow(BlockBlastResistance.result(blastEvent.explosion.power))
-    const blastPosition = blockPosition(
-      Result.getOrThrow(BlockAxis.result(Math.floor(blastEvent.at.x))),
-      Result.getOrThrow(BlockAxis.result(Math.floor(blastEvent.at.y))),
-      Result.getOrThrow(BlockAxis.result(Math.floor(blastEvent.at.z))),
-    )
-    for (const cell of craterCells(blastPosition, blastEvent.explosion.power)) {
-      const reading = yield* store.getBlock(cell)
-      if (reading._tag !== 'Block' || reading.block === AIR_BLOCK_ID) continue
-      const worldCell = { x: cell.x, y: cell.y, z: cell.z }
-      const blockData = entityWorldBlockDataAt(worldCell, reading.block)
-      if (Result.isFailure(blockData)) {
-        yield* recordEntityWorldDataFault(state, 'TntExplosion', blockData.failure)
-        continue
+    const impact = blastEvent.impact
+    let center = blastEvent.at
+    if (impact?.hit.kind === 'block') {
+      const projectile = blastProjectiles?.state.projectiles.find(({ id }) => id === impact.id)?.projectile
+      if (projectile?.state !== 'stuck' || projectile.hit.kind !== 'block') {
+        return yield* Effect.fail({ _tag: 'MobProjectileImpactOutcomeUnavailable', projectileId: impact.id })
       }
-      const resistance = resistsExplosion(reading.block, power)
-      if (Result.isFailure(resistance)) {
-        yield* recordEntityWorldDataFault(state, 'TntExplosion', {
-          _tag: 'EntityWorldRegistryFailure',
-          cell: worldCell,
-          failure: resistance.failure,
-        })
-        continue
-      }
-      if (resistance.success) continue
+      const normal = projectile.hit.normal
+      const before = position(PositionAxis(center.x + normal.x * 0.000001), PositionAxis(center.y + normal.y * 0.000001), PositionAxis(center.z + normal.z * 0.000001))
+      const inside = position(PositionAxis(center.x - normal.x * 0.000001), PositionAxis(center.y - normal.y * 0.000001), PositionAxis(center.z - normal.z * 0.000001))
+      center = (yield* Effect.fromResult(blockCenterBeforeEntry(before, inside))) ?? center
+    }
+    const positions = yield* explosionReadPositions(center, blastEvent.explosion.power)
+    const observedBlocks = yield* Effect.forEach(positions, (cell) =>
+      Effect.map(store.getBlock(cell), (reading) => ({ position: cell, reading })))
+    const reader = explosionBlockReader(observedBlocks)
+    if (Result.isFailure(reader)) {
+      yield* recordEntityWorldDataFault(state, 'TntExplosion', reader.failure, blastEvent.source)
+      continue
+    }
+    let blastSeed = Number(stageTick)
+    for (const character of String(blastEvent.source)) blastSeed = Math.imul(blastSeed ^ character.charCodeAt(0), 16_777_619)
+    const planned = yield* Effect.fromResult(planExplosion({
+      center, radius: blastEvent.explosion.power, seed: blastSeed, blocks: reader.success, entities: [],
+    }))
+    const blocksByPosition = new Map(observedBlocks.map(({ position: cell, reading }) => [blockPositionKeyOf(cell), reading] as const))
+    for (const destroyed of planned.destroyedBlocks) {
+      const cell = blockPosition(BlockAxis(destroyed.x), BlockAxis(destroyed.y), BlockAxis(destroyed.z))
+      const reading = blocksByPosition.get(blockPositionKeyOf(cell))
+      if (reading?._tag !== 'Block' || reading.block === AIR_BLOCK_ID) continue
       const key = blockPositionKeyOf(cell)
       if (blockEdits.has(key)) continue
       blockEdits.set(key, { position: cell, block: AIR_BLOCK_ID })

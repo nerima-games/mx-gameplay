@@ -291,6 +291,27 @@ describe('advanceWitherRuntime', () => {
       expect(result.state.skulls).toStrictEqual([])
     })
 
+    it('keeps the impact position for damage and moves the block center to the entry side', () => {
+      const { state } = launchedSkull()
+      const original = state.skulls[0]
+      if (original === undefined) throw new Error('expected a launched skull')
+      const skull = {
+        ...original,
+        position: positionAt(8.8, 64.5, 8.5),
+        descriptor: { ...original.descriptor, direction: positionAt(1, 0, 0) },
+      }
+      const result = advanceWitherRuntime({ ...state, skulls: [skull] }, 'overworld', positionAt(100, 64, 8), 0.1, () => true)
+      const explosion = result.explosions[0]
+      expect(explosion?.position.x).toBeGreaterThanOrEqual(9)
+      expect(explosion?.blockCenter).toStrictEqual(positionAt(8.5, 64.5, 8.5))
+    })
+
+    it('does not add a block center when the skull remains in the same cell', () => {
+      const { state, target } = launchedSkull()
+      const result = advanceWitherRuntime(state, 'overworld', target, 0, () => true)
+      expect(result.explosions[0]?.blockCenter).toBeUndefined()
+    })
+
     it('despawns without an explosion once it exceeds WITHER_SKULL_MAX_AGE_SECS', () => {
       const { state } = launchedSkull()
       // Aim the "advance" target far away so the skull's own flight never

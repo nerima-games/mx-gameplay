@@ -209,11 +209,13 @@ import {
 import { Brand, Effect, Equal, Result, Schema } from 'effect'
 import type { MobMovementReadFootprint, MobMovementWorldAdapter, MobMovementWorldFailure } from './mob-movement-world.js'
 import {
+  AIR_BLOCK_ID,
   BlockAxis,
   EntityIdSchema,
   EntityHealthPoints,
   PositionAxis,
   blockPosition,
+  blockPositionKeyOf,
   blockTypeOfId,
   position as kernelPosition,
   type Position,
@@ -241,6 +243,7 @@ import {
   type EntityRoster,
   type EntityStep,
   countOfKind,
+  planExplosion,
   spawnEntity,
   sweepRoster,
 } from '@nerima-games/mc-sim'
@@ -253,7 +256,7 @@ import type { BlockPosition } from '@nerima-games/mc-kernel'
 import { entityWorldBlockDataAt, type EntityWorldQueryFailure } from './entity-world-cell.js'
 import { drawRolls, nextRoll, type FrameRollFailure } from '../frame-rolls.js'
 import type { KnockbackDirection } from '../interactions/knockback.js'
-import { carveExplosionCrater } from '../interactions/explosion-crater.js'
+import { explosionBlockReader, explosionReadPositions } from '../interactions/blast-blocks.js'
 import type { BlockPositionKey, ExplosionExposure } from '@nerima-games/mc-kernel'
 import { CREEPER_FUSE_SECS, DORMANT_FUSE, stepCreeperFuse, type CreeperFuse, type CreeperSenses } from '../mob/creeper-fuse.js'
 import {
@@ -2641,15 +2644,12 @@ const NO_DISTURBANCES: ReadonlyArray<never> = []
  * and never be reached by the second, which is the same answer by luck rather
  * than by design.
  *
- * The crater runs AFTER the damage. Both orders are defensible and this one is
- * chosen because the damage sweep is over a roster and the crater is over a
- * store: doing the store work first would put ~123 writes between a mob's health
- * being read and being written, for no gain.
  */
 export const resolveBlasts = (
   roster: EntityManagerApi<MobBehaviour>,
   store: ChunkStoreApi,
   blasts: ReadonlyArray<Blast>,
+  tick?: SimulationTickValue,
 ): Effect.Effect<BlastResolution, BlockStateCodecFailure | LightQueueUnderflowError> =>
   Effect.gen(function* () {
     if (blasts.length === 0) {
@@ -2692,9 +2692,21 @@ export const resolveBlasts = (
 
     const disturbed: Array<BlockPositionKey> = []
     for (const blast of blasts) {
-      const center = cellOf(blast.at)
-      if (center !== undefined) {
-        disturbed.push(...(yield* carveExplosionCrater(store, center, blast.explosion.power)))
+      if (!Number.isFinite(blast.explosion.power) || blast.explosion.power <= 0 || blast.explosion.power > 64) continue
+      const positions = yield* Effect.result(explosionReadPositions(blast.at, blast.explosion.power))
+      if (Result.isFailure(positions)) continue
+      const observed = yield* Effect.forEach(positions.success, (cell) =>
+        Effect.map(store.getBlock(cell), (reading) => ({ position: cell, reading })))
+      const reader = explosionBlockReader(observed)
+      if (Result.isFailure(reader)) continue
+      let seed = Number(tick ?? 0)
+      for (const character of String(blast.source)) seed = Math.imul(seed ^ character.charCodeAt(0), 16_777_619)
+      const planned = planExplosion({ center: blast.at, radius: blast.explosion.power, seed, blocks: reader.success, entities: [] })
+      if (Result.isFailure(planned)) continue
+      for (const cell of planned.success.destroyedBlocks) {
+        const at = blockPosition(BlockAxis(cell.x), BlockAxis(cell.y), BlockAxis(cell.z))
+        const outcome = yield* store.setBlock(at, AIR_BLOCK_ID)
+        if (outcome._tag === 'Written') disturbed.push(blockPositionKeyOf(at))
       }
     }
 

@@ -530,9 +530,7 @@ kernel の `StageRegistration` に対してそのまま代入できる。
 | `explosionDamageAmount` / `explosionRadius` | 内部(可視) | `Result.Result<number, ExplosionInputFailure>`。成功値はダメージ量または半径で、半径は `power * 2` |
 | `Explosion` / `ExplosionSource` / `CREEPER_EXPLOSION_POWER` | 内部(可視) | 3。`Explosion` は**座標を持たない**（座標は mc-sim の事実で、ホストが既に持っている） |
 
-**爆発は 2 つの半径を持つ。** ダメージは `power * 2` = 6 ブロック、クレーターは `floor(power)` = 3 ブロック。
-クレーターは `interactions/` の爆発解決で実装済みである（`ChunkStoreApi` へ書き込み、
-`disturb` で周辺の更新を通知する。DN-GP-1 の責務境界を守る）。
+ダメージの距離は `power * 2`、ブロック破壊の到達範囲は mc-sim の光線計画で決まる。
 
 ### domain/mob/hostile-spawn.ts
 
@@ -815,16 +813,6 @@ gameplay stage の各経路は、採掘と収穫、アイテム使用の overflo
 ファイルヘッダに 4 行の表で書いてある。要点は `run` の文脈が kernel の `FrameServices`（今は `never`）であり、
 そこに乱数サービスを要求することは kernel に 1.0.0 で凍結したい別名を広げさせることになる、というものである。
 固定しているテスト: `` REGRESSION-PROOF BY SHAPE: nothing on the frame path reads a random number or a clock ``。
-
-### domain/interactions/explosion-crater.ts
-
-| export | 種別 | 備考 |
-| --- | --- | --- |
-| `craterRadius` / `craterCells` / `carveExplosionCrater` | 内部(可視) | **爆発の「もう一方の半径」**。ダメージは `power * 2` = 6、破壊は `floor(power)` = 3 |
-
-`explosion.ts` が「クレーターはここではない。`ChunkStoreApi` を持つ `interactions/` の隣であり、
-`disturb` に食わせなければ砂漠の下の爆発は砂を宙に残す」と書いた行き先そのものである。
-`Written` になったセルだけを返すので、**空中の爆発はキューに何も入れない**。
 
 ### domain/vehicle/rail-shape.ts（**レールのトポロジ。速度も名簿も持たない**）
 

@@ -108,7 +108,7 @@ const syncGameplayEntityOwner = (
   })
 
 describe('explosion crater scenario', () => {
-  it.effect('carves the powered radius, preserves bedrock, and leaves the next cell intact', () =>
+  it.effect('destroys the center while bedrock shields the blocks behind it', () =>
     Effect.gen(function* () {
       const { commit, roster, stages, store } = yield* makeCraterScenario()
       yield* roster.api.spawn({
@@ -123,7 +123,7 @@ describe('explosion crater scenario', () => {
 
       expect(yield* store.blockAt(creeperAt)).toBeUndefined()
       expect(yield* store.blockAt(resistantAt)).toBe(BEDROCK)
-      expect(yield* store.blockAt(boundaryAt)).toBeUndefined()
+      expect(yield* store.blockAt(boundaryAt)).toBe(STONE)
       expect(yield* store.blockAt(outsideAt)).toBe(STONE)
       const entitySnapshot = yield* commit.coordinator.snapshot(
         GAMEPLAY_ENTITIES_OWNER_ID,

@@ -30,23 +30,6 @@
  * blast" is always at least one point of damage rather than a rounding artefact.
  *
  * ---------------------------------------------------------------------------
- * TWO DIFFERENT RADII, with block destruction implemented by the crater stage
- * ---------------------------------------------------------------------------
- *
- * The reference has an explosion damage entities out to `power * 2` = 6 blocks
- * and destroy blocks out to `Math.floor(power)` = 3
- * (`packages/app/application/frame/stages/placement-geometry.ts:14-26`, a solid
- * Euclidean sphere set to AIR). Those are different numbers for the same event,
- * and whoever ports the crater must not reach for the one in this file.
- *
- * The crater is implemented in its own stage because it is a rule that WRITES
- * BLOCKS, so it belongs next to `../interactions/break-block.ts` with a
- * `ChunkStoreApi`, and it must feed `disturb` (`../falling-block`) or a blast
- * under a desert leaves the sand hanging — which is DN-GP-1's cascade, arriving
- * from a new direction. `apps/preview-mining-site` names it as missing rather
- * than this file half-doing it.
- *
- * ---------------------------------------------------------------------------
  * The cause is not optional (DN-GP-3)
  * ---------------------------------------------------------------------------
  *
@@ -107,9 +90,7 @@ export const TNT_EXPLOSION_POWER = 4
  * How far the blast reaches, for DAMAGE.
  *
  * `packages/entity/domain/explosion-resolution.ts:4`: `power * 2`. Six blocks
- * for a creeper — twice the three-block crater, and four times the three-block
- * ignition range, which is why backing out of ignition range is not the same as
- * being safe.
+ * for a creeper; block destruction uses mc-sim's ray reach.
  */
 export type ExplosionInputFailure = Readonly<{
   _tag: 'InvalidExplosionInput'
