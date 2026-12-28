@@ -69,6 +69,9 @@ import {
 import {
   DamageAmount,
   DamageCause,
+  ExplosionPower,
+  explosionBlockOf,
+  explosionBlockReach,
   EntityId,
   EntitySerial,
   PlayerServiceSnapshotSchema,
@@ -1551,9 +1554,10 @@ const resolveMobProjectileImpacts = (
 const explosionReadPositions = (
   center: Readonly<{ x: number; y: number; z: number }>,
 ): Effect.Effect<ReadonlyArray<BlockPosition>, unknown> => Effect.gen(function* () {
+  const reach = explosionBlockReach(ExplosionPower(TNT_EXPLOSION_POWER))
   const axisRange = (coordinate: number) => Effect.gen(function* () {
-    const first = BlockAxis.result(Math.floor(coordinate - TNT_EXPLOSION_POWER))
-    const last = BlockAxis.result(Math.floor(coordinate + TNT_EXPLOSION_POWER))
+    const first = BlockAxis.result(Math.floor(coordinate - reach))
+    const last = BlockAxis.result(Math.floor(coordinate + reach))
     if (Result.isFailure(first)) return yield* Effect.fail(first.failure)
     if (Result.isFailure(last)) return yield* Effect.fail(last.failure)
     const values: Array<BlockPosition['x']> = []
@@ -1586,21 +1590,19 @@ const explosionBlockReader = (
 ): Result.Result<ExplosionBlockReader, EntityWorldQueryFailure> => {
   const resolved = Result.all(blocks.map(({ position: cell, reading }) => reading._tag === 'Block'
     ? Result.map(
-        entityWorldBlockDataAt(cell, reading.block),
-        ({ properties }) => ({ cell, resistance: properties.blastResistance }),
+        Result.mapError(explosionBlockOf(reading.block, { blueSkull: false }), (failure): EntityWorldQueryFailure =>
+          failure._tag === 'ExplosionValidationFailure'
+            ? { _tag: 'EntityWorldUnregisteredBlockId', cell, blockId: reading.block }
+            : { _tag: 'EntityWorldRegistryFailure', cell, failure }),
+        (block) => ({ cell, block }),
       )
     : Result.succeed(undefined)))
   return Result.map(resolved, (entries) => {
     const byPosition = new Map<string, ExplosionBlock>()
     for (const entry of entries) {
       if (entry === undefined) continue
-      const { cell, resistance } = entry
-      byPosition.set(blockPositionKeyOf(cell), {
-        resistance: Number.isFinite(resistance)
-        ? Math.min(resistance, Number.MAX_SAFE_INTEGER)
-        : Number.MAX_SAFE_INTEGER,
-        destructible: Number.isFinite(resistance),
-      })
+      const { cell, block } = entry
+      byPosition.set(blockPositionKeyOf(cell), block)
     }
     return ({ x, y, z }) => byPosition.get(`${String(x)},${String(y)},${String(z)}`)
   })

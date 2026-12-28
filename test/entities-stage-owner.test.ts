@@ -5323,6 +5323,31 @@ describe('entities stage owner-backed MobSimulation', () => {
     expect(harness.tntCommits()).toBe(1)
   })
 
+  it('allows TNT rays to destroy dirt five cells from the center', async () => {
+    const target = blockPosition(BlockAxis(8), BlockAxis(59), BlockAxis(8))
+    const dirt = Option.getOrThrow(blockIdOf('dirt'))
+    let destroyed = 0
+    for (let seed = 1; seed <= 8; seed += 1) {
+      const harness = await Effect.runPromise(makeHarness({
+        entity: null,
+        block: { position: target, id: dirt },
+        tnt: {
+          tnts: [{
+            id: EntityId('test:tnt-reach'),
+            dimension: INITIAL_DIMENSION,
+            center: { x: 8.5, y: 64.0625, z: 8.5 },
+            state: { kind: 'primed', remainingFuseSecs: 0.01 },
+          }],
+        },
+      }))
+      await Effect.runPromise(Ref.set(harness.state.rollSeed, seed))
+      await harness.run(0.05 as DeltaTimeSecs)
+      expect(harness.tntCommits()).toBe(1)
+      if (await Effect.runPromise(harness.store.blockAt(target)) === undefined) destroyed += 1
+    }
+    expect(destroyed).toBeGreaterThan(0)
+  })
+
   it('detonates registered TNT through one service commit with entity, player, and block candidates', async () => {
     await fc.assert(
       fc.asyncProperty(fc.integer({ min: 1, max: 5 }), async (fuseTicks) => {
