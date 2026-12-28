@@ -1,6 +1,15 @@
 import { PositionAxis, position, type Position } from '@nerima-games/mc-kernel'
 import { Brand, Result } from 'effect'
 
+export const blockCenterFromHit = (
+  hit: Position,
+  normal: Position,
+): Result.Result<Position, Brand.BrandError> => Result.gen(function* () {
+  const axis = (value: number, direction: number) =>
+    PositionAxis.result(Math.floor(value - direction * 0.000001) + Math.sign(direction) + 0.5)
+  return position(yield* axis(hit.x, normal.x), yield* axis(hit.y, normal.y), yield* axis(hit.z, normal.z))
+})
+
 export const blockCenterBeforeEntry = (
   from: Position,
   to: Position,

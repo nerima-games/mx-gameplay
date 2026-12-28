@@ -90,7 +90,7 @@ import {
   type ProjectileHit,
 } from '@nerima-games/mc-sim'
 import type { ExplosionBlock, ExplosionBlockPosition, ExplosionBlockReader } from '@nerima-games/mc-sim'
-import { blockCenterBeforeEntry } from '../domain/interactions/blast-impact.js'
+import { blockCenterFromHit } from '../domain/interactions/blast-impact.js'
 import { explosionBlockReader, explosionReadPositions } from '../domain/interactions/blast-blocks.js'
 import { settleNetherPortals } from '../domain/interactions/portal-settlement.js'
 import { TNT_BLOCK_ID } from '../domain/interactions/ignite-tnt.js'
@@ -2830,8 +2830,7 @@ const runMobSimulation = (
   }
 
   const blockEdits = new Map<string, { readonly position: ReturnType<typeof blockPosition>; readonly block: BlockId }>()
-  const disturbedKeys: BlockPositionKey[] = []
-  const disturbedPositions: BlockPosition[] = []
+  const plannedDisturbances = new Map<BlockPositionKey, BlockPosition>()
   const caughtTntCells: BlockPosition[] = []
   const blastProjectiles = ghastImpacts.length === 0
     ? undefined
@@ -2847,10 +2846,7 @@ const runMobSimulation = (
       if (projectile?.state !== 'stuck' || projectile.hit.kind !== 'block') {
         return yield* Effect.fail({ _tag: 'MobProjectileImpactOutcomeUnavailable', projectileId: impact.id })
       }
-      const normal = projectile.hit.normal
-      const before = position(PositionAxis(center.x + normal.x * 0.000001), PositionAxis(center.y + normal.y * 0.000001), PositionAxis(center.z + normal.z * 0.000001))
-      const inside = position(PositionAxis(center.x - normal.x * 0.000001), PositionAxis(center.y - normal.y * 0.000001), PositionAxis(center.z - normal.z * 0.000001))
-      center = (yield* Effect.fromResult(blockCenterBeforeEntry(before, inside))) ?? center
+      center = yield* Effect.fromResult(blockCenterFromHit(center, projectile.hit.normal))
     }
     const positions = yield* explosionReadPositions(center, blastEvent.explosion.power)
     const observedBlocks = yield* Effect.forEach(positions, (cell) =>
@@ -2873,8 +2869,7 @@ const runMobSimulation = (
       const key = blockPositionKeyOf(cell)
       if (blockEdits.has(key)) continue
       blockEdits.set(key, { position: cell, block: AIR_BLOCK_ID })
-      disturbedKeys.push(key)
-      disturbedPositions.push(cell)
+      plannedDisturbances.set(key, cell)
       if (reading.block === TNT_BLOCK_ID) caughtTntCells.push(cell)
     }
   }
@@ -3014,6 +3009,7 @@ const runMobSimulation = (
       edits,
     })
   }
+  const disturbedPositions: BlockPosition[] = []
   if (changes.length > 0 || blockWrite !== undefined) {
     const request = {
       expectedRevision,
@@ -3021,8 +3017,13 @@ const runMobSimulation = (
       changes,
       ...(blockWrite === undefined ? {} : { blockWrite }),
     }
-    yield* commit.coordinator.commit(request)
+    const committed = yield* commit.coordinator.commit(request)
+    for (const change of committed.blockChanges) {
+      const cell = plannedDisturbances.get(blockPositionKeyOf(change.position))
+      if (cell !== undefined && change.after === AIR_BLOCK_ID) disturbedPositions.push(cell)
+    }
   }
+  const disturbedKeys = disturbedPositions.map(blockPositionKeyOf)
   const settlement = yield* Effect.result(settleNetherPortals(commit.coordinator, commit.playerStorageOwnerId, state.portalCandidates, dimension, disturbedPositions))
   if (Result.isFailure(settlement)) yield* recordGameplayStageFailure(state, { _tag: 'Failed', operation: 'WorldCommit', subject: 'Entities', error: settlement.failure })
   yield* Ref.update(state.pendingMobKnockbacks, (pending) => pending.slice(knockbacks.length))
