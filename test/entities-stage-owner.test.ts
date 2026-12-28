@@ -3528,6 +3528,40 @@ describe('entities stage owner-backed MobSimulation', () => {
     expect(repeated.state.vitals.healthPoints).toBe(after.state.vitals.healthPoints)
   })
 
+  it.each(['stone', 'cobblestone', 'dirt'] as const)(
+    'uses vanilla ghast resistance for adjacent %s', async (material) => {
+      const cell = blockPosition(BlockAxis(9), BlockAxis(64), BlockAxis(8))
+      const block = Option.getOrThrow(blockIdOf(material))
+      const harness = await Effect.runPromise(makeHarness({
+        entity: null, projectileService: true, block: { position: cell, id: block },
+      }))
+      await seedPendingMobProjectileImpact(harness.coordinator, {
+        kind: GHAST_KIND,
+        point: position(PositionAxis(8.8), PositionAxis(64.5), PositionAxis(8.5)),
+      })
+      await harness.run(makeDeltaTimeSecs(0.05))
+      expect(await Effect.runPromise(harness.store.blockAt(cell))).toBe(material === 'dirt' ? undefined : block)
+    },
+  )
+
+  it('keeps the second of two stone walls behind a creeper blast', async () => {
+    const wall = (x: number) => Array.from({ length: 169 }, (_, index) =>
+      blockPosition(BlockAxis(x), BlockAxis(58 + Math.floor(index / 13)), BlockAxis(2 + index % 13)))
+    const first = wall(9)
+    const second = wall(10)
+    const feetPosition = position(PositionAxis(8.5), PositionAxis(64), PositionAxis(8.5))
+    const harness = await Effect.runPromise(makeHarness({
+      entity: { ...creeperAt(8.5, 64), feetPosition, behaviour: { _tag: 'Lit', burnedSecs: 1.49 } },
+      playerPose: { ...INITIAL_PLAYER_POSE, feetPosition },
+      blocks: [...first, ...second].map((cell) => [cell, STONE] as const),
+    }))
+    await harness.run(makeDeltaTimeSecs(0.05))
+    const firstAfter = await Promise.all(first.map((cell) => Effect.runPromise(harness.store.blockAt(cell))))
+    const secondAfter = await Promise.all(second.map((cell) => Effect.runPromise(harness.store.blockAt(cell))))
+    expect(firstAfter).toContain(undefined)
+    expect(secondAfter.every((block) => block === STONE)).toBe(true)
+  })
+
   it('applies ghast blast damage by distance and removes seven sand blocks', async () => {
     const cells = Array.from({ length: 27 }, (_, index) => {
       const x = 7 + index % 3
