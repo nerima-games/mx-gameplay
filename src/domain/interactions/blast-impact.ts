@@ -14,28 +14,26 @@ export const blockCenterBeforeEntry = (
   from: Position,
   to: Position,
 ): Result.Result<Position | undefined, Brand.BrandError> => Result.gen(function* () {
-  const start = [from.x, from.y, from.z] as const
-  const end = [to.x, to.y, to.z] as const
-  const cells = end.map(Math.floor)
-  let enteringAxis = -1
+  const cells = { x: Math.floor(to.x), y: Math.floor(to.y), z: Math.floor(to.z) }
+  let enteringAxis: 'x' | 'y' | 'z' | undefined
   let latestEntry = -Infinity
-  for (let axis = 0; axis < 3; axis += 1) {
-    const first = start[axis]!
-    const last = end[axis]!
+  for (const axis of ['x', 'y', 'z'] as const) {
+    const first = from[axis]
+    const last = to[axis]
     if (Math.floor(first) === cells[axis]) continue
     const step = last > first ? 1 : -1
-    const boundary = cells[axis]! + (step < 0 ? 1 : 0)
+    const boundary = cells[axis] + (step < 0 ? 1 : 0)
     const entry = (boundary - first) / (last - first)
     if (entry > latestEntry) {
       latestEntry = entry
       enteringAxis = axis
     }
   }
-  if (enteringAxis < 0) return undefined
-  cells[enteringAxis] = cells[enteringAxis]! - (end[enteringAxis]! > start[enteringAxis]! ? 1 : -1)
+  if (enteringAxis === undefined) return undefined
+  cells[enteringAxis] -= to[enteringAxis] > from[enteringAxis] ? 1 : -1
   return position(
-    yield* PositionAxis.result(cells[0]! + 0.5),
-    yield* PositionAxis.result(cells[1]! + 0.5),
-    yield* PositionAxis.result(cells[2]! + 0.5),
+    yield* PositionAxis.result(cells.x + 0.5),
+    yield* PositionAxis.result(cells.y + 0.5),
+    yield* PositionAxis.result(cells.z + 0.5),
   )
 })
