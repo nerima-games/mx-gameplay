@@ -5280,6 +5280,49 @@ describe('entities stage owner-backed MobSimulation', () => {
     expect(localAfter).toStrictEqual(localBefore)
   })
 
+  it('reads TNT explosion air and blocks across the full ray reach', async () => {
+    const stone = blockPosition(BlockAxis(9), BlockAxis(64), BlockAxis(8))
+    const bedrock = blockPosition(BlockAxis(10), BlockAxis(64), BlockAxis(8))
+    const distant = blockPosition(BlockAxis(14), BlockAxis(64), BlockAxis(8))
+    const harness = await Effect.runPromise(makeHarness({
+      entity: null,
+      blocks: [[stone, STONE], [bedrock, Option.getOrThrow(blockIdOf('bedrock'))], [distant, STONE]],
+      tnt: {
+        tnts: [{
+          id: EntityId('test:tnt-reader'),
+          dimension: INITIAL_DIMENSION,
+          center: { x: 8, y: 64, z: 8 },
+          state: { kind: 'primed', remainingFuseSecs: 0.01 },
+        }],
+      },
+    }))
+    const service = harness.context.commit?.tntService
+    if (service === undefined) throw new Error('missing TNT service')
+    const advance = service.advance
+    const reads: unknown[] = []
+    vi.spyOn(service, 'advance').mockImplementation((request) => {
+      reads.push(
+        request.blocks({ x: 8, y: 64, z: 8 }),
+        request.blocks(stone),
+        request.blocks(bedrock),
+        request.blocks(distant),
+        request.blocks({ x: 0, y: 64, z: 8 }),
+      )
+      return advance(request)
+    })
+
+    await harness.run(0.05 as DeltaTimeSecs)
+
+    expect(reads).toStrictEqual([
+      { kind: 'air' },
+      { kind: 'block', resistance: 6, destructible: true },
+      { kind: 'block', resistance: 3_600_000, destructible: false },
+      { kind: 'block', resistance: 6, destructible: true },
+      undefined,
+    ])
+    expect(harness.tntCommits()).toBe(1)
+  })
+
   it('detonates registered TNT through one service commit with entity, player, and block candidates', async () => {
     await fc.assert(
       fc.asyncProperty(fc.integer({ min: 1, max: 5 }), async (fuseTicks) => {
