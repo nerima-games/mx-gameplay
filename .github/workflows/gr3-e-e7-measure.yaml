@@ -46,7 +46,7 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Overlay trial bot
         run: |
-          git archive "${{ matrix.ref }}" src/autopilot apps/progression-bot scripts/gr3-e-sections.mjs | tar -x
+          git archive "${{ matrix.ref }}" src/autopilot src/trial-autopilot apps/progression-bot apps/trial-bot scripts/gr3-e-sections.mjs | tar -x
       - name: Measure
         run: node scripts/gr3-e-sections.mjs traces only:${{ matrix.section }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -57,7 +57,7 @@ jobs:
           retention-days: 7
   full:
     needs: scenes
-    if: always()
+    if: ${{ always() && github.sha == '8188df4ca4ebe17a6e8c9ec41597336188d67d03' }}
     runs-on: ubuntu-latest
     timeout-minutes: 75
     strategy:
