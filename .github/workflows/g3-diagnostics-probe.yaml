@@ -1,0 +1,97 @@
+name: G3 diagnostics probe
+
+on:
+  push:
+    branches: [takeokunn-g3-diagnostics-probe]
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  parity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "26"
+          cache: pnpm
+      - name: Configure GitHub Packages authentication
+        run: pnpm config set --location=global //npm.pkg.github.com/:_authToken "$NODE_AUTH_TOKEN"
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - run: pnpm install --frozen-lockfile
+      - name: Measure without diagnostics
+        run: pnpm exec tsx apps/balance-simulation/g3.ts run --out probe-off --seed-start 0 --seeds 1 --jobs 2
+      - name: Measure with diagnostics
+        env:
+          G3_DIAGNOSTICS_DIR: diagnostics
+        run: pnpm exec tsx apps/balance-simulation/g3.ts run --out probe-on --seed-start 0 --seeds 1 --jobs 2
+      - name: Compare output, operations and dusk hashes
+        run: |
+          for policy in exposed shelter; do
+            jq -e '(.trial.status == "measured" or .trial.status == "dead") and (.outputSha256 | type == "string" and length == 64) and (.operationsSha256 | type == "string" and length == 64)' "probe-on/seeds/$policy/0.json" > /dev/null
+            jq -e '[.outputSha256, .operationsSha256, .trial.observation.shelterOrigin, .trial.observation.exposedOrigin]' "probe-off/seeds/$policy/0.json" > "$policy-off.json"
+            jq -e '[.outputSha256, .operationsSha256, .trial.observation.shelterOrigin, .trial.observation.exposedOrigin]' "probe-on/seeds/$policy/0.json" > "$policy-on.json"
+            diff -u "$policy-off.json" "$policy-on.json"
+            cat "$policy-on.json"
+            test -s "diagnostics/$policy-0.json"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: g3-diagnostics-parity
+          path: |
+            probe-off/
+            probe-on/
+            diagnostics/
+          if-no-files-found: warn
+
+  trial:
+    needs: parity
+    runs-on: ubuntu-latest
+    timeout-minutes: 140
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        seed-start: [0, 4, 8, 12, 16]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "26"
+          cache: pnpm
+      - name: Configure GitHub Packages authentication
+        run: pnpm config set --location=global //npm.pkg.github.com/:_authToken "$NODE_AUTH_TOKEN"
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - run: pnpm install --frozen-lockfile
+      - name: Measure four seeds with both policies
+        env:
+          G3_DIAGNOSTICS_DIR: diagnostics
+        run: pnpm exec tsx apps/balance-simulation/g3.ts run --out trial-output --seed-start ${{ matrix.seed-start }} --seeds 4 --jobs 2
+      - name: Check diagnostic coverage
+        run: |
+          for offset in 0 1 2 3; do
+            seed=$((${{ matrix.seed-start }} + offset))
+            for policy in exposed shelter; do
+              jq -e --argjson seed "$seed" --arg policy "$policy" '.seed == $seed and .policy == $policy and (.stages | type == "array") and (.walks | type == "array")' "diagnostics/$policy-$seed.json" > /dev/null
+            done
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: g3-diagnostics-twenty-${{ matrix.seed-start }}
+          path: |
+            trial-output/
+            diagnostics/
+          if-no-files-found: warn
