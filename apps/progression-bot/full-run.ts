@@ -20,8 +20,7 @@ import { GoalStageId } from '../../src/domain/goal-catalog.js'
 import type { HeadlessRuntime } from '../../src/headless/runtime.js'
 import { GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../../src/stages/gameplay-owner-registrations.js'
 import { countBlows } from './blows.js'
-import { makeBotSession, runProgressionBot, type BotOptions, type BotSession } from './main.js'
-import type { OperationRecord } from '../../scripts/balance/progression.js'
+import { makeBotSession, runProgressionBot, type BotSession } from './main.js'
 import { CREEPER_DISTANCE } from './walk.js'
 
 export type RunElement = GoalStageId | 'first-night' | 'stock-meat' | 'stock-nether-meat' | 'pack' | 'fetch-water' | 'iron-armor' | 'spare-swords' | 'eyes' | 'leave-nether'
@@ -228,8 +227,6 @@ export type FullRunOptions = Readonly<{
   stopAtNightFork?: true
   onMemory?: (memory: AutopilotMemory) => void
   onNightFork?: (memory: AutopilotMemory) => Effect.Effect<void, unknown>
-  onOperation?: BotOptions['onOperation']
-  onShelterOperations?: (operations: ReadonlyArray<OperationRecord>) => void
 }>
 
 class NightFork {
@@ -352,7 +349,7 @@ export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi
       interrupt = isDanger(found) ? answers.includes(found) ? undefined : found : everything || eats && found === 'eat' ? found : undefined
       health = observation.vitals.healthPoints
       return interrupt !== undefined
-    }, { memory: exploring ? next : plain, session, distant: true, onAction: (current) => { forkMemory = current; options.onMemory?.(current) }, ...(options.onOperation === undefined ? {} : { onOperation: options.onOperation }), ...(chore === undefined ? {} : { decide: chore }) })
+    }, { memory: exploring ? next : plain, session, distant: true, onAction: (current) => { forkMemory = current; options.onMemory?.(current) }, ...(chore === undefined ? {} : { decide: chore }) })
     // Without the layer, what was learnt before is kept as it was.
     memory = exploring || exploration === undefined ? result.memory : { ...result.memory, exploration }
     return { result, interrupt, menaced, looked }
@@ -401,7 +398,6 @@ export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi
     // Nothing can be dug in open water, however far the shelter's own search for a column goes.
     if (swimming) yield* seeThrough({ start: stage('morning'), end: stage('morning') }, decideReturnTo(ashore))
     const built = yield* constructShelter(runtime, stores.forDimension('overworld'), { finishAfterDusk: true })
-    options.onShelterOperations?.(built.operations)
     if (built.status !== 'closed') return built.reason
     options.note?.({ type: 'shelter', tick: (yield* runtime.observe).tick, position: built.position })
     // The shelter picked up its own tool, so what was in hand is no longer known.

@@ -119,7 +119,7 @@ export const runShelterPolicy = (world: NightBranchWorld, finishAfterDusk = fals
     : night?.nightDeath ?? { status: 'unobserved', reason: 'night observation incomplete' }
   const hostileDamages = damagesAtDeath ?? (yield* damageCount(world, before))
   if (position === undefined) {
-    const death: Observation<boolean> = diedAtNight ? observedDeath : result.operations.some((operation) => operation.result === 'dead')
+    const death: Observation<boolean> = result.operations.some((operation) => operation.result === 'dead')
       ? { status: 'death', reason: 'player died while constructing shelter' }
       : { status: 'unmeasurable', reason: result.reason }
     return { death, ...(end === undefined ? {} : { nightEnd: end }), hostileDamages, operations }

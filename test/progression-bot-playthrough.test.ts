@@ -4,12 +4,13 @@ import { join } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { InterpolationFraction, RandomSeed, StackCount, blockIdOf, type BlockId } from '@nerima-games/mc-kernel'
 import { itemStack } from '@nerima-games/mc-sim'
-import { Effect, Option, Result } from 'effect'
+import { Effect, Option, Ref, Result } from 'effect'
 import { expect, it } from 'vitest'
 import { runPlaythrough } from '../apps/progression-bot/playthrough.js'
 import { parsePlaythroughArgs, supervisePlaythrough } from '../apps/progression-bot/entrypoints/run-playthrough.js'
-import { readPlaythroughs, savePlaythrough, type CodeIdentity, type PlaythroughResult, type RunMetrics } from '../scripts/balance/campaign.js'
+import { createPlaythroughPlan, readPlaythroughs, savePlaythrough, type CodeIdentity, type PlaythroughResult, type RunMetrics } from '../scripts/balance/campaign.js'
 import type { MobBehaviour } from '../src/domain/entities/mob-frame.js'
+import { GoalStageId } from '../src/domain/goal-catalog.js'
 import { makeInMemoryWorld } from '../src/domain/in-memory-world.js'
 import { makeHeadlessRuntime, type HeadlessRuntime } from '../src/headless/runtime.js'
 import { position } from './support/coordinate-fixtures.js'
@@ -65,6 +66,7 @@ it('saves an unfinished short playthrough for the campaign reader', async () => 
     expect(record.playthrough.outcome).toBe('TickLimit')
     expect(record.playthrough.position.dimension).toBe('overworld')
     expect(operations.playthrough.length).toBeGreaterThan(0)
+    expect(operations.playthrough.map((operation: { tick: number }) => operation.tick)).toEqual([...new Set(operations.playthrough.map((operation: { tick: number }) => operation.tick))].sort((a, b) => Number(a) - Number(b)))
     expect((await readPlaythroughs(directory, code))[0]).toEqual(record)
     const before = await readFile(join(directory, 'runs', '1.json'))
     await Effect.runPromise(runPlaythrough(directory, 1, code, open))
@@ -73,6 +75,82 @@ it('saves an unfinished short playthrough for the campaign reader', async () => 
     await writeFile(join(directory, 'runs', '1.json'), '{}')
     await expect(Effect.runPromise(runPlaythrough(directory, 1, code, open))).rejects.toThrow('corrupt playthrough record')
     expect(await readFile(join(directory, 'runs', '1.operations.json.gz'))).toEqual(operationsBefore)
+    await writeFile(join(directory, 'runs', '1.json'), '{')
+    await expect(Effect.runPromise(runPlaythrough(directory, 1, code, open))).rejects.toThrow('seed 1: invalid JSON')
+    expect(await readFile(join(directory, 'runs', '1.operations.json.gz'))).toEqual(operationsBefore)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+it('creates a plan once and preserves the existing file', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'bot-plan-'))
+  try {
+    const plan = { schemaVersion: 1 as const, seeds: Array.from({ length: 20 }, (_, index) => index + 1), maxTicks: 100, code, executor: 'test', command: 'test', environment: { timeoutMs: 10 }, createdAt: 'now' }
+    await createPlaythroughPlan(directory, plan)
+    const before = await readFile(join(directory, 'playthroughs.json'))
+    await expect(createPlaythroughPlan(directory, plan)).rejects.toMatchObject({ code: 'EEXIST' })
+    expect(await readFile(join(directory, 'playthroughs.json'))).toEqual(before)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+it('saves a timeout when the elapsed limit is exceeded at a tick', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'bot-timeout-'))
+  const slowOpen = (seed: number) => Effect.gen(function* () {
+    const world = yield* open(seed)
+    yield* Effect.promise(() => new Promise<void>((done) => setTimeout(done, 10)))
+    return world
+  })
+  try {
+    await writeFile(join(directory, 'playthroughs.json'), JSON.stringify({ schemaVersion: 1, seeds: Array.from({ length: 20 }, (_, index) => index + 1), maxTicks: 20, code, environment: { timeoutMs: 1 } }))
+    await Effect.runPromise(runPlaythrough(directory, 1, code, slowOpen))
+    const saved = JSON.parse(await readFile(join(directory, 'runs', '1.json'), 'utf8'))
+    expect(saved.playthrough.outcome).toBe('Timeout')
+    expect(saved.trial.complete).toBe(false)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+it('records an event stage at the tick where it is reached', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'bot-stage-'))
+  const openWithEvent = (seed: number) => Effect.gen(function* () {
+    const world = yield* open(seed)
+    const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
+      yield* world.runtime.tick(input)
+      if ((yield* world.runtime.observe).tick === 1) yield* Ref.update(world.runtime.state.goalProgress, (progress) => ({ ...progress, 'goal.3': new Set([GoalStageId('cook-meat')]) }))
+    })
+    return { ...world, runtime: Object.create(world.runtime, { tick: { value: tick, enumerable: true } }) as HeadlessRuntime }
+  })
+  try {
+    await writeFile(join(directory, 'playthroughs.json'), JSON.stringify({ schemaVersion: 1, seeds: Array.from({ length: 20 }, (_, index) => index + 1), maxTicks: 3, code }))
+    await Effect.runPromise(runPlaythrough(directory, 1, code, openWithEvent))
+    const saved = JSON.parse(await readFile(join(directory, 'runs', '1.json'), 'utf8'))
+    expect(saved.playthrough.stages).toContainEqual({ stage: 'cook-meat', tick: 1 })
+    expect(saved.playthrough.tick).toBeGreaterThan(1)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+it('records death as an incomplete playthrough', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'bot-death-'))
+  const openWithDeath = (seed: number) => Effect.gen(function* () {
+    const world = yield* open(seed)
+    const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
+      yield* world.runtime.tick(input)
+      yield* world.runtime.state.survivalHunger.damage({ amount: 20, cause: 'generic' })
+    })
+    return { ...world, runtime: Object.create(world.runtime, { tick: { value: tick, enumerable: true } }) as HeadlessRuntime }
+  })
+  try {
+    await writeFile(join(directory, 'playthroughs.json'), JSON.stringify({ schemaVersion: 1, seeds: Array.from({ length: 20 }, (_, index) => index + 1), maxTicks: 10, code }))
+    await Effect.runPromise(runPlaythrough(directory, 1, code, openWithDeath))
+    const saved = JSON.parse(await readFile(join(directory, 'runs', '1.json'), 'utf8'))
+    expect(saved.playthrough.outcome).toBe('Died')
+    expect(saved.trial.complete).toBe(false)
   } finally {
     await rm(directory, { recursive: true, force: true })
   }

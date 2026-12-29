@@ -1,19 +1,16 @@
-import { execFile, fork, type ChildProcess } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import { readFile, realpath } from 'node:fs/promises'
-import { arch, availableParallelism, loadavg, platform, release, totalmem } from 'node:os'
-import { join, resolve } from 'node:path'
-import { parseArgs, promisify } from 'node:util'
+import { fork, type ChildProcess } from 'node:child_process'
+import { loadavg, release, totalmem } from 'node:os'
+import { resolve } from 'node:path'
+import { parseArgs } from 'node:util'
 import { Effect } from 'effect'
-import { aggregateCampaign, assertCampaignCode, openCampaign, runCampaign, saveRun, type CodeIdentity, type Job, type Policy } from './campaign.js'
+import { aggregateCampaign, assertCampaignCode, openCampaign, runCampaign, saveRun, type Job, type Policy } from './campaign.js'
+import { readCodeIdentity } from './code-identity.js'
 import { measurePolicySeed, type SeedRunner } from './policy-run.js'
 
 const usage = `Usage:
   g3.ts run --out <directory> --seed-start <n> --seeds <n> [--jobs <n>]   (jobs defaults to CPUSLOT_N; rerun to resume)
   g3.ts aggregate --out <directory> --run-id <mx-gameplay CI run id of the measured commit> [--bots-out <directory of the 20 playthroughs>]
 A saved timeout or failed run is a result and is never measured again; use a new --out to measure again.`
-
-const exec = promisify(execFile)
 
 const integer = (name: string, value: string | undefined): number => {
   if (value === undefined || !/^(0|[1-9][0-9]*)$/.test(value) || !Number.isSafeInteger(Number(value))) throw new Error(`${name} must be a nonnegative integer`)
@@ -23,33 +20,6 @@ const integer = (name: string, value: string | undefined): number => {
 const required = (name: string, value: string | undefined): string => {
   if (value === undefined) throw new Error(`missing ${name}`)
   return value
-}
-
-const readJson = async (path: string): Promise<{ version: string; dependencies?: Record<string, string> }> => JSON.parse(await readFile(path, 'utf8'))
-
-const readCommit = async (root: string): Promise<string> => {
-  const git = async (...args: ReadonlyArray<string>): Promise<string> => (await exec('git', ['-C', root, ...args])).stdout.trim()
-  // A jj workspace inside a bare repository has no work tree of its own; this fails there.
-  if (await realpath(await git('rev-parse', '--show-toplevel')) !== await realpath(root)) throw new Error('run from a git checkout of the measured commit')
-  if (await git('status', '--porcelain', '--untracked-files=no') !== '') throw new Error('the checkout has uncommitted changes')
-  return git('rev-parse', 'HEAD')
-}
-
-const readCodeIdentity = async (root: string): Promise<CodeIdentity> => {
-  const commit = await readCommit(root)
-  const manifest = await readJson(join(root, 'package.json'))
-  const dependencies = Object.fromEntries(await Promise.all(Object.keys(manifest.dependencies ?? {}).sort().map(
-    async (name) => [name, (await readJson(join(root, 'node_modules', name, 'package.json'))).version] as const,
-  )))
-  return {
-    commit, dependencies,
-    version: manifest.version,
-    lockfileSha256: createHash('sha256').update(await readFile(join(root, 'pnpm-lock.yaml'))).digest('hex'),
-    nodeVersion: process.version,
-    platform: platform(),
-    arch: arch(),
-    cpus: availableParallelism(),
-  }
 }
 
 const measure = async (root: string, out: string, { policy, seed }: Job, jobs: number, seedRunner: SeedRunner): Promise<void> => {
