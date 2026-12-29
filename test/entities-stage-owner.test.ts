@@ -645,6 +645,7 @@ const makeHarness = (options: Readonly<{
 const makeMobBlastHarness = async (
   extraBlocks: ReadonlyArray<readonly [ReturnType<typeof blockPosition>, BlockId]> = [],
   playerInvulnerable = false,
+  centerBlock: BlockId = STONE,
 ) => {
   const centre = blockPosition(BlockAxis(0), BlockAxis(64), BlockAxis(0))
   const creeper = {
@@ -660,7 +661,7 @@ const makeMobBlastHarness = async (
     entity: null,
     entities: [creeper, zombie],
     playerPose,
-    blocks: [[centre, STONE], ...extraBlocks],
+    blocks: [[centre, centerBlock], ...extraBlocks],
     playerInvulnerable,
   }))
   await Effect.runPromise(Ref.set(harness.state.rollSeed, 3))
@@ -3562,7 +3563,7 @@ describe('entities stage owner-backed MobSimulation', () => {
     expect(secondAfter.every((block) => block === STONE)).toBe(true)
   })
 
-  it('applies ghast blast damage by distance and removes seven sand blocks', async () => {
+  it('applies ghast blast damage by distance and removes eight sand blocks', async () => {
     const cells = Array.from({ length: 27 }, (_, index) => {
       const x = 7 + index % 3
       const y = 63 + Math.floor(index / 3) % 3
@@ -3581,7 +3582,7 @@ describe('entities stage owner-backed MobSimulation', () => {
     const sand = await Effect.runPromise(makeHarness({ entity: null, projectileService: true, blocks: cells }))
     await seedPendingMobProjectileImpact(sand.coordinator, { kind: GHAST_KIND, point: position(PositionAxis(8), PositionAxis(64), PositionAxis(8)) })
     await sand.run(makeDeltaTimeSecs(0.05))
-    expect(sand.lastRequest()?.blockWrite?.edits).toHaveLength(7)
+    expect(sand.lastRequest()?.blockWrite?.edits).toHaveLength(8)
   })
 
   it('retains a saved ghast impact when the projectile owner is unavailable', async () => {
@@ -5360,8 +5361,8 @@ describe('entities stage owner-backed MobSimulation', () => {
   it('allows TNT rays to destroy dirt five cells from the center', async () => {
     const target = blockPosition(BlockAxis(8), BlockAxis(59), BlockAxis(8))
     const dirt = Option.getOrThrow(blockIdOf('dirt'))
-    let destroyed = 0
-    for (let seed = 1; seed <= 8; seed += 1) {
+    const destroyed = await Promise.all(Array.from({ length: 8 }, async (_, index) => {
+      const seed = index + 1
       const harness = await Effect.runPromise(makeHarness({
         entity: null,
         block: { position: target, id: dirt },
@@ -5377,15 +5378,15 @@ describe('entities stage owner-backed MobSimulation', () => {
       await Effect.runPromise(Ref.set(harness.state.rollSeed, seed))
       await harness.run(0.05 as DeltaTimeSecs)
       expect(harness.tntCommits()).toBe(1)
-      if (await Effect.runPromise(harness.store.blockAt(target)) === undefined) destroyed += 1
-    }
-    expect(destroyed).toBeGreaterThan(0)
+      return await Effect.runPromise(harness.store.blockAt(target)) === undefined
+    }))
+    expect(destroyed.filter(Boolean)).not.toHaveLength(0)
   })
 
   it('detonates registered TNT through one service commit with entity, player, and block candidates', async () => {
     await fc.assert(
       fc.asyncProperty(fc.integer({ min: 1, max: 5 }), async (fuseTicks) => {
-        const centre = blockPosition(BlockAxis(0), BlockAxis(64), BlockAxis(0))
+        const centre = blockPosition(BlockAxis(0), BlockAxis(63), BlockAxis(0))
         const tntId = EntityId('test:tnt')
         const harness = await Effect.runPromise(makeHarness({
           entity: creeperAt(0, 64),
@@ -5454,7 +5455,7 @@ describe('entities stage owner-backed MobSimulation', () => {
           healthPoints: EntityHealthPoints(1),
           behaviour: initialBehaviourOfKind(COW_KIND),
         }],
-        block: { position: blockPosition(BlockAxis(0), BlockAxis(64), BlockAxis(0)), id: STONE },
+        block: { position: blockPosition(BlockAxis(0), BlockAxis(63), BlockAxis(0)), id: STONE },
         tntSources: { sources: [{ tntId, killCredit: 'player-triggered-tnt' }] },
         tnt: {
           tnts: [{
@@ -5630,7 +5631,7 @@ describe('entities stage owner-backed MobSimulation', () => {
     const firstId = EntityId('test:tnt-row')
     const harness = await Effect.runPromise(makeHarness({
       entity: null,
-      blocks: [[cellAt(6), tnt], [cellAt(8), tnt], [cellAt(10), STONE]],
+      blocks: [[cellAt(7), tnt], [cellAt(12), tnt], [cellAt(14), STONE]],
       tntSources: { sources: [{ tntId: firstId, killCredit: 'player-triggered-tnt' }] },
       tnt: {
         tnts: [{
@@ -5647,14 +5648,14 @@ describe('entities stage owner-backed MobSimulation', () => {
         harness.coordinator.snapshot(GAMEPLAY_TNT_SOURCES_OWNER_ID, GameplayTntSourcesSnapshotSchema),
         ({ state }) => state.sources,
       ),
-      blocks: Effect.all([6, 8, 10].map((x) => harness.store.blockAt(cellAt(x)))),
+      blocks: Effect.all([7, 12, 14].map((x) => harness.store.blockAt(cellAt(x)))),
     }))
 
     await harness.run(makeDeltaTimeSecs(0.05))
     const first = await read()
     expect(first.blocks).toStrictEqual([undefined, tnt, STONE])
     expect(first.tnts.map(({ state }) => state.kind)).toStrictEqual(['detonated', 'primed'])
-    expect(first.tnts[1]).toMatchObject({ dimension: INITIAL_DIMENSION, center: { x: 6.5, y: 64.5, z: 8.5 } })
+    expect(first.tnts[1]).toMatchObject({ dimension: INITIAL_DIMENSION, center: { x: 7.5, y: 64.5, z: 8.5 } })
     const caught = first.tnts[1]?.state
     const fuse = caught?.kind === 'primed' ? caught.remainingFuseSecs : Number.NaN
     expect(fuse).toBeGreaterThanOrEqual(0.5)
@@ -5701,7 +5702,7 @@ describe('entities stage owner-backed MobSimulation', () => {
 
   it('lights the TNT a creeper blast reaches in the same commit', async () => {
     const cell = blockPosition(BlockAxis(2), BlockAxis(64), BlockAxis(0))
-    const { harness } = await makeMobBlastHarness([[cell, Option.getOrThrow(blockIdOf('tnt'))]])
+    const { harness } = await makeMobBlastHarness([[cell, Option.getOrThrow(blockIdOf('tnt'))]], false, AIR_BLOCK_ID)
 
     await harness.run(makeDeltaTimeSecs(0.02))
 
@@ -5713,7 +5714,7 @@ describe('entities stage owner-backed MobSimulation', () => {
 
   it('only breaks the TNT a creeper blast reaches when no TNT owner is registered', async () => {
     const cell = blockPosition(BlockAxis(2), BlockAxis(64), BlockAxis(0))
-    const { harness } = await makeMobBlastHarness([[cell, Option.getOrThrow(blockIdOf('tnt'))]])
+    const { harness } = await makeMobBlastHarness([[cell, Option.getOrThrow(blockIdOf('tnt'))]], false, AIR_BLOCK_ID)
     const { tntOwnerId: _owner, tntService: _service, ...commit } = harness.context.commit!
 
     await Effect.runPromise(makeEntitiesStage({ ...harness.context, commit }).run(makeDeltaTimeSecs(0.02)).pipe(
@@ -6245,7 +6246,7 @@ describe('entities stage owner-backed MobSimulation', () => {
   })
 
   it('commits blast loot without XP when TNT has no player ignition credit', async () => {
-    const centre = blockPosition(BlockAxis(0), BlockAxis(64), BlockAxis(0))
+    const centre = blockPosition(BlockAxis(0), BlockAxis(63), BlockAxis(0))
     const tntId = EntityId('test:tnt-with-loot')
     const zombie = { ...zombieAt(1, 64), healthPoints: EntityHealthPoints(1) }
     const unknownMob = {
