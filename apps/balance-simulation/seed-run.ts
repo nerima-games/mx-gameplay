@@ -58,11 +58,11 @@ export const runBalanceSeed = (seed: number, policy: PolicyShard['policy'], onWa
   const walkTraces: unknown[] = []
   const searches: unknown[] = []
   const ironDecisions: unknown[] = []
-  type FallFrame = { tick: number; position: WalkTrace['position']; velocity: WalkTrace['velocity']; grounded: boolean }
+  type FallFrame = { tick: number; position: WalkTrace['position']; velocity: WalkTrace['velocity']; grounded: boolean; input: Parameters<HeadlessRuntime['tick']>[0] }
   const pendingFalls = new Set<FallFrame[]>()
-  const recordFalls = (frame: Effect.Success<HeadlessRuntime['observe']>) => {
+  const recordFalls = (frame: Effect.Success<HeadlessRuntime['observe']>, input: Parameters<HeadlessRuntime['tick']>[0]) => {
     for (const tail of pendingFalls) {
-      tail.push({ tick: frame.tick, position: frame.pose.feetPosition, velocity: frame.velocity, grounded: frame.grounded })
+      tail.push({ tick: frame.tick, position: frame.pose.feetPosition, velocity: frame.velocity, grounded: frame.grounded, input })
       if (frame.grounded) pendingFalls.delete(tail)
     }
   }
@@ -72,7 +72,7 @@ export const runBalanceSeed = (seed: number, policy: PolicyShard['policy'], onWa
     tick: { value: (input: Parameters<HeadlessRuntime['tick']>[0]) => Effect.gen(function* () {
       yield* watch.runtime.tick(input)
       const frame = yield* watch.runtime.observe
-      if (pendingFalls.size > 0) recordFalls(frame)
+      if (pendingFalls.size > 0) recordFalls(frame, input)
       const phase = Result.getOrThrow(dayPhase(timeOfDay(frame.time)))
       const hp = (yield* watch.runtime.state.survivalHunger.snapshot).vitals.healthPoints
       if (hp <= 0 || phase === 'dusk' || phase === 'night' || (sheepDeadline && frame.tick >= SHEEP_LIMIT)) {
@@ -176,7 +176,7 @@ export const runBalanceSeed = (seed: number, policy: PolicyShard['policy'], onWa
   const branchRuntime: HeadlessRuntime = deepDirectory === undefined || pendingFalls.size === 0 ? watch.runtime : Object.create(watch.runtime, {
     tick: { value: (input: Parameters<HeadlessRuntime['tick']>[0]) => Effect.gen(function* () {
       yield* watch.runtime.tick(input)
-      if (pendingFalls.size > 0) recordFalls(yield* watch.runtime.observe)
+      if (pendingFalls.size > 0) recordFalls(yield* watch.runtime.observe, input)
     }), enumerable: true },
   })
   const branch = survivedPrefix ? yield* (policy === 'shelter' ? runShelterPolicy({ runtime: branchRuntime, stores, store: world.chunkStore }) : runExposedPolicy({ runtime: branchRuntime, stores, store: world.chunkStore })) : undefined
