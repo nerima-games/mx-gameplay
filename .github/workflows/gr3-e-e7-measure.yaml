@@ -1,0 +1,96 @@
+name: GR3-e e7 measurement
+on:
+  push:
+    branches: [takeokunn-gr3-e-7-measure]
+permissions:
+  contents: read
+  packages: read
+jobs:
+  scenes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {ref: cbaa8685da9e880152215f5d14cf71a74fe522e6, section: 0, name: v10-6}
+          - {ref: cbaa8685da9e880152215f5d14cf71a74fe522e6, section: 1, name: v10-7}
+          - {ref: cbaa8685da9e880152215f5d14cf71a74fe522e6, section: 2, name: v10-8}
+          - {ref: cbaa8685da9e880152215f5d14cf71a74fe522e6, section: 3, name: v10-9}
+          - {ref: cbaa8685da9e880152215f5d14cf71a74fe522e6, section: 4, name: v10-10}
+          - {ref: cbaa8685da9e880152215f5d14cf71a74fe522e6, section: 5, name: v10-11}
+          - {ref: cbaa8685da9e880152215f5d14cf71a74fe522e6, section: 6, name: v10-12}
+          - {ref: ac888f1e129940ff1c71234f1852e8739bbc8296, section: 0, name: v11-1}
+          - {ref: ac888f1e129940ff1c71234f1852e8739bbc8296, section: 1, name: v11-2}
+          - {ref: ac888f1e129940ff1c71234f1852e8739bbc8296, section: 2, name: v11-6}
+          - {ref: ac888f1e129940ff1c71234f1852e8739bbc8296, section: 3, name: v11-7}
+          - {ref: ac888f1e129940ff1c71234f1852e8739bbc8296, section: 4, name: v11-8}
+          - {ref: ac888f1e129940ff1c71234f1852e8739bbc8296, section: 5, name: v11-9}
+          - {ref: ac888f1e129940ff1c71234f1852e8739bbc8296, section: 6, name: v11-10}
+          - {ref: ac888f1e129940ff1c71234f1852e8739bbc8296, section: 7, name: v11-12}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '26'
+          cache: pnpm
+      - name: Install
+        run: |
+          pnpm config set --location=global //npm.pkg.github.com/:_authToken "$NODE_AUTH_TOKEN"
+          pnpm install --frozen-lockfile
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Overlay trial bot
+        run: |
+          git archive "${{ matrix.ref }}" src/autopilot apps/progression-bot scripts/gr3-e-sections.mjs | tar -x
+      - name: Measure
+        run: node scripts/gr3-e-sections.mjs traces only:${{ matrix.section }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: scenes-${{ matrix.name }}
+          path: traces
+          retention-days: 7
+  full:
+    needs: scenes
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        copy: [1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '26'
+          cache: pnpm
+      - name: Install
+        run: |
+          pnpm config set --location=global //npm.pkg.github.com/:_authToken "$NODE_AUTH_TOKEN"
+          pnpm install --frozen-lockfile
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Measure
+        run: |
+          mkdir -p traces
+          set +e
+          timeout 3600 node node_modules/tsx/dist/cli.mjs apps/progression-bot/entrypoints/run-seed.ts --seed 206 --through return-portal --max-ticks 240000 > traces/out.txt 2>&1
+          status=$?
+          sha256sum traces/out.txt | tee traces/sha256.txt
+          echo "$status" > traces/exit-code.txt
+          exit "$status"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: full-${{ matrix.copy }}
+          path: traces
+          retention-days: 7
