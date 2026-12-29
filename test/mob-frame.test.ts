@@ -1606,6 +1606,16 @@ describe('experienceOfCasualties', () => {
 })
 
 describe('owner-snapshot roster plans', () => {
+  it('accumulates two blast hits on a surviving mob', () => {
+    const survivor = mobEntity('e:survivor', ENDERMAN_KIND, ENDERMAN_MAX_HEALTH, hostileMobSnapshot(STEADY_ENDERMAN), away(GRAZING_BLOCKS))
+    const damage = explosionDamageAmount(CREEPER_EXPLOSION_POWER, GRAZING_BLOCKS)
+    expect(damage).toBeGreaterThan(0)
+    expect(ENDERMAN_MAX_HEALTH - 2 * damage).toBeGreaterThan(0)
+    const resolution = planMobBlastRoster(mobRoster([survivor], 1), [CREEPER_BLAST, CREEPER_BLAST], SimulationTick(0))
+    expect(resolution.casualties).toStrictEqual([])
+    expect(resolution.roster.entities[0]?.healthPoints).toBe(ENDERMAN_MAX_HEALTH - 2 * damage)
+  })
+
   it.effect('a blast miss reuses the roster without producing a candidate damage value', () =>
     Effect.sync(() => {
       const outside = mobEntity('e:0', ZOMBIE_KIND, 20, undefined, away(OUT_OF_RANGE_BLOCKS))

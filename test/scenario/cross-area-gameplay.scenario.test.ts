@@ -246,8 +246,8 @@ describe('cross-area gameplay scenarios through gameplayStages', () => {
     Effect.gen(function* () {
       const blast = blockPosition(5, 64, 5)
       const blastBlock = blockPosition(4, 64, 5)
-      const sandAt = blockPosition(5, 67, 5)
-      const sandSupport = blockPosition(5, 66, 5)
+      const sandAt = blockPosition(5, 66, 5)
+      const sandSupport = blockPosition(5, 65, 5)
       const floor = blockPosition(5, 60, 5)
       const settledSand = blockPosition(5, 61, 5)
       const store = yield* makeTransactionalChunkStoreDouble(

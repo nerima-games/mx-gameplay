@@ -3606,6 +3606,20 @@ describe('entities stage owner-backed MobSimulation', () => {
     expect(pending.has(blockPositionKeyOf(obsidianAt))).toBe(false)
   })
 
+  it('writes destroyed blocks in y, z, x order through the entities stage', async () => {
+    const lower = blockPosition(BlockAxis(8), BlockAxis(63), BlockAxis(8))
+    const west = blockPosition(BlockAxis(7), BlockAxis(64), BlockAxis(8))
+    const dirt = Option.getOrThrow(blockIdOf('dirt'))
+    const feetPosition = position(PositionAxis(8.5), PositionAxis(64), PositionAxis(8.5))
+    const harness = await Effect.runPromise(makeHarness({
+      entity: { ...creeperAt(8.5, 64), feetPosition, behaviour: { _tag: 'Lit', burnedSecs: 1.49 } },
+      blocks: [[west, dirt], [lower, dirt]],
+      playerPose: { ...INITIAL_PLAYER_POSE, feetPosition },
+    }))
+    await harness.run(makeDeltaTimeSecs(0.05))
+    expect(harness.lastRequest()?.blockWrite?.edits.map(({ position: cell }) => cell)).toStrictEqual([lower, west])
+  })
+
   it('does not write or queue a block in an unloaded chunk after a creeper blast', async () => {
     const nearby = blockPosition(BlockAxis(15), BlockAxis(63), BlockAxis(8))
     const unloaded = blockPosition(BlockAxis(16), BlockAxis(64), BlockAxis(8))
@@ -5556,6 +5570,10 @@ describe('entities stage owner-backed MobSimulation', () => {
       }))
       await Effect.runPromise(Ref.set(harness.state.rollSeed, 133))
       await harness.run(0.05 as DeltaTimeSecs)
+      const tntAfter = await Effect.runPromise(harness.coordinator.snapshot(TNT_REPLICATED_OWNER_ID, TntServiceSnapshotSchema))
+      const rosterAfter = await Effect.runPromise(strictRoster(harness.coordinator))
+      expect(tntAfter.state.tnts[0]?.state.kind).toBe('detonated')
+      expect(rosterAfter.state.entities.some(({ id }) => id === cowId)).toBe(false)
       const { drops, experienceOrbs, seed } = await Effect.runPromise(Effect.all({
         drops: Ref.get(harness.state.mobDrops),
         experienceOrbs: harness.coordinator.snapshot(
@@ -5719,7 +5737,7 @@ describe('entities stage owner-backed MobSimulation', () => {
     const firstId = EntityId('test:tnt-row')
     const harness = await Effect.runPromise(makeHarness({
       entity: null,
-      blocks: [[cellAt(7), tnt], [cellAt(12), tnt], [cellAt(14), STONE]],
+      blocks: [[cellAt(7), tnt], [cellAt(11), tnt], [cellAt(13), STONE]],
       tntSources: { sources: [{ tntId: firstId, killCredit: 'player-triggered-tnt' }] },
       tnt: {
         tnts: [{
@@ -5736,7 +5754,7 @@ describe('entities stage owner-backed MobSimulation', () => {
         harness.coordinator.snapshot(GAMEPLAY_TNT_SOURCES_OWNER_ID, GameplayTntSourcesSnapshotSchema),
         ({ state }) => state.sources,
       ),
-      blocks: Effect.all([7, 12, 14].map((x) => harness.store.blockAt(cellAt(x)))),
+      blocks: Effect.all([7, 11, 13].map((x) => harness.store.blockAt(cellAt(x)))),
     }))
 
     await harness.run(makeDeltaTimeSecs(0.05))

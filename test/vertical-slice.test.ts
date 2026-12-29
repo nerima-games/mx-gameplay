@@ -1103,10 +1103,10 @@ const playerNear: Position = fixturePosition(3, 64, 5)
 
 /** In the crater (distance 1), and the creeper's floor. */
 const craterFloor: BlockPosition = fixtureBlockPosition(5, 63, 5)
-/** A stone ledge two blocks above the explosion, holding sand up. */
-const craterLedge: BlockPosition = fixtureBlockPosition(5, 66, 5)
+/** A stone ledge above the explosion, holding sand up. */
+const craterLedge: BlockPosition = fixtureBlockPosition(5, 65, 5)
 /** Sand above the ledge, shielded by the stone until the blast removes it. */
-const ledgeSand: BlockPosition = fixtureBlockPosition(5, 67, 5)
+const ledgeSand: BlockPosition = fixtureBlockPosition(5, 66, 5)
 
 /**
  * A candidate cell that `canHostileSpawnAt` says yes to.
@@ -1219,9 +1219,16 @@ describe('the mob slice, through the stage registration', () => {
         fixtureBlockPosition(index + 3, 63, 5),
         STONE,
       ] as const)
+      const sideFloor = Array.from({ length: 5 }, (_value, index) => [
+        fixtureBlockPosition(index + 3, 63, 6),
+        Option.getOrThrow(blockIdOf('bedrock')),
+      ] as const)
+      const sideBystander = fixturePosition(7, 64, 6)
+      const sidePlayer = fixturePosition(3, 64, 6)
       const { store, inventory, state, player, time, stages, commit } = yield* slice(
         world([
           ...movementFloor,
+          ...sideFloor,
           [craterLedge, STONE],
           [ledgeSand, SAND],
         ]),
@@ -1231,7 +1238,7 @@ describe('the mob slice, through the stage registration', () => {
       // ---- the player is far away, and two creepers are offered ------------
       yield* daylight(time)
       yield* movePlayerAndSyncOwner(player.api, commit.coordinator, playerFar)
-      yield* offerSpawns(state, [attemptAt(positionOfBlock(creeperAt)), attemptAt(bystanderAt)])
+      yield* offerSpawns(state, [attemptAt(positionOfBlock(creeperAt)), attemptAt(sideBystander)])
       yield* runFrame(stages, STRIDE)
 
       const spawnedRoster = yield* readGameplayEntityRoster(commit.coordinator)
@@ -1252,7 +1259,7 @@ describe('the mob slice, through the stage registration', () => {
       expect(yield* store.calls).toStrictEqual({ reads: 1, writes: 0, peeks: 0 })
 
       // ---- the player walks up ---------------------------------------------
-      yield* movePlayerAndSyncOwner(player.api, commit.coordinator, playerNear)
+      yield* movePlayerAndSyncOwner(player.api, commit.coordinator, sidePlayer)
       yield* runFrames(stages, 5, DeltaTimeSecs(1 / 20))
       expect((yield* Ref.get(state.entityStageFaults)).pending).toStrictEqual([])
 
@@ -1275,8 +1282,8 @@ describe('the mob slice, through the stage registration', () => {
       // The bystander is outside ignition range but SM3 closes the horizontal gap.
       expect(lit[1]).not.toBe(spawned[1])
       expect(lit[1]?.feetPosition.y).toBe(64)
-      expect(Math.hypot((lit[1]?.feetPosition.x ?? 7) - 3, (lit[1]?.feetPosition.z ?? 5) - 5)).toBeLessThan(4)
-      expect(Math.hypot((lit[1]?.feetPosition.x ?? 7) - 3, (lit[1]?.feetPosition.z ?? 5) - 5)).toBeGreaterThan(3)
+      expect(Math.hypot((lit[1]?.feetPosition.x ?? 7) - 3, (lit[1]?.feetPosition.z ?? 6) - 6)).toBeLessThan(4)
+      expect(Math.hypot((lit[1]?.feetPosition.x ?? 7) - 3, (lit[1]?.feetPosition.z ?? 6) - 6)).toBeGreaterThan(3)
 
       // ---- twenty more fixed ticks -----------------------------------------
       // 25 ticks is 1.25 seconds; another five ticks cross the 1.5-second fuse.
