@@ -77,23 +77,23 @@ const branch = (open: WorldOpener, seed: number, maxTicks: number, expectedOrigi
   return { summary, operations }
 })
 
-export const runPlaythrough = async (directory: string, seed: number, code: CodeIdentity, open: WorldOpener = openGeneratedWorld): Promise<void> => {
-  const plan = await readPlaythroughPlan(directory)
+export const runPlaythrough = (directory: string, seed: number, code: CodeIdentity, open: WorldOpener = openGeneratedWorld): Effect.Effect<void, unknown> => Effect.gen(function* () {
+  const plan = yield* Effect.tryPromise({ try: () => readPlaythroughPlan(directory), catch: (error: unknown) => error })
   if (!plan.seeds.includes(seed)) throw new Error(`seed ${seed} is not in playthroughs.json`)
   if (!Number.isSafeInteger(plan.maxTicks) || plan.maxTicks < 1) throw new Error('invalid maxTicks in playthroughs.json')
   for (const key of ['commit', 'version', 'lockfileSha256', 'dependencies', 'nodeVersion', 'platform', 'arch', 'cpus'] as const) {
     if (JSON.stringify(plan.code[key]) !== JSON.stringify(code[key])) throw new Error(`${key} differs from playthroughs.json`)
   }
-  if (await readPlaythrough(directory, seed, code) !== undefined) return
+  if ((yield* Effect.tryPromise({ try: () => readPlaythrough(directory, seed, code), catch: (error: unknown) => error })) !== undefined) return
   const startedAt = new Date().toISOString()
   const loadStart = loadavg()
-  const prefixResult = await Effect.runPromise(prefix(open, seed, plan.maxTicks))
+  const prefixResult = yield* prefix(open, seed, plan.maxTicks)
   const playOperations: OperationRecord[] = []
   const elements: Array<{ element: string; tick: number; unmet?: true }> = []
   const stages: Array<{ stage: string; tick: number }> = []
   const reached = new Set<string>()
   const playStart = performance.now()
-  const measured = await Effect.runPromise(Effect.gen(function* () {
+  const measured = yield* Effect.gen(function* () {
     const world = yield* open(seed)
     const watch = yield* makeGoalWatch(world.runtime)
     let previousNight = isNight((yield* world.runtime.observe).time)
@@ -128,7 +128,7 @@ export const runPlaythrough = async (directory: string, seed: number, code: Code
     }
     const position = (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)).state.pose.feetPosition
     return { end, frame, goals, nightEndTick, origin, position, health: (yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints, progress: yield* Ref.get(runtime.state.goalProgress) }
-  }))
+  })
   for (const stage of Object.values(measured.progress).flatMap((items) => [...(items ?? [])])) if (!reached.has(stage)) { reached.add(stage); stages.push({ stage, tick: measured.frame.tick }) }
   if (measured.end._tag === 'Forked') throw new Error('playthrough stopped at the branch point')
   if (measured.origin !== prefixResult.origin) throw new Error('playthrough does not match the night branch origin')
@@ -137,13 +137,13 @@ export const runPlaythrough = async (directory: string, seed: number, code: Code
   const failure = measured.end._tag === 'Finished' ? undefined : { element: measured.end._tag === 'GaveUp' ? measured.end.element : 'unknown', reason: measured.end._tag === 'GaveUp' || measured.end._tag === 'Failed' ? measured.end.reason : measured.end._tag }
   const missing: Observation<boolean> = { status: prefixResult.end._tag === 'Died' ? 'death' : 'exploration-failed', reason: `playthrough ended before the night branch: ${prefixResult.end._tag}` }
   const emptySummary: NightBranchSummary = { origin: prefixResult.origin, forkTick: prefixResult.tick, death: missing, hostileDamages: 0, durationMs: 0 }
-  const shelter = prefixResult.end._tag === 'Forked' ? await Effect.runPromise(branch(open, seed, plan.maxTicks, prefixResult.origin, 'shelter')) : { summary: emptySummary, operations: [] }
-  const exposed = prefixResult.end._tag === 'Forked' ? await Effect.runPromise(branch(open, seed, plan.maxTicks, prefixResult.origin, 'exposed')) : { summary: emptySummary, operations: [] }
+  const shelter = prefixResult.end._tag === 'Forked' ? yield* branch(open, seed, plan.maxTicks, prefixResult.origin, 'shelter') : { summary: emptySummary, operations: [] }
+  const exposed = prefixResult.end._tag === 'Forked' ? yield* branch(open, seed, plan.maxTicks, prefixResult.origin, 'exposed') : { summary: emptySummary, operations: [] }
   const result: PlaythroughResult = {
     trial: { seed, trialId: `bot-${seed}`, complete: outcome === 'Finished', ...measured.goals, nightEndTick: measured.nightEndTick, shelterDeath: shelter.summary.death, exposedDeath: exposed.summary.death, shelterOrigin: shelter.summary.origin, exposedOrigin: exposed.summary.origin, operations: [] },
     playthrough: { outcome, ...(failure === undefined ? {} : { failure }), forkOrigin: prefixResult.origin, tick: measured.frame.tick, health: measured.health, position: measured.position, elements, stages, durationMs: playDurationMs },
     branches: { shelter: shelter.summary, exposed: exposed.summary },
   }
   const operations: PlaythroughOperations = { playthrough: playOperations, shelter: shelter.operations, exposed: exposed.operations }
-  await savePlaythrough(directory, result, operations, code, { startedAt, finishedAt: new Date().toISOString(), durationMs: playDurationMs + shelter.summary.durationMs + exposed.summary.durationMs, maxRssBytes: process.resourceUsage().maxRSS * 1024, loadAverage: { start: loadStart, end: loadavg() }, jobs: 1 })
-}
+  yield* Effect.tryPromise({ try: () => savePlaythrough(directory, result, operations, code, { startedAt, finishedAt: new Date().toISOString(), durationMs: playDurationMs + shelter.summary.durationMs + exposed.summary.durationMs, maxRssBytes: process.resourceUsage().maxRSS * 1024, loadAverage: { start: loadStart, end: loadavg() }, jobs: 1 }), catch: (error: unknown) => error })
+})

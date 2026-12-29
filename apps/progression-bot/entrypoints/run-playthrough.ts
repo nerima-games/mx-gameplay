@@ -5,6 +5,7 @@ import { arch, availableParallelism, platform } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs, promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
+import { Effect } from 'effect'
 import { readPlaythrough, readPlaythroughPlan, type CodeIdentity } from '../../../scripts/balance/campaign.js'
 import { runPlaythrough } from '../playthrough.js'
 
@@ -65,7 +66,7 @@ const worker = (): void => {
   process.once('message', (value: unknown) => {
     if (typeof value !== 'object' || value === null || !('directory' in value) || typeof value.directory !== 'string' || !('seed' in value) || typeof value.seed !== 'number' || !Number.isSafeInteger(value.seed) || value.seed < 0) throw new Error('invalid worker job')
     const { directory, seed } = value
-    void identity(process.cwd()).then((code) => runPlaythrough(directory, seed, code)).then(
+    void identity(process.cwd()).then((code) => Effect.runPromise(runPlaythrough(directory, seed, code))).then(
       () => { completed = true; process.disconnect?.() },
       (error: unknown) => { completed = true; process.stderr.write(`${String(error)}\n`); process.exitCode = 1; process.disconnect?.() },
     )
