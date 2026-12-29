@@ -2859,9 +2859,8 @@ const runMobSimulation = (
     const blocksByPosition = new Map(observedBlocks.map(({ position: cell, reading }) => [blockPositionKeyOf(cell), reading] as const))
     for (const destroyed of planned.destroyedBlocks) {
       const cell = blockPosition(BlockAxis(destroyed.x), BlockAxis(destroyed.y), BlockAxis(destroyed.z))
-      const reading = blocksByPosition.get(blockPositionKeyOf(cell))
-      if (reading?._tag !== 'Block' || reading.block === AIR_BLOCK_ID) continue
       const key = blockPositionKeyOf(cell)
+      const reading = blocksByPosition.get(key) as Extract<(typeof observedBlocks)[number]['reading'], { _tag: 'Block' }>
       if (blockEdits.has(key)) continue
       blockEdits.set(key, { position: cell, block: AIR_BLOCK_ID })
       plannedDisturbances.set(key, cell)
