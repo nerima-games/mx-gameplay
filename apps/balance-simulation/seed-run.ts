@@ -67,7 +67,8 @@ export const runBalanceSeed = (seed: number, policy: PolicyShard['policy'], onWa
       if (frame.grounded) pendingFalls.delete(tail)
     }
   }
-  const visibleIron = (observation: AutopilotObservation) => [...observation.blocks, ...(observation.distant?.blocks ?? [])].filter((block) => String(Result.getOrUndefined(blockTypeOfId(block.block))).includes('iron_ore')).map((block) => block.position)
+  const ironPositions = (blocks: AutopilotObservation['blocks']) => blocks.filter((block) => String(Result.getOrUndefined(blockTypeOfId(block.block))).includes('iron_ore')).map((block) => block.position)
+  const visibleIron = (observation: AutopilotObservation) => [...ironPositions(observation.blocks), ...ironPositions(observation.distant?.blocks ?? [])]
   const reasons: Partial<Record<TimedGoal, string>> = {}
   const cut: HeadlessRuntime = Object.create(watch.runtime, {
     tick: { value: (input: Parameters<HeadlessRuntime['tick']>[0]) => Effect.gen(function* () {
@@ -115,7 +116,7 @@ export const runBalanceSeed = (seed: number, policy: PolicyShard['policy'], onWa
         ...(deepDirectory === undefined ? {} : {
           onWalkTrace: (trace: WalkTrace) => { pendingTrace?.frames.push(trace) },
           onSearchExhaustion: (event: import('../../src/autopilot/explore.js').SearchExhaustion) => { searches.push({ stage: name, reason: event.reason, tick: event.observation.tick, position: event.observation.pose.feetPosition, inventory: event.observation.storage.inventory.slots, visibleIron: visibleIron(event.observation), exploration: event.exploration }) },
-          onDecision: (intent: AutopilotIntent, observation: AutopilotObservation) => { if (name === 'smelt-iron') ironDecisions.push({ tick: observation.tick, position: observation.pose.feetPosition, intent, inventory: observation.storage.inventory.slots, visibleIron: visibleIron(observation) }) },
+          onDecision: (intent: AutopilotIntent, observation: AutopilotObservation) => { if (name === 'smelt-iron') ironDecisions.push({ tick: observation.tick, position: observation.pose.feetPosition, intent, inventory: observation.storage.inventory.slots, visibleIron: visibleIron(observation), nearIron: ironPositions(observation.blocks), distantIron: ironPositions(observation.distant?.blocks ?? []) }) },
         }),
         onWalk: ({ intent, outcome, tick, position, velocity, grounded, timeoutReason }) => {
           pendingWalk = undefined
