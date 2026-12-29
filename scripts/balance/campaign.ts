@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { appendFile, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { appendFile, lstat, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { gunzip, gzip } from 'node:zlib'
@@ -146,7 +146,7 @@ const codeKeys: ReadonlyArray<keyof CodeIdentity> = ['commit', 'version', 'lockf
 const differences = <K extends keyof CampaignIdentity>(keys: ReadonlyArray<K>, a: Pick<CampaignIdentity, K>, b: Pick<CampaignIdentity, K>): ReadonlyArray<K> =>
   keys.filter((key) => JSON.stringify(a[key]) !== JSON.stringify(b[key]))
 
-const assertSameCode = (expected: CodeIdentity, actual: CodeIdentity, expectedFile: string, subject: string): void => {
+export const assertSameCode = (expected: CodeIdentity, actual: CodeIdentity, expectedFile: string, subject: string): void => {
   const changed = differences(codeKeys, expected, actual)
   if (changed.length > 0) throw new Error(`${subject}: ${changed.join(', ')} differ from ${expectedFile}`)
 }
@@ -209,7 +209,7 @@ const inOrder = <A, B>(items: ReadonlyArray<A>, map: (item: A) => Promise<B>): P
     return done
   }), Promise.resolve([]))
 
-const readPlaythroughPlan = async (directory: string): Promise<PlaythroughPlan> => {
+export const readPlaythroughPlan = async (directory: string): Promise<PlaythroughPlan> => {
   const text = await readOptional(join(directory, 'playthroughs.json'))
   if (text === undefined) throw new Error('no playthroughs.json in the playthrough directory')
   const plan: PlaythroughPlan = JSON.parse(text)
@@ -219,9 +219,32 @@ const readPlaythroughPlan = async (directory: string): Promise<PlaythroughPlan> 
   return plan
 }
 
+export const createPlaythroughPlan = async (directory: string, plan: PlaythroughPlan): Promise<void> => {
+  if (plan.seeds.length !== PLAYTHROUGH_COUNT || new Set(plan.seeds).size !== PLAYTHROUGH_COUNT || !plan.seeds.every((seed) => Number.isSafeInteger(seed) && seed >= 0)) throw new Error(`playthroughs.json requires ${PLAYTHROUGH_COUNT} distinct seeds`)
+  if (!Number.isSafeInteger(plan.maxTicks) || plan.maxTicks < 1) throw new Error('invalid maxTicks')
+  const timeoutMs = plan.environment['timeoutMs']
+  if (timeoutMs !== undefined && (typeof timeoutMs !== 'number' || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1)) throw new Error('invalid timeoutMs')
+  await mkdir(directory, { recursive: true })
+  await writeFile(join(directory, 'playthroughs.json'), `${JSON.stringify(plan, null, 2)}\n`, { flag: 'wx' })
+}
+
+const parsePlaythrough = (text: string, seed: number): PlaythroughRecord => {
+  try { return JSON.parse(text) } catch { throw new Error(`corrupt playthrough record: seed ${seed}: invalid JSON`) }
+}
+
 // Durations are left out, so measuring a seed again gives the same hash.
 const playthroughSha256 = ({ trial, playthrough, branches }: PlaythroughResult): string =>
   sha256(JSON.stringify({ trial, playthrough, branches }, (key, value: unknown) => key === 'durationMs' ? undefined : value))
+
+const readPlaythroughText = async (directory: string, seed: number): Promise<string | undefined> => {
+  const path = playthroughPath(directory, seed)
+  const text = await readOptional(path)
+  if (text === undefined && await lstat(path).then(() => true, (error: unknown) => {
+    if (record(error) && error['code'] === 'ENOENT') return false
+    throw error
+  })) throw new Error(`cannot read playthrough record: seed ${seed}`)
+  return text
+}
 
 /** The record is written last, so its presence means the playthrough is saved in full. */
 export const savePlaythrough = async (directory: string, result: PlaythroughResult, operations: PlaythroughOperations, identity: CodeIdentity, metrics: RunMetrics): Promise<void> => {
@@ -232,6 +255,15 @@ export const savePlaythrough = async (directory: string, result: PlaythroughResu
   const content = JSON.stringify(operations)
   const { playthrough, branches } = result
   const saved: PlaythroughResult = { trial: { ...result.trial, operations: [] }, playthrough, branches }
+  const existing = await readPlaythroughText(directory, seed)
+  if (existing !== undefined) {
+    const value = parsePlaythrough(existing, seed)
+    const defect = playthroughDefect(value, seed)
+    if (defect !== undefined) throw new Error(`corrupt playthrough record: seed ${seed}: ${defect}`)
+    assertSameCode(plan.code, value.code, 'playthroughs.json', `playthrough seed ${seed} was measured with other code`)
+    await readCompressed(playthroughOperationsPath(directory, seed), value.operationsSha256, `playthrough seed ${seed}`)
+    if (value.outputSha256 !== playthroughSha256(saved)) throw new Error(`playthrough seed ${seed} already has a different result`)
+  }
   await writeAtomically(playthroughOperationsPath(directory, seed), await compress(content))
   const value: PlaythroughRecord = {
     schemaVersion: 1, seed, ...saved,
@@ -251,22 +283,28 @@ const playthroughDefect = (value: PlaythroughRecord, seed: number): string | und
   return undefined
 }
 
+export const readPlaythrough = async (directory: string, seed: number, code: CodeIdentity): Promise<PlaythroughRecord | undefined> => {
+  const text = await readPlaythroughText(directory, seed)
+  if (text === undefined) return undefined
+  const value = parsePlaythrough(text, seed)
+  const defect = playthroughDefect(value, seed)
+  if (defect !== undefined) throw new Error(`corrupt playthrough record: seed ${seed}: ${defect}`)
+  assertSameCode(code, value.code, 'campaign.json', `playthrough seed ${seed} was measured with other code`)
+  await readCompressed(playthroughOperationsPath(directory, seed), value.operationsSha256, `playthrough seed ${seed}`)
+  return value
+}
+
 /** Reads the 20 planned playthroughs in plan order. Throws unless all are saved, intact and measured from `code`. */
 export const readPlaythroughs = async (directory: string, code: CodeIdentity): Promise<ReadonlyArray<PlaythroughRecord>> => {
   const plan = await readPlaythroughPlan(directory)
   assertSameCode(code, plan.code, 'campaign.json', 'playthroughs.json was written for other code')
   const missing: number[] = []
   const loaded = await inOrder(plan.seeds, async (seed) => {
-    const text = await readOptional(playthroughPath(directory, seed))
-    if (text === undefined) {
+    const value = await readPlaythrough(directory, seed, code)
+    if (value === undefined) {
       missing.push(seed)
       return []
     }
-    const value: PlaythroughRecord = JSON.parse(text)
-    const defect = playthroughDefect(value, seed)
-    if (defect !== undefined) throw new Error(`corrupt playthrough record: seed ${seed}: ${defect}`)
-    assertSameCode(code, value.code, 'campaign.json', `playthrough seed ${seed} was measured with other code`)
-    await readCompressed(playthroughOperationsPath(directory, seed), value.operationsSha256, `playthrough seed ${seed}`)
     return [value]
   })
   if (missing.length > 0) throw new Error(`${missing.length} playthroughs are not saved yet, first: seed ${missing[0]}`)
