@@ -748,15 +748,15 @@ kernel が literal を**足す**分にはこちらが stale になるだけで�
 | `MobBehaviour` | **契約** | mc-sim の `S` を gameplay の entity behaviour union で具体化する型。ホストは `EntityManagerLayer` の型引数に使うため名前で import する（§2-3） |
 | `repairMobBehaviour` | **契約** | mc-sim の `BehaviourRepair`。ロード経路が委譲する。kind ごとの shape を検査し、省略された旧フィールドだけを明示的な移行で補う。不正な保存値は `MobBehaviourRepairFault` で表す（§2-3） |
 | `MobBehaviourRepairFault` / `isMobBehaviourRepairFault` | **契約** | `repairMobBehaviour` が返す型付き fault と、その判定関数 |
-| `EndermanFlinch` / `STEADY_ENDERMAN` / `STRUCK_ENDERMAN` | 内部(可視) | 「直前に殴られたか」だけを持つ 2 タグの union。フィールドが無いので save が壊せる数値も無い。`resolveBlasts` が立て、次の `sweepMobs` が**決定に関わらず消費する**（殴打は 1 フレームのもの） |
+| `EndermanFlinch` / `STEADY_ENDERMAN` / `STRUCK_ENDERMAN` | 内部(可視) | 「直前に殴られたか」だけを持つ 2 タグの union。爆風によるダメージで立ち、次の `sweepMobs` が**決定に関わらず消費する**（殴打は 1 フレームのもの） |
 | `CREEPER_KIND` / `ENDERMAN_KIND` | 内部(可視) | 本リポジトリが `EntityKind` を名指しする場所。mob spawn search が `MobSpawnAttempt.kind` を通して hostile kind を選び、上限は hostile kind の roster 全体に適用する。host からの `spawn` も利用できる |
 | `CREEPER_MAX_HEALTH` / `MAX_HOSTILE_COUNT` | 内部(可視) | kind ごとの定数はルール層のもの（mc-sim §7-6）。`MAX_HOSTILE_COUNT` は `hostile-spawn.ts` が「mc-sim と一緒に到着する」と書いていた数 |
 | `ENDERMAN_TELEPORT_ROLLS` | 内部(可視) | テレポート 1 回が引くロール数（16 試行 × 2）。**当たった試行数ではなく固定の予算を引く**ので、種の進み方は「テレポートしたか」だけに依存する |
 | `MobSweep` | 内部(可視) | `sweepMobs` の戻り値。`{ blasts, attacks, teleports, faults, seed }` を持ち、個体ごとのルール失敗を `faults` で返す |
-| `sweepMobs` / `resolveBlasts` / `applySpawnAttempts` | 内部(可視) | 1 フレーム＝ 2 sweep（ルールと爆風）＋ 候補ごとの spawn。ルールの選択は **behaviour のタグ**、その保証は **kind** ——両方要る。ルールの無い Mob は**共有された 1 個の `EntityStep`** を受け取る |
+| `sweepMobs` / `applySpawnAttempts` | 内部(可視) | ルールの選択は **behaviour のタグ**、その保証は **kind**。ルールの無い Mob は**共有された 1 個の `EntityStep`** を受け取る |
 | `rollCasualtyDrops` / `rollSelfDestructDrops` / `rollDropsOfKind` / `dropRulesOfKind` / `dropRollsNeeded` | 内部(可視) | ドロップ表は kind → ルールの表。自爆が何も落とさないのは**ルールに訊いた結果**であって stage の仮定ではない |
 | `distanceBetween` / `cellOf` | 内部(可視) | 測定。`Position`（連続）から `BlockPosition`（セル）へは `Math.floor` であって `Math.round` ではない |
-| `Blast` / `MobCasualty` / `MobFrameSenses` / `BlastResolution` / `CasualtyDrops` / `MobSpawnAttempt` / `MobSpawnOutcome` | 内部(可視) | |
+| `Blast` / `MobCasualty` / `MobFrameSenses` / `CasualtyDrops` / `MobSpawnAttempt` / `MobSpawnOutcome` | 内部(可視) | |
 
 `Blast` が位置を持つのは、`domain/mob/explosion.ts` の `Explosion` が**意図的に持たない**からである
 ——「座標はホストの事実」であり、ここがそのホストである。

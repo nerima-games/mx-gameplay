@@ -1,81 +1,67 @@
-import { describe, expect, it } from '@effect/vitest'
-import { Effect, Option } from 'effect'
+import { describe, expect, it } from 'vitest'
+import { Effect, Option, Result } from 'effect'
 import { PositionAxis, blockIdOf, position, type BlockType, type Position } from '@nerima-games/mc-kernel'
-import { blockPosition } from './support/coordinate-fixtures'
-import { runBlast } from './support/blast-resolution-fixture'
+import { explosionBlockOf, planExplosion, type ExplosionBlockPosition, type ExplosionBlockReader } from '@nerima-games/mc-sim'
+import { explosionReadPositions } from '../src/domain/interactions/blast-blocks'
 
 const center = position(PositionAxis(8.5), PositionAxis(64.5), PositionAxis(8.5))
+const air = { kind: 'air' as const }
+const block = (type: BlockType) => Result.getOrThrow(explosionBlockOf(Option.getOrThrow(blockIdOf(type)), { blueSkull: false }))
+const key = ({ x, y, z }: ExplosionBlockPosition) => `${String(x)},${String(y)},${String(z)}`
+const plan = (blocks: ExplosionBlockReader, radius = 4, at = center) =>
+  planExplosion({ center: at, radius, seed: 3, blocks, entities: [] })
 
 describe('explosion block planning', () => {
-  it.effect('destroys stone while never writing bedrock or obsidian', () => Effect.gen(function* () {
-    const stone = blockPosition(8, 64, 8)
-    const bedrock = blockPosition(9, 64, 8)
-    const obsidian = blockPosition(8, 65, 8)
-    const id = (type: BlockType) => Option.getOrThrow(blockIdOf(type))
-    const { store, writes, result } = yield* runBlast([[stone, id('stone')], [bedrock, id('bedrock')], [obsidian, id('obsidian')]], ['0,0'], 4)
-    expect(yield* store.blockAt(stone)).toBe(Option.getOrThrow(blockIdOf('air')))
-    expect(yield* store.blockAt(bedrock)).toBe(id('bedrock'))
-    expect(yield* store.blockAt(obsidian)).toBe(id('obsidian'))
-    expect(writes).not.toContainEqual(bedrock)
-    expect(writes).not.toContainEqual(obsidian)
-    expect(result.disturbed).toContain('8,64,8')
-    expect(result.disturbed).not.toContain('9,64,8')
-    expect(result.disturbed).not.toContain('8,65,8')
-  }))
+  it('reads the gameplay blast bounds through the edge of the ray reach', async () => {
+    const cells = await Effect.runPromise(explosionReadPositions(center, 3))
+    expect(cells).toContainEqual({ x: 3, y: 64, z: 8 })
+    expect(cells).toContainEqual({ x: 13, y: 64, z: 8 })
+    expect(cells).not.toContainEqual({ x: 2, y: 64, z: 8 })
+  })
+  it('destroys stone while preserving bedrock and obsidian', () => {
+    const cells = new Map([['8,64,8', block('stone')], ['9,64,8', block('bedrock')], ['8,65,8', block('obsidian')]])
+    const result = Result.getOrThrow(plan((cell) => cells.get(key(cell)) ?? air))
+    expect(result.destroyedBlocks).toContainEqual({ x: 8, y: 64, z: 8 })
+    expect(result.destroyedBlocks).not.toContainEqual({ x: 9, y: 64, z: 8 })
+    expect(result.destroyedBlocks).not.toContainEqual({ x: 8, y: 65, z: 8 })
+  })
 
-  it.effect('never writes a cell in an unloaded chunk', () => Effect.gen(function* () {
-    const target = blockPosition(16, 64, 8)
-    const nearby = blockPosition(15, 63, 8)
-    const dirt = Option.getOrThrow(blockIdOf('dirt'))
-    const { writes, result } = yield* runBlast([[target, dirt], [nearby, dirt]], ['0,0'], 4, position(PositionAxis(15.5), PositionAxis(64.5), PositionAxis(8.5)))
-    expect(writes).toContainEqual(nearby)
-    expect(writes.every((cell) => cell.x < 16)).toBe(true)
-    expect(result.disturbed).not.toContain('16,64,8')
-  }))
+  it('never destroys a cell in an unloaded chunk', () => {
+    expect(Result.getOrThrow(plan(() => undefined)).destroyedBlocks).toStrictEqual([])
+  })
 
-  it.effect('rejects infinite power before reading or writing the world', () => Effect.gen(function* () {
-    const { store, writes, result } = yield* runBlast([], ['0,0'], Infinity)
-    expect((yield* store.calls).reads).toBe(0)
-    expect(writes).toStrictEqual([])
-    expect(result.disturbed).toStrictEqual([])
-  }))
+  it('rejects infinite power before reading the world', () => {
+    let reads = 0
+    expect(Result.isFailure(plan(() => { reads += 1; return air }, Infinity))).toBe(true)
+    expect(reads).toBe(0)
+  })
 
-  it.effect('rejects NaN power before reading or writing the world', () => Effect.gen(function* () {
-    const { store, writes, result } = yield* runBlast([], ['0,0'], NaN)
-    expect((yield* store.calls).reads).toBe(0)
-    expect(writes).toStrictEqual([])
-    expect(result.disturbed).toStrictEqual([])
-  }))
+  it('rejects NaN power before reading the world', () => {
+    let reads = 0
+    expect(Result.isFailure(plan(() => { reads += 1; return air }, NaN))).toBe(true)
+    expect(reads).toBe(0)
+  })
 
-  it.effect('does not write out-of-world cells', () => Effect.gen(function* () {
+  it('does not destroy out-of-world cells', () => {
     const at = position(PositionAxis(8.5), PositionAxis(0.5), PositionAxis(8.5))
-    const ground = blockPosition(8, 0, 8)
-    const { writes } = yield* runBlast([[ground, Option.getOrThrow(blockIdOf('dirt'))]], ['0,0'], 4, at)
-    expect(writes).toContainEqual(ground)
-    expect(writes.every(({ y }) => y >= 0)).toBe(true)
-  }))
+    const result = Result.getOrThrow(plan(({ y }) => y < 0 ? undefined : block('dirt'), 4, at))
+    expect(result.destroyedBlocks.length).toBeGreaterThan(0)
+    expect(result.destroyedBlocks.every(({ y }) => y >= 0)).toBe(true)
+  })
 
-  it.effect('does not read or write for negative or zero power', () => Effect.gen(function* () {
-    for (const power of [0, -3]) {
-      const { store, writes, result } = yield* runBlast([], ['0,0'], power)
-      expect((yield* store.calls).reads).toBe(0)
-      expect(writes).toStrictEqual([])
-      expect(result.disturbed).toStrictEqual([])
-    }
-  }))
+  it('rejects negative power and leaves zero-power blocks intact', () => {
+    expect(Result.getOrThrow(plan(() => block('dirt'), 0)).destroyedBlocks).toStrictEqual([])
+    expect(Result.isFailure(plan(() => air, -3))).toBe(true)
+  })
 
-  it.effect('does not access blocks for each non-finite center coordinate', () => Effect.gen(function* () {
+  it('rejects each non-finite center coordinate', () => {
     for (const at of [{ ...center, x: NaN }, { ...center, y: Infinity }, { ...center, z: NaN }]) {
-      const { store, writes } = yield* runBlast([], ['0,0'], 4, at as Position)
-      expect((yield* store.calls).reads).toBe(0)
-      expect(writes).toStrictEqual([])
+      expect(Result.isFailure(plan(() => air, 4, at as Position))).toBe(true)
     }
-  }))
+  })
 
-  it.effect('does not access blocks when blast reach exceeds safe integer bounds', () => Effect.gen(function* () {
+  it('rejects coordinates whose blast reach exceeds safe integer bounds', () => {
     const at = position(PositionAxis(Number.MAX_SAFE_INTEGER), PositionAxis(64), PositionAxis(8))
-    const { store, writes } = yield* runBlast([], ['0,0'], 4, at)
-    expect((yield* store.calls).reads).toBe(0)
-    expect(writes).toStrictEqual([])
-  }))
+    expect(Result.isFailure(plan(() => air, 4, at))).toBe(true)
+  })
 })

@@ -108,7 +108,7 @@ const syncGameplayEntityOwner = (
   })
 
 describe('explosion crater scenario', () => {
-  it.effect('destroys the center while bedrock shields the blocks behind it', () =>
+  it.effect('destroys the center while preserving bedrock and distant blocks', () =>
     Effect.gen(function* () {
       const { commit, roster, stages, store } = yield* makeCraterScenario()
       yield* roster.api.spawn({

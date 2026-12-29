@@ -2842,10 +2842,9 @@ const runMobSimulation = (
     let center = blastEvent.at
     if (impact?.hit.kind === 'block') {
       const projectile = blastProjectiles?.state.projectiles.find(({ id }) => id === impact.id)?.projectile
-      if (projectile?.state !== 'stuck' || projectile.hit.kind !== 'block') {
-        return yield* Effect.fail({ _tag: 'MobProjectileImpactOutcomeUnavailable', projectileId: impact.id })
+      if (projectile?.state === 'stuck' && projectile.hit.kind === 'block') {
+        center = yield* Effect.fromResult(blockCenterFromHit(center, projectile.hit.normal))
       }
-      center = yield* Effect.fromResult(blockCenterFromHit(center, projectile.hit.normal))
     }
     const positions = yield* explosionReadPositions(center, blastEvent.explosion.power)
     const observedBlocks = yield* Effect.forEach(positions, (cell) =>

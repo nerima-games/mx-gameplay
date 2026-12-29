@@ -106,10 +106,8 @@
  * adding it needed no change in mc-sim at all — which is the claim
  * `@nerima-games/mc-sim`'s header makes for the parameter's existence.
  *
- * IT IS A FRAME LATE, AND DELIBERATELY. The only blow this repository can measure
- * is a blast, and a blast is resolved in `resolveBlasts` — AFTER `sweepMobs`, for
- * the reason that function's header gives (one pass over the roster for every
- * blast in the frame, not one pass per blast). So an enderman caught in an
+ * IT IS A FRAME LATE, AND DELIBERATELY. A blast is resolved after `sweepMobs`.
+ * An enderman caught in an
  * explosion is marked `Struck` on the frame it is hurt and answers on the next.
  * The alternative is a third sweep between the two, which is the shape the
  * 「ONE sweep and not three」 paragraph above refuses; one frame at 20 Hz is 50 ms,
@@ -209,13 +207,11 @@ import {
 import { Brand, Effect, Equal, Result, Schema } from 'effect'
 import type { MobMovementReadFootprint, MobMovementWorldAdapter, MobMovementWorldFailure } from './mob-movement-world.js'
 import {
-  AIR_BLOCK_ID,
   BlockAxis,
   EntityIdSchema,
   EntityHealthPoints,
   PositionAxis,
   blockPosition,
-  blockPositionKeyOf,
   blockTypeOfId,
   position as kernelPosition,
   type Position,
@@ -243,21 +239,17 @@ import {
   type EntityRoster,
   type EntityStep,
   countOfKind,
-  planExplosion,
   spawnEntity,
   sweepRoster,
 } from '@nerima-games/mc-sim'
 import type {
-  BlockStateCodecFailure,
   ChunkStoreApi,
-  LightQueueUnderflowError,
 } from '@nerima-games/mc-worldgen'
 import type { BlockPosition } from '@nerima-games/mc-kernel'
 import { entityWorldBlockDataAt, type EntityWorldQueryFailure } from './entity-world-cell.js'
 import { drawRolls, nextRoll, type FrameRollFailure } from '../frame-rolls.js'
 import type { KnockbackDirection } from '../interactions/knockback.js'
-import { explosionBlockReader, explosionReadPositions } from '../interactions/blast-blocks.js'
-import type { BlockPositionKey, ExplosionExposure } from '@nerima-games/mc-kernel'
+import type { ExplosionExposure } from '@nerima-games/mc-kernel'
 import { CREEPER_FUSE_SECS, DORMANT_FUSE, stepCreeperFuse, type CreeperFuse, type CreeperSenses } from '../mob/creeper-fuse.js'
 import {
   ENDERMAN_TELEPORT_ATTEMPTS,
@@ -390,7 +382,7 @@ export type EndermanFlinch =
   /**
    * A blow landed after its last step and has not been answered yet.
    *
-   * Set by `resolveBlasts` and cleared by the very next `sweepMobs`, whatever the
+   * Set by blast damage and cleared by the very next `sweepMobs`, whatever the
    * urge decides. See the module header on why it is a frame late and why it is
    * spent rather than kept.
    */
@@ -2622,96 +2614,7 @@ const resolveEndermanTeleportProbeDestinations = (
 // Resolving a blast
 // ---------------------------------------------------------------------------
 
-export type BlastResolution = {
-  /** Mobs the blast killed. Their drops are rolled outside the sweep, where the seed lives. */
-  readonly casualties: ReadonlyArray<MobCasualty>
-  /** Cells the crater emptied, for `disturb`. Empty when nothing was destroyed. */
-  readonly disturbed: ReadonlyArray<BlockPositionKey>
-  readonly faults: ReadonlyArray<MobRosterDamageFault>
-}
-
 const NO_CASUALTIES: ReadonlyArray<never> = []
-const NO_DISTURBANCES: ReadonlyArray<never> = []
-
-/**
- * Turn blasts into damage and into a crater.
- *
- * ONE sweep for every blast, not one sweep per blast: 「an explosion damages every
- * entity in a radius, which is one pass, not N atomic updates」 is mc-sim's own
- * argument for why `sweep` is the only write path, and two creepers going off in
- * the same frame is the case that makes it matter — a mob standing between them
- * takes both blows, and taking them in two passes would let it die to the first
- * and never be reached by the second, which is the same answer by luck rather
- * than by design.
- *
- */
-export const resolveBlasts = (
-  roster: EntityManagerApi<MobBehaviour>,
-  store: ChunkStoreApi,
-  blasts: ReadonlyArray<Blast>,
-  tick?: SimulationTickValue,
-): Effect.Effect<BlastResolution, BlockStateCodecFailure | LightQueueUnderflowError> =>
-  Effect.gen(function* () {
-    if (blasts.length === 0) {
-      return { casualties: NO_CASUALTIES, disturbed: NO_DISTURBANCES, faults: [] }
-    }
-
-    const faults: MobRosterDamageFault[] = []
-    const casualties = yield* roster.sweep<MobCasualty>((entity) => {
-      if (entity.kind === DROPPED_ITEM_KIND && isDroppedItemBehaviour(entity.behaviour)) {
-        return IGNORED
-      }
-
-      const result = damageFrom(blasts, entity)
-      if (Result.isFailure(result)) {
-        faults.push({ _tag: 'MobRosterDamageFault', entityId: entity.id, failure: result.failure })
-        return IGNORED
-      }
-      const vitals = result.success
-
-      if (vitals === undefined) {
-        return IGNORED
-      }
-
-      if (isDead(vitals)) {
-        return {
-          transition: DESPAWNED,
-          emit: mobCasualty(entity, undefined),
-        }
-      }
-
-      return {
-        transition: changed({
-          feetPosition: entity.feetPosition,
-          healthPoints: EntityHealthPoints(vitals.healthPoints),
-          behaviour: bruise(entity.behaviour, entity.kind),
-        }),
-        emit: undefined,
-      }
-    })
-
-    const disturbed: Array<BlockPositionKey> = []
-    for (const blast of blasts) {
-      if (!Number.isFinite(blast.explosion.power) || blast.explosion.power <= 0 || blast.explosion.power > 64) continue
-      const positions = yield* Effect.result(explosionReadPositions(blast.at, blast.explosion.power))
-      if (Result.isFailure(positions)) continue
-      const observed = yield* Effect.forEach(positions.success, (cell) =>
-        Effect.map(store.getBlock(cell), (reading) => ({ position: cell, reading })))
-      const reader = explosionBlockReader(observed)
-      if (Result.isFailure(reader)) continue
-      let seed = Number(tick ?? 0)
-      for (const character of String(blast.source)) seed = Math.imul(seed + character.charCodeAt(0), 16_777_619)
-      const planned = planExplosion({ center: blast.at, radius: blast.explosion.power, seed, blocks: reader.success, entities: [] })
-      if (Result.isFailure(planned)) continue
-      for (const cell of planned.success.destroyedBlocks) {
-        const at = blockPosition(BlockAxis(cell.x), BlockAxis(cell.y), BlockAxis(cell.z))
-        const outcome = yield* store.setBlock(at, AIR_BLOCK_ID)
-        if (outcome._tag === 'Written') disturbed.push(blockPositionKeyOf(at))
-      }
-    }
-
-    return { casualties, disturbed, faults }
-  })
 
 export type MobBlastRosterResolution = Readonly<{
   roster: MobRoster
@@ -3046,7 +2949,7 @@ export const planMobDamageRoster = (
 /**
  * Turn bow hits into damage.
  *
- * `resolveBlasts`' sibling, and deliberately the same shape: ONE sweep for every
+ * ONE sweep for every
  * hit rather than one sweep per hit, because `sweep` is mc-sim's only write path
  * and two arrows reaching one mob in a frame must both land — the second would
  * otherwise be applied to a mob the first had already removed.
@@ -3060,24 +2963,7 @@ export const planMobDamageRoster = (
  * does not, which is why this function takes no `ChunkStoreApi` and why it is much
  * the shorter of the two.
  *
- * ---------------------------------------------------------------------------
- * IT ARMS THE ENDERMAN'S FLINCH, AND THAT PARAGRAPH IS NOW OUT OF DATE
- * ---------------------------------------------------------------------------
- *
- * `resolveBlasts` carries a long note ending 「melee belongs in a `domain/combat/`
- * that does not exist [...] and A PROJECTILE HAS NO PRODUCER. A blast is the one
- * hit the frame both delivers and knows about, so it is the one that arms the
- * flinch」.
- *
- * The bow is that producer. It is not a projectile in the sense that sentence
- * assumed — nothing flies (`../interactions/draw-bow.ts`'s header) — but it is
- * exactly the thing the sentence was waiting for: a hit this frame delivers and
- * knows about, from a weapon rather than from an explosion. So `bruise` is applied
- * here too, and an enderman shot with a bow can now teleport away from it, which
- * is `../mob/enderman-teleport.ts`'s `damaged` branch reached for the second time
- * and the first time from a weapon.
- *
- * Melee is still absent and still for that note's reason.
+ * A bow hit also applies `bruise`, so an enderman can teleport on the next frame.
  */
 export const resolveBowHits = (
   roster: EntityManagerApi<MobBehaviour>,

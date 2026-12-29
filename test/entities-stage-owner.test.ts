@@ -710,6 +710,7 @@ const seedPendingMobProjectileImpact = async (
     readonly projectileId?: string
     readonly entityId?: ReturnType<typeof EntityId>
     readonly point?: ReturnType<typeof position>
+    readonly hitKind?: 'block' | 'entity'
   }> = {},
 ) => {
   const snapshot = await Effect.runPromise(strictRoster(coordinator))
@@ -728,11 +729,9 @@ const seedPendingMobProjectileImpact = async (
       id: projectileId,
       source: EntityId(impact.kind === BLAZE_KIND ? 'test:blaze' : 'test:skeleton'),
       kind: impact.kind ?? SKELETON_KIND,
-      hit: {
-        kind: 'entity',
-        entityId: impact.entityId ?? EntityId('mx-gameplay:player-avatar'),
-        point,
-      },
+      hit: impact.hitKind === 'block'
+        ? { kind: 'block', point }
+        : { kind: 'entity', entityId: impact.entityId ?? EntityId('mx-gameplay:player-avatar'), point },
     }],
   })
   await Effect.runPromise(coordinator.commit({
@@ -3529,6 +3528,25 @@ describe('entities stage owner-backed MobSimulation', () => {
     expect(repeated.state.vitals.healthPoints).toBe(after.state.vitals.healthPoints)
   })
 
+  it.each(['absent', 'flying'] as const)('resolves a saved ghast block impact with a %s projectile record', async (state) => {
+    const cell = blockPosition(BlockAxis(8), BlockAxis(64), BlockAxis(8))
+    const harness = await Effect.runPromise(makeHarness({ entity: null, projectileService: true,
+      block: { position: cell, id: Option.getOrThrow(blockIdOf('dirt')) } }))
+    const id = await seedPendingMobProjectileImpact(harness.coordinator, {
+      kind: GHAST_KIND, hitKind: 'block', point: position(PositionAxis(8.5), PositionAxis(64.5), PositionAxis(8.5)),
+    })
+    if (state === 'flying') {
+      await seedFlyingMobProjectile(harness.coordinator, String(id), position(PositionAxis(8.5), PositionAxis(64.5), PositionAxis(8.5)), { x: 1, y: 0, z: 0 })
+    }
+    await harness.run(makeDeltaTimeSecs(0.05))
+    expect((await Effect.runPromise(strictRoster(harness.coordinator))).state.pendingMobProjectileImpacts ?? [])
+      .not.toContainEqual(expect.objectContaining({ id }))
+    expect(await Effect.runPromise(harness.store.blockAt(cell))).toBeUndefined()
+    await harness.run(makeDeltaTimeSecs(0.05))
+    expect((await Effect.runPromise(strictRoster(harness.coordinator))).state.pendingMobProjectileImpacts ?? [])
+      .not.toContainEqual(expect.objectContaining({ id }))
+  })
+
   it.each(['stone', 'cobblestone', 'dirt'] as const)(
     'uses vanilla ghast resistance for adjacent %s', async (material) => {
       const cell = blockPosition(BlockAxis(9), BlockAxis(64), BlockAxis(8))
@@ -3561,6 +3579,65 @@ describe('entities stage owner-backed MobSimulation', () => {
     const secondAfter = await Promise.all(second.map((cell) => Effect.runPromise(harness.store.blockAt(cell))))
     expect(firstAfter).toContain(undefined)
     expect(secondAfter.every((block) => block === STONE)).toBe(true)
+  })
+
+  it('never writes resistant blocks or queues them for falling after a creeper blast', async () => {
+    const bedrockAt = blockPosition(BlockAxis(9), BlockAxis(64), BlockAxis(8))
+    const obsidianAt = blockPosition(BlockAxis(8), BlockAxis(65), BlockAxis(8))
+    const dirtAt = blockPosition(BlockAxis(8), BlockAxis(63), BlockAxis(8))
+    const bedrock = Option.getOrThrow(blockIdOf('bedrock'))
+    const obsidian = Option.getOrThrow(blockIdOf('obsidian'))
+    const dirt = Option.getOrThrow(blockIdOf('dirt'))
+    const feetPosition = position(PositionAxis(8.5), PositionAxis(64), PositionAxis(8.5))
+    const harness = await Effect.runPromise(makeHarness({
+      entity: { ...creeperAt(8.5, 64), feetPosition, behaviour: { _tag: 'Lit', burnedSecs: 1.49 } },
+      blocks: [[bedrockAt, bedrock], [obsidianAt, obsidian], [dirtAt, dirt]],
+      playerPose: { ...INITIAL_PLAYER_POSE, feetPosition },
+    }))
+    await harness.run(makeDeltaTimeSecs(0.05))
+    expect(await Effect.runPromise(harness.store.blockAt(dirtAt))).toBeUndefined()
+    expect(await Effect.runPromise(harness.store.blockAt(bedrockAt))).toBe(bedrock)
+    expect(await Effect.runPromise(harness.store.blockAt(obsidianAt))).toBe(obsidian)
+    const edits = harness.lastRequest()?.blockWrite?.edits ?? []
+    expect(edits.map(({ position: cell }) => cell)).not.toContainEqual(bedrockAt)
+    expect(edits.map(({ position: cell }) => cell)).not.toContainEqual(obsidianAt)
+    const pending = (await Effect.runPromise(Ref.get(harness.state.fallingBlocks))).pending
+    expect(pending.has(blockPositionKeyOf(bedrockAt))).toBe(false)
+    expect(pending.has(blockPositionKeyOf(obsidianAt))).toBe(false)
+  })
+
+  it('does not write or queue a block in an unloaded chunk after a creeper blast', async () => {
+    const nearby = blockPosition(BlockAxis(15), BlockAxis(63), BlockAxis(8))
+    const unloaded = blockPosition(BlockAxis(16), BlockAxis(64), BlockAxis(8))
+    const dirt = Option.getOrThrow(blockIdOf('dirt'))
+    const feetPosition = position(PositionAxis(15.5), PositionAxis(64), PositionAxis(8.5))
+    const harness = await Effect.runPromise(makeHarness({
+      entity: { ...creeperAt(15.5, 64), feetPosition, behaviour: { _tag: 'Lit', burnedSecs: 1.49 } },
+      blocks: [[nearby, dirt], [unloaded, dirt]], loadedChunks: ['0,0'],
+      playerPose: { ...INITIAL_PLAYER_POSE, feetPosition },
+    }))
+    await harness.run(makeDeltaTimeSecs(0.05))
+    expect(await Effect.runPromise(harness.store.blockAt(nearby))).toBeUndefined()
+    expect((await Effect.runPromise(harness.store.api.getBlock(unloaded)))._tag).toBe('ChunkNotLoaded')
+    expect((harness.lastRequest()?.blockWrite?.edits ?? []).map(({ position: cell }) => cell)).not.toContainEqual(unloaded)
+    expect((await Effect.runPromise(Ref.get(harness.state.fallingBlocks))).pending.has(blockPositionKeyOf(unloaded))).toBe(false)
+  })
+
+  it('reaches dirt at distance three but not six across translated creeper blasts', async () => {
+    await fc.assert(fc.asyncProperty(fc.integer({ min: 4, max: 11 }), async (x) => {
+      const near = blockPosition(BlockAxis(x), BlockAxis(61), BlockAxis(8))
+      const far = blockPosition(BlockAxis(x), BlockAxis(58), BlockAxis(8))
+      const dirt = Option.getOrThrow(blockIdOf('dirt'))
+      const feetPosition = position(PositionAxis(x + 0.5), PositionAxis(64), PositionAxis(8.5))
+      const harness = await Effect.runPromise(makeHarness({
+        entity: { ...creeperAt(x + 0.5, 64), feetPosition, behaviour: { _tag: 'Lit', burnedSecs: 1.49 } },
+        blocks: [[near, dirt], [far, dirt]], playerPose: { ...INITIAL_PLAYER_POSE, feetPosition },
+      }))
+      await harness.run(makeDeltaTimeSecs(0.05))
+      expect(await Effect.runPromise(harness.store.blockAt(near))).toBeUndefined()
+      expect(await Effect.runPromise(harness.store.blockAt(far))).toBe(dirt)
+      expect((harness.lastRequest()?.blockWrite?.edits ?? []).map(({ position: cell }) => cell)).not.toContainEqual(far)
+    }), { numRuns: 8 })
   })
 
   it('applies ghast blast damage by distance and removes eight sand blocks', async () => {

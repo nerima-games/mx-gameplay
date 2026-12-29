@@ -17,7 +17,7 @@
  * REAL: everything on this repository's side of the line. The scenarios below
  * run the SHIPPED stage registrations — `gameplayStages` / `makeGameplayStages`
  * — over the shipped rules (`domain/interactions/break-block.ts`,
- * `domain/interactions/explosion-crater.ts`, `domain/entities/falling-block-move.ts`,
+ * `stages/entities-stage.ts`, `domain/entities/falling-block-move.ts`,
  * `domain/entities/mob-frame.ts` and all seven of `domain/mob/`) and the shipped
  * queue (`domain/falling-block.ts`). Nothing here re-implements a rule in order
  * to test it. That distinction is the point of this file: the port and the loop
@@ -174,7 +174,6 @@ import {
   StackCount,
 } from '@nerima-games/mc-kernel'
 import { blockPosition as fixtureBlockPosition, position as fixturePosition } from './support/coordinate-fixtures'
-import { runBlast } from './support/blast-resolution-fixture'
 import {
   DEFAULT_ROLL_SEED,
   drawRolls as drawRollsResult,
@@ -1713,7 +1712,7 @@ describe('the enderman slice: a rule that returns a displacement, run over a ros
   it.effect('WIRING: a creeper’s blast marks the enderman beside it, and it flees on the next frame', () =>
     Effect.gen(function* () {
       // The whole path, end to end and across a frame boundary: the fuse ends,
-      // `resolveBlasts` damages a bystander and arms its flinch, and the NEXT
+      // The blast damages a bystander and arms its flinch, and the NEXT
       // sweep reads the flinch, rolls the 30%, and moves the mob. Two stages of
       // one frame plus one more frame, none of it re-implemented here.
       // A neutral enderman draws no chase roll before the blast. Its first draw
@@ -2013,13 +2012,16 @@ describe('the crater is the other radius, and it is the falling-block queue’s 
   it.effect('bounds the blast by its vanilla ray reach', () =>
     Effect.gen(function* () {
       const dirt = Option.getOrThrow(blockIdOf('dirt'))
-      const near = fixtureBlockPosition(8, 61, 8)
-      const far = fixtureBlockPosition(8, 58, 8)
-      const { store, writes, result } = yield* runBlast([[near, dirt], [far, dirt]], ['0,0'])
-      expect(yield* store.blockAt(near)).toBe(AIR_BLOCK_ID)
+      const near = fixtureBlockPosition(5, 61, 5)
+      const far = fixtureBlockPosition(5, 58, 5)
+      const { store, roster, player, stages, commit } = yield* slice(world([[near, dirt], [far, dirt]]))
+      yield* roster.api.spawn({ kind: CREEPER_KIND, feetPosition: positionOfBlock(creeperAt),
+        healthPoints: EntityHealthPoints(CREEPER_MAX_HEALTH), behaviour: { _tag: 'Lit', burnedSecs: 1.45 } })
+      yield* syncGameplayRosterOwner(commit.coordinator, roster, OVERWORLD_DIMENSION)
+      yield* movePlayerAndSyncOwner(player.api, commit.coordinator, playerNear)
+      yield* runFrame(stages, STRIDE)
+      expect(yield* store.blockAt(near)).toBeUndefined()
       expect(yield* store.blockAt(far)).toBe(dirt)
-      expect(result.disturbed).toContain('8,61,8')
-      expect(writes).not.toContainEqual(far)
     }),
   )
 

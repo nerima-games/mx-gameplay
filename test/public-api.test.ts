@@ -531,7 +531,6 @@ describe('public API surface', () => {
         'distanceBetween',
         'cellOf',
         'sweepMobs',
-        'resolveBlasts',
         'applySpawnAttempts',
         // placement — the counterpart to break-block
         'placeBlock',
@@ -631,7 +630,7 @@ describe('public API surface', () => {
       for (const name of d7AdaptersAndSchemas) {
         expect(Object.keys(gameplay)).toContain(name)
       }
-      for (const name of ['craterRadius', 'craterCells', 'carveExplosionCrater']) {
+      for (const name of ['craterRadius', 'craterCells', 'carveExplosionCrater', 'resolveBlasts']) {
         expect(Object.keys(gameplay)).not.toContain(name)
       }
     }),
