@@ -978,6 +978,16 @@ describe('enchanting table bookshelves counted from the world', () => {
     }).pipe(Effect.provide(Layer.orDie(productionWorld))),
   )
 
+  it.effect('counts bookshelves in the intermediate ring positions', () =>
+    Effect.gen(function* () {
+      const layout = [-2, -1].flatMap((x) => [TABLE_Y, TABLE_Y + 1].map((y) =>
+        [cellAt(x, y, x === -2 ? -1 : -2), BOOKSHELF] as const))
+      expect(yield* offersForLayout(layout, 'intermediate-ring')).toStrictEqual([{
+        _tag: 'OffersGenerated', requestId: 'intermediate-ring', bookshelfCount: 4, offers: offerEntriesFor(4),
+      }])
+    }).pipe(Effect.provide(Layer.orDie(productionWorld))),
+  )
+
   it.effect('caps sixteen ring bookshelves at fifteen', () =>
     Effect.gen(function* () {
       expect(yield* offersForLayout(shelvesAt(RING_DIRECTIONS, 2), 'full-ring')).toStrictEqual([{
