@@ -21,6 +21,8 @@ const SNEAK_BLOCKS_PER_TICK = 0.06
 /** This near the middle of its cell, the 0.6 wide body hits its head on nothing beside it. */
 const CLEAR_DISTANCE = 0.15
 const CENTRE_TICK_LIMIT = 10
+/** Nearer the middle of another cell than this both ways, the 0.6 wide body is partly in it. */
+const BODY_CLEARANCE = 0.8
 /** More than one jump takes. */
 const JUMP_TICK_LIMIT = 20
 const STRAIGHT_DOWN = -Math.PI / 2
@@ -52,15 +54,17 @@ export const placeHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegist
   const leans = sneak ? SNEAK_DISTANCES : onRoof ? LEAN_DISTANCES : []
   const [pace, limit] = sneak ? [SNEAK_BLOCKS_PER_TICK, SNEAK_TICK_LIMIT] : [WALK_BLOCKS_PER_TICK, LEAN_TICK_LIMIT]
   let found = false
+  const level = intent.target.y - Math.floor(feet.y)
+  const inTheWay = (level === 0 || level === 1) && Math.abs(intent.target.x + 0.5 - feet.x) < BODY_CLEARANCE && Math.abs(intent.target.z + 0.5 - feet.z) < BODY_CLEARANCE
+  for (let tick = 0; (inOwnCell || inTheWay) && ground._tag === 'Block' && ground.block !== 0 && tick < CENTRE_TICK_LIMIT; tick += 1) {
+    const { x, z } = yield* position
+    const dx = Math.floor(feet.x) + 0.5 - x, dz = Math.floor(feet.z) + 0.5 - z
+    const off = Math.hypot(dx, dz)
+    if (off <= CLEAR_DISTANCE) break
+    const centred = yield* Effect.result(runtime.tick({ ...idle, movement: { forward: Math.min(1, off / WALK_BLOCKS_PER_TICK), strafe: 0 }, viewpoint: { yawRadians: Math.atan2(-dx, -dz), pitchRadians: STRAIGHT_DOWN } }))
+    if (Result.isFailure(centred)) return { _tag: 'Failed', reason: 'Blocked', cause: centred.failure } as const
+  }
   if (inOwnCell) {
-    for (let tick = 0; ground._tag === 'Block' && ground.block !== 0 && tick < CENTRE_TICK_LIMIT; tick += 1) {
-      const { x, z } = yield* position
-      const dx = intent.target.x + 0.5 - x, dz = intent.target.z + 0.5 - z
-      const off = Math.hypot(dx, dz)
-      if (off <= CLEAR_DISTANCE) break
-      const centred = yield* Effect.result(runtime.tick({ ...idle, movement: { forward: Math.min(1, off / WALK_BLOCKS_PER_TICK), strafe: 0 }, viewpoint: { yawRadians: Math.atan2(-dx, -dz), pitchRadians: STRAIGHT_DOWN } }))
-      if (Result.isFailure(centred)) return { _tag: 'Failed', reason: 'Blocked', cause: centred.failure } as const
-    }
     // Jump, and put it underfoot on the way.
     for (let tick = 0; !found && tick < JUMP_TICK_LIMIT; tick += 1) {
       const jumped = yield* Effect.result(runtime.tick({ ...idle, jump: true, viewpoint: { yawRadians: 0, pitchRadians: STRAIGHT_DOWN } }))

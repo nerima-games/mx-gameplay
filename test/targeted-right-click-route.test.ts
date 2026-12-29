@@ -40,6 +40,16 @@ const makeTargetedWorld = (block: number, loaded: boolean = true) =>
   })
 
 describe('targetedRightClickRoute', () => {
+  it.effect.each(['water', 'lava'] as const)('finds a chest behind %s', (fluid) =>
+    Effect.gen(function* () {
+      const world = yield* makeTargetedWorld(CHEST_ID)
+      yield* world.chunkStore.setBlock(blockPosition(0, 1, 1), Option.getOrThrow(blockIdOf(fluid)))
+      expect(yield* targetedRightClickRoute(world.chunkStore, world.pose)).toEqual({
+        kind: 'storage', at: TARGET, block: 'chest',
+      })
+    }),
+  )
+
   it.effect('resolves a crafting-table route from player targeting state', () =>
     Effect.gen(function* () {
       const world = yield* makeTargetedWorld(CRAFTING_TABLE_ID)

@@ -1407,6 +1407,7 @@ export type MobFrameSenses = {
   readonly dt: DeltaTimeSecsValue
   /** Additive until the world host supplies its difficulty; omitted means normal. */
   readonly difficulty?: HostileDifficulty
+  readonly drownedTarget?: Readonly<{ daytime: boolean; playerInWater: boolean; thunderstorm: boolean }>
   /**
    * Stage-computed surroundings of the undead, spiders and endermen. Absence fails
    * closed: the burn timer is preserved, a spider stays hostile and an enderman
@@ -1748,8 +1749,10 @@ const makeMobFrameSweep = (senses: MobFrameSenses, seed: number): MobFrameSweep 
 
         if (ECOSYSTEM_MOB_KINDS.includes(entity.kind) && behaviour?._tag === 'EcosystemMob') {
           // A spider nobody has hit leaves the player alone while it stands in the light.
-          const calm = entity.kind === SPIDER_KIND && !behaviour.provoked &&
-            senses.undeadDaylight?.get(entity.id)?.bright === true
+          const calm = !behaviour.provoked && ((entity.kind === SPIDER_KIND &&
+            senses.undeadDaylight?.get(entity.id)?.bright === true) ||
+            (entity.kind === 'drowned' && senses.drownedTarget?.daytime === true &&
+              !senses.drownedTarget.playerInWater && !senses.drownedTarget.thunderstorm))
           const ecosystemStep = stepEcosystemMob(
             entity.kind,
             behaviour,
@@ -2233,6 +2236,7 @@ export const planMobMovementRoster = (
   dimension: Dimension,
   endermanGaze: MobFrameSenses['endermanGaze'],
   previousFailedSearches: FailedMobPathSearches = new Map(),
+  drownedTarget?: MobFrameSenses['drownedTarget'],
 ): Result.Result<Readonly<{
   roster: MobRoster
   faults: ReadonlyArray<MobMovementRosterFault>
@@ -2269,7 +2273,9 @@ export const planMobMovementRoster = (
       continue
     }
     const previous = snapshot?.movement ?? ecosystem.movement
-    const wanted = movementGoalFor(entity, ecosystem, target)
+    const drownedCalm = entity.kind === 'drowned' && !ecosystem.provoked && drownedTarget?.daytime === true &&
+      !drownedTarget.playerInWater && !drownedTarget.thunderstorm
+    const wanted = drownedCalm ? entity.feetPosition : movementGoalFor(entity, ecosystem, target)
     if (entity.kind !== 'squid' && !movementGoalDiffers(entity, wanted) && !movementHasMomentum(previous)) continue
     world.resetQueryFailure()
     // A world that throws here is left to mc-sim, which rejects it and names the failure.
@@ -3136,7 +3142,7 @@ export const resolveBowHits = (
 export const resolveMeleeHits: typeof resolveBowHits = resolveBowHits
 
 /** Kinds that hold a blow from the player against them. */
-const PROVOKABLE_KINDS: ReadonlyArray<EntityKind> = [BEE_KIND, SPIDER_KIND, ZOMBIFIED_PIGLIN_KIND]
+const PROVOKABLE_KINDS: ReadonlyArray<EntityKind> = [BEE_KIND, SPIDER_KIND, ZOMBIFIED_PIGLIN_KIND, EntityKind('drowned')]
 
 const provoke = (kind: EntityKind, behaviour: MobBehaviour): MobBehaviour => {
   if (!PROVOKABLE_KINDS.includes(kind)) return behaviour

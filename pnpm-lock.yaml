@@ -164,7 +164,7 @@ settings:
 
 overrides:
   '@nerima-games/mc-kernel': 0.25.0
-  '@nerima-games/mc-worldgen': 0.17.0
+  '@nerima-games/mc-worldgen': 0.17.1
   nanoid: '>=3.3.18'
   source-map-js: 1.2.2
   vite: 8.3.8
@@ -200,8 +200,8 @@ importers:
         specifier: 0.21.1
         version: 0.21.1
       '@nerima-games/mc-worldgen':
-        specifier: 0.17.0
-        version: 0.17.0
+        specifier: 0.17.1
+        version: 0.17.1
       effect:
         specifier: 4.0.5
         version: 4.0.5
@@ -930,8 +930,8 @@ packages:
     resolution: {integrity: sha512-WxsPY79Qwx/n8UslgUmUmbnb+2175s+Wf+FjjpL2Mv63LZK1jmihkfZQqPD3870ywxzF1ijo0L/YaPrqDxTp9Q==, tarball: https://npm.pkg.github.com/download/@nerima-games/mc-sim/0.21.1/200341b55adec7babf3603750196175e576e48e5}
     engines: {node: '>=24.0.0', pnpm: '>=11.24.0'}
 
-  '@nerima-games/mc-worldgen@0.17.0':
-    resolution: {integrity: sha512-K3oKHoZXYA5Zukeiu6i2DcQuxAszYxejxEdgy/hzFCZtPynseLR88ewGkV8lGdDbtARj4YQy7iajFKS0wpIw/w==, tarball: https://npm.pkg.github.com/download/@nerima-games/mc-worldgen/0.17.0/8ae32c0486cc04c79d7190806015ed7237923af9}
+  '@nerima-games/mc-worldgen@0.17.1':
+    resolution: {integrity: sha512-j7WojvcHhTZ/o55TOoBUkv2iQTm67ce8NL9dmbqgFSGdQ9bDaEtxjnC+ww0Ihf0wz2C2dHg0bT0spTpn7oAE6Q==, tarball: https://npm.pkg.github.com/download/@nerima-games/mc-worldgen/0.17.1/f3d7657f04082046d57b0937840916a44112382b}
     engines: {node: '>=24.0.0', pnpm: '>=11.24.0'}
 
   '@oxc-parser/binding-android-arm-eabi@0.154.0':
@@ -2940,10 +2940,10 @@ snapshots:
       '@nerima-games/mc-kernel': 0.25.0
       '@nerima-games/mc-physics': 0.6.0
       '@nerima-games/mc-save': 0.8.0
-      '@nerima-games/mc-worldgen': 0.17.0
+      '@nerima-games/mc-worldgen': 0.17.1
       effect: 4.0.5
 
-  '@nerima-games/mc-worldgen@0.17.0':
+  '@nerima-games/mc-worldgen@0.17.1':
     dependencies:
       '@nerima-games/mc-kernel': 0.25.0
       '@nerima-games/mc-noise': 0.7.0

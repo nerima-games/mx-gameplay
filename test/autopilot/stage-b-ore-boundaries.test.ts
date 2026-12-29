@@ -123,6 +123,7 @@ describe('weapon choice compares damage, not item names', () => {
     expect(betterWeapon(memory('torch', 0), observation(['wooden_pickaxe', 'stone_sword']))).toEqual({ _tag: 'Inventory', slotIndex: 1 })
     expect(betterWeapon(memory('torch'), observation(['stone_sword']))).toEqual({ _tag: 'Inventory', slotIndex: 0 })
     expect(betterWeapon(memory('torch'), observation(['stick']))).toBeUndefined()
+    expect(betterWeapon(memory('torch', 5), observation(['stick']))).toEqual({ _tag: 'Inventory', slotIndex: 0 })
 
     const sheep = { id: EntityId('sheep'), kind: EntityKind('sheep'), position: Schema.decodeUnknownSync(WorldPositionSchema)({ x: 2.5, y: 64, z: 3.5, dimension: 'overworld' }) }
     const items = ['torch', 'stone_sword', 'diamond_pickaxe']

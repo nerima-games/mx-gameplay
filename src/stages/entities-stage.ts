@@ -52,6 +52,7 @@ import {
   blockIdOf,
   blockPosition,
   blockPositionKeyOf,
+  defaultBlockState,
   position,
   resistsExplosion,
   type BlockPosition,
@@ -91,6 +92,7 @@ import {
 } from '@nerima-games/mc-sim'
 import type { ExplosionBlock, ExplosionBlockPosition, ExplosionBlockReader } from '@nerima-games/mc-sim'
 import { craterCells } from '../domain/interactions/explosion-crater.js'
+import { settleNetherPortals } from '../domain/interactions/portal-settlement.js'
 import { TNT_BLOCK_ID } from '../domain/interactions/ignite-tnt.js'
 import {
   appendDroppedItemSpawns,
@@ -325,6 +327,7 @@ const sensesSurroundings = (kind: import('@nerima-games/mc-sim').EntityKind): bo
   burnsByDay(kind) || kind === 'spider' || kind === 'enderman' || kind === 'squid'
 
 const SPIDER_EYE_HEIGHT = 0.65
+const DROWNED_TARGET_WATER_PLANTS = new Set((['kelp', 'seagrass'] as const).map((name) => Option.getOrThrow(blockIdOf(name))))
 
 const hasUndeadDaylightCandidates = (roster: GameplayEntityRoster, dimension: string): boolean =>
   roster.entities.some((entity) => entity.dimension === dimension && sensesSurroundings(entity.kind))
@@ -1971,11 +1974,14 @@ const runTntSimulation = (
       yield* Ref.update(state.mobExperience, (pending) => [...pending, ...casualtyExperience.experience])
     }
     if (playerDamage !== undefined) yield* Ref.update(state.playerDamages, (pending) => [...pending, playerDamage])
-    const disturbed = outcome.explosion.destroyedBlocks.map(({ x, y, z }) => blockPositionKeyOf(blockPosition(
+    const destroyedPositions = outcome.explosion.destroyedBlocks.map(({ x, y, z }) => blockPosition(
       Result.getOrThrow(BlockAxis.result(x)),
       Result.getOrThrow(BlockAxis.result(y)),
       Result.getOrThrow(BlockAxis.result(z)),
-    )))
+    ))
+    const settlement = yield* Effect.result(settleNetherPortals(commit.coordinator, commit.playerStorageOwnerId, state.portalCandidates, record.dimension, destroyedPositions))
+    if (Result.isFailure(settlement)) yield* recordGameplayStageFailure(state, { _tag: 'Failed', operation: 'WorldCommit', subject: 'Tnt', error: settlement.failure })
+    const disturbed = destroyedPositions.map(blockPositionKeyOf)
     if (disturbed.length > 0) yield* Ref.update(state.fallingBlocks, (queue) => disturb(queue, disturbed))
   }
 })
@@ -2058,6 +2064,56 @@ const runMobSimulation = (
   }
   const timeOfDay = yield* context.time.timeOfDay
   const daytime = dimension === 'overworld' && !(yield* context.time.isNight)
+  const thunderstorm = (yield* Ref.get(state.weather)).weather === 'thunder'
+  let playerInWater = false
+  if (daytime && !thunderstorm && tickRoster.entities.some(({ kind }) => kind === 'drowned')) {
+    const halfWidth = PLAYER_DIMENSIONS.width / 2
+    const minX = Math.floor(playerPosition.x - halfWidth)
+    const maxX = Math.floor(playerPosition.x + halfWidth - 1e-7)
+    const minY = Math.floor(playerPosition.y)
+    const maxY = Math.floor(playerPosition.y + PLAYER_DIMENSIONS.height - 1e-7)
+    const minZ = Math.floor(playerPosition.z - halfWidth)
+    const maxZ = Math.floor(playerPosition.z + halfWidth - 1e-7)
+    if (![minX, maxX, minY, maxY, minZ, maxZ].every(Number.isSafeInteger)) {
+      yield* recordEntityWorldDataFault(state, 'MobMovement', {
+        _tag: 'EntityWorldInvalidCell', reason: 'not-block-coordinate', position: playerPosition,
+      })
+    } else {
+      const window = yield* openChunkWindow(store, chunkCoordsAround(playerPosition, 1))
+      for (let x = minX; x <= maxX; x += 1) {
+        for (let y = minY; y <= maxY; y += 1) {
+          for (let z = minZ; z <= maxZ; z += 1) {
+            const cell = blockPosition(BlockAxis(x), BlockAxis(y), BlockAxis(z))
+            const sampled = entityWorldCellAt(window, cell)
+            if (Result.isFailure(sampled)) {
+              yield* recordEntityWorldDataFault(state, 'MobMovement', sampled.failure)
+            } else if (sampled.success._tag === 'Loaded' &&
+              (sampled.success.properties.fluid === 'water' || DROWNED_TARGET_WATER_PLANTS.has(sampled.success.blockId))) {
+              playerInWater = true
+            } else if (sampled.success._tag === 'Loaded') {
+              const defaults = defaultBlockState(sampled.success.blockId)
+              if (Result.isFailure(defaults)) {
+                yield* recordGameplayEntityStageFault(state, {
+                  _tag: 'WorldDataFailure', source: 'MobMovement', operation: 'ReadBlockState', position: cell, reason: defaults.failure,
+                })
+              } else if (defaults.success.waterlogged !== undefined) {
+                const reading = yield* Effect.result(store.getBlockWithState(cell))
+                if (Result.isFailure(reading)) {
+                  yield* recordGameplayEntityStageFault(state, {
+                    _tag: 'WorldDataFailure', source: 'MobMovement', operation: 'ReadBlockState', position: cell, reason: reading.failure,
+                  })
+                } else if (reading.success._tag === 'Block' && reading.success.block === sampled.success.blockId &&
+                  reading.success.state?.waterlogged === true) {
+                  playerInWater = true
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  const drownedTarget = { daytime, playerInWater, thunderstorm }
   const invalidMovementEntities = tickRoster.entities.filter((entity) =>
     (entity.dimension === undefined || entity.dimension === dimension) &&
     MOB_MOVEMENT_POLICIES.has(entity.kind) &&
@@ -2199,6 +2255,7 @@ const runMobSimulation = (
     simulationTick: stageTick,
     endermanGaze: { target: endermanTarget, looking: endermanLooking, visible: endermanVisible },
     dt,
+    drownedTarget,
     undeadDaylight: daylightFacts,
     obscuredCreepers,
   }, RandomSeed(seed))
@@ -2251,7 +2308,7 @@ const runMobSimulation = (
     : Result.getOrThrow(planMobMovementRoster(
       planMobKnockbackRoster(courtshipRoster, knockbacks, movementWorld),
       playerPosition, movementWorld, stageTick, dimension,
-      { target: endermanTarget, looking: endermanLooking, visible: endermanVisible }, failedPathSearches))
+      { target: endermanTarget, looking: endermanLooking, visible: endermanVisible }, failedPathSearches, drownedTarget))
   // No rollback if the commit below fails: every record is re-checked against the world before use.
   yield* Ref.set(state.failedPathSearches, movement.failedSearches)
   const movementFaultEntityIds = new Set(movement.faults.map(({ entityId }) => entityId))
@@ -2831,6 +2888,7 @@ const runMobSimulation = (
 
   const blockEdits = new Map<string, { readonly position: ReturnType<typeof blockPosition>; readonly block: BlockId }>()
   const disturbedKeys: BlockPositionKey[] = []
+  const disturbedPositions: BlockPosition[] = []
   const caughtTntCells: BlockPosition[] = []
   for (const blastEvent of activeBlastEvents) {
     // Only validated, in-dimension creepers reach this sweep; their cell and fixed blast power are valid.
@@ -2863,6 +2921,7 @@ const runMobSimulation = (
       if (blockEdits.has(key)) continue
       blockEdits.set(key, { position: cell, block: AIR_BLOCK_ID })
       disturbedKeys.push(key)
+      disturbedPositions.push(cell)
       if (reading.block === TNT_BLOCK_ID) caughtTntCells.push(cell)
     }
   }
@@ -3011,6 +3070,8 @@ const runMobSimulation = (
     }
     yield* commit.coordinator.commit(request)
   }
+  const settlement = yield* Effect.result(settleNetherPortals(commit.coordinator, commit.playerStorageOwnerId, state.portalCandidates, dimension, disturbedPositions))
+  if (Result.isFailure(settlement)) yield* recordGameplayStageFailure(state, { _tag: 'Failed', operation: 'WorldCommit', subject: 'Entities', error: settlement.failure })
   yield* Ref.update(state.pendingMobKnockbacks, (pending) => pending.slice(knockbacks.length))
   yield* Ref.set(state.rollSeed, nextRollSeed)
   yield* Ref.set(state.animalCourtship, { tick: stageTick, pairs: breedingUnavailable
@@ -3521,6 +3582,8 @@ const runPlayerDeathDrops = (context: GameplayStageContext): Effect.Effect<void>
       return
     }
     const drops = deathDrops.success
+    const eligibleFromFrame = (yield* Ref.get(state.tickCount)) + DROPPED_ITEM_PICKUP_DELAY_TICKS
+    let createdDrops: DroppedItemOwnerSnapshot['items'] = []
     const changes: ReplicatedOwnerCandidate[] = [{
       ownerId: commit.playerStorageOwnerId,
       state: emptyPlayerStorage(),
@@ -3564,12 +3627,12 @@ const runPlayerDeathDrops = (context: GameplayStageContext): Effect.Effect<void>
       }
       // Death drops without slot metadata carry no custom name, their enchantments were
       // decoded by the same schema, and their durability comes from the decoded player storage snapshot.
-      const eligibleFromFrame = (yield* Ref.get(state.tickCount)) + DROPPED_ITEM_PICKUP_DELAY_TICKS
       const appended = Result.getOrThrow(appendPlayerDeathDropSpawns(
         droppedSnapshot.success.state,
         drops.map((drop) => ({ ...drop, dimension: feetPosition.dimension, eligibleFromFrame })),
         playerSnapshot.revision,
       ))
+      createdDrops = appended.items.slice(droppedSnapshot.success.state.items.length)
       changes.push({ ownerId: commit.droppedItemsOwnerId, state: appended })
     }
 
@@ -3592,7 +3655,15 @@ const runPlayerDeathDrops = (context: GameplayStageContext): Effect.Effect<void>
     yield* Ref.update(state.playerDeathDrops, (events) => [...events, {
       position: feetPosition,
       dimension: feetPosition.dimension,
-      drops: drops.map(({ item, count }) => ({ item, count })),
+      drops: createdDrops.map(({ id, feetPosition: dropPosition, behaviour }) => ({
+        id,
+        at: dropPosition,
+        item: behaviour.item,
+        count: behaviour.count,
+        durability: behaviour.durability,
+        eligibleFromFrame,
+        ...(behaviour.enchantments === undefined ? {} : { enchantments: behaviour.enchantments }),
+      })),
     }])
   })
 

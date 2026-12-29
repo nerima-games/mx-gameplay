@@ -57,7 +57,7 @@ const typeAt = (observation: AutopilotObservation, x: number, y: number, z: numb
 }
 
 /** Plants and the like are in sight but hold nobody up. */
-const holdsUp = (observation: AutopilotObservation, x: number, y: number, z: number): boolean => {
+export const holdsUp = (observation: AutopilotObservation, { x, y, z }: BlockPosition): boolean => {
   const block = blockAt(observation, x, y, z)
   return block !== undefined && Result.getOrThrow(resolvedBlockOfId(block))?.properties.collisionShape !== 'none'
 }
@@ -195,13 +195,13 @@ export const stairStep = (observation: AutopilotObservation, direction: 'down' |
   }
   if (direction === 'down' && isFluid(typeAt(observation, nx, y - 2, nz))) return { _tag: 'Refused' }
   // With the ground underfoot in sight, a floor that is not is missing: the step would lead into a cave.
-  if (direction === 'down' && holdsUp(observation, x, y - 1, z) && !holdsUp(observation, nx, y - 2, nz)) {
+  if (direction === 'down' && holdsUp(observation, cellAt(x, y - 1, z)) && !holdsUp(observation, cellAt(nx, y - 2, nz))) {
     const back = 0.5 - (feet.x - x - 0.5) * dx - (feet.z - z - 0.5) * dz
     return back > EDGE_SIGHT ? { _tag: 'Act', intent: { _tag: 'Walk', destination: position(PositionAxis(x + 0.5 + dx * LEAN), PositionAxis(y), PositionAxis(z + 0.5 + dz * LEAN)) } }
       : fillStep(observation, selected, blockPosition(BlockAxis(nx), BlockAxis(y - 1), BlockAxis(nz)))
   }
   // Going up needs something to step onto, which the wall above it hides until that is cut.
-  if (direction === 'up' && !holdsUp(observation, nx, y, nz)) return { _tag: 'Refused' }
+  if (direction === 'up' && !holdsUp(observation, cellAt(nx, y, nz))) return { _tag: 'Refused' }
   return walk(cellAt(nx, direction === 'down' ? y - 1 : y + 1, nz))
 }
 
@@ -218,7 +218,7 @@ export const tunnelStep = (observation: AutopilotObservation, heading: Heading, 
   const blocked = clear.find(([cx, cy, cz]) => typeAt(observation, cx, cy, cz) !== undefined)
   if (blocked !== undefined) return cut(observation, selected, false, cellAt(...blocked))
   const floor = blockPosition(BlockAxis(nx), BlockAxis(y - 1), BlockAxis(nz))
-  return !holdsUp(observation, nx, y - 1, nz) ? fillStep(observation, selected, floor) : walk(cellAt(nx, y, nz))
+  return !holdsUp(observation, cellAt(nx, y - 1, nz)) ? fillStep(observation, selected, floor) : walk(cellAt(nx, y, nz))
 }
 
 /**

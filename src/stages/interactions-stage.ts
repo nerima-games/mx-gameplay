@@ -88,6 +88,7 @@ import {
 } from '@nerima-games/mc-sim'
 import type { BlockPosition, DeltaTimeSecs, Dimension, ProjectileId, WorldRevision } from '@nerima-games/mc-kernel'
 import { planBreakBlock } from '../domain/interactions/break-block.js'
+import { settleNetherPortals } from '../domain/interactions/portal-settlement.js'
 import { TNT_BLOCK_ID } from '../domain/interactions/ignite-tnt.js'
 import { igniteFire } from '../domain/interactions/ignite-fire.js'
 import { ignitePortal } from '../domain/interactions/ignite-portal.js'
@@ -2936,6 +2937,7 @@ const processPlacement = (
         const otherHalfDirection = blockType === 'door' ? 'up' : blockType === 'bed' ? request.targeting?.facing : undefined
         const plannedResult = yield* Effect.result(planPlaceBlock(store, {
           ...placeRequest,
+          targetedPlacement: request.targeting?.fluidRay === true,
           alsoFills: Option.toArray(Option.flatMap(
             Option.fromNullishOr(otherHalfDirection),
             (direction) => Result.getSuccess(adjacentBlockPosition(position, direction)),
@@ -4781,6 +4783,8 @@ export const makeInteractionsStage = (context: GameplayStageContext): StageRegis
                 }
                 continue
               }
+              const settlement = yield* Effect.result(settleNetherPortals(commit.coordinator, commit.playerStorageOwnerId, state.portalCandidates, miningDimension, plan.removed))
+              if (Result.isFailure(settlement)) yield* recordGameplayStageFailure(state, { _tag: 'Failed', operation: 'WorldCommit', subject: 'Mining', error: settlement.failure })
               yield* Ref.set(state.rollSeed, plannedLoot.seed)
               // planBreakBlock already validated this id against the same immutable registry.
               const yieldedType = Result.getOrThrow(blockTypeOfId(plan.yielded))

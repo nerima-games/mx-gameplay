@@ -354,6 +354,7 @@ headless runtime の `tick` はネザーの門を通過した後、到着先の�
 | `GAMEPLAY_MAPS_OWNER_ID` | **契約** | 地図台帳を登録し、stage の `mapsOwnerId` に渡す owner ID |
 | `requestShieldBlocking` | 内部(可視) | `SetShieldBlocking` を次の entities tick に積む。盾の装備状態と構え時間は stage が検証する |
 | `setPortalCandidates` | **契約** | ホストが宛先次元ごとの既知ポータル snapshot を渡す。未設定の次元は空候補として扱い、新規ポータル設計になる |
+| `settleNetherPortals` / `PortalSettlementFailure` | **契約** | ホストが自分でブロックを壊した commit の後に、壊した位置を `origins` として渡す。枠が欠けた門のブロックを全部消し、消えた位置を `candidates` から外す。`candidates` には `GameplayFrameState.portalCandidates` を渡す。stage が処理する採掘と爆発では呼ばない。失敗しても元の commit は残り、門のブロックは 1 つも消えない |
 | `drainPortalTravels` | **契約** | 成立した移動を FIFO で 1 回だけ取り出す。2 回目の drain は空になる |
 | `PortalTravelEvent` | **契約** | 出発次元・出発セル・`PortalTravelPlan` を束ねる。`portalToCreate` が `Some` のときだけホストが世界生成を行う |
 | `requestMeleeAttack` / `MeleeAttackRequest` | 内部(可視) | 近接 1 回分を次の interactions stage に積む。任意の `motion`（`onGround`・`fallDistance`・`onClimbable`・`inWater`・`sprinting`・`passenger`）にホストが持つ攻撃者の運動状態を渡すと、stage がバニラの `Player#attack`（Java Edition 1.21.1 と 26.3）と同じ条件で 1.5 倍のクリティカルを適用する。条件は `fallDistance` が 0 より大きく、地上・はしごなどの登れるブロック・水中・盲目・騎乗・スプリントのいずれでもなく、攻撃チャージが `MIN_ATTACK_COOLDOWN_FOR_CRITICAL` 以上で、標的が生物であることである。盲目は stage が状態効果から導く。車両の乗員 ID はプレイヤーと結び付かないため、騎乗は `passenger` でホストが渡す。`fallDistance` は `MeleeFallDistanceSchema`（非負の有限値）で作る。`motion` を省くとクリティカルにならない。値が不正（負や非有限の `fallDistance`、真偽値でないフラグ、欠けたキー、余分なキー）の要求は、`InvalidMeleeTargetInput`（`field: 'motion'`）を stage 失敗として記録し、ダメージを与えずに失敗結果を返す。エンダードラゴンはバニラで部位に当たるため、クリティカルにならない |

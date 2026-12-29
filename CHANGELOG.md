@@ -1,5 +1,77 @@
 # @nerima-games/mx-gameplay
 
+## 0.30.0
+
+### Minor Changes
+
+- Export `settleNetherPortals` and `PortalSettlementFailure`, so a host that removes blocks itself (bed and Wither explosions) can extinguish the nether portals it broke with the same rule the gameplay stages use.
+
+## 0.29.1
+
+### Patch Changes
+
+- Extinguish damaged Nether portals after explosions or frame mining, so they can be lit again.
+
+- Blocks can be placed under and beside a player who only touches them at every height, where rounding used to refuse some.
+
+- Bots get away from a witch when they have nothing to heal on, rather than wait behind blocks.
+
+## 0.29.0
+
+### Minor Changes
+
+- Report committed death drop entities with their identifiers and positions.
+
+### Patch Changes
+
+- Aim and mine through water and lava.
+
+- Hurt bots in range of a ghast or a witch heal behind blocks they put up on every side instead of in the open. Where a side cannot be closed, they get out of sight instead of waiting behind it.
+
+- Complete mining on the intended tick when accumulated work rounds down.
+
+- Preserve wall placement behavior without a non-null assertion.
+
+- `makeHeadlessRuntime` now lets mobs shoot: arrows, fireballs, potions and shulker bullets fly and hurt the player, as they do in the game. Before, a skeleton, blaze or ghast took aim and nothing left it, so a run made there was safer than one in the game.
+
+- Bots go for wool on the first day without looking for coal first, make a bed as soon as an evening finds them with enough of it, and take the bed along after each night.
+
+## 0.28.0
+
+### Minor Changes
+
+- Route smoker and blast furnace interactions with their cooking station type.
+
+- Publish committed dropped-item merge identities for consumers tracking individual drops.
+
+- Expose committed player death drops for host presentation.
+
+### Patch Changes
+
+- Measure daytime progression before branching into the first night's shelter and exposed policies.
+
+- Bots after blazes climb onto a fortress, shut its corridors, fight the blazes from inside and leave again.
+
+- Count and use spruce, jungle, and acacia logs in progression, and allow their leaves to drop sticks.
+
+- Bots on a whole run make a suit of iron armor after the bucket and wear it from then on. They cut ore that a stone pickaxe cannot mine with the iron one when they have it.
+
+- Bots aim at the mob that stands in the way of a blow, eat while they wait for the night to pass, go for a few pieces of meat when hurt with nothing to eat, make for nothing on the side of a mob they have just fled from, leave their table and furnace standing when they make room, and dig themselves out of sand or gravel that has come down on them.
+  
+  `AutopilotIntent` has a new member, `{ _tag: 'Drop', location }`, to throw away the whole stack held there. Bots use it when their pack is nearly full, for nothing but the deepslate, dirt, netherrack and cobblestone they have more than enough of. Anything that handles every intent has to handle this one as well.
+
+- Bots answer a mob whatever else they are doing, strike again as soon as one they could not hit has moved, eat raw meat when hurt with nothing cooked, heal behind a closed wall where there is rock beside them, cut no wall that holds back lava, and cut a staircase again further off where it goes no deeper.
+
+- Endermites damage nearby players. Squid fall outside water and retain their time out of water across saves.
+
+- Block the full amount of a blockable hit and aim bow shots along the player view.
+
+- Bots leave the pickaxe they are making when a mob comes and go back to the table for it, wall a creeper out of a staircase instead of running down to its end, keep enough stone for a spare pickaxe, and no longer dig up and lay the same floor over and over.
+
+- `makeHeadlessRuntime` now passes `sneak` on to walking: a sneaking player goes at a slower pace and stops at the edge of what it stands on instead of falling. Before, `sneak` only made it sink in water. The progression bot uses this to lean out and lay the floor beside its own.
+
+- Hungry bots walk instead of sprinting, eat rotten flesh once their cooked meat is gone, and climb out of a hollow as soon as they find no way to walk out of it.
+
 ## 0.27.0
 
 ### Minor Changes

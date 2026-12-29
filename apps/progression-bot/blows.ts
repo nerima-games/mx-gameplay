@@ -5,8 +5,9 @@ import { Effect, Schema } from 'effect'
 import { ExplorationDistance } from '../../src/autopilot/explore.js'
 import { observeDistant } from '../../src/autopilot/observation.js'
 import { HOSTILE_KINDS } from '../../src/domain/entities/mob-frame.js'
+import { ValidatedStatusEffectStateSchema } from '../../src/domain/status-effect.js'
 import type { HeadlessRuntime } from '../../src/headless/runtime.js'
-import { GAMEPLAY_ENTITIES_OWNER_ID, GAMEPLAY_PLAYER_OWNER_ID, GameplayEntityRosterSchema } from '../../src/stages/gameplay-owner-registrations.js'
+import { GAMEPLAY_ENTITIES_OWNER_ID, GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_STATUS_EFFECTS_OWNER_ID, GameplayEntityRosterSchema } from '../../src/stages/gameplay-owner-registrations.js'
 
 /** What an enderman takes at a blow, once a second: three of them kill. */
 const HEAVY_BLOW = 7
@@ -57,14 +58,16 @@ export const watchForBlows = (runtime: Pick<HeadlessRuntime, 'state' | 'coordina
   })
 })
 
-/** The same runtime, with the heavy blows that fall in its ticks counted. */
-export const countBlows = (runtime: HeadlessRuntime): Effect.Effect<Readonly<{ runtime: HeadlessRuntime; blows: () => number }>> => Effect.gen(function* () {
+/** The same runtime, with the heavy blows that fall in its ticks counted, and whether the player is poisoned after the last of them, as the icon on their screen tells them. */
+export const countBlows = (runtime: HeadlessRuntime): Effect.Effect<Readonly<{ runtime: HeadlessRuntime; blows: () => number; poisoned: () => boolean }>> => Effect.gen(function* () {
   const struck = yield* watchForHeavyBlows(runtime)
   let count = 0
+  let poisoned = false
   const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
     yield* runtime.tick(input)
     if (yield* struck) count += 1
+    poisoned = (yield* Effect.orDie(runtime.coordinator.snapshot(GAMEPLAY_STATUS_EFFECTS_OWNER_ID, ValidatedStatusEffectStateSchema))).state.effects.some(({ type }) => type === 'poison')
   })
   const counted: HeadlessRuntime = Object.create(runtime, { tick: { value: tick, enumerable: true } })
-  return { runtime: counted, blows: () => count }
+  return { runtime: counted, blows: () => count, poisoned: () => poisoned }
 })

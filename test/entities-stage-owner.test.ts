@@ -11,6 +11,7 @@ import {
   DamageAmountSchema,
   DeltaTimeSecs as makeDeltaTimeSecs,
   DimensionIdSchema,
+  DimensionRevisionSchema,
   EntityHealthPoints,
   EntitySerial,
   InterpolationFraction,
@@ -145,6 +146,18 @@ const rollCasualtyDrops = (...args: Parameters<typeof rollCasualtyDropsResult>) 
 
 const unsafeMovementX = 2 ** 53
 const movementWorldFaultInjection = vi.hoisted(() => ({ enabled: false }))
+const blockStateFaultInjection = vi.hoisted(() => ({ enabled: false }))
+
+vi.mock('@nerima-games/mc-kernel', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@nerima-games/mc-kernel')>()
+  const { Result: EffectResult } = await import('effect')
+  return {
+    ...actual,
+    defaultBlockState: (block: Parameters<typeof actual.defaultBlockState>[0]) => blockStateFaultInjection.enabled
+      ? EffectResult.fail({ _tag: 'BlockStateCodecFailure' as const, reason: 'unknown-block-id' as const })
+      : actual.defaultBlockState(block),
+  }
+})
 
 vi.mock('../src/domain/entities/mob-movement-world.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/domain/entities/mob-movement-world.js')>()
@@ -922,6 +935,7 @@ describe('entities stage owner-backed MobSimulation', () => {
     const reading = await Effect.runPromise(harness.store.api.getBlock(cell))
     expect(reading).toMatchObject({ _tag: 'Block', block: expectedSheared ? floor : dirt })
   })
+
   it('lets only one sheep consume the same grass block', async () => {
     const cell = blockPosition(BlockAxis(4), BlockAxis(63), BlockAxis(4))
     const sheep = (id: string): MobEntity => ({
@@ -8188,6 +8202,146 @@ describe('mobs that read their surroundings', () => {
   const floor = () => Array.from({ length: 96 * 96 }, (_, index) =>
     [blockPosition(BlockAxis(index % 96 - 48), BlockAxis(63), BlockAxis(Math.floor(index / 96) - 48)), STONE] as const)
   const chunks = Array.from({ length: 36 }, (_, index) => `${index % 6 - 3},${Math.floor(index / 6) - 3}`)
+
+  it('drowned water sensing stops on unsafe player coordinates', async () => {
+    const target = position(PositionAxis(unsafeMovementX), PositionAxis(64), PositionAxis(0))
+    const drowned: MobEntity = { id: EntityId('test:unsafe-drowned'), kind: EntityKind('drowned'), dimension: 'overworld',
+      feetPosition: position(PositionAxis(1), PositionAxis(64), PositionAxis(0)), healthPoints: EntityHealthPoints(20),
+      behaviour: hostileMobSnapshot(initialEcosystemMobState()) }
+    const harness = await Effect.runPromise(makeHarness({ entity: drowned, playerPose: { ...INITIAL_PLAYER_POSE, feetPosition: target } }))
+    await Effect.runPromise(harness.time.setTimeOfDay(InterpolationFraction(0.5)))
+    const exit = await Effect.runPromiseExit(harness.stage.run(makeDeltaTimeSecs(0.05)).pipe(Effect.provide(FrameServicesLayer)))
+    expect(exit._tag).toBe('Success')
+    expect(await Effect.runPromise(drainGameplayEntityStageFaults(harness.state))).toContainEqual(expect.objectContaining({
+      _tag: 'EntityWorldDataFault', source: 'MobMovement', failure: expect.objectContaining({ _tag: 'EntityWorldInvalidCell' }),
+    }))
+  })
+
+  it('drowned water sensing records an unreadable player cell', async () => {
+    const drowned: MobEntity = { id: EntityId('test:unknown-water'), kind: EntityKind('drowned'), dimension: 'overworld',
+      feetPosition: position(PositionAxis(1), PositionAxis(64), PositionAxis(0)), healthPoints: EntityHealthPoints(20),
+      behaviour: hostileMobSnapshot(initialEcosystemMobState()) }
+    const cell = blockPosition(BlockAxis(0), BlockAxis(64), BlockAxis(0))
+    const blocks = [...floor(), [cell, STONE] as const]
+    const harness = await Effect.runPromise(makeHarness({ entity: drowned, blocks, loadedChunks: chunks }))
+    await Effect.runPromise(injectRawBlockId(harness.context.store, cell, BlockId(65_535)))
+    await Effect.runPromise(harness.time.setTimeOfDay(InterpolationFraction(0.5)))
+    await Effect.runPromise(harness.stage.run(makeDeltaTimeSecs(0.05)).pipe(Effect.provide(FrameServicesLayer)))
+    expect(await Effect.runPromise(drainGameplayEntityStageFaults(harness.state))).toContainEqual(expect.objectContaining({
+      _tag: 'EntityWorldDataFault', source: 'MobMovement', failure: expect.objectContaining({ _tag: 'EntityWorldUnregisteredBlockId' }),
+    }))
+  })
+
+  it('drowned water sensing keeps a confirmed water contact when another cell is unreadable', async () => {
+    const drowned: MobEntity = { id: EntityId('test:partial-water'), kind: EntityKind('drowned'), dimension: 'overworld',
+      feetPosition: position(PositionAxis(1), PositionAxis(64), PositionAxis(0)), healthPoints: EntityHealthPoints(20),
+      behaviour: hostileMobSnapshot(initialEcosystemMobState()) }
+    const unreadable = blockPosition(BlockAxis(0), BlockAxis(64), BlockAxis(0))
+    const water = blockPosition(BlockAxis(-1), BlockAxis(64), BlockAxis(0))
+    const blocks = [...floor(), [unreadable, STONE] as const, [water, Option.getOrThrow(blockIdOf('water'))] as const]
+    const harness = await Effect.runPromise(makeHarness({ entity: drowned, blocks, loadedChunks: chunks }))
+    await Effect.runPromise(injectRawBlockId(harness.context.store, unreadable, BlockId(65_535)))
+    await Effect.runPromise(harness.time.setTimeOfDay(InterpolationFraction(0.5)))
+    await Effect.runPromise(harness.stage.run(makeDeltaTimeSecs(0.05)).pipe(Effect.provide(FrameServicesLayer)))
+    expect((await Effect.runPromise(Ref.get(harness.state.playerDamages))).length).toBe(1)
+    expect(await Effect.runPromise(drainGameplayEntityStageFaults(harness.state))).toContainEqual(expect.objectContaining({
+      _tag: 'EntityWorldDataFault', source: 'MobMovement', failure: expect.objectContaining({ _tag: 'EntityWorldUnregisteredBlockId' }),
+    }))
+  })
+
+  it('drowned water sensing records a block-state definition failure', async () => {
+    const drowned: MobEntity = { id: EntityId('test:invalid-state-water'), kind: EntityKind('drowned'), dimension: 'overworld',
+      feetPosition: position(PositionAxis(1), PositionAxis(64), PositionAxis(0)), healthPoints: EntityHealthPoints(20),
+      behaviour: hostileMobSnapshot(initialEcosystemMobState()) }
+    const harness = await Effect.runPromise(makeHarness({ entity: drowned, blocks: floor(), loadedChunks: chunks }))
+    await Effect.runPromise(harness.time.setTimeOfDay(InterpolationFraction(0.5)))
+    blockStateFaultInjection.enabled = true
+    try {
+      await Effect.runPromise(harness.stage.run(makeDeltaTimeSecs(0.05)).pipe(Effect.provide(FrameServicesLayer)))
+    } finally {
+      blockStateFaultInjection.enabled = false
+    }
+    expect(await Effect.runPromise(drainGameplayEntityStageFaults(harness.state))).toContainEqual(expect.objectContaining({
+      _tag: 'WorldDataFailure', source: 'MobMovement', operation: 'ReadBlockState',
+    }))
+  })
+
+  it.each(['kelp', 'seagrass'] as const)('drowned targeting: %s counts as water', async (plant) => {
+    const drowned: MobEntity = {
+      id: EntityId('test:drowned-water-plant'), kind: EntityKind('drowned'), dimension: 'overworld',
+      feetPosition: position(PositionAxis(1), PositionAxis(64), PositionAxis(0)),
+      healthPoints: EntityHealthPoints(20), behaviour: hostileMobSnapshot(initialEcosystemMobState()),
+    }
+    const block = Option.getOrThrow(blockIdOf(plant))
+    const blocks = [...floor(), [blockPosition(BlockAxis(0), BlockAxis(64), BlockAxis(0)), block] as const]
+    const harness = await Effect.runPromise(makeHarness({ entity: drowned, blocks, loadedChunks: chunks }))
+    await Effect.runPromise(harness.time.setTimeOfDay(InterpolationFraction(0.5)))
+    await Effect.runPromise(makeEntitiesStage(harness.context).run(makeDeltaTimeSecs(0.05)).pipe(Effect.provide(FrameServicesLayer)))
+    expect(await Effect.runPromise(Ref.get(harness.state.playerDamages))).toHaveLength(1)
+  })
+
+  it('drowned targeting: waterlogged stairs count as water', async () => {
+    const drowned: MobEntity = {
+      id: EntityId('test:drowned-waterlogged'), kind: EntityKind('drowned'), dimension: 'overworld',
+      feetPosition: position(PositionAxis(1), PositionAxis(64), PositionAxis(0)),
+      healthPoints: EntityHealthPoints(20), behaviour: hostileMobSnapshot(initialEcosystemMobState()),
+    }
+    const stairs = Option.getOrThrow(blockIdOf('oak_stairs'))
+    const blocks = [...floor(), [blockPosition(BlockAxis(0), BlockAxis(64), BlockAxis(0)), stairs] as const]
+    const harness = await Effect.runPromise(makeHarness({ entity: drowned, blocks, loadedChunks: chunks }))
+    await Effect.runPromise(harness.time.setTimeOfDay(InterpolationFraction(0.5)))
+    const context: GameplayStageContext = { ...harness.context, store: { ...harness.context.store,
+      getBlockWithState: () => Effect.succeed({ _tag: 'Block' as const, block: stairs,
+        state: { waterlogged: true }, dimensionRevision: Schema.decodeUnknownSync(DimensionRevisionSchema)(0) }),
+    } }
+    await Effect.runPromise(makeEntitiesStage(context).run(makeDeltaTimeSecs(0.05)).pipe(Effect.provide(FrameServicesLayer)))
+    expect((await Effect.runPromise(Ref.get(harness.state.playerDamages))).length).toBe(1)
+  })
+
+  it.each(['failure', 'unloaded', 'different', 'dry'] as const)('drowned water sensing handles %s block state', async (mode) => {
+    const drowned: MobEntity = { id: EntityId('test:water-state'), kind: EntityKind('drowned'), dimension: 'overworld',
+      feetPosition: position(PositionAxis(1), PositionAxis(64), PositionAxis(0)), healthPoints: EntityHealthPoints(20),
+      behaviour: hostileMobSnapshot(initialEcosystemMobState()) }
+    const stairs = Option.getOrThrow(blockIdOf('oak_stairs'))
+    const blocks = [...floor(), [blockPosition(BlockAxis(0), BlockAxis(64), BlockAxis(0)), stairs] as const]
+    const harness = await Effect.runPromise(makeHarness({ entity: drowned, blocks, loadedChunks: chunks }))
+    await Effect.runPromise(harness.time.setTimeOfDay(InterpolationFraction(0.5)))
+    const revision = Schema.decodeUnknownSync(DimensionRevisionSchema)(0)
+    const context: GameplayStageContext = { ...harness.context, store: { ...harness.context.store,
+      getBlockWithState: () => mode === 'failure'
+        ? Effect.fail({ _tag: 'BlockStateCodecFailure' as const, reason: 'invalid-encoded-value' as const })
+        : Effect.succeed(mode === 'unloaded'
+          ? { _tag: 'ChunkNotLoaded' as const, dimensionRevision: revision }
+          : { _tag: 'Block' as const, block: mode === 'different' ? STONE : stairs,
+              state: { waterlogged: mode !== 'dry' }, dimensionRevision: revision }),
+    } }
+    await Effect.runPromise(makeEntitiesStage(context).run(makeDeltaTimeSecs(0.05)).pipe(Effect.provide(FrameServicesLayer)))
+    expect(await Effect.runPromise(Ref.get(harness.state.playerDamages))).toHaveLength(0)
+    const faults = await Effect.runPromise(drainGameplayEntityStageFaults(harness.state))
+    if (mode === 'failure') expect(faults).toContainEqual(expect.objectContaining({
+      _tag: 'WorldDataFailure', source: 'MobMovement', operation: 'ReadBlockState',
+    }))
+  })
+
+  it.each([
+    ['day on land', 0.5, false, false, 0],
+    ['day in water', 0.5, true, false, 1],
+    ['night on land', 0.9, false, false, 1],
+    ['thunderstorm on land', 0.5, false, true, 1],
+  ] as const)('drowned targeting: %s', async (_name, timeOfDay, inWater, thunderstorm, attacks) => {
+    const drowned: MobEntity = {
+      id: EntityId('test:drowned'), kind: EntityKind('drowned'), dimension: 'overworld',
+      feetPosition: position(PositionAxis(1), PositionAxis(64), PositionAxis(0)),
+      healthPoints: EntityHealthPoints(20), behaviour: hostileMobSnapshot(initialEcosystemMobState()),
+    }
+    const water = Option.getOrThrow(blockIdOf('water'))
+    const blocks = inWater ? [...floor(), [blockPosition(BlockAxis(0), BlockAxis(64), BlockAxis(0)), water] as const] : floor()
+    const harness = await Effect.runPromise(makeHarness({ entity: drowned, blocks, loadedChunks: chunks }))
+    await Effect.runPromise(harness.time.setTimeOfDay(InterpolationFraction(timeOfDay)))
+    if (thunderstorm) await Effect.runPromise(Ref.set(harness.state.weather, { weather: 'thunder' as const, remainingSecs: 100 }))
+    await Effect.runPromise(makeEntitiesStage(harness.context).run(makeDeltaTimeSecs(0.05)).pipe(Effect.provide(FrameServicesLayer)))
+    expect((await Effect.runPromise(Ref.get(harness.state.playerDamages))).length).toBe(attacks)
+  })
 
   const spiderHits = async (timeOfDay: number, sky: number) => {
     const spider: MobEntity = {
