@@ -1,4 +1,4 @@
-import { RandomSeed } from '@nerima-games/mc-kernel'
+import { RandomSeed, blockTypeOfId } from '@nerima-games/mc-kernel'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { PlayerServiceSnapshotSchema, timeOfDay } from '@nerima-games/mc-sim'
@@ -8,6 +8,8 @@ import { makeGoalWatch, type GoalWatch } from '../../scripts/balance/goal-watch.
 import type { Observation, TimedGoal, Trial } from '../../scripts/balance/progression.js'
 import type { PolicyShard } from '../../scripts/balance/shards.js'
 import { keepStairs, nextElementMemory } from '../../src/autopilot/chores.js'
+import type { AutopilotObservation } from '../../src/autopilot/observation.js'
+import type { WalkTrace } from '../progression-bot/walk.js'
 import { startAutopilot, type AutopilotMemory } from '../../src/autopilot/decide.js'
 import { startExploration } from '../../src/autopilot/explore.js'
 import type { AutopilotIntent } from '../../src/autopilot/intent.js'
@@ -34,6 +36,8 @@ class StopPrefix {
 }
 
 export const runBalanceSeed = (seed: number, policy: PolicyShard['policy'], onWatch: (watch: GoalWatch) => void, diagnosticsDirectory: string | undefined = process.env['G3_DIAGNOSTICS_DIR']): Effect.Effect<PolicyShard['trials'][number], unknown> => Effect.gen(function* () {
+  const deepDirectory = process.env['G3_DEEP_DIAGNOSTICS_DIR']
+  if (deepDirectory !== undefined && diagnosticsDirectory === undefined) throw new Error('deep diagnostics require G3_DIAGNOSTICS_DIR')
   const random = RandomSeed(seed)
   const noise = Result.getOrThrow(NoiseSeed.result(seed))
   const world = yield* makeGeneratedWorld<MobBehaviour>({ seed, chunkCapacity: ChunkCapacity(4096) })
@@ -51,11 +55,24 @@ export const runBalanceSeed = (seed: number, policy: PolicyShard['policy'], onWa
   let sheepDeadline = false
   const stages: StageDiagnostic[] = []
   const walks: unknown[] = []
+  const walkTraces: unknown[] = []
+  const searches: unknown[] = []
+  const ironDecisions: unknown[] = []
+  type FallFrame = { tick: number; position: WalkTrace['position']; velocity: WalkTrace['velocity']; grounded: boolean }
+  const pendingFalls = new Set<FallFrame[]>()
+  const recordFalls = (frame: Effect.Success<HeadlessRuntime['observe']>) => {
+    for (const tail of pendingFalls) {
+      tail.push({ tick: frame.tick, position: frame.pose.feetPosition, velocity: frame.velocity, grounded: frame.grounded })
+      if (frame.grounded) pendingFalls.delete(tail)
+    }
+  }
+  const visibleIron = (observation: AutopilotObservation) => [...observation.blocks, ...(observation.distant?.blocks ?? [])].filter((block) => String(Result.getOrUndefined(blockTypeOfId(block.block))).includes('iron_ore')).map((block) => block.position)
   const reasons: Partial<Record<TimedGoal, string>> = {}
   const cut: HeadlessRuntime = Object.create(watch.runtime, {
     tick: { value: (input: Parameters<HeadlessRuntime['tick']>[0]) => Effect.gen(function* () {
       yield* watch.runtime.tick(input)
       const frame = yield* watch.runtime.observe
+      if (pendingFalls.size > 0) recordFalls(frame)
       const phase = Result.getOrThrow(dayPhase(timeOfDay(frame.time)))
       const hp = (yield* watch.runtime.state.survivalHunger.snapshot).vitals.healthPoints
       if (hp <= 0 || phase === 'dusk' || phase === 'night' || (sheepDeadline && frame.tick >= SHEEP_LIMIT)) {
@@ -84,6 +101,7 @@ export const runBalanceSeed = (seed: number, policy: PolicyShard['policy'], onWa
     let decisions = 0
     let stopped: StopReason | undefined
     let pendingWalk: Extract<AutopilotIntent, { readonly _tag: 'Walk' }> | undefined
+    let pendingTrace: { stage: string; destination: Extract<AutopilotIntent, { readonly _tag: 'Walk' }>['destination']; start: unknown; frames: WalkTrace[] } | undefined
     const result = yield* runProgressionBot(cut, stores, objective, random, (observation) => {
       watch.observe(observation)
       decisions += 1
@@ -92,9 +110,20 @@ export const runBalanceSeed = (seed: number, policy: PolicyShard['policy'], onWa
       memory, session,
       onAction: (current) => { memory = current },
       ...(diagnosticsDirectory === undefined ? {} : {
-        onWalkStart: (intent) => { pendingWalk = intent },
-        onWalk: ({ intent, outcome, tick, position, timeoutReason }) => {
+        onWalkStart: (intent, start) => { pendingWalk = intent; if (deepDirectory !== undefined) pendingTrace = { stage: name, destination: intent.destination, start, frames: [] } },
+        ...(deepDirectory === undefined ? {} : {
+          onWalkTrace: (trace: WalkTrace) => { pendingTrace?.frames.push(trace) },
+          onSearchExhaustion: (event: import('../../src/autopilot/explore.js').SearchExhaustion) => { searches.push({ stage: name, reason: event.reason, tick: event.observation.tick, position: event.observation.pose.feetPosition, inventory: event.observation.storage.inventory.slots, visibleIron: visibleIron(event.observation), exploration: event.exploration }) },
+          onDecision: (intent: AutopilotIntent, observation: AutopilotObservation) => { if (name === 'smelt-iron') ironDecisions.push({ tick: observation.tick, position: observation.pose.feetPosition, intent, inventory: observation.storage.inventory.slots, visibleIron: visibleIron(observation) }) },
+        }),
+        onWalk: ({ intent, outcome, tick, position, velocity, grounded, timeoutReason }) => {
           pendingWalk = undefined
+          if (pendingTrace !== undefined) {
+            const landingTail: FallFrame[] = []
+            if (timeoutReason === 'landing-limit' && !grounded) pendingFalls.add(landingTail)
+            walkTraces.push({ ...pendingTrace, end: { tick, position, velocity, grounded, outcome: outcome._tag, ...(timeoutReason === undefined ? {} : { timeoutReason }) }, landingTail })
+            pendingTrace = undefined
+          }
           walks.push({ stage: name, tick, destination: intent.destination, position, outcome: outcome._tag, ...(outcome._tag === 'Failed' ? { reason: outcome.reason } : {}), ...(timeoutReason === undefined ? {} : { timeoutReason }) })
         },
       }),
@@ -114,6 +143,12 @@ export const runBalanceSeed = (seed: number, policy: PolicyShard['policy'], onWa
     if (diagnosticsDirectory !== undefined) {
       if (pendingWalk !== undefined) {
         const frame = yield* watch.runtime.observe
+        if (pendingTrace !== undefined) {
+          const landingTail: FallFrame[] = []
+          if (!frame.grounded) pendingFalls.add(landingTail)
+          walkTraces.push({ ...pendingTrace, end: { tick: frame.tick, position: frame.pose.feetPosition, velocity: frame.velocity, grounded: frame.grounded, outcome: 'interrupted', reason: stopped ?? 'other' }, landingTail })
+          pendingTrace = undefined
+        }
         walks.push({ stage: name, tick: frame.tick, destination: pendingWalk.destination, position: frame.pose.feetPosition, outcome: 'interrupted', reason: stopped ?? 'other' })
       }
       const reason: StageReason = result === undefined ? stopped ?? 'other'
@@ -138,7 +173,13 @@ export const runBalanceSeed = (seed: number, policy: PolicyShard['policy'], onWa
   const origin = yield* forkOrigin(random, watch.runtime, memory)
   const unavailable = (reason: string): Observation<boolean> => ({ status: 'unobserved', reason })
   const survivedPrefix = yield* alive()
-  const branch = survivedPrefix ? yield* (policy === 'shelter' ? runShelterPolicy({ runtime: watch.runtime, stores, store: world.chunkStore }) : runExposedPolicy({ runtime: watch.runtime, stores, store: world.chunkStore })) : undefined
+  const branchRuntime: HeadlessRuntime = deepDirectory === undefined || pendingFalls.size === 0 ? watch.runtime : Object.create(watch.runtime, {
+    tick: { value: (input: Parameters<HeadlessRuntime['tick']>[0]) => Effect.gen(function* () {
+      yield* watch.runtime.tick(input)
+      if (pendingFalls.size > 0) recordFalls(yield* watch.runtime.observe)
+    }), enumerable: true },
+  })
+  const branch = survivedPrefix ? yield* (policy === 'shelter' ? runShelterPolicy({ runtime: branchRuntime, stores, store: world.chunkStore }) : runExposedPolicy({ runtime: branchRuntime, stores, store: world.chunkStore })) : undefined
   const report = yield* watch.report('daytime goals stopped at dusk')
   const goals = Object.fromEntries(Object.entries(report.goals).map(([goal, value]) => [goal, value.status === 'exploration-failed' && reasons[goal as TimedGoal] !== undefined ? { ...value, reason: reasons[goal as TimedGoal] } : value])) as Trial['goals']
   const died = !survivedPrefix || (branch?.operations.some((operation) => operation.result === 'dead') ?? false)
@@ -151,6 +192,10 @@ export const runBalanceSeed = (seed: number, policy: PolicyShard['policy'], onWa
     yield* Effect.promise(async () => {
       await mkdir(diagnosticsDirectory, { recursive: true })
       await writeFile(join(diagnosticsDirectory, `${policy}-${seed}.json`), JSON.stringify({ seed, policy, stages, walks }))
+      if (deepDirectory !== undefined) {
+        await mkdir(deepDirectory, { recursive: true })
+        await writeFile(join(deepDirectory, `${policy}-${seed}.json`), JSON.stringify({ seed, policy, walkTraces, searches, ironDecisions, unlandedCount: pendingFalls.size }))
+      }
     })
   }
   return { seed, status: died ? 'dead' as const : end.status === 'observed' || branch?.death.status === 'observed' ? 'measured' as const : 'partial' as const, observation: {

@@ -316,7 +316,9 @@ const shuns = ({ pose: { feetPosition: feet }, tick }: AutopilotObservation, { s
   return (point) => (point.x - feet.x) * (at.x - feet.x) + (point.z - feet.z) * (at.z - feet.z) > 0
 }
 
-type Context = Readonly<{ observation: AutopilotObservation; exploration: AutopilotExploration; before: Inner }>
+export type SearchExhaustionReason = 'stairs-blocked' | 'tunnel-cell-limit' | 'surface-regions-exhausted' | 'portal-approach-blocked' | 'portal-route-blocked' | 'portal-site-blocked' | 'decision-stall-limit' | 'progress-time-limit'
+export type SearchExhaustion = Readonly<{ reason: SearchExhaustionReason; observation: AutopilotObservation; exploration: AutopilotExploration }>
+type Context = Readonly<{ observation: AutopilotObservation; exploration: AutopilotExploration; before: Inner; onExhaustion?: (event: SearchExhaustion) => void }>
 
 const act = ({ observation, exploration, before }: Context, memory: Inner, intent: AutopilotIntent, key = targetKey(intent)): AutopilotDecision => ({
   _tag: 'Continue',
@@ -327,7 +329,10 @@ const act = ({ observation, exploration, before }: Context, memory: Inner, inten
 const inHand = ({ observation, before }: Context) =>
   before.selected?._tag === 'Inventory' ? observation.storage.inventory.slots[before.selected.slotIndex]?.item : undefined
 
-const exhausted = ({ exploration, before }: Context): AutopilotDecision => ({ _tag: 'GaveUp', memory: { ...before, exploration }, reason: 'SearchExhausted' })
+const exhausted = ({ exploration, before, observation, onExhaustion }: Context, reason: SearchExhaustionReason): AutopilotDecision => {
+  onExhaustion?.({ reason, observation, exploration })
+  return { _tag: 'GaveUp', memory: { ...before, exploration }, reason: 'SearchExhausted' }
+}
 
 const standoff = (feet: Point, target: Point, distance: number): Point => {
   const length = horizontal(feet, target)
@@ -400,7 +405,7 @@ const takeStairs = (context: Context, direction: 'down' | 'up', { ahead = Explor
     const next = { ...stairs, heading: along, refused: ExplorationCount(walks || heaped ? 0 : HEADINGS.length), shifts: ExplorationCount(walks ? shifts + 1 : shifts), ahead: ExplorationCount(walks ? Math.min(shifts, STRETCH_LIMIT) : 0) }
     return act({ ...context, exploration: { ...context.exploration, stairs: next } }, before, step.intent, step.intent._tag === 'Break' ? undefined : key)
   }
-  return heaped ? takeStairs(context, direction, { ...stairs, refused: ExplorationCount(0) }, keep, true) : exhausted(context)
+  return heaped ? takeStairs(context, direction, { ...stairs, refused: ExplorationCount(0) }, keep, true) : exhausted(context, 'stairs-blocked')
 }
 
 /**
@@ -530,7 +535,7 @@ const tunnel = (context: Context, limit: number): AutopilotDecision => {
       const step = advance({ ...context, exploration: { ...context.exploration, tunnel: { ...search, next: ExplorationCount(next) } } }, 'tunnel', end)
       if (step !== undefined) return step
     }
-    if (search.cells.length >= limit) return context.exploration.shunned === undefined ? exhausted(context) : tunnel(unshunned(context), limit)
+    if (search.cells.length >= limit) return context.exploration.shunned === undefined ? exhausted(context, 'tunnel-cell-limit') : tunnel(unshunned(context), limit)
     search = { cells: [...search.cells, { x: BlockAxis(cell.x + 1), z: cell.z }], from: here, next: ExplorationCount(0) }
   }
 }
@@ -661,7 +666,7 @@ const searchSurface = (from: Context, seen: AutopilotObservation, wanted: Readon
   // What is hunted below comes to places gone through before.
   if (nether && !fortress && visited.size > 0) return searchSurface({ ...context, exploration: { ...exploration, visited: [] } }, seen, wanted)
   // Rather where endermen were than nowhere.
-  return soonest === undefined ? exhausted(context) : approach(context, soonest.key, soonest.point)
+  return soonest === undefined ? exhausted(context, 'surface-regions-exhausted') : approach(context, soonest.key, soonest.point)
 }
 
 /** Where two eyes flew towards, unless they flew side by side or apart. */
@@ -682,7 +687,7 @@ const enterStronghold = (context: Context, stronghold: NonNullable<AutopilotExpl
   const y = Math.floor(feet.y)
   const near = here.z >= center.z ? 1 : -1
   if (stronghold.dug === true) {
-    if (y <= PORTAL_FLOOR_Y) return advance(context, 'reach', { x: center.x, z: BlockAxis(center.z + near * PORTAL_APPROACH) }) ?? exhausted(context)
+    if (y <= PORTAL_FLOOR_Y) return advance(context, 'reach', { x: center.x, z: BlockAxis(center.z + near * PORTAL_APPROACH) }) ?? exhausted(context, 'portal-approach-blocked')
     const stairs = exploration.stairs!
     const inward = headingOf(here, center)
     // One step nearer for each one down; what a detour has used up is made good by going the other way.
@@ -699,7 +704,7 @@ const enterStronghold = (context: Context, stronghold: NonNullable<AutopilotExpl
     if (down._tag === 'Continue') return down
     banned = { ...banned, [key]: FOREVER }
   }
-  return exhausted(context)
+  return exhausted(context, 'portal-route-blocked')
 }
 
 /** Throw a second eye from aside of the first bearing, and make for where the two cross. */
@@ -754,7 +759,7 @@ const makeRoom = (context: Context, seen: AutopilotObservation): AutopilotDecisi
   const [dx, dz] = HEADINGS[exploration.visited.length % HEADINGS.length]!
   const key = ExplorationKey(`room:${x},${z}`)
   // On a ledge there is nowhere to walk to, but a floor can be laid.
-  if ((exploration.banned[key] ?? 0) > observation.tick) return advance(context, 'reach', { x: BlockAxis(x + dx * 2), z: BlockAxis(z + dz * 2) }) ?? exhausted(context)
+  if ((exploration.banned[key] ?? 0) > observation.tick) return advance(context, 'reach', { x: BlockAxis(x + dx * 2), z: BlockAxis(z + dz * 2) }) ?? exhausted(context, 'portal-site-blocked')
   return approach(context, key, { x: x + 0.5 + dx * 2, z: z + 0.5 + dz * 2 })
 }
 
@@ -918,7 +923,7 @@ type Decide = (memory: AutopilotMemory, observation: AutopilotObservation, lastO
  * Decide as `inner` does, but search where it gives up and retry where an action
  * failed. `inner` defaults to the stage rules; a chore passes its own.
  */
-export const decideExploring = (memory: AutopilotMemory, observation: AutopilotObservation, lastOutcome: AutopilotOutcome | undefined, inner: Decide = decideAutopilot): AutopilotDecision => {
+export const decideExploring = (memory: AutopilotMemory, observation: AutopilotObservation, lastOutcome: AutopilotOutcome | undefined, inner: Decide = decideAutopilot, onExhaustion?: (event: SearchExhaustion) => void): AutopilotDecision => {
   const { exploration, ...kept } = memory
   if (exploration === undefined) return inner(memory, observation, lastOutcome, observation)
   const last = exploration.last
@@ -985,8 +990,8 @@ export const decideExploring = (memory: AutopilotMemory, observation: AutopilotO
     ...rest, failures, banned, visited, lowest, highest, progress, stalled, places: remember(exploration, observation), ...(stairs === undefined ? {} : { stairs }),
     ...(filled ? { fortress: { ...rest.fortress!, shut: FortressCount(rest.fortress!.shut + 1) } } : {}),
   }
-  const context: Context = { observation, exploration: updated, before: current }
-  if (stalled >= STALL_LIMIT || observation.tick - progress.tick >= (current.objective.end === 'morning' ? NIGHTFALL_LIMIT_TICKS : PROGRESS_LIMIT_TICKS)) return exhausted(context)
+  const context: Context = { observation, exploration: updated, before: current, ...(onExhaustion === undefined ? {} : { onExhaustion }) }
+  if (stalled >= STALL_LIMIT || observation.tick - progress.tick >= (current.objective.end === 'morning' ? NIGHTFALL_LIMIT_TICKS : PROGRESS_LIMIT_TICKS)) return exhausted(context, stalled >= STALL_LIMIT ? 'decision-stall-limit' : 'progress-time-limit')
   const sand = buriedCell(observation)
   if (sand !== undefined && (banned[blockKey(sand)] ?? 0) <= observation.tick) return act(context, current, { _tag: 'Break', target: sand })
   const sealing = seal(context)
@@ -1007,7 +1012,7 @@ export const decideExploring = (memory: AutopilotMemory, observation: AutopilotO
     const step = wanted ? toFortress(context, seen) : outOfFortress(context)
     if (step !== undefined) return step
     const { fortress: _left, ...outside } = updated
-    return decideExploring({ ...current, exploration: { ...outside, stalled: exploration.stalled } }, observation, undefined, inner)
+    return decideExploring({ ...current, exploration: { ...outside, stalled: exploration.stalled } }, observation, undefined, inner, onExhaustion)
   }
   const remembered: AutopilotMemory = { ...current, exploration: updated }
   let decision = inner(remembered, seen, undefined, observation)
