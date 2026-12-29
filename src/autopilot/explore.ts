@@ -344,8 +344,8 @@ const blockApproach = (observation: AutopilotObservation, target: Point): Point 
     && Result.getOrUndefined(resolvedBlockOfId(block))?.properties.collisionShape !== 'none')
   if (!blocked(original)) return original
   const diagonals = Math.SQRT2
-  return [[-2, 0], [2, 0], [0, -2], [0, 2], [-diagonals, -diagonals], [-diagonals, diagonals], [diagonals, -diagonals], [diagonals, diagonals]]
-    .map(([x, z]) => ({ x: target.x + x!, z: target.z + z! }))
+  return ([[-2, 0], [2, 0], [0, -2], [0, 2], [-diagonals, -diagonals], [-diagonals, diagonals], [diagonals, -diagonals], [diagonals, diagonals]] as const)
+    .map(([x, z]) => ({ x: target.x + x, z: target.z + z }))
     .filter((point) => !blocked(point))
     .sort((a, b) => horizontal(feet, a) - horizontal(feet, b))[0] ?? original
 }
