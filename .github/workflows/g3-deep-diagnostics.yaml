@@ -1,0 +1,120 @@
+name: G3 deep diagnostics
+on:
+  push:
+    branches: [takeokunn-g3-deep-diagnostics]
+permissions:
+  contents: read
+  packages: read
+jobs:
+  parity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "26"
+          cache: pnpm
+      - name: Configure GitHub Packages authentication
+        run: pnpm config set --location=global //npm.pkg.github.com/:_authToken "$NODE_AUTH_TOKEN"
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - run: pnpm install --frozen-lockfile
+      - name: Run seed 0 without diagnostics
+        run: pnpm exec tsx apps/balance-simulation/g3.ts run --out probe-off --seed-start 0 --seeds 1 --jobs 2
+      - name: Run seed 0 with deep diagnostics
+        env:
+          G3_DIAGNOSTICS_DIR: diagnostics
+          G3_DEEP_DIAGNOSTICS_DIR: deep-diagnostics
+        run: pnpm exec tsx apps/balance-simulation/g3.ts run --out probe-on --seed-start 0 --seeds 1 --jobs 2
+      - name: Check output, operations and sunset hashes against both runs and the original trial
+        run: |
+          for policy in exposed shelter; do
+            jq -e '[.outputSha256, .operationsSha256, .trial.observation.shelterOrigin, .trial.observation.exposedOrigin]' "probe-off/seeds/$policy/0.json" > "$policy-off.json"
+            jq -e '[.outputSha256, .operationsSha256, .trial.observation.shelterOrigin, .trial.observation.exposedOrigin]' "probe-on/seeds/$policy/0.json" > "$policy-on.json"
+            diff -u "$policy-off.json" "$policy-on.json"
+            jq -e '.seed == 0 and (.walkTraces | type == "array" and length > 0) and (.ironDecisions | type == "array") and (.unlandedCount | type == "number")' "deep-diagnostics/$policy-0.json" > /dev/null
+            cat "$policy-on.json"
+          done
+          jq -e '.outputSha256 == "6db8cd71d1cecc132da5e7b507ae9fa5c3aa95965c2218080b43650150c1857a" and .operationsSha256 == "bd798e709fc4cbcb98b3f1ae84fdc6693d7873ff2e5dfd5b63fb376866f0707a" and .trial.observation.exposedOrigin == "bot-0-t9601-9ed463193f9dbb85"' probe-off/seeds/exposed/0.json > /dev/null
+          jq -e '.outputSha256 == "9bc2559966ecdf73dc631a06c375fefcaebcf79c173faf46f91a9136aa1a6c14" and .operationsSha256 == "e71f7d5dddbb61662cf6a3456d64d64ab2e393760b893520813c1335c584fdc0" and .trial.observation.shelterOrigin == "bot-0-t9601-9ed463193f9dbb85"' probe-off/seeds/shelter/0.json > /dev/null
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: g3-deep-parity
+          path: |
+            probe-off/
+            probe-on/
+            diagnostics/
+            deep-diagnostics/
+          if-no-files-found: warn
+  verify:
+    needs: parity
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "26"
+          cache: pnpm
+      - name: Configure GitHub Packages authentication
+        run: pnpm config set --location=global //npm.pkg.github.com/:_authToken "$NODE_AUTH_TOKEN"
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - name: Verify seed selection
+        run: jq -e '(.classes.unattributed.seeds | length == 173) and (.classes.unattributed.seeds | unique | length == 173) and (.classes.unattributed.seeds | all(.[]; type == "number" and . >= 0 and . < 200 and floor == .))' scripts/balance/g3-unattributed-selection.json
+  trial:
+    needs: [parity, verify]
+    runs-on: ubuntu-latest
+    timeout-minutes: 140
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        seed-start: [0, 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 128, 136, 144, 152, 160, 168, 176, 184, 192]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "26"
+          cache: pnpm
+      - name: Configure GitHub Packages authentication
+        run: pnpm config set --location=global //npm.pkg.github.com/:_authToken "$NODE_AUTH_TOKEN"
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - run: pnpm install --frozen-lockfile
+      - name: Run selected seeds with both policies
+        env:
+          G3_DIAGNOSTICS_DIR: diagnostics
+          G3_DEEP_DIAGNOSTICS_DIR: deep-diagnostics
+        run: |
+          jq -r --argjson start "${{ matrix.seed-start }}" '.classes.unattributed.seeds[] | select(. >= $start and . < ($start + 8))' scripts/balance/g3-unattributed-selection.json > seeds.txt
+          test -s seeds.txt
+          while IFS= read -r seed; do
+            pnpm exec tsx apps/balance-simulation/g3.ts run --out "trial-output/$seed" --seed-start "$seed" --seeds 1 --jobs 2
+            for policy in exposed shelter; do
+              jq -e --argjson seed "$seed" --arg policy "$policy" '.seed == $seed and .policy == $policy and (.walkTraces | type == "array") and (.searches | type == "array") and (.ironDecisions | type == "array") and (.unlandedCount | type == "number")' "deep-diagnostics/$policy-$seed.json" > /dev/null
+            done
+          done < seeds.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: g3-deep-${{ matrix.seed-start }}
+          path: |
+            seeds.txt
+            diagnostics/
+            deep-diagnostics/
+            trial-output/
+          if-no-files-found: error
