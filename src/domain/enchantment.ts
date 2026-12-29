@@ -445,7 +445,7 @@ export const generateEnchantmentTableOffersForItem = (
     return {
       ...offer,
       enchantments: selectEnchantmentTableCandidates(
-        enchantmentTableCandidates(item, offer.levelCost, accepted), offer.levelCost, random,
+        enchantmentTableCandidates(item, offer.selectionPower, accepted), offer.selectionPower, random,
       ),
     }
   }

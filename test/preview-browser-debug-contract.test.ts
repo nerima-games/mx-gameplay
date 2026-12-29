@@ -7,6 +7,7 @@ import {
   BREWING_FUEL_CHARGES,
   BREWING_TIME_SECS,
   EntityId,
+  EnchantmentTableOfferSchema,
   SNOWBALL_PROFILE,
   type ProjectileLaunch,
 } from '@nerima-games/mc-sim'
@@ -276,7 +277,7 @@ describe('browser debug Site contract', () => {
         itemSlot: 0,
         lapisSlot: 1,
         tableSlot: 0,
-        offer: { levelCost: 1, lapisCost: 1, enchantments: [{ id: 'efficiency', level: 1 }] },
+        offer: Schema.decodeUnknownSync(EnchantmentTableOfferSchema)({ levelCost: 1, selectionPower: 1, lapisCost: 1, enchantments: [{ id: 'efficiency', level: 1 }] }),
       })
       enchantMount.advance()
       expect(enchantment.item).toMatchObject({
@@ -302,7 +303,7 @@ describe('browser debug Site contract', () => {
         itemSlot: 0,
         lapisSlot: 1,
         tableSlot: 0,
-        offer: { levelCost: 1, lapisCost: 1, enchantments: [{ id: 'efficiency', level: 1 }] },
+        offer: Schema.decodeUnknownSync(EnchantmentTableOfferSchema)({ levelCost: 1, selectionPower: 1, lapisCost: 1, enchantments: [{ id: 'efficiency', level: 1 }] }),
       }))
       expect(rejectedEnchantment).toMatchObject({
         _tag: 'Failure',

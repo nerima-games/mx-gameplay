@@ -112,9 +112,9 @@ const MULTI_ENCHANTMENT_SLOT = 2
 // Kept independent of the production generator so the stage adapter is checked
 // against a stable result rather than its own expected-value calculation.
 const PINNED_DIAMOND_SWORD_OFFERS = [
-  { slot: 0, offer: { levelCost: 4, lapisCost: 1, enchantments: [{ id: 'sharpness', level: 1 }] } },
-  { slot: 1, offer: { levelCost: 7, lapisCost: 2, enchantments: [{ id: 'smite', level: 1 }] } },
-  { slot: MULTI_ENCHANTMENT_SLOT, offer: { levelCost: 6, lapisCost: 3, enchantments: [{ id: 'sharpness', level: 1 }] } },
+  { slot: 0, offer: { levelCost: 1, selectionPower: 4, lapisCost: 1, enchantments: [{ id: 'sharpness', level: 1 }] } },
+  { slot: 1, offer: { levelCost: 3, selectionPower: 7, lapisCost: 2, enchantments: [{ id: 'smite', level: 1 }] } },
+  { slot: MULTI_ENCHANTMENT_SLOT, offer: { levelCost: 5, selectionPower: 6, lapisCost: 3, enchantments: [{ id: 'sharpness', level: 1 }] } },
 ] as const
 const PINNED_MULTI_ENCHANTMENT_OFFER = PINNED_DIAMOND_SWORD_OFFERS[MULTI_ENCHANTMENT_SLOT]!.offer
 
@@ -978,6 +978,16 @@ describe('enchanting table bookshelves counted from the world', () => {
     }).pipe(Effect.provide(Layer.orDie(productionWorld))),
   )
 
+  it.effect('counts bookshelves in the intermediate ring positions', () =>
+    Effect.gen(function* () {
+      const layout = [-2, -1].flatMap((x) => [TABLE_Y, TABLE_Y + 1].map((y) =>
+        [cellAt(x, y, x === -2 ? -1 : -2), BOOKSHELF] as const))
+      expect(yield* offersForLayout(layout, 'intermediate-ring')).toStrictEqual([{
+        _tag: 'OffersGenerated', requestId: 'intermediate-ring', bookshelfCount: 4, offers: offerEntriesFor(4),
+      }])
+    }).pipe(Effect.provide(Layer.orDie(productionWorld))),
+  )
+
   it.effect('caps sixteen ring bookshelves at fifteen', () =>
     Effect.gen(function* () {
       expect(yield* offersForLayout(shelvesAt(RING_DIRECTIONS, 2), 'full-ring')).toStrictEqual([{
@@ -1052,7 +1062,7 @@ describe('enchanting table bookshelves counted from the world', () => {
           return AIR_BLOCK_ID
         },
       }))
-      expect(asked.size).toBe(32)
+      expect(asked.size).toBe(48)
       expect([...asked].filter((key) => !reads.has(key))).toStrictEqual([])
     }).pipe(Effect.provide(Layer.orDie(productionWorld))),
   )

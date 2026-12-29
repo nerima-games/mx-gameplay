@@ -503,6 +503,36 @@ describe('enchantment table offers and transaction', () => {
     const allows = (id: string): boolean => allowed.has(id)
     const shelves = Schema.decodeUnknownSync(EnchantmentTableShelfCountSchema)(15)
 
+    it('uses the modified selection power when rerolling a filtered offer', () => {
+      const rule = enchantmentTableRuleFor('sharpness')
+      const levelAt = (power: number) => {
+        for (let level = rule.maxLevel; level >= 1; level -= 1) {
+          const minimum = rule.minCost.base + rule.minCost.perLevelAboveFirst * (level - 1)
+          const maximum = rule.maxCost.base + rule.maxCost.perLevelAboveFirst * (level - 1)
+          if (power >= minimum && power <= maximum) return level
+        }
+        return undefined
+      }
+      let checked = false
+      for (let seed = 0; seed < 1_000 && !checked; seed += 1) {
+        const plain = expectSuccess(generateEnchantmentTableOffersForItem('diamond_sword', RandomSeed(seed), shelves))
+        const index = plain.findIndex((offer) => offer !== undefined &&
+          offer.selectionPower !== offer.levelCost &&
+          levelAt(offer.selectionPower) !== undefined &&
+          levelAt(offer.selectionPower) !== levelAt(offer.levelCost) &&
+          offer.enchantments.some(({ id }) => id !== 'sharpness'))
+        if (index < 0) continue
+        const offer = plain[index]
+        if (offer === undefined) throw new Error('Selected offer must exist')
+        const filtered = expectSuccess(generateEnchantmentTableOffersForItem(
+          'diamond_sword', RandomSeed(seed), shelves, (id) => id === 'sharpness',
+        ))[index]
+        expect(filtered?.enchantments).toEqual([{ id: 'sharpness', level: levelAt(offer.selectionPower) }])
+        checked = true
+      }
+      expect(checked).toBe(true)
+    })
+
     it('never offers a rejected enchantment for any of 1000 seeds', () => {
       const offered = new Set<string>()
       for (const item of ['diamond_sword', 'diamond_pickaxe', 'iron_helmet', 'book'] as const) {
@@ -516,8 +546,8 @@ describe('enchantment table offers and transaction', () => {
               const rule = enchantmentTableRuleFor(id as EnchantmentTableRuleId)
               const minimum = rule.minCost.base + rule.minCost.perLevelAboveFirst * (level - 1)
               const maximum = rule.maxCost.base + rule.maxCost.perLevelAboveFirst * (level - 1)
-              expect(offer!.levelCost).toBeGreaterThanOrEqual(minimum)
-              expect(offer!.levelCost).toBeLessThanOrEqual(maximum)
+              expect(offer!.selectionPower).toBeGreaterThanOrEqual(minimum)
+              expect(offer!.selectionPower).toBeLessThanOrEqual(maximum)
               offered.add(id)
             }
             const ids = offer?.enchantments.map(({ id }) => id) ?? []
@@ -650,6 +680,7 @@ describe('enchantment table offers and transaction', () => {
   it('validates and applies a fixed multi-enchantment mc-sim table offer', () => {
     const offer = {
       levelCost: 30,
+      selectionPower: 30,
       lapisCost: 3,
       enchantments: [{ id: 'unbreaking', level: 3 }, { id: 'smite', level: 4 }],
     } as const
@@ -678,6 +709,7 @@ describe('enchantment table offers and transaction', () => {
   it('rejects a modern offer whose cost or enchantment list differs from the generated table vector', () => {
     const offer = {
       levelCost: 30,
+      selectionPower: 30,
       lapisCost: 3,
       enchantments: [{ id: 'unbreaking', level: 3 }, { id: 'smite', level: 4 }],
     } as const
@@ -714,6 +746,7 @@ describe('enchantment table offers and transaction', () => {
     }
     const offer = {
       levelCost: 1,
+      selectionPower: 1,
       lapisCost: 1,
       enchantments: [{ id: 'unbreaking', level: 1 }],
     } as const
@@ -742,6 +775,7 @@ describe('enchantment table offers and transaction', () => {
   it('rejects modern offers when their seeded table state is invalid or resources are insufficient', () => {
     const offer = {
       levelCost: 30,
+      selectionPower: 30,
       lapisCost: 3,
       enchantments: [{ id: 'unbreaking', level: 3 }, { id: 'smite', level: 4 }],
     } as const
@@ -774,6 +808,7 @@ describe('enchantment table offers and transaction', () => {
   it('rejects a generated multi-enchantment offer that conflicts with an existing sword enchantment', () => {
     const offer = {
       levelCost: 30,
+      selectionPower: 30,
       lapisCost: 3,
       enchantments: [{ id: 'unbreaking', level: 3 }, { id: 'smite', level: 4 }],
     } as const
