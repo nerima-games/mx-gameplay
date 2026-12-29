@@ -809,6 +809,19 @@ describe('exploring decisions', () => {
     expect(act(lacking('ActionFailed', see()))).toBe('ActionFailed')
   })
 
+  it('chooses another approach when the near side of a distant block is obstructed', () => {
+    const distant = { blocks: [cube(10, 64, 10, 'oak_log')], entities: [] }
+    const clear = act(lacking('NoVisibleLog', see({ distant })))
+    expect(clear).toMatchObject({ _tag: 'Walk', destination: { x: expect.closeTo(9.0858, 3), z: expect.closeTo(9.0858, 3) } })
+    const obstructed = act(lacking('NoVisibleLog', see({ blocks: [cube(9, 64, 9, 'stone')], distant })))
+    expect(obstructed).toMatchObject({ _tag: 'Walk', destination: { x: 8.5, z: 10.5 } })
+    const overhead = act(lacking('NoVisibleLog', see({ blocks: [cube(9, 65, 9, 'stone')], distant })))
+    expect(overhead).toMatchObject({ _tag: 'Walk', destination: { x: 8.5, z: 10.5 } })
+    const allSides = [[8, 10], [12, 10], [10, 8], [10, 12], [9, 9], [9, 11], [11, 9], [11, 11]].map(([x, z]) => cube(x!, 64, z!, 'stone'))
+    const nowhere = act(lacking('NoVisibleLog', see({ blocks: allSides, distant })))
+    expect(nowhere).toMatchObject({ _tag: 'Walk', destination: { x: expect.closeTo(9.0858, 3), z: expect.closeTo(9.0858, 3) } })
+  })
+
   it('visits regions one by one and gives up when none is left', () => {
     const first = lacking('NoVisibleLog', see()) as Extract<AutopilotDecision, { _tag: 'Continue' }>
     const again = lacking('NoVisibleLog', see({ tick: SimulationTick(101) }), first.memory)

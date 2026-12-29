@@ -79,6 +79,7 @@ export const runProgressionBot = (runtime: HeadlessRuntime, stores: ChunkStoreRe
     options.onAction?.(memory)
     const { intent } = decision
     const outcome = yield* executeHeadless(runtime, stores, intent, session.executor)
+    if (intent._tag === 'Break' && outcome._tag === 'Completed') delete session.distant
     const cutShort = intent._tag === 'Wait' && outcome._tag === 'TimedOut'
     // A blow is no failure of the wait: the rules look again, and what is in the furnace still needs its time.
     lastOutcome = cutShort ? undefined : outcome
