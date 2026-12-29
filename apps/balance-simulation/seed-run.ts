@@ -1,9 +1,9 @@
-import { RandomSeed, blockTypeOfId } from '@nerima-games/mc-kernel'
+import { ChunkAxis, RandomSeed, blockIdOf, blockTypeOfId, chunkCoord } from '@nerima-games/mc-kernel'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { PlayerServiceSnapshotSchema, timeOfDay } from '@nerima-games/mc-sim'
-import { ChunkCapacity, NoiseSeed } from '@nerima-games/mc-worldgen'
-import { Effect, Result } from 'effect'
+import { CHUNK_HEIGHT, CHUNK_SIZE_XZ, ChunkCapacity, NoiseSeed, blockIndex, readBlock } from '@nerima-games/mc-worldgen'
+import { Effect, Option, Result } from 'effect'
 import { makeGoalWatch, type GoalWatch } from '../../scripts/balance/goal-watch.js'
 import type { Observation, TimedGoal, Trial } from '../../scripts/balance/progression.js'
 import type { PolicyShard } from '../../scripts/balance/shards.js'
@@ -58,6 +58,7 @@ export const runBalanceSeed = (seed: number, policy: PolicyShard['policy'], onWa
   const walkTraces: unknown[] = []
   const searches: unknown[] = []
   const ironDecisions: unknown[] = []
+  let ironSurvey: unknown
   type FallFrame = { tick: number; position: WalkTrace['position']; velocity: WalkTrace['velocity']; grounded: boolean; input: Parameters<HeadlessRuntime['tick']>[0] }
   const pendingFalls = new Set<FallFrame[]>()
   const recordFalls = (frame: Effect.Success<HeadlessRuntime['observe']>, input: Parameters<HeadlessRuntime['tick']>[0]) => {
@@ -136,6 +137,25 @@ export const runBalanceSeed = (seed: number, policy: PolicyShard['policy'], onWa
       }),
     )
     sheepDeadline = false
+    if (deepDirectory !== undefined && name === 'smelt-iron') {
+      const frame = yield* watch.runtime.observe
+      const centerX = Math.floor(frame.pose.feetPosition.x / CHUNK_SIZE_XZ)
+      const centerZ = Math.floor(frame.pose.feetPosition.z / CHUNK_SIZE_XZ)
+      const ores = new Set<number>([Option.getOrThrow(blockIdOf('iron_ore')), Option.getOrThrow(blockIdOf('deepslate_iron_ore'))])
+      const missing: Array<{ x: number; z: number }> = []
+      const examples: Array<{ x: number; y: number; z: number }> = []
+      let count = 0
+      for (let cx = centerX - 1; cx <= centerX + 1; cx += 1) for (let cz = centerZ - 1; cz <= centerZ + 1; cz += 1) {
+        const chunk = yield* world.chunkStore.peek(chunkCoord(ChunkAxis(cx), ChunkAxis(cz)))
+        if (chunk === undefined) { missing.push({ x: cx, z: cz }); continue }
+        for (let x = 0; x < CHUNK_SIZE_XZ; x += 1) for (let z = 0; z < CHUNK_SIZE_XZ; z += 1) for (let y = 0; y < CHUNK_HEIGHT; y += 1) {
+          if (!ores.has(readBlock(chunk.blocks, blockIndex(x, y, z)))) continue
+          count += 1
+          if (examples.length < 16) examples.push({ x: cx * CHUNK_SIZE_XZ + x, y, z: cz * CHUNK_SIZE_XZ + z })
+        }
+      }
+      ironSurvey = { tick: frame.tick, centerChunk: { x: centerX, z: centerZ }, chunkRadius: 1, missing, count, examples }
+    }
     if (result !== undefined) {
       memory = result.memory
       if (result._tag !== 'Finished') reasons[goal] = `${name}: ${result._tag === 'GaveUp' ? result.reason : 'decision or sheep search limit'}`
@@ -194,7 +214,7 @@ export const runBalanceSeed = (seed: number, policy: PolicyShard['policy'], onWa
       await writeFile(join(diagnosticsDirectory, `${policy}-${seed}.json`), JSON.stringify({ seed, policy, stages, walks }))
       if (deepDirectory !== undefined) {
         await mkdir(deepDirectory, { recursive: true })
-        await writeFile(join(deepDirectory, `${policy}-${seed}.json`), JSON.stringify({ seed, policy, walkTraces, searches, ironDecisions, unlandedCount: pendingFalls.size }))
+        await writeFile(join(deepDirectory, `${policy}-${seed}.json`), JSON.stringify({ seed, policy, walkTraces, searches, ironDecisions, ...(ironSurvey === undefined ? {} : { ironSurvey }), unlandedCount: pendingFalls.size }))
       }
     })
   }
