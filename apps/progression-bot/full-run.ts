@@ -308,7 +308,7 @@ export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi
   const startPhase = Result.getOrThrow(dayPhase(timeOfDay(start.time)))
   if ((options.stopAtNightFork === true || options.onNightFork !== undefined) && (startPhase === 'dusk' || startPhase === 'night')) {
     yield* notifyFork(memory)
-    if (options.stopAtNightFork === true) return { _tag: 'Forked', memory }
+    if (options.stopAtNightFork === true) return { _tag: 'Forked', memory } as const
   }
   const runtime: HeadlessRuntime = options.stopAtNightFork === true || options.onNightFork !== undefined ? Object.create(counted, {
     tick: { value: (input: Parameters<HeadlessRuntime['tick']>[0]) => Effect.gen(function* () {
@@ -451,9 +451,9 @@ export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi
       if (element === 'first-night') {
         if (nights === 0) {
           yield* notifyFork(memory)
-          if (options.stopAtNightFork === true) return { _tag: 'Forked', memory }
+          if (options.stopAtNightFork === true) return { _tag: 'Forked', memory } as const
           const failure = yield* passNight()
-          if (failure !== undefined) return { _tag: 'GaveUp', reason: failure, element }
+          if (failure !== undefined) return { _tag: 'GaveUp', reason: failure, element } as const
           nights += 1
         }
         break
@@ -461,11 +461,11 @@ export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi
       if (optional && nights > 0) { skipped = true; break }
       const { result, interrupt } = yield* attempt(errand === undefined ? objective : meal, errand === undefined ? CHORES[element] : decideFindFood, { everything: true, ...(resumed === undefined ? {} : { resumed }) })
       const interrupted = result._tag === 'Stopped' ? countKill(memory, result.lastOutcome) : memory
-      if (result._tag !== 'Finished' && covers + blows() - endured >= SETBACK_LIMIT) return { _tag: 'GaveUp', reason: 'driven back over and over', element }
+      if (result._tag !== 'Finished' && covers + blows() - endured >= SETBACK_LIMIT) return { _tag: 'GaveUp', reason: 'driven back over and over', element } as const
       if (result._tag === 'Stopped') {
         const { tick } = result.observation
         idle = { tick, count: tick === idle.tick ? idle.count + 1 : 0 }
-        if (idle.count >= IDLE_INTERRUPTS) return { _tag: 'GaveUp', reason: 'interrupted over and over without a tick going by', element }
+        if (idle.count >= IDLE_INTERRUPTS) return { _tag: 'GaveUp', reason: 'interrupted over and over without a tick going by', element } as const
         resumed = { memory: interrupted, failed: result.lastOutcome !== undefined && result.lastOutcome._tag !== 'Completed' }
       }
       if (result._tag === 'Stopped' && isDanger(interrupt)) {
@@ -473,7 +473,7 @@ export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi
         yield* face(interrupt, result.observation, interrupted)
       } else if (interrupt === 'eat') {
         const eaten = yield* attempt(meal, decideEat)
-        if (eaten.result._tag === 'GaveUp') return { _tag: 'GaveUp', reason: eaten.result.reason, element }
+        if (eaten.result._tag === 'GaveUp') return { _tag: 'GaveUp', reason: eaten.result.reason, element } as const
         if (eaten.result._tag === 'Finished' && result._tag === 'Stopped' && healsHere(result.observation, interrupted)) yield* attempt(meal, decideHoleUp(), { exploring: false })
         memory = resumeElement(interrupted, memory)
       } else if (interrupt === 'retreat') {
@@ -493,9 +493,9 @@ export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi
         memory = interrupted
       } else if (interrupt === 'night') {
         yield* notifyFork(memory)
-        if (options.stopAtNightFork === true) return { _tag: 'Forked', memory }
+        if (options.stopAtNightFork === true) return { _tag: 'Forked', memory } as const
         const failure = yield* passNight()
-        if (failure !== undefined) return { _tag: 'GaveUp', reason: failure, element }
+        if (failure !== undefined) return { _tag: 'GaveUp', reason: failure, element } as const
         nights += 1
         memory = resumeElement(interrupted, memory)
       } else if (errand !== undefined) {
@@ -505,12 +505,12 @@ export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi
         errand = undefined
       } else if (result._tag === 'GaveUp') {
         if (optional && result.reason === 'SearchExhausted') { skipped = true; break }
-        return { _tag: 'GaveUp', reason: result.reason, element, ...(result.reason === 'ActionFailed' ? { outcome: result.outcome } : {}) }
+        return { _tag: 'GaveUp', reason: result.reason, element, ...(result.reason === 'ActionFailed' ? { outcome: result.outcome } : {}) } as const
       } else if (result._tag === 'Finished') break
     }
     options.note?.({ type: 'element', element, tick: (yield* runtime.observe).tick, ...(skipped ? { unmet: true } : {}) })
     if (element === stage('enter-nether') || element === 'leave-nether') memory = forgetStairs(memory)
     if (element === options.through) break
   }
-  return { _tag: 'Finished' }
+  return { _tag: 'Finished' } as const
 }).pipe(Effect.catchDefect((defect) => defect instanceof NightFork ? Effect.succeed({ _tag: 'Forked' as const, memory: defect.memory }) : Effect.die(defect)))

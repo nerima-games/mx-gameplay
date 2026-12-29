@@ -46,7 +46,7 @@ export const supervisePlaythrough = async (script: string, directory: string, se
       let error: string | undefined
       child.once('error', (cause) => { error = cause.message })
       child.once('close', (exitCode, signal) => { done(error ?? (exitCode === 0 ? undefined : `worker ended with ${signal ?? `exit code ${exitCode}`}`)) })
-      child.send({ directory, seed, code }, (cause) => { if (cause) { error = cause.message; child.kill() } })
+      child.send({ directory, seed }, (cause) => { if (cause) { error = cause.message; child.kill() } })
     })
   } finally {
     process.off('SIGINT', interrupt)
@@ -63,8 +63,9 @@ const worker = (): void => {
   let completed = false
   process.once('disconnect', () => { if (!completed) process.exit(1) })
   process.once('message', (value: unknown) => {
-    if (typeof value !== 'object' || value === null || !('directory' in value) || typeof value.directory !== 'string' || !('seed' in value) || typeof value.seed !== 'number' || !('code' in value) || typeof value.code !== 'object' || value.code === null) throw new Error('invalid worker job')
-    void runPlaythrough(value.directory, value.seed, value.code as CodeIdentity).then(
+    if (typeof value !== 'object' || value === null || !('directory' in value) || typeof value.directory !== 'string' || !('seed' in value) || typeof value.seed !== 'number' || !Number.isSafeInteger(value.seed) || value.seed < 0) throw new Error('invalid worker job')
+    const { directory, seed } = value
+    void identity(process.cwd()).then((code) => runPlaythrough(directory, seed, code)).then(
       () => { completed = true; process.disconnect?.() },
       (error: unknown) => { completed = true; process.stderr.write(`${String(error)}\n`); process.exitCode = 1; process.disconnect?.() },
     )

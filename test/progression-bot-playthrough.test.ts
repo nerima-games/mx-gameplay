@@ -63,6 +63,7 @@ it('saves an unfinished short playthrough for the campaign reader', async () => 
     const operations = JSON.parse(gunzipSync(await readFile(join(directory, 'runs', '1.operations.json.gz'))).toString('utf8'))
     expect(record.trial.complete).toBe(false)
     expect(record.playthrough.outcome).toBe('TickLimit')
+    expect(record.playthrough.position.dimension).toBe('overworld')
     expect(operations.playthrough.length).toBeGreaterThan(0)
     expect((await readPlaythroughs(directory, code))[0]).toEqual(record)
     const before = await readFile(join(directory, 'runs', '1.json'))

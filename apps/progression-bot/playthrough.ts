@@ -1,6 +1,6 @@
 import { loadavg } from 'node:os'
 import { RandomSeed } from '@nerima-games/mc-kernel'
-import { isNight, type TimeServiceApi } from '@nerima-games/mc-sim'
+import { isNight, PlayerServiceSnapshotSchema, type TimeServiceApi } from '@nerima-games/mc-sim'
 import { Effect, Ref, Result } from 'effect'
 import { readPlaythrough, readPlaythroughPlan, savePlaythrough, type CodeIdentity, type NightBranchSummary, type PlaythroughOperations, type PlaythroughResult } from '../../scripts/balance/campaign.js'
 import { makeGoalWatch } from '../../scripts/balance/goal-watch.js'
@@ -9,6 +9,7 @@ import type { AutopilotMemory } from '../../src/autopilot/decide.js'
 import { GOAL_CATALOG, GoalStageId, updateGoalProgress } from '../../src/domain/goal-catalog.js'
 import { makeHeadlessBedPort } from '../../src/headless/bed.js'
 import type { HeadlessRuntime } from '../../src/headless/runtime.js'
+import { GAMEPLAY_PLAYER_OWNER_ID } from '../../src/stages/gameplay-owner-registrations.js'
 import { openGeneratedWorld } from './entrypoints/run-seed.js'
 import { runFullRun } from './full-run.js'
 import { forkOrigin, runExposedPolicy, runShelterPolicy, type NightBranchWorld } from './night-branches.js'
@@ -125,7 +126,8 @@ export const runPlaythrough = async (directory: string, seed: number, code: Code
       if (memory === undefined) return yield* Effect.die(new Error('playthrough ended without bot memory'))
       origin = yield* forkOrigin(RandomSeed(seed), runtime, memory)
     }
-    return { end, frame, goals, nightEndTick, origin, health: (yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints, progress: yield* Ref.get(runtime.state.goalProgress) }
+    const position = (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)).state.pose.feetPosition
+    return { end, frame, goals, nightEndTick, origin, position, health: (yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints, progress: yield* Ref.get(runtime.state.goalProgress) }
   }))
   for (const stage of Object.values(measured.progress).flatMap((items) => [...(items ?? [])])) if (!reached.has(stage)) { reached.add(stage); stages.push({ stage, tick: measured.frame.tick }) }
   if (measured.end._tag === 'Forked') throw new Error('playthrough stopped at the branch point')
@@ -139,7 +141,7 @@ export const runPlaythrough = async (directory: string, seed: number, code: Code
   const exposed = prefixResult.end._tag === 'Forked' ? await Effect.runPromise(branch(open, seed, plan.maxTicks, prefixResult.origin, 'exposed')) : { summary: emptySummary, operations: [] }
   const result: PlaythroughResult = {
     trial: { seed, trialId: `bot-${seed}`, complete: outcome === 'Finished', ...measured.goals, nightEndTick: measured.nightEndTick, shelterDeath: shelter.summary.death, exposedDeath: exposed.summary.death, shelterOrigin: shelter.summary.origin, exposedOrigin: exposed.summary.origin, operations: [] },
-    playthrough: { outcome, ...(failure === undefined ? {} : { failure }), forkOrigin: prefixResult.origin, tick: measured.frame.tick, health: measured.health, position: measured.frame.pose.feetPosition, elements, stages, durationMs: playDurationMs },
+    playthrough: { outcome, ...(failure === undefined ? {} : { failure }), forkOrigin: prefixResult.origin, tick: measured.frame.tick, health: measured.health, position: measured.position, elements, stages, durationMs: playDurationMs },
     branches: { shelter: shelter.summary, exposed: exposed.summary },
   }
   const operations: PlaythroughOperations = { playthrough: playOperations, shelter: shelter.operations, exposed: exposed.operations }

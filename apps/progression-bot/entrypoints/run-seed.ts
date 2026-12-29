@@ -15,6 +15,7 @@ import type { AutopilotObservation } from '../../../src/autopilot/observation.js
 import { inventoryGoals } from '../../../src/stages/goal-observation.js'
 import { RUN_ELEMENTS, runFullRun, type RunElement } from '../full-run.js'
 import { runProgressionBot } from '../main.js'
+import type { NightBranchWorld } from '../night-branches.js'
 
 const RADIUS = ChunkRadius(3)
 /** The store's default 256 is smaller than the terrain a full run walks over and edits. */
@@ -107,7 +108,7 @@ export const reportRun = (
   return end.outcome
 })
 
-export const openGeneratedWorld = (seed: number) => Effect.gen(function* () {
+export const openGeneratedWorld = (seed: number): Effect.Effect<NightBranchWorld & Readonly<{ time: TimeServiceApi }>, unknown> => Effect.gen(function* () {
   const noiseSeed = Result.getOrThrow(NoiseSeed.result(seed))
   const generated = { seed, chunkCapacity: CHUNK_CAPACITY }
   const overworld = yield* makeGeneratedWorld<MobBehaviour>(generated)
