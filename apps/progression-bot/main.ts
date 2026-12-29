@@ -3,13 +3,13 @@ import { PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, type WorldCom
 import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { Effect, Schema } from 'effect'
 import { decideAutopilot, startAutopilot, type AutopilotDecision, type AutopilotMemory, type AutopilotObjective } from '../../src/autopilot/decide.js'
-import { decideExploring } from '../../src/autopilot/explore.js'
+import { decideExploring, type SearchExhaustion } from '../../src/autopilot/explore.js'
 import type { AutopilotIntent, AutopilotOutcome } from '../../src/autopilot/intent.js'
 import { observeDistant, observeForAutopilot, type AutopilotObservation } from '../../src/autopilot/observation.js'
 import type { HeadlessRuntime } from '../../src/headless/runtime.js'
 import { GAMEPLAY_ENTITIES_OWNER_ID, GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID, GameplayEntityRosterSchema } from '../../src/stages/gameplay-owner-registrations.js'
 import { executeHeadless, makeExecutorState, type ExecutorState } from './headless-executor.js'
-import { walkHeadless, type WalkTimeoutReason } from './walk.js'
+import { walkHeadless, type WalkTimeoutReason, type WalkTrace } from './walk.js'
 import { inventoryGoals } from '../../src/stages/goal-observation.js'
 
 const endStages: ReadonlyArray<string> = ['ender-eyes', 'throw-eye', 'stronghold', 'insert-eye', 'enter-end', 'defeat-dragon', 'return-portal']
@@ -33,12 +33,17 @@ export type BotOptions = Readonly<{
   /** Look into the distance even without the exploring layer. */
   distant?: true
   onAction?: (memory: AutopilotMemory) => void
-  onWalkStart?: (intent: Extract<AutopilotIntent, { readonly _tag: 'Walk' }>) => void
+  onWalkStart?: (intent: Extract<AutopilotIntent, { readonly _tag: 'Walk' }>, start: Readonly<{ tick: number; position: Extract<AutopilotIntent, { readonly _tag: 'Walk' }>['destination']; velocity: WalkTrace['velocity']; grounded: boolean }>) => void
+  onWalkTrace?: (trace: WalkTrace) => void
+  onSearchExhaustion?: (event: SearchExhaustion) => void
+  onDecision?: (intent: AutopilotIntent, observation: AutopilotObservation) => void
   onWalk?: (event: Readonly<{
     intent: Extract<AutopilotIntent, { readonly _tag: 'Walk' }>
     outcome: AutopilotOutcome
     tick: number
     position: Extract<AutopilotIntent, { readonly _tag: 'Walk' }>['destination']
+    velocity: WalkTrace['velocity']
+    grounded: boolean
     timeoutReason?: WalkTimeoutReason
   }>) => void
 }>
@@ -81,20 +86,21 @@ export const runProgressionBot = (runtime: HeadlessRuntime, stores: ChunkStoreRe
     if (until?.(observation, memory)) return { _tag: 'Stopped', memory: cooking?.before ?? memory, observation, lastOutcome }
     // A chore does not take the slot over from the outcome as the stage rules do.
     if (lastOutcome?._tag === 'Completed' && lastOutcome.selected !== undefined) memory = { ...memory, selected: lastOutcome.selected }
-    const decision: AutopilotDecision = cooking !== undefined ? { _tag: 'Continue', memory, intent: { _tag: 'Wait', ticks: NonNegativeTickCount(cooking.done - frame.tick) } } : memory.exploration === undefined ? decide(memory, observation, lastOutcome) : decideExploring(memory, observation, lastOutcome, decide)
+    const decision: AutopilotDecision = cooking !== undefined ? { _tag: 'Continue', memory, intent: { _tag: 'Wait', ticks: NonNegativeTickCount(cooking.done - frame.tick) } } : memory.exploration === undefined ? decide(memory, observation, lastOutcome) : decideExploring(memory, observation, lastOutcome, decide, options.onSearchExhaustion)
     const before = cooking?.before ?? memory
     memory = decision.memory
     if (decision._tag !== 'Continue') return decision
     options.onAction?.(memory)
     const { intent } = decision
-    if (intent._tag === 'Walk') options.onWalkStart?.(intent)
+    options.onDecision?.(intent, observation)
+    if (intent._tag === 'Walk') options.onWalkStart?.(intent, { tick: frame.tick, position: frame.pose.feetPosition, velocity: frame.velocity, grounded: frame.grounded })
     let timeoutReason: WalkTimeoutReason | undefined
     const outcome = yield* (intent._tag === 'Walk' && options.onWalk !== undefined
-      ? walkHeadless(runtime, stores, intent, (reason) => { timeoutReason = reason })
+      ? walkHeadless(runtime, stores, intent, (reason) => { timeoutReason = reason }, options.onWalkTrace)
       : executeHeadless(runtime, stores, intent, session.executor))
     if (intent._tag === 'Walk' && options.onWalk !== undefined) {
       const after = yield* runtime.observe
-      options.onWalk({ intent, outcome, tick: after.tick, position: after.pose.feetPosition, ...(timeoutReason === undefined ? {} : { timeoutReason }) })
+      options.onWalk({ intent, outcome, tick: after.tick, position: after.pose.feetPosition, velocity: after.velocity, grounded: after.grounded, ...(timeoutReason === undefined ? {} : { timeoutReason }) })
     }
     if (intent._tag === 'Break' && outcome._tag === 'Completed') delete session.distant
     const cutShort = intent._tag === 'Wait' && outcome._tag === 'TimedOut'
