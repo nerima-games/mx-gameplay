@@ -677,6 +677,43 @@ describe('enchantment table offers and transaction', () => {
     expect(state.item.enchantments).toEqual([])
   })
 
+  it.each(['legacy', 'item-specific'] as const)('applies %s offers to books and round-trips the result', (kind) => {
+    const seed = 1
+    const shelves = 15
+    const offer = kind === 'legacy'
+      ? expectSuccess(enchantmentOffer(seed, shelves, 2))
+      : expectSuccess(generateEnchantmentTableOffersForItem('book', RandomSeed(seed),
+        Result.getOrThrow(Schema.decodeUnknownResult(EnchantmentTableShelfCountSchema)(shelves))))[2]
+    const state = { seed, bookshelfCount: shelves, playerLevel: 30, lapis: 3, item: enchantedItem('book') }
+    const result = applyEnchantmentOffer(state, offer)
+    expect(result.ok).toBe(true)
+    if (!result.ok || result.state.item === null) throw new Error('expected enchanted book')
+    expect(result.state.item.item).toBe('enchanted_book')
+    expect(result.state.item.durability).toBeNull()
+    expect(result.state.item.enchantments.length).toBeGreaterThan(0)
+    expect(decodeEnchantedItem(result.state.item)).toEqual({ ok: true, value: result.state.item })
+    const encoded = encodeEnchantedItem(result.state.item)
+    if (!encoded.ok) throw new Error('expected encoded book')
+    expect(decodeEnchantedItemSnapshot(encoded.encoded)).toEqual({ ok: true, value: result.state.item })
+    expect(applyEnchantmentOffer({ ...state, item: result.state.item }, offer).ok).toBe(false)
+  })
+
+  it('validates stored enchantments without changing effective item applicability', () => {
+    for (const id of ENCHANTMENT_IDS) {
+      expect(enchantmentAppliesTo(id, 'book')).toBe(false)
+      expect(enchantmentAppliesTo(id, 'enchanted_book')).toBe(false)
+      expect(decodeEnchantedItem({ item: 'enchanted_book', durability: null, enchantments: [{ id, level: 1 }] }).ok).toBe(true)
+    }
+    expect(decodeEnchantedItem({ item: 'book', durability: null, enchantments: [{ id: 'protection', level: 1 }] }).ok).toBe(false)
+    for (const enchantments of [
+      [{ id: 'protection', level: 5 }],
+      [{ id: 'protection', level: 1 }, { id: 'protection', level: 1 }],
+      [{ id: 'protection', level: 1 }, { id: 'fire_protection', level: 1 }],
+    ]) {
+      expect(decodeEnchantedItem({ item: 'enchanted_book', durability: null, enchantments }).ok).toBe(false)
+    }
+  })
+
   it('validates and applies a fixed multi-enchantment mc-sim table offer', () => {
     const offer = {
       levelCost: 30,
