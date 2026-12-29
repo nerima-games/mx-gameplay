@@ -36,6 +36,7 @@ import {
   experienceOfCasualties,
   hostileMobSnapshot,
   clearEndermanAnger,
+  cellOf,
   hasMobMovementCandidates,
   HOSTILE_KINDS,
   isDroppedItemBehaviour,
@@ -97,6 +98,16 @@ import { EnchantmentLevel } from '@nerima-games/mc-kernel/domain/quantities'
 import { durabilityForItem, EntityId, EntityKind, MobMovementStateSchema, spawnEntity, type Entity, type EntityRoster } from '@nerima-games/mc-sim'
 import { makeChunkStoreDouble, STONE, world } from './support/chunk-store-double'
 import { makeEntityManagerDouble } from './support/entity-manager-double'
+
+describe('cellOf', () => {
+  it('floors coordinates and rejects coordinates outside the block axis', () => {
+    expect(cellOf(atPosition(-0.1, 64.9, 8.5))).toEqual(makeBlockPosition(BlockAxis(-1), BlockAxis(64), BlockAxis(8)))
+    const valid = atPosition(0, 64, 0)
+    for (const axis of ['x', 'y', 'z'] as const) {
+      expect(cellOf({ ...valid, [axis]: PositionAxis(Number.MAX_VALUE) })).toBeUndefined()
+    }
+  })
+})
 
 const enchantmentLevel = (value: number) => Result.getOrThrow(EnchantmentLevel.result(value))
 

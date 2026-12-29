@@ -3683,6 +3683,17 @@ describe('entities stage owner-backed MobSimulation', () => {
       .toContainEqual(expect.objectContaining({ id }))
   })
 
+  it('retains a saved ghast impact when the final projectile snapshot revision changes', async () => {
+    const harness = await Effect.runPromise(makeHarness({ entity: null, projectileService: true }))
+    const id = await seedPendingMobProjectileImpact(harness.coordinator, { kind: GHAST_KIND })
+    harness.mismatchNextSnapshot(PROJECTILE_REPLICATED_OWNER_ID, 1, 1)
+    await harness.run(makeDeltaTimeSecs(0.05))
+    await expectEntityStageExecutionFailure(harness.state, 'WorldRevisionConflict')
+    expect(harness.mismatchedSnapshots()).toBe(1)
+    expect((await Effect.runPromise(strictRoster(harness.coordinator))).state.pendingMobProjectileImpacts)
+      .toContainEqual(expect.objectContaining({ id }))
+  })
+
   it.each([['easy', 0, true], ['normal', 10, true], ['hard', 18, true], ['normal', 10, false]] as const)('persists one bee sting on %s for %s seconds (wrapped=%s)', async (difficulty, duration, wrapped) => {
     const behaviour = { ...initialEcosystemMobState(), provoked: true }
     const bee = { ...beeAt(1, 64, 10), behaviour: wrapped ? hostileMobSnapshot(behaviour) : behaviour }
