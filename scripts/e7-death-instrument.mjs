@@ -10,7 +10,8 @@ const edit = (path, changes) => {
 }
 
 edit('apps/progression-bot/entrypoints/run-seed.ts', [
-  ["import { GAMEPLAY_PLAYER_STORAGE_OWNER_ID }", "import { GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema, GAMEPLAY_PLAYER_STORAGE_OWNER_ID }"],
+  ["import { PlayerStorageSnapshotSchema, type TimeServiceApi }", "import { PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, type TimeServiceApi }"],
+  ["import { GAMEPLAY_PLAYER_STORAGE_OWNER_ID }", "import { GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema, GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID }"],
   ["  const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {", `  const dealt: unknown[] = []
   const hunger = runtime.state.survivalHunger
   const originalDamage = hunger.damage
@@ -27,8 +28,9 @@ edit('apps/progression-bot/entrypoints/run-seed.ts', [
       const vitals = (yield* runtime.state.survivalHunger.snapshot).vitals
       const events = (yield* Ref.get(runtime.state.playerDamages)).slice(prior)
       const hurt = vitals.healthPoints < healthBefore || events.length > 0 || dealt.length > 0
-      const roster = hurt ? (yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)).state.entities.filter((e) => e.dimension === frame.pose.feetPosition.dimension && Math.hypot(e.feetPosition.x - frame.pose.feetPosition.x, e.feetPosition.y - frame.pose.feetPosition.y, e.feetPosition.z - frame.pose.feetPosition.z) < 24).map(({ id, kind, feetPosition }) => ({ id, kind, feetPosition })) : []
-      write({ type: 'probe-tick', tick: frame.tick, vitals, position: frame.pose.feetPosition, grounded: frame.grounded, input, events, direct: dealt, roster })
+      const position = (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)).state.pose.feetPosition
+      const roster = hurt ? (yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)).state.entities.filter((e) => e.dimension === position.dimension && Math.hypot(e.feetPosition.x - position.x, e.feetPosition.y - position.y, e.feetPosition.z - position.z) < 24).map(({ id, kind, feetPosition }) => ({ id, kind, feetPosition })) : []
+      write({ type: 'probe-tick', tick: frame.tick, vitals, position, grounded: frame.grounded, input, events, direct: dealt, roster })
     }
     report(yield* Ref.get(runtime.state.goalProgress), (yield* runtime.observe).tick)`],
 ])
