@@ -24,7 +24,7 @@ jobs:
       - name: Configure GitHub Packages authentication
         run: pnpm config set --location=global //npm.pkg.github.com/:_authToken "$NODE_AUTH_TOKEN"
         env:
-          NODE_AUTH_TOKEN: [REDACTED_SECRET] secrets.GITHUB_TOKEN }}
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - run: pnpm install --frozen-lockfile
       - name: Measure without diagnostics
         run: pnpm exec tsx apps/balance-simulation/g3.ts run --out probe-off --seed-start 0 --seeds 1 --jobs 2
@@ -73,7 +73,7 @@ jobs:
       - name: Configure GitHub Packages authentication
         run: pnpm config set --location=global //npm.pkg.github.com/:_authToken "$NODE_AUTH_TOKEN"
         env:
-          NODE_AUTH_TOKEN: [REDACTED_SECRET] secrets.GITHUB_TOKEN }}
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - run: pnpm install --frozen-lockfile
       - name: Measure eight seeds with both policies
         env:
