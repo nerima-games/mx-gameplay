@@ -439,8 +439,8 @@ describe('weather gameplay fixture from generated terrain', () => {
         ChunkCapacity(1),
       )
       const chunk = yield* store.load(chunkCoordinate)
-      const candidatePosition = blockPosition(0, 77, 1)
-      const candidateStoredId = Option.getOrThrow(Option.fromNullishOr(chunk.blocks[blockIndex(0, 77, 1)]))
+      const candidatePosition = blockPosition(0, 76, 1)
+      const candidateStoredId = Option.getOrThrow(Option.fromNullishOr(chunk.blocks[blockIndex(0, 76, 1)]))
       const candidateId = yield* Effect.fromResult(
         BlockId.result(candidateStoredId),
       )
@@ -484,7 +484,7 @@ describe('weather gameplay fixture from generated terrain', () => {
       expect(candidateType).toBe('oak_leaves')
       expect(flammable).toBe(true)
       expect(input.blocks).toStrictEqual([{
-        position: '0,77,1',
+        position: '0,76,1',
         block: 'flammable',
         exposedToSky: true,
       }])
