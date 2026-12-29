@@ -84,8 +84,6 @@ import {
   type InventoryServiceApi,
   makeTimeService,
   planExplosion,
-  explosionBlockReach,
-  ExplosionPower,
   type ReplicatedOwnerId,
   type Slot,
   type TimeServiceApi,
@@ -176,6 +174,7 @@ import {
   StackCount,
 } from '@nerima-games/mc-kernel'
 import { blockPosition as fixtureBlockPosition, position as fixturePosition } from './support/coordinate-fixtures'
+import { runBlast } from './support/blast-resolution-fixture'
 import {
   DEFAULT_ROLL_SEED,
   drawRolls as drawRollsResult,
@@ -2012,12 +2011,15 @@ describe('the enderman slice: a rule that returns a displacement, run over a ros
 
 describe('the crater is the other radius, and it is the falling-block queue’s newest source', () => {
   it.effect('bounds the blast by its vanilla ray reach', () =>
-    Effect.sync(() => {
-      expect(explosionBlockReach(ExplosionPower(CREEPER_EXPLOSION_POWER))).toBe(5.1)
-      const plan = planExplosion({ center: positionOfBlock(creeperAt), radius: CREEPER_EXPLOSION_POWER,
-        seed: 1, blocks: () => ({ kind: 'air' }), entities: [] })
-      expect(Result.isSuccess(plan)).toBe(true)
-      if (Result.isSuccess(plan)) expect(plan.success.destroyedBlocks).toStrictEqual([])
+    Effect.gen(function* () {
+      const dirt = Option.getOrThrow(blockIdOf('dirt'))
+      const near = fixtureBlockPosition(8, 61, 8)
+      const far = fixtureBlockPosition(8, 58, 8)
+      const { store, writes, result } = yield* runBlast([[near, dirt], [far, dirt]], ['0,0'])
+      expect(yield* store.blockAt(near)).toBe(AIR_BLOCK_ID)
+      expect(yield* store.blockAt(far)).toBe(dirt)
+      expect(result.disturbed).toContain('8,61,8')
+      expect(writes).not.toContainEqual(far)
     }),
   )
 
