@@ -16,6 +16,7 @@ import {
   BREWING_FUEL_CHARGES,
   BREWING_TIME_SECS,
   EntityId,
+  EnchantmentPower,
   FishingApproachTicksSchema,
   FishingBiteWindowTicksSchema,
   FishingElapsedTicksSchema,
@@ -468,7 +469,7 @@ export const playerSystemsEnchantingSetup: ScenarioSetup = {
           itemSlot: 0,
           lapisSlot: 1,
           tableSlot: 0,
-          offer: { levelCost: 1, lapisCost: 1, enchantments: [{ id: 'efficiency', level: 1 }] },
+          offer: { levelCost: 1, selectionPower: EnchantmentPower(1), lapisCost: 1, enchantments: [{ id: 'efficiency', level: 1 }] },
         }))
         enchantmentResults.set(site, result)
         frame(site)
