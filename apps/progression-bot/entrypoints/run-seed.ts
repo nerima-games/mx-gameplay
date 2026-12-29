@@ -84,10 +84,13 @@ export const reportRun = (
     outcome: result._tag,
     ...(result._tag === 'GaveUp' ? { reason: result.reason, ...(result.reason === 'ActionFailed' ? { failure: result.outcome } : {}) } : {}),
   })))
-  const full = (last: RunElement) => runFullRun(limited, stores, RandomSeed(seed), { through: last, note: write, watch }).pipe(Effect.map((result) => ({
+  const full = (last: RunElement) => runFullRun(limited, stores, RandomSeed(seed), { through: last, note: write, watch }).pipe(Effect.map((result) => {
+    if (result._tag === 'Forked') throw new Error('the seed runner does not request a night fork')
+    return ({
     outcome: result._tag,
     ...(result._tag === 'GaveUp' ? { reason: result.reason, element: result.element, ...(result.outcome === undefined ? {} : { failure: result.outcome }) } : {}),
-  })))
+    })
+  }))
   const run: Effect.Effect<Readonly<{ outcome: RunOutcome }>, unknown> = through === undefined ? single : full(through)
   const end = yield* run.pipe(
     Effect.catchDefect((defect) => defect instanceof RunCut ? Effect.succeed({ outcome: defect.outcome }) : Effect.die(defect)),
@@ -104,8 +107,7 @@ export const reportRun = (
   return end.outcome
 })
 
-const runSeed = (options: RunSeedOptions, write: Write) => Effect.gen(function* () {
-  const { seed } = options
+export const openGeneratedWorld = (seed: number) => Effect.gen(function* () {
   const noiseSeed = Result.getOrThrow(NoiseSeed.result(seed))
   const generated = { seed, chunkCapacity: CHUNK_CAPACITY }
   const overworld = yield* makeGeneratedWorld<MobBehaviour>(generated)
@@ -119,7 +121,12 @@ const runSeed = (options: RunSeedOptions, write: Write) => Effect.gen(function* 
     stores,
     { radius: RADIUS },
   )
-  return yield* reportRun(runtime, stores, overworld.time, options, write)
+  return { runtime, stores, store: overworld.chunkStore, time: overworld.time }
+})
+
+const runSeed = (options: RunSeedOptions, write: Write) => Effect.gen(function* () {
+  const { runtime, stores, time } = yield* openGeneratedWorld(options.seed)
+  return yield* reportRun(runtime, stores, time, options, write)
 })
 
 if (import.meta.main) {

@@ -4,7 +4,7 @@ import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { Effect, Schema } from 'effect'
 import { decideAutopilot, startAutopilot, type AutopilotDecision, type AutopilotMemory, type AutopilotObjective } from '../../src/autopilot/decide.js'
 import { decideExploring } from '../../src/autopilot/explore.js'
-import type { AutopilotOutcome } from '../../src/autopilot/intent.js'
+import type { AutopilotIntent, AutopilotOutcome } from '../../src/autopilot/intent.js'
 import { observeDistant, observeForAutopilot, type AutopilotObservation } from '../../src/autopilot/observation.js'
 import type { HeadlessRuntime } from '../../src/headless/runtime.js'
 import { GAMEPLAY_ENTITIES_OWNER_ID, GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID, GameplayEntityRosterSchema } from '../../src/stages/gameplay-owner-registrations.js'
@@ -32,6 +32,7 @@ export type BotOptions = Readonly<{
   /** Look into the distance even without the exploring layer. */
   distant?: true
   onAction?: (memory: AutopilotMemory) => void
+  onOperation?: (intent: AutopilotIntent, outcome: AutopilotOutcome, observation: AutopilotObservation) => void
 }>
 
 export const runProgressionBot = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, objective: AutopilotObjective, seed: RandomSeed, until?: (observation: AutopilotObservation, memory: AutopilotMemory) => boolean, options: BotOptions = {}): Effect.Effect<Exclude<AutopilotDecision, { readonly _tag: 'Continue' }> | { readonly _tag: 'Stopped'; readonly memory: AutopilotMemory; readonly observation: AutopilotObservation; readonly lastOutcome: AutopilotOutcome | undefined }, WorldCommitCoordinatorError | Schema.SchemaError | Effect.Error<HeadlessRuntime["state"]["survivalHunger"]["snapshot"]>> => Effect.gen(function* () {
@@ -79,6 +80,7 @@ export const runProgressionBot = (runtime: HeadlessRuntime, stores: ChunkStoreRe
     options.onAction?.(memory)
     const { intent } = decision
     const outcome = yield* executeHeadless(runtime, stores, intent, session.executor)
+    options.onOperation?.(intent, outcome, observation)
     const cutShort = intent._tag === 'Wait' && outcome._tag === 'TimedOut'
     // A blow is no failure of the wait: the rules look again, and what is in the furnace still needs its time.
     lastOutcome = cutShort ? undefined : outcome

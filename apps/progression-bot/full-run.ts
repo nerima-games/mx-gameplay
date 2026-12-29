@@ -5,7 +5,7 @@
 import { NonNegativeTickCount, type PositionAxis, type RandomSeed, type SimulationTick } from '@nerima-games/mc-kernel'
 import { isNight, PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, timeOfDay } from '@nerima-games/mc-sim'
 import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
-import { Effect } from 'effect'
+import { Effect, Result } from 'effect'
 import { constructShelter } from '../../scripts/balance/shelter.js'
 import { afloat, attackerInReach, decideEat, decideFetchWater, decideFindFood, decideFlee, decidePack, decideReturnTo, decideEyes, decideHoleUp, decideShutOut, decideTakeCover, decideSleep, decideTakeBed, carriesBed, wantsBed, decideWallIn, canHeal, HEALED, sniperInRange, joinedBy, leaveQuarry, decideLeaveNether, decideSparePickaxe, decideSpareSwords, decideIronArmor, decideStockMeat, decideStockNetherMeat, decideStrike, decideTidy, isCrowded, resumeElsewhere, EAT_HEALTH, EAT_HUNGER, FED_HUNGER, hasMeal, forgetStairs, isArmed, keepStairs, nearestThreat, nextElementMemory, resumeElement, resumePhases, wantsSparePickaxe, decideRetreat, turnStairs, type Chore } from '../../src/autopilot/chores.js'
 import { startAutopilot, type AutopilotMemory, type AutopilotObjective } from '../../src/autopilot/decide.js'
@@ -13,14 +13,15 @@ import { buriedCell, HEADINGS, stairStep, type Heading } from '../../src/autopil
 import { COMPANY_DISTANCE, countKill, ExplorationDistance, shunEndermen, shunSide, startExploration } from '../../src/autopilot/explore.js'
 import type { AutopilotObservation } from '../../src/autopilot/observation.js'
 import { decideBed, DRAIN_LIMIT_TICKS } from '../../src/autopilot/stages/b.js'
-import { NIGHT_START_FRACTION } from '../../src/domain/day-night.js'
+import { dayPhase, NIGHT_START_FRACTION } from '../../src/domain/day-night.js'
 import { HOSTILE_KINDS } from '../../src/domain/entities/mob-frame.js'
 import { MOB_MOVEMENT_POLICIES, OVERWORLD_ECOSYSTEM_HOSTILE_KINDS } from '../../src/domain/mob/mob-ecosystem.js'
 import { GoalStageId } from '../../src/domain/goal-catalog.js'
 import type { HeadlessRuntime } from '../../src/headless/runtime.js'
 import { GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../../src/stages/gameplay-owner-registrations.js'
 import { countBlows } from './blows.js'
-import { makeBotSession, runProgressionBot, type BotSession } from './main.js'
+import { makeBotSession, runProgressionBot, type BotOptions, type BotSession } from './main.js'
+import type { OperationRecord } from '../../scripts/balance/progression.js'
 import { CREEPER_DISTANCE } from './walk.js'
 
 export type RunElement = GoalStageId | 'first-night' | 'stock-meat' | 'stock-nether-meat' | 'pack' | 'fetch-water' | 'iron-armor' | 'spare-swords' | 'eyes' | 'leave-nether'
@@ -216,6 +217,7 @@ export const healsHere = (observation: AutopilotObservation, memory: AutopilotMe
 export type FullRunResult =
   | Readonly<{ _tag: 'Finished' }>
   | Readonly<{ _tag: 'GaveUp'; reason: string; element: RunElement; outcome?: unknown }>
+  | Readonly<{ _tag: 'Forked'; memory: AutopilotMemory }>
 
 export type FullRunOptions = Readonly<{
   /** Stop once the first occurrence of this element is over. */
@@ -223,7 +225,17 @@ export type FullRunOptions = Readonly<{
   note?: (record: Readonly<Record<string, unknown>>) => void
   /** Called with every observation the bot decides from. */
   watch?: (observation: AutopilotObservation) => void
+  stopAtNightFork?: true
+  onMemory?: (memory: AutopilotMemory) => void
+  onNightFork?: (memory: AutopilotMemory) => Effect.Effect<void, unknown>
+  onOperation?: BotOptions['onOperation']
+  onShelterOperations?: (operations: ReadonlyArray<OperationRecord>) => void
 }>
+
+class NightFork {
+  readonly memory: AutopilotMemory
+  constructor(memory: AutopilotMemory) { this.memory = memory }
+}
 
 /** How a stage or chore is run. Any danger breaks it off unless it says that it sees to that one itself. */
 type AttemptOptions = Readonly<{
@@ -280,11 +292,35 @@ const climbTo = (surface: number): Chore => {
 }
 
 export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi, seed: RandomSeed, options: FullRunOptions): Effect.Effect<FullRunResult, RunError> => Effect.gen(function* () {
-  const { runtime, blows, poisoned } = yield* countBlows(world)
+  const { runtime: counted, blows, poisoned } = yield* countBlows(world)
   const session: BotSession = makeBotSession()
-  const start = yield* runtime.observe
+  const start = yield* counted.observe
   const first = RUN_ELEMENTS[0] as GoalStageId
-  let memory: AutopilotMemory = { ...startAutopilot({ start: first, end: first }, seed), exploration: startExploration({ pose: yield* poseOf(runtime), tick: start.tick }) }
+  let memory: AutopilotMemory = { ...startAutopilot({ start: first, end: first }, seed), exploration: startExploration({ pose: yield* poseOf(counted), tick: start.tick }) }
+  let forkMemory = memory
+  let forked = false
+  const notifyFork = (current: AutopilotMemory) => Effect.gen(function* () {
+    if (forked) return
+    forked = true
+    if (options.onNightFork !== undefined) yield* options.onNightFork(current)
+  })
+  options.onMemory?.(memory)
+  const startPhase = Result.getOrThrow(dayPhase(timeOfDay(start.time)))
+  if ((options.stopAtNightFork === true || options.onNightFork !== undefined) && (startPhase === 'dusk' || startPhase === 'night')) {
+    yield* notifyFork(memory)
+    if (options.stopAtNightFork === true) return { _tag: 'Forked', memory }
+  }
+  const runtime: HeadlessRuntime = options.stopAtNightFork === true || options.onNightFork !== undefined ? Object.create(counted, {
+    tick: { value: (input: Parameters<HeadlessRuntime['tick']>[0]) => Effect.gen(function* () {
+      options.onMemory?.(forkMemory)
+      yield* counted.tick(input)
+      const phase = Result.getOrThrow(dayPhase(timeOfDay((yield* counted.observe).time)))
+      if (!forked && (phase === 'dusk' || phase === 'night')) {
+        yield* notifyFork(forkMemory)
+        if (options.stopAtNightFork === true) return yield* Effect.die(new NightFork(forkMemory))
+      }
+    }), enumerable: true },
+  }) : counted
 
   /** Run one stage or chore from a fresh memory until it ends or something interrupts it. */
   let rested = 0
@@ -316,7 +352,7 @@ export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi
       interrupt = isDanger(found) ? answers.includes(found) ? undefined : found : everything || eats && found === 'eat' ? found : undefined
       health = observation.vitals.healthPoints
       return interrupt !== undefined
-    }, { memory: exploring ? next : plain, session, distant: true, ...(chore === undefined ? {} : { decide: chore }) })
+    }, { memory: exploring ? next : plain, session, distant: true, onAction: (current) => { forkMemory = current; options.onMemory?.(current) }, ...(options.onOperation === undefined ? {} : { onOperation: options.onOperation }), ...(chore === undefined ? {} : { decide: chore }) })
     // Without the layer, what was learnt before is kept as it was.
     memory = exploring || exploration === undefined ? result.memory : { ...result.memory, exploration }
     return { result, interrupt, menaced, looked }
@@ -365,6 +401,7 @@ export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi
     // Nothing can be dug in open water, however far the shelter's own search for a column goes.
     if (swimming) yield* seeThrough({ start: stage('morning'), end: stage('morning') }, decideReturnTo(ashore))
     const built = yield* constructShelter(runtime, stores.forDimension('overworld'), { finishAfterDusk: true })
+    options.onShelterOperations?.(built.operations)
     if (built.status !== 'closed') return built.reason
     options.note?.({ type: 'shelter', tick: (yield* runtime.observe).tick, position: built.position })
     // The shelter picked up its own tool, so what was in hand is no longer known.
@@ -413,6 +450,8 @@ export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi
     for (;;) {
       if (element === 'first-night') {
         if (nights === 0) {
+          yield* notifyFork(memory)
+          if (options.stopAtNightFork === true) return { _tag: 'Forked', memory }
           const failure = yield* passNight()
           if (failure !== undefined) return { _tag: 'GaveUp', reason: failure, element }
           nights += 1
@@ -453,6 +492,8 @@ export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi
         resumed = undefined
         memory = interrupted
       } else if (interrupt === 'night') {
+        yield* notifyFork(memory)
+        if (options.stopAtNightFork === true) return { _tag: 'Forked', memory }
         const failure = yield* passNight()
         if (failure !== undefined) return { _tag: 'GaveUp', reason: failure, element }
         nights += 1
@@ -472,4 +513,4 @@ export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi
     if (element === options.through) break
   }
   return { _tag: 'Finished' }
-})
+}).pipe(Effect.catchDefect((defect) => defect instanceof NightFork ? Effect.succeed({ _tag: 'Forked' as const, memory: defect.memory }) : Effect.die(defect)))
