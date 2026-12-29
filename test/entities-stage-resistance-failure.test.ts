@@ -41,11 +41,12 @@ import { FrameServicesLayer } from './support/frame-services.js'
 import { STONE, world } from './support/chunk-store-double.js'
 import { makeTransactionalChunkStoreDouble } from './support/transactional-stage-doubles.js'
 
-const resistsExplosionSpy = vi.hoisted(() => vi.fn())
+const explosionBlockSpy = vi.hoisted(() => vi.fn())
 
-vi.mock('@nerima-games/mc-kernel', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@nerima-games/mc-kernel')>()
-  return { ...actual, resistsExplosion: resistsExplosionSpy }
+vi.mock('@nerima-games/mc-sim', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@nerima-games/mc-sim')>()
+  return { ...actual, explosionBlockOf: (...args: Parameters<typeof actual.explosionBlockOf>) =>
+    args[0] === STONE ? explosionBlockSpy(...args) : actual.explosionBlockOf(...args) }
 })
 
 const worldId = Schema.decodeUnknownSync(WorldIdSchema)('entities-stage-resistance-failure')
@@ -118,7 +119,7 @@ describe('entities stage explosion resistance failures', () => {
       reason: 'type' as const,
       message: 'registry property resolution failed',
     }
-    resistsExplosionSpy.mockReturnValue(Result.fail(registryFailure))
+    explosionBlockSpy.mockReturnValue(Result.fail(registryFailure))
     const harness = await Effect.runPromise(makeHarness())
 
     const exit = await Effect.runPromiseExit(
@@ -127,7 +128,7 @@ describe('entities stage explosion resistance failures', () => {
     const faults = await Effect.runPromise(drainGameplayEntityStageFaults(harness.state))
 
     expect(exit._tag).toBe('Success')
-    expect(resistsExplosionSpy).toHaveBeenCalledWith(STONE, expect.any(Number))
+    expect(explosionBlockSpy).toHaveBeenCalledWith(STONE, { blueSkull: false })
     expect(faults).toContainEqual({
       _tag: 'EntityWorldDataFault',
       source: 'TntExplosion',

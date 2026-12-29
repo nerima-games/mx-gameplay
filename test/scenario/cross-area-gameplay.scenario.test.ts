@@ -245,12 +245,13 @@ describe('cross-area gameplay scenarios through gameplayStages', () => {
   it.effect('X-02 blasts sand support, drops mob loot, and settles sand through gameplay stages', () =>
     Effect.gen(function* () {
       const blast = blockPosition(5, 64, 5)
-      const sandAt = blockPosition(8, 65, 5)
-      const sandSupport = blockPosition(8, 64, 5)
-      const floor = blockPosition(8, 62, 5)
-      const settledSand = blockPosition(8, 63, 5)
+      const blastBlock = blockPosition(4, 64, 5)
+      const sandAt = blockPosition(5, 67, 5)
+      const sandSupport = blockPosition(5, 66, 5)
+      const floor = blockPosition(5, 60, 5)
+      const settledSand = blockPosition(5, 61, 5)
       const store = yield* makeTransactionalChunkStoreDouble(
-        world([[blast, STONE], [sandAt, SAND], [sandSupport, STONE], [floor, STONE]]),
+        world([[blastBlock, STONE], [sandAt, SAND], [sandSupport, STONE], [floor, STONE]]),
         ['0,0'],
       )
       const roster = yield* makeEntityManagerDouble<MobBehaviour>()
@@ -304,7 +305,7 @@ describe('cross-area gameplay scenarios through gameplayStages', () => {
       yield* runFrame(stages, DeltaTimeSecs(0.02))
       const dropped = yield* commit.coordinator.snapshot(GAMEPLAY_DROPPED_ITEMS_OWNER_ID, DroppedItemOwnerSnapshotSchema)
       const entities = yield* commit.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)
-      expect(yield* store.blockAt(blast)).toBeUndefined()
+      expect(yield* store.blockAt(blastBlock)).toBeUndefined()
       expect(yield* store.blockAt(sandSupport)).toBe(SAND)
       expect(yield* store.blockAt(sandAt)).toBeUndefined()
       expect(entities.state.entities.some(({ kind }) => kind === ZOMBIE_KIND)).toBe(false)
@@ -314,7 +315,7 @@ describe('cross-area gameplay scenarios through gameplayStages', () => {
         expect.objectContaining({ behaviour: expect.objectContaining({ item: 'beef', count: expect.any(Number) }) }),
       ]))
 
-      yield* runFrames(stages, 3)
+      yield* runFrames(stages, 5)
       expect(yield* store.blockAt(floor)).toBe(STONE)
       expect(yield* store.blockAt(settledSand)).toBe(SAND)
     }),

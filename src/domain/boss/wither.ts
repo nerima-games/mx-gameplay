@@ -39,6 +39,7 @@ import {
 } from '@nerima-games/mc-sim'
 import { DeltaTimeSecs, PositionAxis, position as kernelPosition, type Position } from '@nerima-games/mc-kernel'
 import { Brand, Result } from 'effect'
+import { blockCenterBeforeEntry } from '../interactions/blast-impact.js'
 
 export type RuntimeWither = Readonly<{
   id: string
@@ -82,6 +83,7 @@ export type WitherRuntimeSnapshot = Readonly<{
 
 export type WitherExplosion = Readonly<{
   position: Position
+  blockCenter?: Position
   power: number
   destroysResistantBlocks: boolean
 }>
@@ -410,9 +412,12 @@ export const advanceWitherRuntime = (
     const ageSecs = skull.ageSecs + movementDelta
     const targetPosition = yield* offsetPosition(target, 0, 0.9, 0)
     const hitPlayer = distance(position, targetPosition) <= 0.8
-    if (hitPlayer || skullHitsWorld(skull, position)) {
+    const hitWorld = !hitPlayer && skullHitsWorld(skull, position)
+    if (hitPlayer || hitWorld) {
+      const blockCenter = hitWorld ? yield* blockCenterBeforeEntry(skull.position, position) : undefined
       explosions.push({
         position,
+        ...(blockCenter === undefined ? {} : { blockCenter }),
         power: skull.descriptor.explosivePower,
         destroysResistantBlocks: skull.descriptor.destroysResistantBlocks,
       })

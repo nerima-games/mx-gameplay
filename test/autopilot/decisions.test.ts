@@ -1867,6 +1867,16 @@ describe('portal and hunt decisions', () => {
     expect(step(10.5, [...inside, cube(10, 64, 9, 'cobblestone')], [])).toMatchObject({ _tag: 'Place', target: { x: 10, y: 65, z: 9 } })
   })
 
+  it('reopens its doorway when it runs out of blocks while closing a hole', () => {
+    const memory = { ...stage('cook-meat'), selected: slot(0) }
+    const vitals = { ...SPAWN_VITALS, healthPoints: 8 as typeof SPAWN_VITALS.healthPoints }
+    const wall = decideWallIn({ doorway: cube(9, 64, 8, 'netherrack').position })
+    const blocks = [cube(9, 65, 8, 'netherrack'), cube(11, 65, 8, 'netherrack'), cube(10, 65, 7, 'netherrack'), cube(10, 63, 9, 'netherrack')]
+    const observation = (stock: number) => see({ pose: poseAt(10.5, 64, 8.5), vitals, blocks, entities: [entity('ghast', 10.5, 28.5)] }, stock > 0 ? [['cobblestone', stock]] : [])
+    expect(act(wall(memory, observation(16), { _tag: 'Completed' }))).toMatchObject({ _tag: 'Place' })
+    expect(act(wall(memory, observation(0), { _tag: 'Completed' }))).toMatchObject({ _tag: 'Break', target: { x: 9, y: 65, z: 8 } })
+  })
+
   it.each([['with nothing left to fill', false], ['after it filled a gap in the side', true]] as const)('opens the way it came into a hole again once it has healed and the endermen have calmed down, %s', (_, gap) => {
     const memory = { ...stage('cook-meat'), selected: slot(0) }
     const cover = decideTakeCover()

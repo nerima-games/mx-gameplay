@@ -17,7 +17,7 @@
  * REAL: everything on this repository's side of the line. The scenarios below
  * run the SHIPPED stage registrations — `gameplayStages` / `makeGameplayStages`
  * — over the shipped rules (`domain/interactions/break-block.ts`,
- * `domain/interactions/explosion-crater.ts`, `domain/entities/falling-block-move.ts`,
+ * `stages/entities-stage.ts`, `domain/entities/falling-block-move.ts`,
  * `domain/entities/mob-frame.ts` and all seven of `domain/mob/`) and the shipped
  * queue (`domain/falling-block.ts`). Nothing here re-implements a rule in order
  * to test it. That distinction is the point of this file: the port and the loop
@@ -83,6 +83,7 @@ import {
   type EquipmentItem,
   type InventoryServiceApi,
   makeTimeService,
+  planExplosion,
   type ReplicatedOwnerId,
   type Slot,
   type TimeServiceApi,
@@ -182,7 +183,6 @@ import {
   FIRE_NATURAL_LIFETIME_TICKS,
   FIRE_TICK_INTERVAL_SECS,
 } from '../src/domain/fire-lifecycle'
-import { craterCells, craterRadius } from '../src/domain/interactions/explosion-crater'
 import { BLOCK_LOOT_ROLLS } from '../src/domain/interactions/block-loot'
 import { CREEPER_FUSE_SECS, DORMANT_FUSE } from '../src/domain/mob/creeper-fuse'
 import {
@@ -1103,10 +1103,10 @@ const playerNear: Position = fixturePosition(3, 64, 5)
 
 /** In the crater (distance 1), and the creeper's floor. */
 const craterFloor: BlockPosition = fixtureBlockPosition(5, 63, 5)
-/** In the crater at exactly the radius (distance 3), and it is holding sand up. */
-const craterLedge: BlockPosition = fixtureBlockPosition(5, 67, 5)
-/** Outside the crater (distance 4), resting on the ledge. */
-const ledgeSand: BlockPosition = fixtureBlockPosition(5, 68, 5)
+/** A stone ledge two blocks above the explosion, holding sand up. */
+const craterLedge: BlockPosition = fixtureBlockPosition(5, 66, 5)
+/** Sand above the ledge, shielded by the stone until the blast removes it. */
+const ledgeSand: BlockPosition = fixtureBlockPosition(5, 67, 5)
 
 /**
  * A candidate cell that `canHostileSpawnAt` says yes to.
@@ -1329,7 +1329,7 @@ describe('the mob slice, through the stage registration', () => {
       // enforce block resistance, then writes each readable non-resistant cell.
       expect(beforeBlast.reads).toBeGreaterThanOrEqual(6)
       expect(beforeBlast.peeks).toBeGreaterThan(0)
-      const craterCellCount = craterCells(creeperAt, CREEPER_EXPLOSION_POWER).length
+      const craterCellCount = 12 ** 3
       const afterBlast = yield* store.calls
       expect(afterBlast.reads).toBeGreaterThanOrEqual(beforeBlast.reads + craterCellCount)
       expect(afterBlast.writes).toBe(3)
@@ -1712,7 +1712,7 @@ describe('the enderman slice: a rule that returns a displacement, run over a ros
   it.effect('WIRING: a creeper’s blast marks the enderman beside it, and it flees on the next frame', () =>
     Effect.gen(function* () {
       // The whole path, end to end and across a frame boundary: the fuse ends,
-      // `resolveBlasts` damages a bystander and arms its flinch, and the NEXT
+      // The blast damages a bystander and arms its flinch, and the NEXT
       // sweep reads the flinch, rolls the 30%, and moves the mob. Two stages of
       // one frame plus one more frame, none of it re-implemented here.
       // A neutral enderman draws no chase roll before the blast. Its first draw
@@ -2009,45 +2009,29 @@ describe('the enderman slice: a rule that returns a displacement, run over a ros
 })
 
 describe('the crater is the other radius, and it is the falling-block queue’s newest source', () => {
-  it.effect('destroys blocks out to floor(power), not out to the damage radius', () =>
-    Effect.sync(() => {
-      // `domain/mob/explosion.ts` warns about exactly this call site: the
-      // reference damages out to `power * 2` = 6 and destroys out to
-      // `Math.floor(power)` = 3, and the temptation at a crater is to reach for
-      // the one that is already in scope.
-      expect(craterRadius(CREEPER_EXPLOSION_POWER)).toBe(3)
-
-      const cells = craterCells({ x: 0, y: 64, z: 0 }, CREEPER_EXPLOSION_POWER)
-      // A SOLID Euclidean sphere: every integer offset with dx² + dy² + dz² <= 9,
-      // boundary included, which is 123 cells and not the 343 of the cube.
-      expect(cells.length).toBe(123)
-      expect(cells).toContainEqual({ x: 3, y: 64, z: 0 })
-      expect(cells).not.toContainEqual({ x: 3, y: 65, z: 0 })
-
-      // TOTAL, in the inert direction: a power that is not a number has no
-      // crater rather than a `NaN` bound that empties the loop by accident.
-      expect(craterCells({ x: 0, y: 0, z: 0 }, Number.NaN)).toStrictEqual([])
-      expect(craterCells({ x: Number.NaN, y: 0, z: 0 }, 3)).toStrictEqual([])
-      expect(craterRadius(0)).toBe(0)
+  it.effect('bounds the blast by its vanilla ray reach', () =>
+    Effect.gen(function* () {
+      const dirt = Option.getOrThrow(blockIdOf('dirt'))
+      const near = fixtureBlockPosition(5, 61, 5)
+      const far = fixtureBlockPosition(5, 58, 5)
+      const { store, roster, player, stages, commit } = yield* slice(world([[near, dirt], [far, dirt]]))
+      yield* roster.api.spawn({ kind: CREEPER_KIND, feetPosition: positionOfBlock(creeperAt),
+        healthPoints: EntityHealthPoints(CREEPER_MAX_HEALTH), behaviour: { _tag: 'Lit', burnedSecs: 1.45 } })
+      yield* syncGameplayRosterOwner(commit.coordinator, roster, OVERWORLD_DIMENSION)
+      yield* movePlayerAndSyncOwner(player.api, commit.coordinator, playerNear)
+      yield* runFrame(stages, STRIDE)
+      expect(yield* store.blockAt(near)).toBeUndefined()
+      expect(yield* store.blockAt(far)).toBe(dirt)
     }),
   )
 
-  it.effect('emits in y-major, then x, then z order, which is the nesting the queue relies on', () =>
+  it.effect('emits deterministic y-major, then z, then x order for the falling-block queue', () =>
     Effect.sync(() => {
-      // The test above counts the sphere and asks `toContainEqual`, and both of
-      // those are blind to the NESTING: reversing two of the three loops keeps
-      // exactly the same 123 cells and leaves every assertion in it green.
-      //
-      // The order is not incidental. `domain/interactions/explosion-crater.ts`
-      // states it — y outermost, then x, then z — because
-      // `domain/falling-block.ts`'s pending set is a native insertion-ordered
-      // `Set` and `takeBatch` returns a PREFIX of it. Two blasts that disturb
-      // the same cells in a different order hand the falling-block pass a
-      // different batch, so the nesting is what makes that queue an oracle.
-      //
-      // Stated as a property of the sequence rather than as a transcribed list,
-      // so it cannot agree with a wrong table the way a golden array would.
-      const cells = craterCells({ x: 0, y: 64, z: 0 }, CREEPER_EXPLOSION_POWER)
+      const request = { center: positionOfBlock(creeperAt), radius: CREEPER_EXPLOSION_POWER,
+        seed: 1, blocks: () => ({ kind: 'block' as const, resistance: 0.5, destructible: true }), entities: [] }
+      const cells = Result.getOrThrow(planExplosion(request)).destroyedBlocks
+      expect(cells.length).toBeGreaterThan(0)
+      expect(Result.getOrThrow(planExplosion(request)).destroyedBlocks).toStrictEqual(cells)
 
       const ascends = cells.every((cell, index) => {
         const previous = cells[index - 1]
@@ -2057,17 +2041,12 @@ describe('the crater is the other radius, and it is the falling-block queue’s 
         if (previous.y !== cell.y) {
           return previous.y < cell.y
         }
-        if (previous.x !== cell.x) {
-          return previous.x < cell.x
+        if (previous.z !== cell.z) {
+          return previous.z < cell.z
         }
-        return previous.z < cell.z
+        return previous.x < cell.x
       })
       expect(ascends).toBe(true)
-
-      // The two poles of the sphere, which is where the outermost loop starts
-      // and ends. A y/x swap moves both of them.
-      expect(cells[0]).toStrictEqual({ x: 0, y: 61, z: 0 })
-      expect(cells[cells.length - 1]).toStrictEqual({ x: 0, y: 67, z: 0 })
     }),
   )
 
@@ -2091,7 +2070,7 @@ describe('the crater is the other radius, and it is the falling-block queue’s 
       yield* runFrame(stages, STRIDE)
 
       expect((yield* readGameplayEntityRoster(commit.coordinator)).entities).toHaveLength(0)
-      const craterCellCount = craterCells(creeperAt, CREEPER_EXPLOSION_POWER).length
+      const craterCellCount = 12 ** 3
       expect((yield* store.calls).writes).toBe(0)
       expect((yield* Ref.get(state.fallingBlocks)).pending.size).toBe(0)
       // The crater reads once per cell; beyond those, only the portal probe

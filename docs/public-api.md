@@ -530,9 +530,7 @@ kernel の `StageRegistration` に対してそのまま代入できる。
 | `explosionDamageAmount` / `explosionRadius` | 内部(可視) | `Result.Result<number, ExplosionInputFailure>`。成功値はダメージ量または半径で、半径は `power * 2` |
 | `Explosion` / `ExplosionSource` / `CREEPER_EXPLOSION_POWER` | 内部(可視) | 3。`Explosion` は**座標を持たない**（座標は mc-sim の事実で、ホストが既に持っている） |
 
-**爆発は 2 つの半径を持つ。** ダメージは `power * 2` = 6 ブロック、クレーターは `floor(power)` = 3 ブロック。
-クレーターは `interactions/` の爆発解決で実装済みである（`ChunkStoreApi` へ書き込み、
-`disturb` で周辺の更新を通知する。DN-GP-1 の責務境界を守る）。
+ダメージの距離は `power * 2`、ブロック破壊の到達範囲は mc-sim の光線計画で決まる。
 
 ### domain/mob/hostile-spawn.ts
 
@@ -750,15 +748,15 @@ kernel が literal を**足す**分にはこちらが stale になるだけで�
 | `MobBehaviour` | **契約** | mc-sim の `S` を gameplay の entity behaviour union で具体化する型。ホストは `EntityManagerLayer` の型引数に使うため名前で import する（§2-3） |
 | `repairMobBehaviour` | **契約** | mc-sim の `BehaviourRepair`。ロード経路が委譲する。kind ごとの shape を検査し、省略された旧フィールドだけを明示的な移行で補う。不正な保存値は `MobBehaviourRepairFault` で表す（§2-3） |
 | `MobBehaviourRepairFault` / `isMobBehaviourRepairFault` | **契約** | `repairMobBehaviour` が返す型付き fault と、その判定関数 |
-| `EndermanFlinch` / `STEADY_ENDERMAN` / `STRUCK_ENDERMAN` | 内部(可視) | 「直前に殴られたか」だけを持つ 2 タグの union。フィールドが無いので save が壊せる数値も無い。`resolveBlasts` が立て、次の `sweepMobs` が**決定に関わらず消費する**（殴打は 1 フレームのもの） |
+| `EndermanFlinch` / `STEADY_ENDERMAN` / `STRUCK_ENDERMAN` | 内部(可視) | 「直前に殴られたか」だけを持つ 2 タグの union。爆風によるダメージで立ち、次の `sweepMobs` が**決定に関わらず消費する**（殴打は 1 フレームのもの） |
 | `CREEPER_KIND` / `ENDERMAN_KIND` | 内部(可視) | 本リポジトリが `EntityKind` を名指しする場所。mob spawn search が `MobSpawnAttempt.kind` を通して hostile kind を選び、上限は hostile kind の roster 全体に適用する。host からの `spawn` も利用できる |
 | `CREEPER_MAX_HEALTH` / `MAX_HOSTILE_COUNT` | 内部(可視) | kind ごとの定数はルール層のもの（mc-sim §7-6）。`MAX_HOSTILE_COUNT` は `hostile-spawn.ts` が「mc-sim と一緒に到着する」と書いていた数 |
 | `ENDERMAN_TELEPORT_ROLLS` | 内部(可視) | テレポート 1 回が引くロール数（16 試行 × 2）。**当たった試行数ではなく固定の予算を引く**ので、種の進み方は「テレポートしたか」だけに依存する |
 | `MobSweep` | 内部(可視) | `sweepMobs` の戻り値。`{ blasts, attacks, teleports, faults, seed }` を持ち、個体ごとのルール失敗を `faults` で返す |
-| `sweepMobs` / `resolveBlasts` / `applySpawnAttempts` | 内部(可視) | 1 フレーム＝ 2 sweep（ルールと爆風）＋ 候補ごとの spawn。ルールの選択は **behaviour のタグ**、その保証は **kind** ——両方要る。ルールの無い Mob は**共有された 1 個の `EntityStep`** を受け取る |
+| `sweepMobs` / `applySpawnAttempts` | 内部(可視) | ルールの選択は **behaviour のタグ**、その保証は **kind**。ルールの無い Mob は**共有された 1 個の `EntityStep`** を受け取る |
 | `rollCasualtyDrops` / `rollSelfDestructDrops` / `rollDropsOfKind` / `dropRulesOfKind` / `dropRollsNeeded` | 内部(可視) | ドロップ表は kind → ルールの表。自爆が何も落とさないのは**ルールに訊いた結果**であって stage の仮定ではない |
 | `distanceBetween` / `cellOf` | 内部(可視) | 測定。`Position`（連続）から `BlockPosition`（セル）へは `Math.floor` であって `Math.round` ではない |
-| `Blast` / `MobCasualty` / `MobFrameSenses` / `BlastResolution` / `CasualtyDrops` / `MobSpawnAttempt` / `MobSpawnOutcome` | 内部(可視) | |
+| `Blast` / `MobCasualty` / `MobFrameSenses` / `CasualtyDrops` / `MobSpawnAttempt` / `MobSpawnOutcome` | 内部(可視) | |
 
 `Blast` が位置を持つのは、`domain/mob/explosion.ts` の `Explosion` が**意図的に持たない**からである
 ——「座標はホストの事実」であり、ここがそのホストである。
@@ -815,16 +813,6 @@ gameplay stage の各経路は、採掘と収穫、アイテム使用の overflo
 ファイルヘッダに 4 行の表で書いてある。要点は `run` の文脈が kernel の `FrameServices`（今は `never`）であり、
 そこに乱数サービスを要求することは kernel に 1.0.0 で凍結したい別名を広げさせることになる、というものである。
 固定しているテスト: `` REGRESSION-PROOF BY SHAPE: nothing on the frame path reads a random number or a clock ``。
-
-### domain/interactions/explosion-crater.ts
-
-| export | 種別 | 備考 |
-| --- | --- | --- |
-| `craterRadius` / `craterCells` / `carveExplosionCrater` | 内部(可視) | **爆発の「もう一方の半径」**。ダメージは `power * 2` = 6、破壊は `floor(power)` = 3 |
-
-`explosion.ts` が「クレーターはここではない。`ChunkStoreApi` を持つ `interactions/` の隣であり、
-`disturb` に食わせなければ砂漠の下の爆発は砂を宙に残す」と書いた行き先そのものである。
-`Written` になったセルだけを返すので、**空中の爆発はキューに何も入れない**。
 
 ### domain/vehicle/rail-shape.ts（**レールのトポロジ。速度も名簿も持たない**）
 

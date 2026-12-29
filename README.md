@@ -174,8 +174,8 @@ Nix を使わない場合は `nix develop --command pnpm lint` のように `nix
   mc-worldgen の `ChunkStore`（`domain/chunk-store-port.ts` のミラー越し）に対して実際に行う。
   「掘る → 砂が落ちる → アイテムが渡る」の縦切りは `test/vertical-slice.test.ts` が
   **stage 登録経由で**回している。`gameplay:fluids` はキューの出し入れだけである。
-  ブロックに触るルールは 4 本（`break-block.ts` / `place-block.ts` / `explosion-crater.ts` /
-  `entities/falling-block-move.ts`）で、~40 の `interaction-*` ハンドラのうち残りが残っている。
+  ブロックに触るルールには `break-block.ts`、`place-block.ts`、爆発を処理する
+  `stages/entities-stage.ts`、`entities/falling-block-move.ts` がある。
   何を、どの順で移植するかは [docs/porting.md](./docs/porting.md)。
 - **設置とブロックのドロップ表が入った。** `domain/interactions/place-block.ts` は
   `break-block.ts` の鏡像で、参照実装が**実際に間違えた 3 点**を名前つきの拒否として持つ ——
@@ -216,9 +216,8 @@ Nix を使わない場合は `nix develop --command pnpm lint` のように `nix
   配列を 1 本も作らないので、stage 側も `{ transition, emit }` を**共有した 1 個**で返す
   —— クリーパー以外の Mob 1 体あたりのコストはクロージャ呼び出し 1 回と距離 1 つだけである。
   `test/vertical-slice.test.ts` はそれを内容ではなく**参照同一性**で固定する。
-  爆風がブロックを崩す経路も 1 本しかない: クレーター（`domain/interactions/explosion-crater.ts`、
-  破壊半径は `floor(power)` = 3 で、ダメージ半径 6 とは**別の数**）が実際に空にしたセルだけを
-  `disturb` に渡し、そこから先は落下ブロックのキューが 1 tick 32 手の予算で捌く。
+  爆風によるブロック破壊は `stages/entities-stage.ts` が mc-sim の `planExplosion` に委譲し、
+  実際に空にしたセルだけを `disturb` に渡す。落下ブロックのキューは 1 tick 32 手の予算で捌く。
   **乱数はシードから入る。** `domain/frame-rolls.ts` が唯一の入口で、`Math.random()` でも
   `Effect.Random` でもない理由はそのヘッダにある（`run` の文脈は kernel の `FrameServices`）。
   まだ来ていないのは**測定**のほう —— スポーン候補を探す輪はブロック光度を要求し
@@ -263,8 +262,8 @@ Nix を使わない場合は `nix develop --command pnpm lint` のように `nix
 - `pnpm verify` は green。tsc clean（3 プロジェクト）、oxlint 53 ファイル 0 warnings / 0 errors、
   `check:deps` 53 ファイル走査、`api:check` 170 エントリ一致、vitest 11 ファイル 225 テスト pass。
   公開 API が 125 → 170 に増えたのは Mob の配線 —— 接合部（`domain/entities/mob-frame.ts`）、
-  ロール源（`domain/frame-rolls.ts`）、クレーター（`domain/interactions/explosion-crater.ts`）を
-  `index.ts` に載せたためで（61 → 94 はクリーパーの 4 本、94 → 125 はエンダーマン / シュルカー / デスポーン）、
+  ロール源（`domain/frame-rolls.ts`）などを
+  当時 `index.ts` に載せたためで（61 → 94 はクリーパーの 4 本、94 → 125 はエンダーマン / シュルカー / デスポーン）、
   プレビューは相変わらず 1 つも export されない。
   ミラー 2 本（`ChunkStore` / `EntityManager`）は re-export していないのに
   `api-lock.md` の "Supporting declarations" には出る —— `makeGameplayStages` の型に現れるためで、

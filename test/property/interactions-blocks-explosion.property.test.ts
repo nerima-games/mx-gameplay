@@ -1,17 +1,12 @@
 import { describe, it } from 'vitest'
 import fc from 'fast-check'
-import { craterRadius } from '../../src/domain/interactions/explosion-crater'
+import { ExplosionPower, explosionBlockReach } from '@nerima-games/mc-sim'
 
-describe('explosion crater properties', () => {
-  it('keeps every fractional power below its next radius boundary', () => {
-    // Catches rounding fractional blast power upward and destroying blocks beyond floor(power).
-    fc.assert(
-      fc.property(
-        fc.integer({ min: 1, max: 8 }),
-        fc.integer({ min: 1, max: 999 }),
-        (wholePower, fractionalThousandths) =>
-          craterRadius(wholePower + fractionalThousandths / 1000) === wholePower,
-      ),
-    )
+describe('gameplay explosion reach properties', () => {
+  it('keeps the block reach monotonic for fractional power', () => {
+    fc.assert(fc.property(fc.integer({ min: 1, max: 8 }), fc.integer({ min: 1, max: 999 }),
+      (whole, fractional) =>
+        explosionBlockReach(ExplosionPower(whole)) <= explosionBlockReach(ExplosionPower(whole + fractional / 1000)) &&
+        explosionBlockReach(ExplosionPower(whole + fractional / 1000)) <= explosionBlockReach(ExplosionPower(whole + 1))))
   })
 })

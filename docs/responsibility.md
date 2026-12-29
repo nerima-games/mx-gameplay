@@ -211,8 +211,6 @@ doc comment にあり、証拠は `test/vehicle-rail-simulation.test.ts` の閉�
   `resolveMinecartMultiplier`（パワードレールの倍率。レッドストーンによる gating は
   `mx-redstone` の側で、参照実装でも先送りされている）と `RAIL_CLIMB_SPEED` である。
   3 分の 1 だけを export しておくと、残り 2 つが来た日に形が変わる。
-  `domain/interactions/explosion-crater.ts` が「破壊ブロックのドロップ」を
-  「消費するものがまだ無いので、ここで発明しない」と断ったのと同じ判断である。
 
 いま実装してあるのはこの 3 分の 1 までで、`projectMinecartVelocity` は
 コードにある。`resolveMinecartMultiplier` と `RAIL_CLIMB_SPEED` はまだ残っている。

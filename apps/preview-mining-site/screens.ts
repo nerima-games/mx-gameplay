@@ -1183,7 +1183,7 @@ export const ARENA_WIRED: ReadonlyArray<readonly [string, string]> = [
   ['the stage runs them', 'domain/entities/mob-frame.ts — one sweep over mc-sim’s roster; an idle frame allocates nothing per mob'],
   ['mob death rewards reach the host', 'site.ts drains mobDrops into dropped-item entities and credits mobExperience to its cumulative XP ledger once per frame'],
   ['the population cap', 'MAX_HOSTILE_COUNT = 9 on Normal against countOfKind, re-read per candidate. The census hostile-spawn.ts was waiting for'],
-  ['the blast crater', 'domain/interactions/explosion-crater.ts — floor(power) = 3, and every emptied cell feeds `disturb`'],
+  ['the blast crater', 'stages/entities-stage.ts — blast rays account for resistance, and emptied cells feed `disturb`'],
   ['rolls without an RNG', 'domain/frame-rolls.ts — a seed in the frame state, so a whole scenario replays'],
 ]
 

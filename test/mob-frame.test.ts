@@ -36,6 +36,7 @@ import {
   experienceOfCasualties,
   hostileMobSnapshot,
   clearEndermanAnger,
+  cellOf,
   hasMobMovementCandidates,
   HOSTILE_KINDS,
   isDroppedItemBehaviour,
@@ -53,7 +54,6 @@ import {
   passiveCensusKinds,
   PRIMED_TNT_KIND,
   repairMobBehaviour,
-  resolveBlasts,
   resolveEndermanTeleportProbes,
   resolveMeleeHits,
   rollSelfDestructDrops,
@@ -98,6 +98,16 @@ import { EnchantmentLevel } from '@nerima-games/mc-kernel/domain/quantities'
 import { durabilityForItem, EntityId, EntityKind, MobMovementStateSchema, spawnEntity, type Entity, type EntityRoster } from '@nerima-games/mc-sim'
 import { makeChunkStoreDouble, STONE, world } from './support/chunk-store-double'
 import { makeEntityManagerDouble } from './support/entity-manager-double'
+
+describe('cellOf', () => {
+  it('floors coordinates and rejects coordinates outside the block axis', () => {
+    expect(cellOf(atPosition(-0.1, 64.9, 8.5))).toEqual(makeBlockPosition(BlockAxis(-1), BlockAxis(64), BlockAxis(8)))
+    const valid = atPosition(0, 64, 0)
+    for (const axis of ['x', 'y', 'z'] as const) {
+      expect(cellOf({ ...valid, [axis]: PositionAxis(Number.MAX_VALUE) })).toBeUndefined()
+    }
+  })
+})
 
 const enchantmentLevel = (value: number) => Result.getOrThrow(EnchantmentLevel.result(value))
 
@@ -204,8 +214,6 @@ const OUT_OF_RANGE_BLOCKS = 7
 
 /** A distance the curve answers with a survivable amount. Same argument. */
 const GRAZING_BLOCKS = 5
-
-const emptyStore = makeChunkStoreDouble(world([]), ['0,0'])
 
 const mobRoster = (
   entities: ReadonlyArray<Entity<MobBehaviour>>,
@@ -343,241 +351,6 @@ describe('mob drops through frame death paths', () => {
     }),
   )
 
-  it.effect('explosion deaths generate zombie and enderman drops', () =>
-    Effect.gen(function* () {
-      const roster = yield* makeEntityManagerDouble<MobBehaviour>()
-      const store = yield* makeChunkStoreDouble(world([]), ['0,0'])
-      yield* roster.api.spawn({
-        kind: ZOMBIE_KIND, feetPosition: ORIGIN, healthPoints: EntityHealthPoints(1), behaviour: undefined,
-      })
-      yield* roster.api.spawn({
-        kind: ENDERMAN_KIND, feetPosition: ORIGIN, healthPoints: EntityHealthPoints(1), behaviour: STEADY_ENDERMAN,
-      })
-      const resolution = yield* resolveBlasts(roster.api, store.api, [CREEPER_BLAST])
-      const { drops } = rollCasualtyDrops(resolution.casualties, 11)
-      expect(drops.map((drop) => drop.item)).toContain('rotten_flesh')
-      expect(drops.map((drop) => drop.item)).toContain('ender_pearl')
-    }),
-  )
-})
-
-describe('resolveBlasts: the frame with no explosion in it', () => {
-  it.effect('an empty blast list touches NOTHING — no sweep, no store call, and the shared empties', () =>
-    Effect.gen(function* () {
-      // This is the overwhelmingly common frame, and the early return is the
-      // reason it costs nothing. Without it every frame would run a full roster
-      // sweep whose step function answers `IGNORED` for every mob — correct, and
-      // proportional to the number of mobs rather than to the number of
-      // explosions.
-      //
-      // Asserted on the CALL COUNTS rather than on the result, because a version
-      // that swept and then returned the same empty arrays would pass any
-      // assertion about the value. The doubles count for exactly this.
-      const roster = yield* makeEntityManagerDouble<MobBehaviour>()
-      const store = yield* emptyStore
-
-      yield* roster.api.spawn({
-        kind: CREEPER_KIND,
-        feetPosition: ORIGIN,
-        healthPoints: EntityHealthPoints(CREEPER_MAX_HEALTH),
-        behaviour: { _tag: 'Dormant' },
-      })
-
-      const before = yield* roster.calls
-      const resolution = yield* resolveBlasts(roster.api, store.api, [])
-
-      expect(resolution.casualties).toStrictEqual([])
-      expect(resolution.disturbed).toStrictEqual([])
-
-      const after = yield* roster.calls
-      expect(after.sweeps).toBe(before.sweeps)
-
-      const storeCalls = yield* store.calls
-      expect(storeCalls.reads).toBe(0)
-      expect(storeCalls.writes).toBe(0)
-    }),
-  )
-
-  it.effect('the two empty answers are SHARED, so an uneventful frame allocates neither', () =>
-    Effect.gen(function* () {
-      const roster = yield* makeEntityManagerDouble<MobBehaviour>()
-      const store = yield* emptyStore
-
-      const first = yield* resolveBlasts(roster.api, store.api, [])
-      const second = yield* resolveBlasts(roster.api, store.api, [])
-
-      expect(first.casualties).toBe(second.casualties)
-      expect(first.disturbed).toBe(second.disturbed)
-    }),
-  )
-})
-
-describe('resolveBlasts: block coordinates must be safely addressable', () => {
-  it.effect('does not carve a crater when the blast center cannot become a BlockPosition', () =>
-    Effect.gen(function* () {
-      const roster = yield* makeEntityManagerDouble<MobBehaviour>()
-      const store = yield* emptyStore
-      const blast: Blast = {
-        ...CREEPER_BLAST,
-        at: atPosition(Number.MAX_SAFE_INTEGER * 4, ORIGIN.y, ORIGIN.z),
-      }
-
-      const result = yield* resolveBlasts(roster.api, store.api, [blast])
-
-      expect(result.disturbed).toStrictEqual([])
-      expect(yield* store.calls).toMatchObject({ reads: 0, writes: 0 })
-    }),
-  )
-})
-
-describe('resolveBlasts: the mobs a blast does not reach', () => {
-  it.effect('a mob outside every radius is left alone — same object, no transition', () =>
-    Effect.gen(function* () {
-      // The common case even on the frame a creeper goes off, and it must cost
-      // nothing: `damageFrom` answers `undefined` rather than "unchanged
-      // vitals", so the sweep can hand back the shared `IGNORED` step and mc-sim
-      // can return the ARGUMENT roster. A version that allocated a `Vitals` per
-      // out-of-range mob would be completely correct and would turn one
-      // explosion into work proportional to the whole roster.
-      //
-      // Reference identity is the assertion, not deep equality, because that is
-      // the property: `entity-manager-double.ts`'s header spells out that an
-      // `Unchanged` entity is REUSED so a renderer can compare by reference.
-      const roster = yield* makeEntityManagerDouble<MobBehaviour>()
-      const store = yield* emptyStore
-
-      // The curve's own answer, so this stays a miss if the radius moves.
-      expect(explosionDamageAmount(CREEPER_EXPLOSION_POWER, OUT_OF_RANGE_BLOCKS)).toBe(0)
-
-      const spawned = yield* roster.api.spawn({
-        kind: ENDERMAN_KIND,
-        feetPosition: away(OUT_OF_RANGE_BLOCKS),
-        healthPoints: EntityHealthPoints(ENDERMAN_MAX_HEALTH),
-        behaviour: STEADY_ENDERMAN,
-      })
-
-      const resolution = yield* resolveBlasts(roster.api, store.api, [CREEPER_BLAST])
-      expect(resolution.casualties).toStrictEqual([])
-
-      const after = yield* roster.api.entities
-      expect(after.length).toBe(1)
-      expect(after[0]).toBe(spawned)
-    }),
-  )
-
-  it.effect('a mob in range of ONE of two blasts takes that one and is not zeroed by the miss', () =>
-    Effect.gen(function* () {
-      // The loop that folds several blasts onto one mob skips the ones that
-      // reach it for nothing. The failure it avoids is not "too little damage" —
-      // it is a blast that contributes 0 still allocating a `Vitals` and
-      // therefore turning an untouched mob into a `Changed` transition, which
-      // costs an allocation per mob per blast and defeats the reuse above.
-      //
-      // Two blasts in one call, which is also the shape the module header
-      // argues for: two creepers going off in the same frame is ONE sweep, so a
-      // mob between them takes both blows by design rather than by luck.
-      const roster = yield* makeEntityManagerDouble<MobBehaviour>()
-      const store = yield* emptyStore
-
-      const grazing = explosionDamageAmount(CREEPER_EXPLOSION_POWER, GRAZING_BLOCKS)
-      expect(grazing).toBeGreaterThan(0)
-      expect(grazing).toBeLessThan(ENDERMAN_MAX_HEALTH)
-
-      yield* roster.api.spawn({
-        kind: ENDERMAN_KIND,
-        feetPosition: away(GRAZING_BLOCKS),
-        healthPoints: EntityHealthPoints(ENDERMAN_MAX_HEALTH),
-        behaviour: STEADY_ENDERMAN,
-      })
-
-      const distant: Blast = { ...CREEPER_BLAST, source: EntityId('creeper-1'), at: away(1_000) }
-      const resolution = yield* resolveBlasts(roster.api, store.api, [distant, CREEPER_BLAST])
-
-      expect(resolution.casualties).toStrictEqual([])
-
-      const after = yield* roster.api.entities
-      expect(after[0]?.healthPoints).toBe(ENDERMAN_MAX_HEALTH - grazing)
-    }),
-  )
-})
-
-describe('resolveBlasts: what a survivor remembers', () => {
-  it.effect('a blast arms an enderman’s flinch', () =>
-    Effect.gen(function* () {
-      // The one hit this repository can measure. `endermanTeleportUrge`'s
-      // `damagedThisStep` is 「mc-sim's combat lane」 and there is no combat lane
-      // here, so a blast is the only trigger the frame both delivers and knows
-      // about — and it is what the next sweep reads to make the mob flee.
-      const roster = yield* makeEntityManagerDouble<MobBehaviour>()
-      const store = yield* emptyStore
-
-      yield* roster.api.spawn({
-        kind: ENDERMAN_KIND,
-        feetPosition: away(GRAZING_BLOCKS),
-        healthPoints: EntityHealthPoints(ENDERMAN_MAX_HEALTH),
-        behaviour: STEADY_ENDERMAN,
-      })
-
-      yield* resolveBlasts(roster.api, store.api, [CREEPER_BLAST])
-
-      const after = yield* roster.api.entities
-      expect(after[0]?.behaviour).toBe(STRUCK_ENDERMAN)
-    }),
-  )
-
-  it.effect('a CREEPER that survives a blast keeps its fuse — the bruise asks the value, not the kind', () =>
-    Effect.gen(function* () {
-      // `bruise` deliberately does not branch on a kind, and this is the case
-      // that says what that buys. A lit fuse is a countdown that is already
-      // running; overwriting it with a flinch would either reset the timer or
-      // — worse — hand a creeper an enderman's behaviour, which
-      // `repairMobBehaviour` exists to make impossible on the load path and
-      // which nothing would repair here.
-      //
-      // Reference identity again: a creeper that was not flinching is handed the
-      // SAME behaviour object back, so a chain of blasts across one frame costs
-      // no allocation per blast.
-      const roster = yield* makeEntityManagerDouble<MobBehaviour>()
-      const store = yield* emptyStore
-
-      const fuse: MobBehaviour = { _tag: 'Lit', burnedSecs: 0.4 }
-      yield* roster.api.spawn({
-        kind: CREEPER_KIND,
-        feetPosition: away(GRAZING_BLOCKS),
-        healthPoints: EntityHealthPoints(CREEPER_MAX_HEALTH),
-        behaviour: fuse,
-      })
-
-      const grazing = explosionDamageAmount(CREEPER_EXPLOSION_POWER, GRAZING_BLOCKS)
-      expect(grazing).toBeLessThan(CREEPER_MAX_HEALTH)
-
-      yield* resolveBlasts(roster.api, store.api, [CREEPER_BLAST])
-
-      const after = yield* roster.api.entities
-      expect(after[0]?.healthPoints).toBe(CREEPER_MAX_HEALTH - grazing)
-      expect(after[0]?.behaviour).toBe(fuse)
-      expect(after[0]?.behaviour).not.toBe(STRUCK_ENDERMAN)
-    }),
-  )
-
-  it.effect('the crater still runs when the blast killed nobody, because it is about the WORLD', () =>
-    Effect.gen(function* () {
-      // The two halves of a blast are independent: `casualties` is over a
-      // roster and `disturbed` is over a store. An empty roster must not make
-      // the crater a no-op, or a creeper that goes off alone would leave the
-      // terrain intact.
-      const roster = yield* makeEntityManagerDouble<MobBehaviour>()
-      const store = yield* makeChunkStoreDouble(
-        world([[blockPosition(0, 64, 0), STONE]]),
-        ['0,0'],
-      )
-
-      const resolution = yield* resolveBlasts(roster.api, store.api, [CREEPER_BLAST])
-
-      expect(resolution.casualties).toStrictEqual([])
-      expect(resolution.disturbed.length).toBeGreaterThan(0)
-    }),
-  )
 })
 
 describe('dropRulesOfKind and xpRewardOfKind: an unknown kind', () => {
@@ -1566,23 +1339,7 @@ describe('resolveEndermanTeleportProbes: validating a candidate against the stor
   )
 })
 
-describe('resolveBlasts and resolveMeleeHits: a dropped item on the ground is never a combat target', () => {
-  it.effect('a blast passes through it untouched', () =>
-    Effect.gen(function* () {
-      const roster = yield* makeEntityManagerDouble<MobBehaviour>()
-      const store = yield* emptyStore
-      const droppedItem: DroppedItemBehaviour = {
-        _tag: 'DroppedItem', item: 'gunpowder', count: 1, durability: null,
-      }
-      const item = yield* roster.api.spawn({
-        kind: DROPPED_ITEM_KIND, feetPosition: ORIGIN, healthPoints: EntityHealthPoints(1), behaviour: droppedItem,
-      })
-      const resolution = yield* resolveBlasts(roster.api, store.api, [CREEPER_BLAST])
-      expect(resolution.casualties).toStrictEqual([])
-      const after = yield* roster.api.entities
-      expect(after[0]).toBe(item)
-    }),
-  )
+describe('resolveMeleeHits: a dropped item on the ground is never a combat target', () => {
 
   it.effect('a bow hit passes through it untouched, even when explicitly targeted', () =>
     Effect.gen(function* () {
@@ -1601,41 +1358,6 @@ describe('resolveBlasts and resolveMeleeHits: a dropped item on the ground is ne
   )
 })
 
-describe('bruise: a hostile snapshot survives a non-lethal blast with its outer fields intact', () => {
-  it.effect('an enderman flinch inside a snapshot is struck, and a creeper fuse inside one is untouched', () =>
-    Effect.gen(function* () {
-      const roster = yield* makeEntityManagerDouble<MobBehaviour>()
-      const store = yield* emptyStore
-
-      const grazing = explosionDamageAmount(CREEPER_EXPLOSION_POWER, GRAZING_BLOCKS)
-      expect(grazing).toBeLessThan(CREEPER_MAX_HEALTH)
-
-      const endermanSnapshot = hostileMobSnapshot(STEADY_ENDERMAN, { ageTicks: 9 })
-      yield* roster.api.spawn({
-        kind: ENDERMAN_KIND,
-        feetPosition: away(GRAZING_BLOCKS),
-        healthPoints: EntityHealthPoints(ENDERMAN_MAX_HEALTH),
-        behaviour: endermanSnapshot,
-      })
-
-      const creeperSnapshot = hostileMobSnapshot(DORMANT_FUSE, { ageTicks: 9 })
-      yield* roster.api.spawn({
-        kind: CREEPER_KIND,
-        feetPosition: away(GRAZING_BLOCKS),
-        healthPoints: EntityHealthPoints(CREEPER_MAX_HEALTH),
-        behaviour: creeperSnapshot,
-      })
-
-      yield* resolveBlasts(roster.api, store.api, [CREEPER_BLAST])
-
-      const after = yield* roster.api.entities
-      expect(after[0]?.behaviour).toStrictEqual({ ...endermanSnapshot, behaviour: STRUCK_ENDERMAN })
-      // Reference identity: nothing about the creeper's snapshot needed to
-      // change, so `bruise` hands the SAME object back.
-      expect(after[1]?.behaviour).toBe(creeperSnapshot)
-    }),
-  )
-})
 
 describe('experienceOfCasualties', () => {
   it.effect('rolls variable experience from the frame seed only when credited', () =>
