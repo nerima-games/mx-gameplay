@@ -545,8 +545,8 @@ describe('enchantment table offers and transaction', () => {
               const rule = enchantmentTableRuleFor(id as EnchantmentTableRuleId)
               const minimum = rule.minCost.base + rule.minCost.perLevelAboveFirst * (level - 1)
               const maximum = rule.maxCost.base + rule.maxCost.perLevelAboveFirst * (level - 1)
-              expect(offer!.levelCost).toBeGreaterThanOrEqual(minimum)
-              expect(offer!.levelCost).toBeLessThanOrEqual(maximum)
+              expect(offer!.selectionPower).toBeGreaterThanOrEqual(minimum)
+              expect(offer!.selectionPower).toBeLessThanOrEqual(maximum)
               offered.add(id)
             }
             const ids = offer?.enchantments.map(({ id }) => id) ?? []
