@@ -4,7 +4,7 @@ import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { Effect } from 'effect'
 import { aggregateCampaign, assertCampaignCode, openCampaign, runCampaign, saveRun, type Job, type Policy } from './campaign.js'
-import { readCodeIdentity } from './code-identity.js'
+import { readCodeIdentity, readCommit } from './code-identity.js'
 import { measurePolicySeed, type SeedRunner } from './policy-run.js'
 
 const usage = `Usage:

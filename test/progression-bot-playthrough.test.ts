@@ -5,12 +5,14 @@ import { gunzipSync } from 'node:zlib'
 import { InterpolationFraction, RandomSeed, StackCount, blockIdOf, type BlockId } from '@nerima-games/mc-kernel'
 import { itemStack } from '@nerima-games/mc-sim'
 import { Effect, Option, Ref, Result } from 'effect'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
+import * as fullRun from '../apps/progression-bot/full-run.js'
 import { runPlaythrough } from '../apps/progression-bot/playthrough.js'
 import { parsePlaythroughArgs, supervisePlaythrough } from '../apps/progression-bot/entrypoints/run-playthrough.js'
 import { createPlaythroughPlan, readPlaythroughs, savePlaythrough, type CodeIdentity, type PlaythroughResult, type RunMetrics } from '../scripts/balance/campaign.js'
 import type { MobBehaviour } from '../src/domain/entities/mob-frame.js'
 import { GoalStageId } from '../src/domain/goal-catalog.js'
+import type { AutopilotMemory } from '../src/autopilot/decide.js'
 import { makeInMemoryWorld } from '../src/domain/in-memory-world.js'
 import { makeHeadlessRuntime, type HeadlessRuntime } from '../src/headless/runtime.js'
 import { position } from './support/coordinate-fixtures.js'
@@ -100,7 +102,7 @@ it('saves a timeout when the elapsed limit is exceeded at a tick', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'bot-timeout-'))
   const slowOpen = (seed: number) => Effect.gen(function* () {
     const world = yield* open(seed)
-    yield* Effect.promise(() => new Promise<void>((done) => setTimeout(done, 10)))
+    yield* Effect.promise(() => new Promise<void>((done) => { setTimeout(done, 10) }))
     return world
   })
   try {
@@ -151,6 +153,74 @@ it('records death as an incomplete playthrough', async () => {
     const saved = JSON.parse(await readFile(join(directory, 'runs', '1.json'), 'utf8'))
     expect(saved.playthrough.outcome).toBe('Died')
     expect(saved.trial.complete).toBe(false)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+it('records a gave-up playthrough as incomplete', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'bot-gave-up-'))
+  let opened = 0
+  const openInterrupted = (seed: number) => Effect.gen(function* () {
+    const world = yield* openAtDusk(seed)
+    opened += 1
+    const tick: HeadlessRuntime['tick'] = opened > 2 ? () => Effect.die(new Error('branch stopped')) : world.runtime.tick
+    return { ...world, runtime: Object.create(world.runtime, { tick: { value: tick, enumerable: true } }) as HeadlessRuntime }
+  })
+  const original = fullRun.runFullRun
+  let memory: AutopilotMemory | undefined
+  let calls = 0
+  const run = vi.spyOn(fullRun, 'runFullRun').mockImplementation((runtime, stores, seed, options) => {
+    calls += 1
+    if (calls === 2) return Effect.gen(function* () {
+      if (memory === undefined || options.onNightFork === undefined) return yield* Effect.die(new Error('missing fork'))
+      yield* Effect.orDie(options.onNightFork(memory))
+      return { _tag: 'GaveUp', reason: 'ActionFailed', element: GoalStageId('stone-pickaxe'), outcome: { _tag: 'Failed', reason: 'Blocked' } } as const
+    })
+    return original(runtime, stores, seed, options).pipe(Effect.tap((result) => Effect.sync(() => { if (calls === 1 && result._tag === 'Forked') memory = result.memory })))
+  })
+  try {
+    await writeFile(join(directory, 'playthroughs.json'), JSON.stringify({ schemaVersion: 1, seeds: Array.from({ length: 20 }, (_, index) => index + 1), maxTicks: 100, code }))
+    await Effect.runPromise(runPlaythrough(directory, 1, code, openInterrupted))
+    const saved = JSON.parse(await readFile(join(directory, 'runs', '1.json'), 'utf8'))
+    expect(saved.playthrough.outcome).toBe('GaveUp')
+    expect(saved.trial.complete).toBe(false)
+    expect(JSON.parse(saved.playthrough.failure.detail)).toEqual({ _tag: 'Failed', reason: 'Blocked' })
+  } finally {
+    run.mockRestore()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+it('records each tick once while the playthrough builds a shelter', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'bot-shelter-'))
+  let opened = 0
+  const openWithShelter = (seed: number) => Effect.gen(function* () {
+    const blocks = new Map<string, BlockId>()
+    const dirt = Option.getOrThrow(blockIdOf('dirt'))
+    for (let x = 0; x < 16; x += 1) for (let z = 0; z < 16; z += 1) for (let y = 56; y <= 63; y += 1) blocks.set(`${x},${y},${z}`, dirt)
+    const inventory = (['stone_pickaxe', 'stone_sword', 'dirt', 'cooked_beef'] as const).map((item) => Result.getOrThrow(itemStack(item, StackCount(item === 'dirt' ? 16 : 1))))
+    const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,0'] }, inventory, spawnPose: { feetPosition: position(8.5, 64, 8.5), yawRadians: 0, pitchRadians: 0 } })
+    yield* world.time.setTimeOfDay(InterpolationFraction(0.71))
+    const stores = { forDimension: () => world.chunkStore }
+    const real = yield* makeHeadlessRuntime(world, RandomSeed(seed), stores)
+    let ticks = 0
+    opened += 1
+    const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
+      if (opened > 2) return yield* Effect.die(new Error('branch stopped'))
+      yield* real.tick(input)
+      ticks += 1
+      if (ticks === 100) yield* Effect.orDie(world.time.setTimeOfDay(InterpolationFraction(0.24)))
+    })
+    const runtime: HeadlessRuntime = Object.create(real, { tick: { value: tick, enumerable: true } })
+    return { runtime, stores, store: world.chunkStore, time: world.time }
+  })
+  try {
+    await writeFile(join(directory, 'playthroughs.json'), JSON.stringify({ schemaVersion: 1, seeds: Array.from({ length: 20 }, (_, index) => index + 1), maxTicks: 40, code }))
+    await Effect.runPromise(runPlaythrough(directory, 1, code, openWithShelter))
+    const operations: Array<{ tick: number; intent: string; position: { y: number } }> = JSON.parse(gunzipSync(await readFile(join(directory, 'runs', '1.operations.json.gz'))).toString('utf8')).playthrough
+    expect(operations.some((operation) => operation.position.y < 64)).toBe(true)
+    expect(operations.map((operation) => operation.tick)).toEqual(Array.from({ length: operations.length }, (_, index) => index + 1))
   } finally {
     await rm(directory, { recursive: true, force: true })
   }
