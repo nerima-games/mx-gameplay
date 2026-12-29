@@ -1,5 +1,12 @@
 # @nerima-games/mx-gameplay
 
+## 0.31.1
+
+### Patch Changes
+
+- Use the enchantment table's modified selection power when filtering and redrawing offers.
+  Read every bookshelf position in the enchanting table's two-block ring.
+
 ## 0.31.0
 
 ### Minor Changes
