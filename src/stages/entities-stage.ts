@@ -2856,15 +2856,16 @@ const runMobSimulation = (
     const planned = yield* Effect.fromResult(planExplosion({
       center, radius: blastEvent.explosion.power, seed: blastSeed, blocks: reader, entities: [],
     }))
-    const blocksByPosition = new Map(observedBlocks.map(({ position: cell, reading }) => [blockPositionKeyOf(cell), reading] as const))
-    for (const destroyed of planned.destroyedBlocks) {
-      const cell = blockPosition(BlockAxis(destroyed.x), BlockAxis(destroyed.y), BlockAxis(destroyed.z))
+    const destroyedKeys = new Set(planned.destroyedBlocks.map(({ x, y, z }) => `${String(x)},${String(y)},${String(z)}`))
+    const destroyedBlocks = observedBlocks.flatMap(({ position: cell, reading }) =>
+      reading._tag === 'Block' && destroyedKeys.has(blockPositionKeyOf(cell)) ? [{ cell, block: reading.block }] : [],
+    ).sort((a, b) => a.cell.y - b.cell.y || a.cell.z - b.cell.z || a.cell.x - b.cell.x)
+    for (const { cell, block } of destroyedBlocks) {
       const key = blockPositionKeyOf(cell)
-      const reading = blocksByPosition.get(key) as Extract<(typeof observedBlocks)[number]['reading'], { _tag: 'Block' }>
       if (blockEdits.has(key)) continue
       blockEdits.set(key, { position: cell, block: AIR_BLOCK_ID })
       plannedDisturbances.set(key, cell)
-      if (reading.block === TNT_BLOCK_ID) caughtTntCells.push(cell)
+      if (block === TNT_BLOCK_ID) caughtTntCells.push(cell)
     }
   }
   const grass = Option.getOrThrow(blockIdOf('grass_block'))
