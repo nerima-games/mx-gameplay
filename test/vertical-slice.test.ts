@@ -1105,10 +1105,10 @@ const playerNear: Position = fixturePosition(3, 64, 5)
 
 /** In the crater (distance 1), and the creeper's floor. */
 const craterFloor: BlockPosition = fixtureBlockPosition(5, 63, 5)
-/** In the crater at exactly the radius (distance 3), and it is holding sand up. */
-const craterLedge: BlockPosition = fixtureBlockPosition(5, 67, 5)
-/** Outside the crater (distance 4), resting on the ledge. */
-const ledgeSand: BlockPosition = fixtureBlockPosition(5, 68, 5)
+/** A stone ledge two blocks above the explosion, holding sand up. */
+const craterLedge: BlockPosition = fixtureBlockPosition(5, 66, 5)
+/** Sand above the ledge, shielded by the stone until the blast removes it. */
+const ledgeSand: BlockPosition = fixtureBlockPosition(5, 67, 5)
 
 /**
  * A candidate cell that `canHostileSpawnAt` says yes to.
