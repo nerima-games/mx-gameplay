@@ -3777,13 +3777,12 @@ const applyEnchantmentTableRequest = (
     })
   })
 
-// mc-sim counts bookshelves per direction and height by reading the gap cell
-// and, only when the gap is air, the shelf cell behind it. Both cells for all
-// eight directions and both heights are every position it can ask for.
+// mc-sim reads a passage and shelf cell at each height for every outer-ring offset.
 const ENCHANTMENT_TABLE_RING_DIRECTIONS: ReadonlyArray<Readonly<{ dx: number; dz: number }>> = [
-  { dx: -2, dz: -2 }, { dx: -2, dz: 0 }, { dx: -2, dz: 2 },
-  { dx: 0, dz: -2 }, { dx: 0, dz: 2 },
-  { dx: 2, dz: -2 }, { dx: 2, dz: 0 }, { dx: 2, dz: 2 },
+  { dx: -2, dz: -2 }, { dx: -2, dz: -1 }, { dx: -2, dz: 0 }, { dx: -2, dz: 1 }, { dx: -2, dz: 2 },
+  { dx: -1, dz: -2 }, { dx: -1, dz: 2 }, { dx: 0, dz: -2 }, { dx: 0, dz: 2 },
+  { dx: 1, dz: -2 }, { dx: 1, dz: 2 },
+  { dx: 2, dz: -2 }, { dx: 2, dz: -1 }, { dx: 2, dz: 0 }, { dx: 2, dz: 1 }, { dx: 2, dz: 2 },
 ]
 
 const ringCell = (x: number, y: number, z: number): Result.Result<BlockPosition, Brand.BrandError> =>
@@ -3797,7 +3796,7 @@ const enchantmentTableRingPositions = (
 ): Result.Result<ReadonlyArray<BlockPosition>, Brand.BrandError> =>
   Result.all(ENCHANTMENT_TABLE_RING_DIRECTIONS.flatMap(({ dx, dz }) =>
     [table.y, table.y + 1].flatMap((y) => [
-      ringCell(table.x + dx / 2, y, table.z + dz / 2),
+      ringCell(table.x + Math.trunc(dx / 2), y, table.z + Math.trunc(dz / 2)),
       ringCell(table.x + dx, y, table.z + dz),
     ])))
 
