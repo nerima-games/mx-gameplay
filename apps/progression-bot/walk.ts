@@ -6,6 +6,7 @@ import { EAT_HUNGER } from '../../src/autopilot/chores.js'
 import { ExplorationDistance } from '../../src/autopilot/explore.js'
 import type { AutopilotIntent, AutopilotOutcome } from '../../src/autopilot/intent.js'
 import { nextStep, seeFooting } from '../../src/autopilot/navigate.js'
+import { PLAYER_HALF_WIDTH } from '../../src/domain/interactions/place-block.js'
 import type { HeadlessRuntime } from '../../src/headless/runtime.js'
 import { requestDroppedItemPickup } from '../../src/stages/registration-core.js'
 import { GAMEPLAY_PLAYER_OWNER_ID } from '../../src/stages/gameplay-owner-registrations.js'
@@ -87,7 +88,10 @@ const approach = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, inten
 
     // In the destination's column, steer to the exact point; otherwise to the middle of the next cell.
     // Until the body has dropped there, the middle: nearer an edge it stays up on the neighbour.
-    const aim = target !== undefined && (target.x !== goal.x || target.z !== goal.z) ? { x: target.x + 0.5, z: target.z + 0.5 }
+    const alignX = swimming && target !== undefined && target.y > here.y && target.x === here.x && (before.x - here.x < PLAYER_HALF_WIDTH || before.x - here.x > 1 - PLAYER_HALF_WIDTH)
+    const alignZ = swimming && target !== undefined && target.y > here.y && target.z === here.z && (before.z - here.z < PLAYER_HALF_WIDTH || before.z - here.z > 1 - PLAYER_HALF_WIDTH)
+    const aim = alignX ? { x: here.x + 0.5, z: before.z } : alignZ ? { x: before.x, z: here.z + 0.5 }
+      : target !== undefined && (target.x !== goal.x || target.z !== goal.z) ? { x: target.x + 0.5, z: target.z + 0.5 }
       : dropping ? { x: goal.x + 0.5, z: goal.z + 0.5 }
         : destination
     const dx = aim.x - before.x, dz = aim.z - before.z
@@ -98,8 +102,9 @@ const approach = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, inten
     const fed = hunger.success.vitals.hungerPoints > EAT_HUNGER
     // A sprint off a ledge carries past the landing cell.
     const sprint = fed && !dropping && (target === undefined || target.y >= here.y)
+    const forward = target === undefined ? 0 : alignX || alignZ ? 1 : Math.hypot(dx, dz) < (dropping ? DROP_DISTANCE : ARRIVAL_DISTANCE) ? 0 : dropping ? Math.min(1, Math.hypot(dx, dz) / WALK_BLOCKS_PER_TICK) : 1
     const stepped = yield* Effect.result(runtime.tick({
-      movement: { forward: target === undefined || Math.hypot(dx, dz) < (dropping ? DROP_DISTANCE : ARRIVAL_DISTANCE) ? 0 : dropping ? Math.min(1, Math.hypot(dx, dz) / WALK_BLOCKS_PER_TICK) : 1, strafe: 0 },
+      movement: { forward, strafe: 0 },
       jump: swimming || (frame.grounded && rising),
       sneak: false,
       sprint,
