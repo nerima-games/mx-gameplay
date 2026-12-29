@@ -522,7 +522,8 @@ describe('enchantment table offers and transaction', () => {
           levelAt(offer.selectionPower) !== levelAt(offer.levelCost) &&
           offer.enchantments.some(({ id }) => id !== 'sharpness'))
         if (index < 0) continue
-        const offer = plain[index]!
+        const offer = plain[index]
+        if (offer === undefined) throw new Error('Selected offer must exist')
         const filtered = expectSuccess(generateEnchantmentTableOffersForItem(
           'diamond_sword', RandomSeed(seed), shelves, (id) => id === 'sharpness',
         ))[index]
