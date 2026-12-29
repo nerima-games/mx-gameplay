@@ -1,4 +1,6 @@
 import { RandomSeed } from '@nerima-games/mc-kernel'
+import { mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { PlayerServiceSnapshotSchema, timeOfDay } from '@nerima-games/mc-sim'
 import { ChunkCapacity, NoiseSeed } from '@nerima-games/mc-worldgen'
 import { Effect, Result } from 'effect'
@@ -8,6 +10,7 @@ import type { PolicyShard } from '../../scripts/balance/shards.js'
 import { keepStairs, nextElementMemory } from '../../src/autopilot/chores.js'
 import { startAutopilot, type AutopilotMemory } from '../../src/autopilot/decide.js'
 import { startExploration } from '../../src/autopilot/explore.js'
+import type { AutopilotIntent } from '../../src/autopilot/intent.js'
 import { decideBed } from '../../src/autopilot/stages/b.js'
 import { dayPhase } from '../../src/domain/day-night.js'
 import type { MobBehaviour } from '../../src/domain/entities/mob-frame.js'
@@ -22,9 +25,15 @@ import { forkOrigin, runExposedPolicy, runShelterPolicy } from '../progression-b
 const idle = { movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, sprint: false }
 const SHEEP_LIMIT = 7000
 const DECISION_LIMIT = 20_000
-class StopPrefix {}
+type StopReason = 'death' | 'dusk' | 'sheep-limit'
+type StageReason = StopReason | 'search-exhausted' | 'decision-limit' | 'finished' | 'other'
+type StageDiagnostic = Readonly<{ stage: string; reason: StageReason; skipped?: true; detail?: string }>
+class StopPrefix {
+  readonly reason: StopReason
+  constructor(reason: StopReason) { this.reason = reason }
+}
 
-export const runBalanceSeed = (seed: number, policy: PolicyShard['policy'], onWatch: (watch: GoalWatch) => void): Effect.Effect<PolicyShard['trials'][number], unknown> => Effect.gen(function* () {
+export const runBalanceSeed = (seed: number, policy: PolicyShard['policy'], onWatch: (watch: GoalWatch) => void, diagnosticsDirectory?: string): Effect.Effect<PolicyShard['trials'][number], unknown> => Effect.gen(function* () {
   const random = RandomSeed(seed)
   const noise = Result.getOrThrow(NoiseSeed.result(seed))
   const world = yield* makeGeneratedWorld<MobBehaviour>({ seed, chunkCapacity: ChunkCapacity(4096) })
@@ -40,6 +49,8 @@ export const runBalanceSeed = (seed: number, policy: PolicyShard['policy'], onWa
   let memory: AutopilotMemory = { ...startAutopilot({ start: first, end: first }, random), exploration: startExploration({ pose: player.state.pose, tick: initial.tick }) }
   const session = makeBotSession()
   let sheepDeadline = false
+  const stages: StageDiagnostic[] = []
+  const walks: unknown[] = []
   const reasons: Partial<Record<TimedGoal, string>> = {}
   const cut: HeadlessRuntime = Object.create(watch.runtime, {
     tick: { value: (input: Parameters<HeadlessRuntime['tick']>[0]) => Effect.gen(function* () {
@@ -47,7 +58,10 @@ export const runBalanceSeed = (seed: number, policy: PolicyShard['policy'], onWa
       const frame = yield* watch.runtime.observe
       const phase = Result.getOrThrow(dayPhase(timeOfDay(frame.time)))
       const hp = (yield* watch.runtime.state.survivalHunger.snapshot).vitals.healthPoints
-      if (hp <= 0 || phase === 'dusk' || phase === 'night' || (sheepDeadline && frame.tick >= SHEEP_LIMIT)) return yield* Effect.die(new StopPrefix())
+      if (hp <= 0 || phase === 'dusk' || phase === 'night' || (sheepDeadline && frame.tick >= SHEEP_LIMIT)) {
+        const reason: StopReason = hp <= 0 ? 'death' : phase === 'dusk' || phase === 'night' ? 'dusk' : 'sheep-limit'
+        return yield* Effect.die(new StopPrefix(reason))
+      }
     }), enumerable: true },
   })
   const atDusk = () => Effect.map(watch.runtime.observe, (frame) => {
@@ -56,23 +70,58 @@ export const runBalanceSeed = (seed: number, policy: PolicyShard['policy'], onWa
   })
   const alive = () => Effect.map(watch.runtime.state.survivalHunger.snapshot, ({ vitals }) => vitals.healthPoints > 0)
   const stage = (name: string, goal: TimedGoal, untilSheep: boolean) => Effect.gen(function* () {
-    if (!(yield* alive()) || (yield* atDusk())) return
+    if (!(yield* alive())) {
+      if (diagnosticsDirectory !== undefined) stages.push({ stage: name, reason: 'death', skipped: true })
+      return
+    }
+    if (yield* atDusk()) {
+      if (diagnosticsDirectory !== undefined) stages.push({ stage: name, reason: 'dusk', skipped: true })
+      return
+    }
     const objective = { start: GoalStageId(name), end: GoalStageId(name) }
     memory = keepStairs(memory, nextElementMemory(memory, objective))
     sheepDeadline = untilSheep
     let decisions = 0
+    let stopped: StopReason | undefined
+    let pendingWalk: Extract<AutopilotIntent, { readonly _tag: 'Walk' }> | undefined
     const result = yield* runProgressionBot(cut, stores, objective, random, (observation) => {
       watch.observe(observation)
       decisions += 1
       return decisions > DECISION_LIMIT || (untilSheep && observation.tick >= SHEEP_LIMIT)
-    }, { memory, session, onAction: (current) => { memory = current }, ...(name === 'shelter-or-bed' ? { decide: decideBed } : {}) }).pipe(
-      Effect.catchDefect((defect) => defect instanceof StopPrefix ? Effect.succeed(undefined) : Effect.die(defect)),
+    }, {
+      memory, session,
+      onAction: (current) => { memory = current },
+      ...(diagnosticsDirectory === undefined ? {} : {
+        onWalkStart: (intent) => { pendingWalk = intent },
+        onWalk: ({ intent, outcome, tick, position, timeoutReason }) => {
+          pendingWalk = undefined
+          walks.push({ stage: name, tick, destination: intent.destination, position, outcome: outcome._tag, ...(outcome._tag === 'Failed' ? { reason: outcome.reason } : {}), ...(timeoutReason === undefined ? {} : { timeoutReason }) })
+        },
+      }),
+      ...(name === 'shelter-or-bed' ? { decide: decideBed } : {}),
+    }).pipe(
+      Effect.catchDefect((defect) => {
+        if (!(defect instanceof StopPrefix)) return Effect.die(defect)
+        stopped = defect.reason
+        return Effect.succeed(undefined)
+      }),
     )
     sheepDeadline = false
     if (result !== undefined) {
       memory = result.memory
       if (result._tag !== 'Finished') reasons[goal] = `${name}: ${result._tag === 'GaveUp' ? result.reason : 'decision or sheep search limit'}`
     } else reasons[goal] = `${name}: interrupted at dusk, death, or sheep search limit`
+    if (diagnosticsDirectory !== undefined) {
+      if (pendingWalk !== undefined) {
+        const frame = yield* watch.runtime.observe
+        walks.push({ stage: name, tick: frame.tick, destination: pendingWalk.destination, position: frame.pose.feetPosition, outcome: 'interrupted', reason: stopped ?? 'other' })
+      }
+      const reason: StageReason = result === undefined ? stopped ?? 'other'
+        : result._tag === 'Finished' ? 'finished'
+          : result._tag === 'GaveUp' ? result.reason === 'SearchExhausted' ? 'search-exhausted' : 'other'
+            : untilSheep && result.observation.tick >= SHEEP_LIMIT ? 'sheep-limit' : 'decision-limit'
+      stages.push({ stage: name, reason, ...(result?._tag === 'GaveUp' ? { detail: result.reason } : {}) })
+    }
   })
   yield* stage('stone-pickaxe', 'stone-tools', false)
   if (reasons['stone-tools'] !== undefined) {
@@ -98,6 +147,12 @@ export const runBalanceSeed = (seed: number, policy: PolicyShard['policy'], onWa
     : { status: 'unobserved' as const, reason: 'night end not observed' })
   const brokenAt = branch?.shelter?.brokenAt
   const operations = (branch?.operations ?? []).flatMap((operation) => operation.tick === brokenAt ? [operation, { ...operation, intent: 'shelter-seal', result: 'broken' }] : [operation])
+  if (diagnosticsDirectory !== undefined) {
+    yield* Effect.promise(async () => {
+      await mkdir(diagnosticsDirectory, { recursive: true })
+      await writeFile(join(diagnosticsDirectory, `${policy}-${seed}.json`), JSON.stringify({ seed, policy, stages, walks }))
+    })
+  }
   return { seed, status: died ? 'dead' as const : end.status === 'observed' || branch?.death.status === 'observed' ? 'measured' as const : 'partial' as const, observation: {
     seed, trialId: `seed-${seed}`, complete: died || end.status === 'observed' || branch?.death.status === 'observed', goals,
     nightEndTick: end, damageBeforeDusk: report.damageBeforeDusk,

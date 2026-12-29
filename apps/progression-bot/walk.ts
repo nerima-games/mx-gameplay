@@ -29,8 +29,10 @@ export const CREEPER_DISTANCE: ExplorationDistance = ExplorationDistance(8)
 const LOOKOUT_TICKS = 5
 const CREEPERS = [EntityKind('creeper')]
 
+export type WalkTimeoutReason = 'creeper' | 'damage' | 'walk-limit' | 'landing-limit'
+
 /** Walk to the destination one seen cell at a time, and report completion only once standing or swimming there. */
-const approach = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, intent: Extract<AutopilotIntent, { readonly _tag: 'Walk' }>): Effect.Effect<AutopilotOutcome> => Effect.gen(function* () {
+const approach = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, intent: Extract<AutopilotIntent, { readonly _tag: 'Walk' }>, onTimeout?: (reason: WalkTimeoutReason) => void): Effect.Effect<AutopilotOutcome> => Effect.gen(function* () {
   const known = new Map<BlockPositionKey, BlockId>()
   const walked: Array<BlockPosition> = []
   const { destination } = intent
@@ -39,6 +41,7 @@ const approach = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, inten
   let company: ReadonlyArray<EntityId> | undefined
   const struck = yield* watchForBlows(runtime, stores)
   let hurt = false
+  let timeoutReason: WalkTimeoutReason = 'landing-limit'
   for (let tick = 0; tick < WALK_TICK_LIMIT + LANDING_TICK_LIMIT; tick += 1) {
     const frame = yield* runtime.observe
     const before = frame.pose.feetPosition
@@ -59,10 +62,16 @@ const approach = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, inten
       const met = company ?? creepers.success
       company = met
       // One that has come near since the walk began is to be seen to first.
-      if (creepers.success.some((id) => !met.includes(id))) return { _tag: 'TimedOut' }
+      if (creepers.success.some((id) => !met.includes(id))) {
+        onTimeout?.('creeper')
+        return { _tag: 'TimedOut' }
+      }
     }
     // Stopping in mid-air would leave the next walk with no cell to steer the fall into.
-    if (supported && (hurt || tick >= WALK_TICK_LIMIT)) break
+    if (supported && (hurt || tick >= WALK_TICK_LIMIT)) {
+      timeoutReason = hurt ? 'damage' : 'walk-limit'
+      break
+    }
 
     const reached = target !== undefined && supported && here.y === target.y && Math.hypot(target.x + 0.5 - before.x, target.z + 0.5 - before.z) < ARRIVAL_DISTANCE
     const strayed = target !== undefined && supported && Math.abs(target.x - here.x) + Math.abs(target.z - here.z) > 1
@@ -105,12 +114,13 @@ const approach = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, inten
       if (Result.isFailure(activity)) return { _tag: 'Failed', reason: 'Unavailable', cause: activity.failure }
     }
   }
+  onTimeout?.(timeoutReason)
   return { _tag: 'TimedOut' }
 })
 
 /** Walk, then ask once for whatever was dropped nearby, however the walk ended. */
-export const walkHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, intent: Extract<AutopilotIntent, { readonly _tag: 'Walk' }>): Effect.Effect<AutopilotOutcome> => Effect.gen(function* () {
-  const outcome = yield* approach(runtime, stores, intent)
+export const walkHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, intent: Extract<AutopilotIntent, { readonly _tag: 'Walk' }>, onTimeout?: (reason: WalkTimeoutReason) => void): Effect.Effect<AutopilotOutcome> => Effect.gen(function* () {
+  const outcome = yield* approach(runtime, stores, intent, onTimeout)
   const frame = yield* runtime.observe
   yield* requestDroppedItemPickup(runtime.state, { actor: EntityId('autopilot'), tick: SimulationTick(frame.tick), position: frame.pose.feetPosition })
   const pickup = yield* Effect.result(runtime.tick({ movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, sprint: false }))
