@@ -679,6 +679,7 @@ describe('enchantment table offers and transaction', () => {
   it('validates and applies a fixed multi-enchantment mc-sim table offer', () => {
     const offer = {
       levelCost: 30,
+      selectionPower: 30,
       lapisCost: 3,
       enchantments: [{ id: 'unbreaking', level: 3 }, { id: 'smite', level: 4 }],
     } as const
@@ -707,6 +708,7 @@ describe('enchantment table offers and transaction', () => {
   it('rejects a modern offer whose cost or enchantment list differs from the generated table vector', () => {
     const offer = {
       levelCost: 30,
+      selectionPower: 30,
       lapisCost: 3,
       enchantments: [{ id: 'unbreaking', level: 3 }, { id: 'smite', level: 4 }],
     } as const
@@ -743,6 +745,7 @@ describe('enchantment table offers and transaction', () => {
     }
     const offer = {
       levelCost: 1,
+      selectionPower: 1,
       lapisCost: 1,
       enchantments: [{ id: 'unbreaking', level: 1 }],
     } as const
@@ -771,6 +774,7 @@ describe('enchantment table offers and transaction', () => {
   it('rejects modern offers when their seeded table state is invalid or resources are insufficient', () => {
     const offer = {
       levelCost: 30,
+      selectionPower: 30,
       lapisCost: 3,
       enchantments: [{ id: 'unbreaking', level: 3 }, { id: 'smite', level: 4 }],
     } as const
@@ -803,6 +807,7 @@ describe('enchantment table offers and transaction', () => {
   it('rejects a generated multi-enchantment offer that conflicts with an existing sword enchantment', () => {
     const offer = {
       levelCost: 30,
+      selectionPower: 30,
       lapisCost: 3,
       enchantments: [{ id: 'unbreaking', level: 3 }, { id: 'smite', level: 4 }],
     } as const
