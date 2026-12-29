@@ -4,11 +4,12 @@ import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { Effect, Schema } from 'effect'
 import { decideAutopilot, startAutopilot, type AutopilotDecision, type AutopilotMemory, type AutopilotObjective } from '../../src/autopilot/decide.js'
 import { decideExploring } from '../../src/autopilot/explore.js'
-import type { AutopilotOutcome } from '../../src/autopilot/intent.js'
+import type { AutopilotIntent, AutopilotOutcome } from '../../src/autopilot/intent.js'
 import { observeDistant, observeForAutopilot, type AutopilotObservation } from '../../src/autopilot/observation.js'
 import type { HeadlessRuntime } from '../../src/headless/runtime.js'
 import { GAMEPLAY_ENTITIES_OWNER_ID, GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID, GameplayEntityRosterSchema } from '../../src/stages/gameplay-owner-registrations.js'
 import { executeHeadless, makeExecutorState, type ExecutorState } from './headless-executor.js'
+import { walkHeadless, type WalkTimeoutReason } from './walk.js'
 import { inventoryGoals } from '../../src/stages/goal-observation.js'
 
 const endStages: ReadonlyArray<string> = ['ender-eyes', 'throw-eye', 'stronghold', 'insert-eye', 'enter-end', 'defeat-dragon', 'return-portal']
@@ -32,6 +33,14 @@ export type BotOptions = Readonly<{
   /** Look into the distance even without the exploring layer. */
   distant?: true
   onAction?: (memory: AutopilotMemory) => void
+  onWalkStart?: (intent: Extract<AutopilotIntent, { readonly _tag: 'Walk' }>) => void
+  onWalk?: (event: Readonly<{
+    intent: Extract<AutopilotIntent, { readonly _tag: 'Walk' }>
+    outcome: AutopilotOutcome
+    tick: number
+    position: Extract<AutopilotIntent, { readonly _tag: 'Walk' }>['destination']
+    timeoutReason?: WalkTimeoutReason
+  }>) => void
 }>
 
 export const runProgressionBot = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, objective: AutopilotObjective, seed: RandomSeed, until?: (observation: AutopilotObservation, memory: AutopilotMemory) => boolean, options: BotOptions = {}): Effect.Effect<Exclude<AutopilotDecision, { readonly _tag: 'Continue' }> | { readonly _tag: 'Stopped'; readonly memory: AutopilotMemory; readonly observation: AutopilotObservation; readonly lastOutcome: AutopilotOutcome | undefined }, WorldCommitCoordinatorError | Schema.SchemaError | Effect.Error<HeadlessRuntime["state"]["survivalHunger"]["snapshot"]>> => Effect.gen(function* () {
@@ -78,7 +87,15 @@ export const runProgressionBot = (runtime: HeadlessRuntime, stores: ChunkStoreRe
     if (decision._tag !== 'Continue') return decision
     options.onAction?.(memory)
     const { intent } = decision
-    const outcome = yield* executeHeadless(runtime, stores, intent, session.executor)
+    if (intent._tag === 'Walk') options.onWalkStart?.(intent)
+    let timeoutReason: WalkTimeoutReason | undefined
+    const outcome = yield* (intent._tag === 'Walk' && options.onWalk !== undefined
+      ? walkHeadless(runtime, stores, intent, (reason) => { timeoutReason = reason })
+      : executeHeadless(runtime, stores, intent, session.executor))
+    if (intent._tag === 'Walk' && options.onWalk !== undefined) {
+      const after = yield* runtime.observe
+      options.onWalk({ intent, outcome, tick: after.tick, position: after.pose.feetPosition, ...(timeoutReason === undefined ? {} : { timeoutReason }) })
+    }
     if (intent._tag === 'Break' && outcome._tag === 'Completed') delete session.distant
     const cutShort = intent._tag === 'Wait' && outcome._tag === 'TimedOut'
     // A blow is no failure of the wait: the rules look again, and what is in the furnace still needs its time.
