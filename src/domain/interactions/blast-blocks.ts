@@ -29,15 +29,15 @@ export const explosionReadPositions = (
   return positions
 })
 
-export const explosionBlockReader = (
+export const explosionBlockReaderWithFaults = (
   blocks: ReadonlyArray<Readonly<{
     position: BlockPosition
     reading: Readonly<{ _tag: 'Block'; block: BlockId }>
       | Readonly<{ _tag: 'ChunkNotLoaded' }>
       | Readonly<{ _tag: 'OutOfWorld' }>
   }>>,
-): Result.Result<ExplosionBlockReader, EntityWorldQueryFailure> => {
-  const resolved = Result.all(blocks.map(({ position: cell, reading }) => reading._tag === 'Block'
+): Readonly<{ reader: ExplosionBlockReader; faults: ReadonlyArray<EntityWorldQueryFailure> }> => {
+  const resolved = blocks.map(({ position: cell, reading }) => reading._tag === 'Block'
     ? Result.map(
         Result.mapError(explosionBlockOf(reading.block, { blueSkull: false }), (failure): EntityWorldQueryFailure =>
           failure._tag === 'ExplosionValidationFailure'
@@ -45,12 +45,20 @@ export const explosionBlockReader = (
             : { _tag: 'EntityWorldRegistryFailure', cell, failure }),
         (block) => ({ cell, block }),
       )
-    : Result.succeed(undefined)))
-  return Result.map(resolved, (entries) => {
-    const byPosition = new Map<string, ExplosionBlock>()
-    for (const entry of entries) {
-      if (entry !== undefined) byPosition.set(blockPositionKeyOf(entry.cell), entry.block)
-    }
-    return ({ x, y, z }) => byPosition.get(`${String(x)},${String(y)},${String(z)}`)
-  })
+    : Result.succeed(undefined))
+  const byPosition = new Map<string, ExplosionBlock>()
+  const faults: EntityWorldQueryFailure[] = []
+  for (const entry of resolved) {
+    if (Result.isFailure(entry)) faults.push(entry.failure)
+    else if (entry.success !== undefined) byPosition.set(blockPositionKeyOf(entry.success.cell), entry.success.block)
+  }
+  return { reader: ({ x, y, z }) => byPosition.get(`${String(x)},${String(y)},${String(z)}`), faults }
+}
+
+export const explosionBlockReader = (
+  blocks: Parameters<typeof explosionBlockReaderWithFaults>[0],
+): Result.Result<ExplosionBlockReader, EntityWorldQueryFailure> => {
+  const { reader, faults } = explosionBlockReaderWithFaults(blocks)
+  const firstFault = faults[0]
+  return firstFault === undefined ? Result.succeed(reader) : Result.fail(firstFault)
 }

@@ -91,7 +91,7 @@ import {
 } from '@nerima-games/mc-sim'
 import type { ExplosionBlock, ExplosionBlockPosition, ExplosionBlockReader } from '@nerima-games/mc-sim'
 import { blockCenterFromHit } from '../domain/interactions/blast-impact.js'
-import { explosionBlockReader, explosionReadPositions } from '../domain/interactions/blast-blocks.js'
+import { explosionBlockReader, explosionBlockReaderWithFaults, explosionReadPositions } from '../domain/interactions/blast-blocks.js'
 import { settleNetherPortals } from '../domain/interactions/portal-settlement.js'
 import { TNT_BLOCK_ID } from '../domain/interactions/ignite-tnt.js'
 import {
@@ -161,7 +161,6 @@ import {
 } from '../domain/entities/mob-frame.js'
 import { chunkCoordsAround, openChunkWindow } from '../domain/chunk-window.js'
 import {
-  entityWorldBlockDataAt,
   entityWorldCellAt,
   type EntityWorldCell,
   type EntityWorldCellPosition,
@@ -2832,9 +2831,9 @@ const runMobSimulation = (
   const blockEdits = new Map<string, { readonly position: ReturnType<typeof blockPosition>; readonly block: BlockId }>()
   const plannedDisturbances = new Map<BlockPositionKey, BlockPosition>()
   const caughtTntCells: BlockPosition[] = []
-  const blastProjectiles = ghastImpacts.length === 0
+  const blastProjectiles = ghastImpacts.length === 0 || commit.projectileOwnerId === undefined
     ? undefined
-    : yield* commit.coordinator.snapshot(commit.projectileOwnerId!, ProjectileServiceSnapshotSchema)
+    : yield* commit.coordinator.snapshot(commit.projectileOwnerId, ProjectileServiceSnapshotSchema)
   if (blastProjectiles !== undefined && blastProjectiles.revision !== expectedRevision) {
     return yield* Effect.fail(new WorldRevisionConflict({ expected: expectedRevision, actual: blastProjectiles.revision }))
   }
@@ -2851,15 +2850,12 @@ const runMobSimulation = (
     const positions = yield* explosionReadPositions(center, blastEvent.explosion.power)
     const observedBlocks = yield* Effect.forEach(positions, (cell) =>
       Effect.map(store.getBlock(cell), (reading) => ({ position: cell, reading })))
-    const reader = explosionBlockReader(observedBlocks)
-    if (Result.isFailure(reader)) {
-      yield* recordEntityWorldDataFault(state, 'TntExplosion', reader.failure, blastEvent.source)
-      continue
-    }
+    const { reader, faults } = explosionBlockReaderWithFaults(observedBlocks)
+    for (const fault of faults) yield* recordEntityWorldDataFault(state, 'TntExplosion', fault, blastEvent.source)
     let blastSeed = Number(stageTick)
     for (const character of String(blastEvent.source)) blastSeed = Math.imul(blastSeed ^ character.charCodeAt(0), 16_777_619)
     const planned = yield* Effect.fromResult(planExplosion({
-      center, radius: blastEvent.explosion.power, seed: blastSeed, blocks: reader.success, entities: [],
+      center, radius: blastEvent.explosion.power, seed: blastSeed, blocks: reader, entities: [],
     }))
     const blocksByPosition = new Map(observedBlocks.map(({ position: cell, reading }) => [blockPositionKeyOf(cell), reading] as const))
     for (const destroyed of planned.destroyedBlocks) {
