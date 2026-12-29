@@ -1,14 +1,15 @@
 import { describe, expect, it } from '@effect/vitest'
 import { blockIdOf, BlockIdSchema, blockPositionKeyOf, RandomSeed, type BlockId, type BlockPositionKey } from '@nerima-games/mc-kernel'
 import { itemStack, PlayerStorageSnapshotSchema } from '@nerima-games/mc-sim'
+import { ChunkCapacity, NoiseSeed } from '@nerima-games/mc-worldgen'
 import { Effect, Option, Result, Schema } from 'effect'
 import { walkHeadless } from '../../apps/progression-bot/walk.js'
 import { nextStep, seeFooting } from '../../src/autopilot/navigate.js'
 import { appendDroppedItemSpawns, DroppedItemOwnerSnapshotSchema, droppedItemSpawnMetadataFromStack } from '../../src/domain/entities/dropped-item.js'
 import type { MobBehaviour } from '../../src/domain/entities/mob-frame.js'
-import { makeInMemoryWorld } from '../../src/domain/in-memory-world.js'
+import { makeGeneratedWorld, makeInMemoryWorld } from '../../src/domain/in-memory-world.js'
 import { makeHeadlessRuntime } from '../../src/headless/runtime.js'
-import { ChunkRadius, withTerrainStreaming } from '../../src/headless/streaming.js'
+import { ChunkRadius, loadTerrainAround, withTerrainStreaming } from '../../src/headless/streaming.js'
 import { GAMEPLAY_DROPPED_ITEMS_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../../src/stages/gameplay-owner-registrations.js'
 import { blockPosition, position } from '../support/coordinate-fixtures.js'
 
@@ -46,6 +47,18 @@ const walk = (fill: Fill, from: readonly [number, number, number], to: readonly 
 })
 
 describe('local path', () => {
+  it.effect('leaves a lake for a reachable shore', () => Effect.gen(function* () {
+    const from = position(-10.136656399976186, 63.890699999999605, 7.499753255935112)
+    const destination = position(-12.00752108339532, 63.890699999999605, 9.16864479439538)
+    const world = yield* makeGeneratedWorld<MobBehaviour>({ seed: 121, chunkCapacity: ChunkCapacity(4096) })
+    yield* world.player.moveTo(from)
+    yield* loadTerrainAround(world.chunkStore, from, ChunkRadius(3))
+    const stores = { forDimension: () => world.chunkStore }
+    const runtime = withTerrainStreaming(yield* makeHeadlessRuntime(world, RandomSeed(121), stores, { worldSeed: NoiseSeed(121) }), stores, { radius: ChunkRadius(3) })
+    const result = yield* walkHeadless(runtime, stores, { _tag: 'Walk', destination })
+    expect(result).toEqual({ _tag: 'Completed' })
+  }))
+
   it.effect('jumps up a one block step', () => Effect.gen(function* () {
     const result = yield* walk((x) => column(x >= 5 ? 64 : 63), [2.5, 64, 4.5], [7.5, 65, 4.5])
     expect(result).toMatchObject({ outcome: 'Completed', grounded: true, health: 20 })
