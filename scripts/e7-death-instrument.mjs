@@ -37,9 +37,17 @@ edit('apps/progression-bot/entrypoints/run-seed.ts', [
 
 edit('apps/progression-bot/full-run.ts', [
   ["    const optional = EVENING.includes(element)", "    options.note?.({ type: 'probe-element', element, tick: (yield* runtime.observe).tick })\n    const optional = EVENING.includes(element)"],
+  ["    const built = yield* constructShelter(runtime, stores.forDimension('overworld'), { finishAfterDusk: true })", "    options.note?.({ type: 'probe-shelter-start', tick: (yield* runtime.observe).tick })\n    const built = yield* constructShelter(runtime, stores.forDimension('overworld'), { finishAfterDusk: true })"],
   ["      health = observation.vitals.healthPoints\n      return interrupt !== undefined", `      if (observation.tick >= 38289 && observation.tick <= 40289) options.note?.({ type: 'probe-interrupt', tick: observation.tick, objective, found, interrupt, answers, everything, eats, resting: { flee: observation.tick < rested, strike: outOfReach(observation), cover: observation.tick < covered }, vitals: observation.vitals, position: observation.pose.feetPosition, visible: observation.distant?.entities, smeltPhase: current.smeltPhase, poisoned: poisoned() })
       health = observation.vitals.healthPoints
       return interrupt !== undefined`],
+])
+
+edit('scripts/balance/shelter.ts', [
+  ["    yield* runtime.tick(input)\n    if ((yield* drainGameplayEntityStageFaults(runtime.state)).length > 0)", `    const before = yield* runtime.observe
+    if (before.tick >= 38288 && before.tick < 40289) console.log(JSON.stringify({ type: 'probe-shelter-step', tick: before.tick, intent, input }))
+    yield* runtime.tick(input)
+    if ((yield* drainGameplayEntityStageFaults(runtime.state)).length > 0)`],
 ])
 
 edit('apps/progression-bot/main.ts', [
