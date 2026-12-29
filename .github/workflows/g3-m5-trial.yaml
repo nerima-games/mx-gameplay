@@ -11,7 +11,12 @@ permissions:
 jobs:
   compare:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 140
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        seed-start: [0, 4, 8, 12, 16]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -27,12 +32,12 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-      - name: Run two seeds with both policies
-        run: pnpm exec tsx apps/balance-simulation/g3.ts run --out trial-output --seed-start 0 --seeds 2 --jobs 2
+      - name: Run four seeds with both policies
+        run: pnpm exec tsx apps/balance-simulation/g3.ts run --out trial-output --seed-start ${{ matrix.seed-start }} --seeds 4 --jobs 2
       - name: Save results
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: g3-m5-two-seeds
+          name: g3-m5-twenty-seeds-${{ matrix.seed-start }}
           path: trial-output/
           if-no-files-found: warn
