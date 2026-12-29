@@ -3,7 +3,7 @@
  * a search and a failed action into a bounded retry. A memory without
  * `exploration` gets exactly the inner decision.
  */
-import { BlockAxis, NonNegativeTickCount, PositionAxis, SimulationTick, blockIdOf, blockPosition, blockTypeOfId, position, type BlockPosition, type EntityId } from '@nerima-games/mc-kernel'
+import { BlockAxis, NonNegativeTickCount, PositionAxis, SimulationTick, blockIdOf, blockPosition, blockTypeOfId, position, resolvedBlockOfId, type BlockPosition, type EntityId } from '@nerima-games/mc-kernel'
 import { STRONGHOLD_FLOOR_Y } from '@nerima-games/mc-worldgen'
 import { Brand, Option, Result } from 'effect'
 import { withinBlockReach } from '../domain/interactions/block-reach.js'
@@ -335,6 +335,21 @@ const standoff = (feet: Point, target: Point, distance: number): Point => {
   return { x: target.x - (target.x - feet.x) / length * distance, z: target.z - (target.z - feet.z) / length * distance }
 }
 
+const blockApproach = (observation: AutopilotObservation, target: Point): Point => {
+  const feet = observation.pose.feetPosition
+  const original = standoff(feet, target, BLOCK_STANDOFF)
+  const blocked = (point: Point) => observation.blocks.some(({ position: cell, block }) =>
+    cell.x === Math.floor(point.x) && cell.z === Math.floor(point.z)
+    && (cell.y === Math.floor(feet.y) || cell.y === Math.floor(feet.y) + 1)
+    && Result.getOrUndefined(resolvedBlockOfId(block))?.properties.collisionShape !== 'none')
+  if (!blocked(original)) return original
+  const diagonals = Math.SQRT2
+  return [[-2, 0], [2, 0], [0, -2], [0, 2], [-diagonals, -diagonals], [-diagonals, diagonals], [diagonals, -diagonals], [diagonals, diagonals]]
+    .map(([x, z]) => ({ x: target.x + x!, z: target.z + z! }))
+    .filter((point) => !blocked(point))
+    .sort((a, b) => horizontal(feet, a) - horizontal(feet, b))[0] ?? original
+}
+
 /** Whether a staircase is being turned, or has gone along the level to get further down: its heading is then its own. */
 const underWay = ({ refused, shifts = ExplorationCount(0), ahead = ExplorationCount(0) }: NonNullable<AutopilotExploration['stairs']>): boolean => refused > 0 || shifts > 0 || ahead > 0
 
@@ -616,7 +631,7 @@ const searchSurface = (from: Context, seen: AutopilotObservation, wanted: Readon
     .map((found) => ({ found, at: { x: found.position.x + 0.5, z: found.position.z + 0.5 } }))
     .filter(({ at }) => horizontal(feet, at) > BLOCK_STANDOFF && !shunned(at))
     .sort((a, b) => horizontal(feet, a.at) - horizontal(feet, b.at))[0]
-  if (block !== undefined) return approach(context, blockKey(block.found.position), standoff(feet, block.at, BLOCK_STANDOFF))
+  if (block !== undefined) return approach(context, blockKey(block.found.position), blockApproach(observation, block.at))
   const visited = new Set(exploration.visited)
   const middle = (index: number) => (index + 0.5) * REGION_SIZE
   const current = exploration.approach?.key
