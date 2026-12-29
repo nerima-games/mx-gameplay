@@ -960,7 +960,7 @@ describe('resolveBowHits', () => {
 
   it.effect('TWO ARROWS IN ONE FRAME BOTH LAND: the damage is summed, not applied twice over', () =>
     Effect.gen(function* () {
-      // ONE sweep for every hit, which is `resolveBlasts`' argument: a mob that
+      // ONE sweep for every hit: a mob that
       // dies to the first of two shots must still have been reached by the
       // second, or the two orders give different answers.
       const roster = yield* makeEntityManagerDouble<MobBehaviour>(
@@ -1022,9 +1022,7 @@ describe('resolveBowHits', () => {
 
   it.effect('IT ARMS THE FLINCH: a shot enderman remembers being hit', () =>
     Effect.gen(function* () {
-      // `resolveBlasts`' note said 「a projectile has no producer」 and therefore
-      // that a blast was the only blow that could arm the flinch. The bow is
-      // that producer. `../mob/enderman-teleport.ts`'s `damaged` branch is now
+      // `../mob/enderman-teleport.ts`'s `damaged` branch is
       // reachable from a weapon.
       const roster = yield* makeEntityManagerDouble<MobBehaviour>({
         entities: [

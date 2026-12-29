@@ -53,7 +53,6 @@ export * from './domain/combat/armor.js'
 export * from './domain/interactions/block-loot.js'
 export * from './domain/interactions/bow-shot.js'
 export * from './domain/interactions/draw-bow.js'
-export * from './domain/interactions/explosion-crater.js'
 export * from './domain/interactions/eat-food.js'
 export * from './domain/interactions/fishing.js'
 export * from './domain/interactions/advance-furnace.js'
@@ -198,9 +197,6 @@ export * from './stages/audio-cues.js'
 //
 //   domain/frame-contract.ts, domain/item-vocabulary.ts,
 //   domain/position-key.ts, domain/block-position-key.ts   (W1-M3, kernel)
-//   domain/block-vocabulary.ts                              (W1-M4, kernel
-//     0.6.0 — capabilityOfBlockId replaces the four renamed predicates,
-//     resistsExplosion(id, power) replaces resistsNormalExplosion(id))
 //   domain/chunk-store-port.ts                              (W1-M5,
 //     @nerima-games/mc-worldgen 0.3.0)
 //   domain/portal-frame-port.ts                             (W1-M5,

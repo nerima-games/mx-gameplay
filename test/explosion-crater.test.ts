@@ -1,137 +1,67 @@
-import { describe, expect, it } from '@effect/vitest'
-import { Effect, Option } from 'effect'
-import { AIR_BLOCK_ID, blockIdOf, blockPositionKeyOf, type BlockId, type BlockPosition, type BlockType } from '@nerima-games/mc-kernel'
-import { carveExplosionCrater, craterCells, craterRadius } from '../src/domain/interactions/explosion-crater'
-import { makeChunkStoreDouble, world } from './support/chunk-store-double'
-import { blockPosition as atBlockPosition } from './support/coordinate-fixtures'
+import { describe, expect, it } from 'vitest'
+import { Effect, Option, Result } from 'effect'
+import { PositionAxis, blockIdOf, position, type BlockType, type Position } from '@nerima-games/mc-kernel'
+import { explosionBlockOf, planExplosion, type ExplosionBlockPosition, type ExplosionBlockReader } from '@nerima-games/mc-sim'
+import { explosionReadPositions } from '../src/domain/interactions/blast-blocks'
 
-const registeredBlockId = (type: BlockType): BlockId => {
-  return Option.getOrElse(blockIdOf(type), () => {
-    throw new Error(`missing block registry entry: ${type}`)
+const center = position(PositionAxis(8.5), PositionAxis(64.5), PositionAxis(8.5))
+const air = { kind: 'air' as const }
+const block = (type: BlockType) => Result.getOrThrow(explosionBlockOf(Option.getOrThrow(blockIdOf(type)), { blueSkull: false }))
+const key = ({ x, y, z }: ExplosionBlockPosition) => `${String(x)},${String(y)},${String(z)}`
+const plan = (blocks: ExplosionBlockReader, radius = 4, at = center) =>
+  planExplosion({ center: at, radius, seed: 3, blocks, entities: [] })
+
+describe('explosion block planning', () => {
+  it('reads the gameplay blast bounds through the edge of the ray reach', async () => {
+    const cells = await Effect.runPromise(explosionReadPositions(center, 3))
+    expect(cells).toContainEqual({ x: 3, y: 64, z: 8 })
+    expect(cells).toContainEqual({ x: 13, y: 64, z: 8 })
+    expect(cells).not.toContainEqual({ x: 2, y: 64, z: 8 })
   })
-}
-
-const STONE = registeredBlockId('stone')
-const BEDROCK = registeredBlockId('bedrock')
-const OBSIDIAN = registeredBlockId('obsidian')
-
-describe('explosion crater', () => {
-  it.effect('destroys stone but preserves normal-explosion-resistant blocks', () =>
-    Effect.gen(function* () {
-      const centre: BlockPosition = atBlockPosition(8, 64, 8)
-      const bedrockAt: BlockPosition = atBlockPosition(9, 64, 8)
-      const obsidianAt: BlockPosition = atBlockPosition(8, 65, 8)
-      const store = yield* makeChunkStoreDouble(
-        world([
-          [centre, STONE],
-          [bedrockAt, BEDROCK],
-          [obsidianAt, OBSIDIAN],
-        ]),
-        ['0,0'],
-      )
-
-      const disturbed = yield* carveExplosionCrater(store.api, centre, 1)
-
-      expect(yield* store.blockAt(centre)).toBe(AIR_BLOCK_ID)
-      expect(yield* store.blockAt(bedrockAt)).toBe(BEDROCK)
-      expect(yield* store.blockAt(obsidianAt)).toBe(OBSIDIAN)
-      expect(disturbed).toContain(blockPositionKeyOf(centre))
-      expect(disturbed).not.toContain(blockPositionKeyOf(bedrockAt))
-      expect(disturbed).not.toContain(
-        blockPositionKeyOf(obsidianAt),
-      )
-      expect(yield* store.calls).toStrictEqual({
-        reads: craterCells(centre, 1).length,
-        writes: craterCells(centre, 1).length - 2,
-        peeks: 0,
-      })
-    }),
-  )
-
-  it.effect('does not write crater cells in unloaded chunks', () =>
-    Effect.gen(function* () {
-      const centre: BlockPosition = atBlockPosition(8, 64, 8)
-      const store = yield* makeChunkStoreDouble(world([[centre, STONE]]), [])
-
-      const disturbed = yield* carveExplosionCrater(store.api, centre, 1)
-
-      expect(disturbed).toStrictEqual([])
-      expect(yield* store.blockAt(centre)).toBe(STONE)
-      expect(yield* store.calls).toStrictEqual({
-        reads: craterCells(centre, 1).length,
-        writes: 0,
-        peeks: 0,
-      })
-    }),
-  )
-
-  it.effect('does not read or write the world when blast power is non-finite', () =>
-    Effect.gen(function* () {
-      const centre: BlockPosition = atBlockPosition(8, 64, 8)
-      const store = yield* makeChunkStoreDouble(world([[centre, STONE]]), ['0,0'])
-
-      const disturbed = yield* carveExplosionCrater(store.api, centre, Number.POSITIVE_INFINITY)
-
-      expect(disturbed).toStrictEqual([])
-      expect(yield* store.blockAt(centre)).toBe(STONE)
-      expect(yield* store.calls).toStrictEqual({ reads: 0, writes: 0, peeks: 0 })
-    }),
-  )
-
-  it.effect('rejects NaN blast power before reading the world', () =>
-    Effect.gen(function* () {
-      const centre: BlockPosition = atBlockPosition(8, 64, 8)
-      const store = yield* makeChunkStoreDouble(world([[centre, STONE]]), ['0,0'])
-
-      expect(yield* carveExplosionCrater(store.api, centre, Number.NaN)).toStrictEqual([])
-      expect(yield* store.blockAt(centre)).toBe(STONE)
-      expect(yield* store.calls).toStrictEqual({ reads: 0, writes: 0, peeks: 0 })
-    }),
-  )
-
-  it.effect('skips out-of-world cells at the bottom boundary', () =>
-    Effect.gen(function* () {
-      const centre: BlockPosition = atBlockPosition(8, 0, 8)
-      const store = yield* makeChunkStoreDouble(world([[centre, STONE]]), ['0,0'])
-
-      const disturbed = yield* carveExplosionCrater(store.api, centre, 1)
-
-      expect(disturbed).toStrictEqual([blockPositionKeyOf(centre)])
-      expect(yield* store.blockAt(centre)).toBe(AIR_BLOCK_ID)
-      expect(yield* store.calls).toStrictEqual({
-        reads: craterCells(centre, 1).length,
-        writes: craterCells(centre, 1).length - 1,
-        peeks: 0,
-      })
-    }),
-  )
-
-  it('craterRadius is 0 for a non-finite power, rather than propagating NaN', () => {
-    expect(craterRadius(Number.NaN)).toBe(0)
-    expect(craterRadius(Number.POSITIVE_INFINITY)).toBe(0)
+  it('destroys stone while preserving bedrock and obsidian', () => {
+    const cells = new Map([['8,64,8', block('stone')], ['9,64,8', block('bedrock')], ['8,65,8', block('obsidian')]])
+    const result = Result.getOrThrow(plan((cell) => cells.get(key(cell)) ?? air))
+    expect(result.destroyedBlocks).toContainEqual({ x: 8, y: 64, z: 8 })
+    expect(result.destroyedBlocks).not.toContainEqual({ x: 9, y: 64, z: 8 })
+    expect(result.destroyedBlocks).not.toContainEqual({ x: 8, y: 65, z: 8 })
   })
 
-  it('craterCells returns no cells for a non-positive power', () => {
-    const centre: BlockPosition = atBlockPosition(8, 64, 8)
-
-    expect(craterCells(centre, 0)).toStrictEqual([])
-    expect(craterCells(centre, -3)).toStrictEqual([])
+  it('never destroys a cell in an unloaded chunk', () => {
+    expect(Result.getOrThrow(plan(() => undefined)).destroyedBlocks).toStrictEqual([])
   })
 
-  it('craterCells returns no cells when the centre has a non-finite coordinate', () => {
-    expect(craterCells({ x: Number.NaN, y: 64, z: 8 }, 1)).toStrictEqual([])
-    expect(craterCells({ x: 8, y: Number.POSITIVE_INFINITY, z: 8 }, 1)).toStrictEqual([])
-    expect(craterCells({ x: 8, y: 64, z: Number.NaN }, 1)).toStrictEqual([])
+  it('rejects infinite power before reading the world', () => {
+    let reads = 0
+    expect(Result.isFailure(plan(() => { reads += 1; return air }, Infinity))).toBe(true)
+    expect(reads).toBe(0)
   })
 
-  it('clips crater cells that exceed the safe block-coordinate range', () => {
-    const centre = atBlockPosition(Number.MAX_SAFE_INTEGER, 64, 8)
-    const cells = craterCells(centre, 1)
+  it('rejects NaN power before reading the world', () => {
+    let reads = 0
+    expect(Result.isFailure(plan(() => { reads += 1; return air }, NaN))).toBe(true)
+    expect(reads).toBe(0)
+  })
 
-    expect(cells).toContainEqual(centre)
-    expect(cells).toHaveLength(6)
-    expect(cells.every(({ x, y, z }) =>
-      Number.isSafeInteger(x) && Number.isSafeInteger(y) && Number.isSafeInteger(z),
-    )).toBe(true)
+  it('does not destroy out-of-world cells', () => {
+    const at = position(PositionAxis(8.5), PositionAxis(0.5), PositionAxis(8.5))
+    const result = Result.getOrThrow(plan(({ y }) => y < 0 ? undefined : block('dirt'), 4, at))
+    expect(result.destroyedBlocks.length).toBeGreaterThan(0)
+    expect(result.destroyedBlocks.every(({ y }) => y >= 0)).toBe(true)
+  })
+
+  it('rejects negative power and leaves zero-power blocks intact', () => {
+    expect(Result.getOrThrow(plan(() => block('dirt'), 0)).destroyedBlocks).toStrictEqual([])
+    expect(Result.isFailure(plan(() => air, -3))).toBe(true)
+  })
+
+  it('rejects each non-finite center coordinate', () => {
+    for (const at of [{ ...center, x: NaN }, { ...center, y: Infinity }, { ...center, z: NaN }]) {
+      expect(Result.isFailure(plan(() => air, 4, at as Position))).toBe(true)
+    }
+  })
+
+  it('rejects coordinates whose blast reach exceeds safe integer bounds', () => {
+    const at = position(PositionAxis(Number.MAX_SAFE_INTEGER), PositionAxis(64), PositionAxis(8))
+    expect(Result.isFailure(plan(() => air, 4, at))).toBe(true)
   })
 })

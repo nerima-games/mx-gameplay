@@ -531,12 +531,7 @@ describe('public API surface', () => {
         'distanceBetween',
         'cellOf',
         'sweepMobs',
-        'resolveBlasts',
         'applySpawnAttempts',
-        // the crater — the OTHER explosion radius, and a ChunkStore write
-        'craterRadius',
-        'craterCells',
-        'carveExplosionCrater',
         // placement — the counterpart to break-block
         'placeBlock',
         'breakBlock',
@@ -634,6 +629,9 @@ describe('public API surface', () => {
 
       for (const name of d7AdaptersAndSchemas) {
         expect(Object.keys(gameplay)).toContain(name)
+      }
+      for (const name of ['craterRadius', 'craterCells', 'carveExplosionCrater', 'resolveBlasts']) {
+        expect(Object.keys(gameplay)).not.toContain(name)
       }
     }),
   )

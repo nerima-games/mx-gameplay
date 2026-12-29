@@ -688,7 +688,6 @@ branch は **95.68%** で、未到達は 25 本だった。**そのうちテス�
 | `resolveDrop` の「item 形を持たないブロックの `'self'`」 | 本物の抜け。**名前の無いアイテムを鋳造しうる** | `test/block-vocabulary-mirror.test.ts` |
 | `blockOfPlaceableItem`（**関数まるごと未実行**） | 本物の抜け。公開面 | 同上（往復で全数） |
 | `clampUnit` の非有限アーム | 本物の抜け。`NaN` の countdown は**永久に明けない空** | `test/weather.test.ts` |
-| `resolveBlasts` の 6 本（外した爆風、空リスト、bruise、…） | 本物の抜け。slice が作るフレームでは起きない | `test/mob-frame.test.ts`（新設） |
 | 光が読めないセル | 本物の抜け。**暗闇と読むと危険な向き**に倒れる | `test/mob-spawn-search.test.ts` |
 | `setBlock` の 3 つの結果アーム | 本物の抜け。**しかも既存テストが「ここを通る」と嘘をついていた**（下記） |	`test/place-block.test.ts` |
 | offered と searched の連結 | 本物の抜け。人口上限が 1 匹超える経路 | `test/mob-spawn-search.test.ts` |

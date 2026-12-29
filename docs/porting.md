@@ -502,7 +502,7 @@ interaction 関連のテストファイルは実測 **38 ファイル**である
 | `interaction-melee-handler.test.ts` | 3 | **実体の所有権**（ローカルか遠隔か）。マルチプレイヤーの中継であり、`EntityState` に所有者が無い |
 | `interaction-stage-combat-targeting.test.ts` | 3 | 近接の**間合い**定数。`domain/interactions/bow-shot.ts` は弓の射程を持つが、近接の規則が無い |
 | `interaction-stage.test.ts` | 74 | 大半が上記の合成（ホットバー・体力・耐久・粒子・音・防具・釣り・XP オーブ）。剣の 4 段（`wooden_sword` ほか）も語が無い |
-| `interaction-placement-handler.test.ts` | 52 | 同上（バケツ・かまど・チェスト・金床・エンチャント台・ベッド）。**TNT の 6 本**は §5-3 が名指すとおり `ExplosionSource` の語と威力待ちで、`domain/interactions/explosion-crater.ts` は**その日に無改造で使える** |
+| `interaction-placement-handler.test.ts` | 52 | 同上（バケツ・かまど・チェスト・金床・エンチャント台・ベッド）。爆発のブロック破壊は mc-sim の光線計画を使う |
 | `interaction-right-click-handler.test.ts` | 11 | 上記ハンドラ群のディスパッチ順。**構成要素が無いので順序に意味が無い** |
 | `interaction-right-click-target-routing.test.ts` | 8 | **§6 が禁じている**（「右クリック UI ルーティング」）。画面の選択は mx-ui の意味論 |
 | `interaction-stage-use-target-actions-helpers.test.ts` | 4 | 同上。`rightClick && !bowSelected` は純粋だが、移植先は mx-ui である |

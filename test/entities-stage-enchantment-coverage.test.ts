@@ -925,7 +925,7 @@ describe('full-composition enchantment coverage', () => {
         center: position(PositionAxis(0), PositionAxis(64), PositionAxis(0)),
         radius: TNT_EXPLOSION_POWER,
         seed: 0,
-        blocks: () => ({ resistance: 0, destructible: true }),
+        blocks: () => ({ kind: 'air' }),
         entities: [{
           id: EntityId('test:absorbed-tnt-player'),
           feetPosition: position(PositionAxis(0), PositionAxis(64), PositionAxis(0)),

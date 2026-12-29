@@ -16,7 +16,7 @@ import {
 import {
   CREEPER_KIND, planMobBlastRoster, planMobDamageRoster, planMobExplosionRoster, planSpawnAttemptsOnRoster,
   repairMobBehaviour, rollCasualtyDrops, applySpawnAttempts,
-  resolveBowHits, resolveBlasts, sweepMobs, hostileMobSnapshot, ENDERMAN_KIND, STRUCK_ENDERMAN,
+  resolveBowHits, sweepMobs, hostileMobSnapshot, ENDERMAN_KIND, STRUCK_ENDERMAN,
   type MobBehaviour, type MobRoster, type MobSpawnAttempt,
 } from '../src/domain/entities/mob-frame'
 import { DORMANT_FUSE } from '../src/domain/mob/creeper-fuse'
@@ -197,15 +197,9 @@ describe('entity input boundaries', () => {
     })).toBeUndefined()
   })
 
-  it.effect('reports invalid blast input and projectile damage overflow without changing live mobs', () =>
+  it.effect('reports projectile damage overflow without changing live mobs', () =>
     Effect.gen(function* () {
       const manager = yield* makeEntityManagerDouble<MobBehaviour>(roster(20))
-      const store = yield* makeChunkStoreDouble(world([]), ['0,0'])
-      const blast = yield* resolveBlasts(manager.api, store.api, [{
-        source: entity.id, kind: CREEPER_KIND, at, explosion: { source: 'creeper', power: Number.NaN },
-      }])
-      expect(blast.casualties).toStrictEqual([])
-      expect(blast.faults).toMatchObject([{ entityId: entity.id, failure: { _tag: 'InvalidExplosionInput' } }])
       expect(yield* Effect.flip(resolveBowHits(manager.api, [
         { id: entity.id, damage: Number.MAX_VALUE }, { id: entity.id, damage: Number.MAX_VALUE },
       ]))).toStrictEqual({ _tag: 'InvalidDamageApplicationInput', field: 'damage.amount' })

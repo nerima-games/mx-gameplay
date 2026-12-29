@@ -268,7 +268,7 @@ beforeAll(async () => {
   await devServer.listen()
   const appUrl = devServer.resolvedUrls?.local?.[0]
   if (appUrl === undefined) throw new Error('Vite did not expose an ephemeral local URL')
-  browser = await chromium.launch({ headless: true })
+  browser = await chromium.launch({ headless: true, args: ['--mute-audio'] })
   page = await browser.newPage()
   await page.goto(appUrl)
   await page.addScriptTag({ content: browserRunnerScript, type: 'module' })
