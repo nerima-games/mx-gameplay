@@ -72,7 +72,7 @@ const branch = (open: WorldOpener, seed: number, maxTicks: number, expectedOrigi
   const policy = kind === 'shelter' ? runShelterPolicy(world, true) : runExposedPolicy(world)
   const attempted = yield* Effect.result(policy.pipe(Effect.catchDefect((defect) => Effect.fail(defect))))
   if (Result.isFailure(attempted)) return {
-    summary: { origin: start.origin, forkTick: start.tick, death: { status: 'unmeasurable' as const, reason: String(attempted.failure) }, hostileDamages: (yield* Ref.get(runtime.state.playerDamages)).slice(before).filter((event) => event.damage.amount > 0).length, durationMs: Math.round(performance.now() - started) },
+    summary: { origin: start.origin, forkTick: start.tick, death: { status: 'unmeasurable' as const, reason: attempted.failure instanceof RunCut && attempted.failure.outcome === 'Timeout' ? 'time limit exceeded' : String(attempted.failure) }, hostileDamages: (yield* Ref.get(runtime.state.playerDamages)).slice(before).filter((event) => event.damage.amount > 0).length, durationMs: Math.round(performance.now() - started) },
     operations: partial,
     timedOut: attempted.failure instanceof RunCut && attempted.failure.outcome === 'Timeout',
   }
@@ -145,9 +145,10 @@ export const runPlaythrough = (directory: string, seed: number, code: CodeIdenti
   const missing: Observation<boolean> = forked ? { status: 'unobserved', reason: 'night branch was not run' } : { status: prefixResult.end._tag === 'Died' ? 'death' : 'exploration-failed', reason: `playthrough ended before the night branch: ${measured.end._tag}` }
   const emptySummary: NightBranchSummary = { origin: measured.origin, forkTick: forked ? prefixResult.tick : measured.frame.tick, death: missing, hostileDamages: 0, durationMs: 0 }
   const shelter = forked && measured.end._tag !== 'Timeout' ? yield* branch(open, seed, plan.maxTicks, prefixResult.origin, prefixResult.tick, 'shelter', deadline) : { summary: emptySummary, operations: [], timedOut: false }
-  const exposed = forked && measured.end._tag !== 'Timeout' && !shelter.timedOut ? yield* branch(open, seed, plan.maxTicks, prefixResult.origin, prefixResult.tick, 'exposed', deadline) : { summary: emptySummary, operations: [], timedOut: false }
-  const outcome = shelter.timedOut || exposed.timedOut ? 'Timeout' : measured.end._tag
-  const failure = outcome === 'Timeout' ? { element: 'unknown', reason: 'Timeout' } : measured.end._tag === 'Finished' ? undefined : { element: measured.end._tag === 'GaveUp' ? measured.end.element : 'unknown', reason: measured.end._tag === 'GaveUp' || measured.end._tag === 'Failed' ? measured.end.reason : measured.end._tag, ...(measured.end._tag === 'GaveUp' && measured.end.outcome !== undefined ? { detail: JSON.stringify(measured.end.outcome) ?? String(measured.end.outcome) } : {}) }
+  const skippedSummary: NightBranchSummary = shelter.timedOut ? { ...emptySummary, death: { status: 'unobserved', reason: 'time limit exceeded before branch was run' } } : emptySummary
+  const exposed = forked && measured.end._tag !== 'Timeout' && !shelter.timedOut ? yield* branch(open, seed, plan.maxTicks, prefixResult.origin, prefixResult.tick, 'exposed', deadline) : { summary: skippedSummary, operations: [], timedOut: false }
+  const outcome = measured.end._tag
+  const failure = measured.end._tag === 'Finished' ? undefined : { element: measured.end._tag === 'GaveUp' ? measured.end.element : 'unknown', reason: measured.end._tag === 'GaveUp' || measured.end._tag === 'Failed' ? measured.end.reason : measured.end._tag, ...(measured.end._tag === 'GaveUp' && measured.end.outcome !== undefined ? { detail: JSON.stringify(measured.end.outcome) ?? String(measured.end.outcome) } : {}) }
   const result: PlaythroughResult = {
     trial: { seed, trialId: `bot-${seed}`, complete: outcome === 'Finished', ...measured.goals, nightEndTick: measured.nightEndTick, shelterDeath: shelter.summary.death, exposedDeath: exposed.summary.death, shelterOrigin: shelter.summary.origin, exposedOrigin: exposed.summary.origin, operations: [] },
     playthrough: { outcome, ...(failure === undefined ? {} : { failure }), forkOrigin: measured.origin, tick: measured.frame.tick, health: measured.health, position: measured.position, elements, stages, durationMs: playDurationMs },

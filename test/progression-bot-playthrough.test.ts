@@ -192,6 +192,95 @@ it('records a gave-up playthrough as incomplete', async () => {
   }
 })
 
+it.each([
+  { branch: 'shelter', branchOpen: 3, outcome: 'GaveUp' },
+  { branch: 'exposed', branchOpen: 4, outcome: 'Finished' },
+] as const)('keeps the $outcome playthrough result when the $branch branch times out', async ({ branch, branchOpen, outcome }) => {
+  const directory = await mkdtemp(join(tmpdir(), 'bot-branch-timeout-'))
+  vi.useFakeTimers({ toFake: ['performance'] })
+  let opened = 0
+  const openWithTimeout = (seed: number) => Effect.gen(function* () {
+    const world = yield* openAtDusk(seed)
+    opened += 1
+    if (opened === branchOpen) vi.advanceTimersByTime(1_000)
+    return world
+  })
+  const original = fullRun.runFullRun
+  let memory: AutopilotMemory | undefined
+  let calls = 0
+  const run = vi.spyOn(fullRun, 'runFullRun').mockImplementation((runtime, stores, seed, options) => {
+    calls += 1
+    if (calls === 2) return Effect.gen(function* () {
+      if (memory === undefined || options.onNightFork === undefined) return yield* Effect.die(new Error('missing fork'))
+      yield* Effect.orDie(options.onNightFork(memory))
+      return outcome === 'Finished' ? { _tag: 'Finished' } as const : { _tag: 'GaveUp', reason: 'ActionFailed', element: GoalStageId('stone-pickaxe'), outcome: { _tag: 'Failed', reason: 'Blocked' } } as const
+    })
+    return original(runtime, stores, seed, options).pipe(Effect.tap((result) => Effect.sync(() => { if (calls === 1 && result._tag === 'Forked') memory = result.memory })))
+  })
+  try {
+    await writeFile(join(directory, 'playthroughs.json'), JSON.stringify({ schemaVersion: 1, seeds: Array.from({ length: 20 }, (_, index) => index + 1), maxTicks: 100, code, environment: { timeoutMs: 100 } }))
+    await Effect.runPromise(runPlaythrough(directory, 1, code, openWithTimeout))
+    const saved = JSON.parse(await readFile(join(directory, 'runs', '1.json'), 'utf8'))
+    expect(saved.playthrough.outcome).toBe(outcome)
+    expect(saved.trial.complete).toBe(outcome === 'Finished')
+    if (outcome === 'GaveUp') expect(saved.playthrough.failure).toEqual({ element: 'stone-pickaxe', reason: 'ActionFailed', detail: JSON.stringify({ _tag: 'Failed', reason: 'Blocked' }) })
+    else expect(saved.playthrough.failure).toBeUndefined()
+    expect(saved.branches[branch].death).toEqual({ status: 'unmeasurable', reason: 'time limit exceeded' })
+    expect(saved.trial[branch === 'shelter' ? 'shelterDeath' : 'exposedDeath']).toEqual(saved.branches[branch].death)
+    if (branch === 'shelter') expect(saved.trial.exposedDeath).toEqual({ status: 'unobserved', reason: 'time limit exceeded before branch was run' })
+  } finally {
+    run.mockRestore()
+    vi.useRealTimers()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+it('keeps the playthrough result when replaying the branch origin times out', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'bot-prefix-timeout-'))
+  vi.useFakeTimers({ toFake: ['performance'] })
+  let opened = 0
+  let firstInput: Parameters<HeadlessRuntime['tick']>[0] | undefined
+  const openBeforeDusk = (seed: number) => Effect.gen(function* () {
+    const world = yield* openAtDusk(seed)
+    yield* world.time.setTimeOfDay(InterpolationFraction(0.699))
+    opened += 1
+    const current = opened
+    if (current === 3) vi.advanceTimersByTime(1_000)
+    const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
+      if (current === 1 && firstInput === undefined) firstInput = input
+      yield* world.runtime.tick(input)
+    })
+    return { ...world, runtime: Object.create(world.runtime, { tick: { value: tick, enumerable: true } }) as HeadlessRuntime }
+  })
+  const original = fullRun.runFullRun
+  let memory: AutopilotMemory | undefined
+  let calls = 0
+  const run = vi.spyOn(fullRun, 'runFullRun').mockImplementation((runtime, stores, seed, options) => {
+    calls += 1
+    if (calls === 2) return Effect.gen(function* () {
+      if (memory === undefined || firstInput === undefined || options.onNightFork === undefined) return yield* Effect.die(new Error('missing fork'))
+      yield* runtime.tick(firstInput)
+      yield* Effect.orDie(options.onNightFork(memory))
+      return { _tag: 'GaveUp', reason: 'ActionFailed', element: GoalStageId('stone-pickaxe'), outcome: { _tag: 'Failed', reason: 'Blocked' } } as const
+    })
+    return original(runtime, stores, seed, options).pipe(Effect.tap((result) => Effect.sync(() => { if (calls === 1 && result._tag === 'Forked') memory = result.memory })))
+  })
+  try {
+    await writeFile(join(directory, 'playthroughs.json'), JSON.stringify({ schemaVersion: 1, seeds: Array.from({ length: 20 }, (_, index) => index + 1), maxTicks: 100, code, environment: { timeoutMs: 100 } }))
+    await Effect.runPromise(runPlaythrough(directory, 1, code, openBeforeDusk))
+    const saved = JSON.parse(await readFile(join(directory, 'runs', '1.json'), 'utf8'))
+    expect(saved.playthrough.outcome).toBe('GaveUp')
+    expect(saved.playthrough.failure).toEqual({ element: 'stone-pickaxe', reason: 'ActionFailed', detail: JSON.stringify({ _tag: 'Failed', reason: 'Blocked' }) })
+    expect(saved.trial.complete).toBe(false)
+    expect(saved.trial.shelterDeath).toEqual({ status: 'unobserved', reason: 'time limit exceeded before branch origin' })
+    expect(saved.trial.exposedDeath).toEqual({ status: 'unobserved', reason: 'time limit exceeded before branch was run' })
+  } finally {
+    run.mockRestore()
+    vi.useRealTimers()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
 it('records each tick once while the playthrough builds a shelter', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'bot-shelter-'))
   let opened = 0
@@ -204,13 +293,10 @@ it('records each tick once while the playthrough builds a shelter', async () => 
     yield* world.time.setTimeOfDay(InterpolationFraction(0.71))
     const stores = { forDimension: () => world.chunkStore }
     const real = yield* makeHeadlessRuntime(world, RandomSeed(seed), stores)
-    let ticks = 0
     opened += 1
     const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
       if (opened > 2) return yield* Effect.die(new Error('branch stopped'))
       yield* real.tick(input)
-      ticks += 1
-      if (ticks === 100) yield* Effect.orDie(world.time.setTimeOfDay(InterpolationFraction(0.24)))
     })
     const runtime: HeadlessRuntime = Object.create(real, { tick: { value: tick, enumerable: true } })
     return { runtime, stores, store: world.chunkStore, time: world.time }
