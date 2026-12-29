@@ -1,5 +1,20 @@
 # @nerima-games/mx-gameplay
 
+## 0.31.0
+
+### Minor Changes
+
+- Use the vanilla explosion rules in mc-sim 0.24.0 and mc-kernel 0.26.0 for TNT, creepers, and ghast fireballs. Remove the old spherical crater API and unused `resolveBlasts` export.
+  Wither explosions expose an optional block center for the host to use in U4.
+
+### Patch Changes
+
+- Correct drowned targeting in daylight and restrict natural spawning in oceans and rivers.
+
+- Record progression bot playthroughs and their paired night branches for balance aggregation.
+
+- Update world generation to 0.17.1 for the new tree species.
+
 ## 0.30.0
 
 ### Minor Changes
