@@ -2700,7 +2700,7 @@ export const resolveBlasts = (
       const reader = explosionBlockReader(observed)
       if (Result.isFailure(reader)) continue
       let seed = Number(tick ?? 0)
-      for (const character of String(blast.source)) seed = Math.imul(seed ^ character.charCodeAt(0), 16_777_619)
+      for (const character of String(blast.source)) seed = Math.imul(seed + character.charCodeAt(0), 16_777_619)
       const planned = planExplosion({ center: blast.at, radius: blast.explosion.power, seed, blocks: reader.success, entities: [] })
       if (Result.isFailure(planned)) continue
       for (const cell of planned.success.destroyedBlocks) {

@@ -2853,7 +2853,7 @@ const runMobSimulation = (
     const { reader, faults } = explosionBlockReaderWithFaults(observedBlocks)
     for (const fault of faults) yield* recordEntityWorldDataFault(state, 'TntExplosion', fault, blastEvent.source)
     let blastSeed = Number(stageTick)
-    for (const character of String(blastEvent.source)) blastSeed = Math.imul(blastSeed ^ character.charCodeAt(0), 16_777_619)
+    for (const character of String(blastEvent.source)) blastSeed = Math.imul(blastSeed + character.charCodeAt(0), 16_777_619)
     const planned = yield* Effect.fromResult(planExplosion({
       center, radius: blastEvent.explosion.power, seed: blastSeed, blocks: reader, entities: [],
     }))
