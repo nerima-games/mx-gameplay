@@ -10,6 +10,7 @@ import type { HeadlessRuntime } from '../../src/headless/runtime.js'
 import { requestDroppedItemPickup } from '../../src/stages/registration-core.js'
 import { GAMEPLAY_PLAYER_OWNER_ID } from '../../src/stages/gameplay-owner-registrations.js'
 import { mobsInSight, watchForBlows } from './blows.js'
+import { trueRoute } from '../../scripts/k05-probe/true-route.js'
 
 const ARRIVAL_DISTANCE = 0.35
 /** Within this of the middle of a one block hole, the 0.6 wide body rests on no neighbour. */
@@ -46,6 +47,9 @@ const approach = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, inten
     if (Result.isFailure(player)) return { _tag: 'Failed', reason: 'Unavailable', cause: player.failure }
     const store = stores.forDimension(player.success.state.pose.feetPosition.dimension)
     const here = blockPosition(BlockAxis(Math.floor(before.x)), BlockAxis(Math.floor(before.y + GROUND_EPSILON)), BlockAxis(Math.floor(before.z)))
+    if ((tick === 0 && [60, 161, 264, 365, 466].includes(frame.tick)) || frame.tick === 437) {
+      process.stdout.write(`${JSON.stringify(yield* trueRoute(store.getBlock, here, destination, frame.tick))}\n`)
+    }
     const feet = yield* store.getBlock(here)
     const swimming = feet._tag === 'Block' && Result.getOrUndefined(blockTypeOfId(feet.block)) === 'water'
     const supported = frame.grounded || swimming

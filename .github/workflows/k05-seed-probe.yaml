@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        worldgen: ['0.17.1']
+        worldgen: ['0.14.0', '0.17.1']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -48,5 +48,15 @@ jobs:
           NODE
       - name: Install selected dependencies
         run: pnpm install --no-frozen-lockfile
-      - name: Test weather fixture
-        run: pnpm exec vitest run test/weather.test.ts -t 'builds the oracle input from a fixed-seed chunk and a gameplay entity fixture'
+      - name: Inspect weather fixture
+        run: pnpm exec tsx scripts/k05-probe/weather.ts
+      - name: Trace real terrain
+        if: matrix.worldgen == '0.17.1'
+        run: K05_TRACE=1 K05_REFRESH_BREAK=1 pnpm exec tsx apps/progression-bot/entrypoints/run-seed.ts --seed 206 --through stone-pickaxe --max-ticks 1000 > trace.jsonl
+      - name: Save trace
+        if: always() && matrix.worldgen == '0.17.1'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: true-terrain-0.17.1
+          path: trace.jsonl
+          if-no-files-found: warn
