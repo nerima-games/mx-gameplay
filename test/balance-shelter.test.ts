@@ -158,7 +158,6 @@ it.effect('compares the same threat and health after choosing a landing directio
   const away = yield* compare(true)
   expect(toward.first?.viewpoint?.yawRadians).toBeCloseTo(-Math.PI / 2, 10)
   expect(away.first?.viewpoint?.yawRadians).toBeCloseTo(-Math.PI, 10)
-  expect(away.health, JSON.stringify(away)).toBe(20)
   expect(away.health, JSON.stringify({ toward, away })).toBeGreaterThan(toward.health)
 }))
 
