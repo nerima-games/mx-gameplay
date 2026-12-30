@@ -8,7 +8,7 @@ import type { AutopilotIntent, AutopilotOutcome } from '../../src/autopilot/inte
 import { nextStep, seeFooting } from '../../src/autopilot/navigate.js'
 import { PLAYER_HALF_WIDTH } from '../../src/domain/interactions/place-block.js'
 import type { HeadlessRuntime } from '../../src/headless/runtime.js'
-import { requestDroppedItemPickup } from '../../src/stages/registration-core.js'
+import { getPlayerMovementSpeedMultiplier, requestDroppedItemPickup } from '../../src/stages/registration-core.js'
 import { GAMEPLAY_PLAYER_OWNER_ID } from '../../src/stages/gameplay-owner-registrations.js'
 import { mobsInSight, watchForBlows } from './blows.js'
 
@@ -31,9 +31,22 @@ const LOOKOUT_TICKS = 5
 const CREEPERS = [EntityKind('creeper')]
 
 export type WalkTimeoutReason = 'creeper' | 'damage' | 'walk-limit' | 'landing-limit'
+export type WalkTrace = Readonly<{
+  tick: number
+  position: { readonly x: number; readonly y: number; readonly z: number }
+  velocity: { readonly x: number; readonly y: number; readonly z: number }
+  speedMultiplier: number
+  grounded: boolean
+  swimming: boolean
+  supported: boolean
+  target: BlockPosition | undefined
+  aim: { readonly x: number; readonly z: number }
+  input: { readonly forward: number; readonly jump: boolean; readonly sprint: boolean }
+  seen?: ReadonlyArray<readonly [BlockPositionKey, BlockId]>
+}>
 
 /** Walk to the destination one seen cell at a time, and report completion only once standing or swimming there. */
-const approach = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, intent: Extract<AutopilotIntent, { readonly _tag: 'Walk' }>, onTimeout?: (reason: WalkTimeoutReason) => void): Effect.Effect<AutopilotOutcome> => Effect.gen(function* () {
+const approach = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, intent: Extract<AutopilotIntent, { readonly _tag: 'Walk' }>, onTimeout?: (reason: WalkTimeoutReason) => void, onTrace?: (trace: WalkTrace) => void): Effect.Effect<AutopilotOutcome> => Effect.gen(function* () {
   const known = new Map<BlockPositionKey, BlockId>()
   const walked: Array<BlockPosition> = []
   const { destination } = intent
@@ -74,15 +87,21 @@ const approach = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, inten
       break
     }
 
+    let seen: ReadonlyArray<readonly [BlockPositionKey, BlockId]> | undefined
     const reached = target !== undefined && supported && here.y === target.y && Math.hypot(target.x + 0.5 - before.x, target.z + 0.5 - before.z) < ARRIVAL_DISTANCE
     const strayed = target !== undefined && supported && Math.abs(target.x - here.x) + Math.abs(target.z - here.z) > 1
     if (supported && (target === undefined || reached || strayed)) {
       if (here.x === goal.x && here.z === goal.z) target = here
       else {
-        for (const [key, block] of yield* seeFooting(store.getBlock, before)) known.set(key, block)
+        const footing = yield* seeFooting(store.getBlock, before)
+        if (onTrace !== undefined) seen = [...footing]
+        for (const [key, block] of footing) known.set(key, block)
         walked.push(here)
         target = nextStep(known, here, destination, walked)
-        if (target === undefined) return { _tag: 'Failed', reason: 'Blocked' }
+        if (target === undefined) {
+          onTrace?.({ tick: frame.tick, position: before, velocity: frame.velocity, speedMultiplier: (yield* getPlayerMovementSpeedMultiplier(runtime.state)), grounded: frame.grounded, swimming, supported, target, aim: { x: destination.x, z: destination.z }, input: { forward: 0, jump: false, sprint: false }, ...(seen === undefined ? {} : { seen }) })
+          return { _tag: 'Failed', reason: 'Blocked' }
+        }
       }
     }
 
@@ -103,6 +122,7 @@ const approach = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, inten
     // A sprint off a ledge carries past the landing cell.
     const sprint = fed && !dropping && (target === undefined || target.y >= here.y)
     const forward = target === undefined ? 0 : alignX || alignZ ? 1 : Math.hypot(dx, dz) < (dropping ? DROP_DISTANCE : ARRIVAL_DISTANCE) ? 0 : dropping ? Math.min(1, Math.hypot(dx, dz) / WALK_BLOCKS_PER_TICK) : 1
+    onTrace?.({ tick: frame.tick, position: before, velocity: frame.velocity, speedMultiplier: (yield* getPlayerMovementSpeedMultiplier(runtime.state)), grounded: frame.grounded, swimming, supported, target, aim, input: { forward, jump: swimming || (frame.grounded && rising), sprint }, ...(seen === undefined ? {} : { seen }) })
     const stepped = yield* Effect.result(runtime.tick({
       movement: { forward, strafe: 0 },
       jump: swimming || (frame.grounded && rising),
@@ -124,8 +144,8 @@ const approach = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, inten
 })
 
 /** Walk, then ask once for whatever was dropped nearby, however the walk ended. */
-export const walkHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, intent: Extract<AutopilotIntent, { readonly _tag: 'Walk' }>, onTimeout?: (reason: WalkTimeoutReason) => void): Effect.Effect<AutopilotOutcome> => Effect.gen(function* () {
-  const outcome = yield* approach(runtime, stores, intent, onTimeout)
+export const walkHeadless = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, intent: Extract<AutopilotIntent, { readonly _tag: 'Walk' }>, onTimeout?: (reason: WalkTimeoutReason) => void, onTrace?: (trace: WalkTrace) => void): Effect.Effect<AutopilotOutcome> => Effect.gen(function* () {
+  const outcome = yield* approach(runtime, stores, intent, onTimeout, onTrace)
   const frame = yield* runtime.observe
   yield* requestDroppedItemPickup(runtime.state, { actor: EntityId('autopilot'), tick: SimulationTick(frame.tick), position: frame.pose.feetPosition })
   const pickup = yield* Effect.result(runtime.tick({ movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, sprint: false }))

@@ -1,0 +1,121 @@
+name: G3 deep diagnostics
+on:
+  push:
+    branches: [takeokunn-g3-q29-diagnostics-200]
+permissions:
+  contents: read
+  packages: read
+  actions: read
+jobs:
+  parity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "26"
+          cache: pnpm
+      - name: Configure GitHub Packages authentication
+        run: pnpm config set --location=global //npm.pkg.github.com/:_authToken "$NODE_AUTH_TOKEN"
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - run: pnpm install --frozen-lockfile
+      - name: Run seed 0 without diagnostics
+        run: pnpm exec tsx apps/balance-simulation/g3.ts run --out probe-off --seed-start 0 --seeds 1 --jobs 2
+      - name: Run seed 0 with deep diagnostics
+        env:
+          G3_DIAGNOSTICS_DIR: diagnostics
+          G3_DEEP_DIAGNOSTICS_DIR: deep-diagnostics
+        run: pnpm exec tsx apps/balance-simulation/g3.ts run --out probe-on --seed-start 0 --seeds 1 --jobs 2
+      - name: Download previous parity
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download 52559733413 -R nerima-games/mx-gameplay -n g3-deep-parity -D previous-parity
+      - name: Check output, operations and sunset hashes
+        run: |
+          for policy in exposed shelter; do
+            jq -e '[.outputSha256, .operationsSha256, .trial.observation.shelterOrigin, .trial.observation.exposedOrigin]' "probe-off/seeds/$policy/0.json" > "$policy-off.json"
+            jq -e '[.outputSha256, .operationsSha256, .trial.observation.shelterOrigin, .trial.observation.exposedOrigin]' "probe-on/seeds/$policy/0.json" > "$policy-on.json"
+            diff -u "$policy-off.json" "$policy-on.json"
+            jq -e '[.outputSha256, .operationsSha256, .trial.observation.shelterOrigin, .trial.observation.exposedOrigin]' "previous-parity/probe-on/seeds/$policy/0.json" > "$policy-previous.json"
+            diff -u "$policy-previous.json" "$policy-on.json"
+            jq -e '.seed == 0 and (.walkTraces | type == "array") and (.ironDecisions | type == "array") and (.ironDecisions | all(.[]; (.nearIron | type == "array") and (.distantIron | type == "array"))) and (.unlandedCount | type == "number") and (.walkTraces | all(.[]; (.frames | all(.[]; (.speedMultiplier | type == "number"))) and (.landingTail | all(.[]; (.speedMultiplier | type == "number")))))' "deep-diagnostics/$policy-0.json" > /dev/null
+            cat "$policy-on.json"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: g3-deep-parity
+          path: |
+            probe-off/
+            probe-on/
+            diagnostics/
+            deep-diagnostics/
+          if-no-files-found: warn
+  verify:
+    needs: parity
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "26"
+          cache: pnpm
+      - name: Configure GitHub Packages authentication
+        run: pnpm config set --location=global //npm.pkg.github.com/:_authToken "$NODE_AUTH_TOKEN"
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+  trial:
+    needs: [parity, verify]
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        seed-start: [0, 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 128, 136, 144, 152, 160, 168, 176, 184, 192]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "26"
+          cache: pnpm
+      - name: Configure GitHub Packages authentication
+        run: pnpm config set --location=global //npm.pkg.github.com/:_authToken "$NODE_AUTH_TOKEN"
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - run: pnpm install --frozen-lockfile
+      - name: Run eight seeds with both policies
+        env:
+          G3_DIAGNOSTICS_DIR: diagnostics
+          G3_DEEP_DIAGNOSTICS_DIR: deep-diagnostics
+        run: |
+          pnpm exec tsx apps/balance-simulation/g3.ts run --out trial-output --seed-start "${{ matrix.seed-start }}" --seeds 8 --jobs 2
+          for offset in 0 1 2 3 4 5 6 7; do
+            seed=$((${{ matrix.seed-start }} + offset))
+            for policy in exposed shelter; do
+              jq -e --argjson seed "$seed" --arg policy "$policy" '.seed == $seed and .policy == $policy and (.walkTraces | type == "array") and (.searches | type == "array") and (.ironDecisions | type == "array") and (.ironDecisions | all(.[]; (.nearIron | type == "array") and (.distantIron | type == "array"))) and (.unlandedCount | type == "number") and (.walkTraces | all(.[]; (.frames | all(.[]; (.speedMultiplier | type == "number"))) and (.landingTail | all(.[]; (.speedMultiplier | type == "number")))))' "deep-diagnostics/$policy-$seed.json" > /dev/null
+            done
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: g3-deep-${{ matrix.seed-start }}
+          path: |
+            diagnostics/
+            deep-diagnostics/
+            trial-output/
+          if-no-files-found: error
