@@ -314,6 +314,7 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
       if (at.y >= surface) { climbingSurface = undefined; return }
       let climbed = false
       for (const [dx, dz] of SIDES) {
+        if (interrupted || abandoned !== undefined) return
         let grounded = false
         for (let wait = 0; wait <= 20; wait += 1) {
           const state = yield* footing()
@@ -328,15 +329,15 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
           if (interrupted || abandoned !== undefined) return
         }
         if (!grounded) { abandoned = 'dry footing could not be confirmed'; return }
-        const at = feetCell((yield* runtime.observe).pose.feetPosition)
-        if (at.y >= surface) { climbingSurface = undefined; return }
-        const x = at.x + dx, z = at.z + dz
-        if (!isFull(yield* readCell(store, x, at.y, z))) continue
-        const cells = [{ x, y: at.y + 1, z }, { x, y: at.y + 2, z }, { x: at.x, y: at.y + 2, z: at.z }]
+        const current = feetCell((yield* runtime.observe).pose.feetPosition)
+        if (current.y >= surface) { climbingSurface = undefined; return }
+        const x = current.x + dx, z = current.z + dz
+        if (!isFull(yield* readCell(store, x, current.y, z))) continue
+        const cells = [{ x, y: current.y + 1, z }, { x, y: current.y + 2, z }, { x: current.x, y: current.y + 2, z: current.z }]
         let safe = true
         for (const cell of cells) { const reading = yield* readCell(store, cell.x, cell.y, cell.z); if (reading === 'fluid' || reading === 'unknown') safe = false }
         if (!safe || !(yield* mine(cells))) continue
-        climbed = (yield* walkTo({ x, y: at.y + 1, z }))
+        climbed = (yield* walkTo({ x, y: current.y + 1, z }))
         if (needsLanding) return
         if (climbed) break
       }
