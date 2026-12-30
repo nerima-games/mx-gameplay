@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@effect/vitest'
-import { BlockAxis, InterpolationFraction, RandomSeed, StackCount, blockIdOf, blockPosition, type BlockId } from '@nerima-games/mc-kernel'
+import { BlockAxis, InterpolationFraction, RandomSeed, SimulationTick, StackCount, blockIdOf, blockPosition, type BlockId } from '@nerima-games/mc-kernel'
 import { itemStack, type TimeServiceApi } from '@nerima-games/mc-sim'
 import { END_PORTAL_BLOCK, resolveNetherTravel, type ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { Effect, Option, Ref, Result } from 'effect'
@@ -97,6 +97,21 @@ const reportOf = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, time:
 })
 
 describe('seed run report', () => {
+  it.effect('records a damaging tick inside the diagnostic window', () => Effect.gen(function* () {
+    const { world, stores, runtime } = yield* lone([['10,64,8', 'oak_log']])
+    const observe = Effect.map(runtime.observe, (frame) => ({ ...frame, tick: SimulationTick(frame.tick + 39000) }))
+    const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
+      yield* runtime.tick(input)
+      yield* runtime.state.survivalHunger.damage({ amount: 20, cause: 'generic' })
+    })
+    const traced: HeadlessRuntime = Object.create(runtime, { observe: { value: observe }, tick: { value: tick } })
+    const records: Array<Readonly<Record<string, unknown>>> = []
+    yield* reportRun(traced, stores, world.time, { seed: 42, objective: GoalStageId('logs'), maxTicks: 39001 }, (record) => { records.push(record) })
+    expect(records).toContainEqual(expect.objectContaining({ type: 'probe-action', tick: 39000 }))
+    expect(records).toContainEqual(expect.objectContaining({ type: 'probe-tick', tick: 39001, healthBefore: 20, direct: expect.arrayContaining([expect.objectContaining({ amount: 20, cause: 'generic' })]) }))
+    expect(records.at(-1)).toMatchObject({ type: 'result', outcome: 'Died', tick: 39001 })
+  }))
+
   it.effect('runs no tick past the limit, even in the middle of breaking a block', () => Effect.gen(function* () {
     for (const maxTicks of [1, 7]) {
       const { records, ticks } = yield* report(maxTicks)

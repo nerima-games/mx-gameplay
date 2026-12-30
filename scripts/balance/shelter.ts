@@ -11,6 +11,7 @@ import { drainGameplayEntityStageFaults, requestBlockMining, requestTargetedBloc
 import { countPlayerStorageItem } from './gameplay-harness.js'
 import type { OperationRecord } from './progression.js'
 import { takeMined } from './take-mined.js'
+import { recordProbe } from './e7-probe.js'
 
 type Cell = Readonly<{ x: number; y: number; z: number }>
 
@@ -133,6 +134,8 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
   let climbingSurface: number | undefined
 
   const step = (input: HeadlessInput, intent: string) => Effect.gen(function* () {
+    const before = yield* runtime.observe
+    if (before.tick >= 39000) recordProbe({ type: 'probe-shelter-step', tick: before.tick, intent, input })
     yield* runtime.tick(input)
     if ((yield* drainGameplayEntityStageFaults(runtime.state)).length > 0) abandoned = 'entity stage fault'
     const current = yield* runtime.observe

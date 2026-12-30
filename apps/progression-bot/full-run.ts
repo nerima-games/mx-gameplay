@@ -21,6 +21,7 @@ import type { HeadlessRuntime } from '../../src/headless/runtime.js'
 import { GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../../src/stages/gameplay-owner-registrations.js'
 import { countBlows } from './blows.js'
 import { makeBotSession, runProgressionBot, type BotSession } from './main.js'
+import { recordProbe } from '../../scripts/balance/e7-probe.js'
 import { CREEPER_DISTANCE } from './walk.js'
 
 export type RunElement = GoalStageId | 'first-night' | 'stock-meat' | 'stock-nether-meat' | 'pack' | 'fetch-water' | 'iron-armor' | 'spare-swords' | 'eyes' | 'leave-nether'
@@ -347,6 +348,7 @@ export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi
       if (!swimming) ashore = observation.pose.feetPosition
       const found = interruptOf(observation, current, { flee: observation.tick < rested, strike: outOfReach(observation), tool: observation.tick < retooled, cover: observation.tick < covered, hunt: observation.tick < hunted, tidy: observation.tick < tidied }, health, poisoned())
       interrupt = isDanger(found) ? answers.includes(found) ? undefined : found : everything || eats && found === 'eat' ? found : undefined
+      if (observation.tick >= 39000) recordProbe({ type: 'probe-interrupt', source: 'attempt', tick: observation.tick, objective, found, interrupt, answers, everything, eats, healthBefore: health, resting: { flee: observation.tick < rested, strike: outOfReach(observation), tool: observation.tick < retooled, cover: observation.tick < covered, hunt: observation.tick < hunted, tidy: observation.tick < tidied }, vitals: observation.vitals, position: observation.pose.feetPosition, visible: observation.entities, distant: observation.distant?.entities, poisoned: poisoned() })
       health = observation.vitals.healthPoints
       return interrupt !== undefined
     }, { memory: exploring ? next : plain, session, distant: true, onAction: (current) => { forkMemory = current; options.onMemory?.(current) }, ...(chore === undefined ? {} : { decide: chore }) })
@@ -399,6 +401,7 @@ export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi
     if (swimming) yield* seeThrough({ start: stage('morning'), end: stage('morning') }, decideReturnTo(ashore))
     let pending: Readonly<{ interrupt: Danger | 'eat'; observation: AutopilotObservation }> | undefined
     health = (yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints
+    recordProbe({ type: 'probe-shelter-start', tick: (yield* runtime.observe).tick })
     const built = yield* constructShelter(runtime, stores.forDimension('overworld'), {
       finishAfterDusk: true,
       maxInterruptions: DANGER_LIMIT,
@@ -410,6 +413,7 @@ export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi
         swimming = afloat(observation)
         if (!swimming) ashore = observation.pose.feetPosition
         const found = interruptOf(observation, memory, { flee: observation.tick < rested, strike: outOfReach(observation), tool: observation.tick < retooled, cover: observation.tick < covered, hunt: observation.tick < hunted, tidy: observation.tick < tidied }, health, poisoned())
+        if (observation.tick >= 39000) recordProbe({ type: 'probe-interrupt', source: 'shelter', tick: observation.tick, objective: memory.objective, found, healthBefore: health, resting: { flee: observation.tick < rested, strike: outOfReach(observation), tool: observation.tick < retooled, cover: observation.tick < covered, hunt: observation.tick < hunted, tidy: observation.tick < tidied }, vitals: observation.vitals, position: observation.pose.feetPosition, visible: observation.entities, distant: observation.distant?.entities, poisoned: poisoned() })
         health = observation.vitals.healthPoints
         if (!isDanger(found) && found !== 'eat') return false
         pending = { interrupt: found, observation }

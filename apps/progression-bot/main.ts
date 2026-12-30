@@ -10,6 +10,7 @@ import type { HeadlessRuntime } from '../../src/headless/runtime.js'
 import { GAMEPLAY_ENTITIES_OWNER_ID, GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID, GameplayEntityRosterSchema } from '../../src/stages/gameplay-owner-registrations.js'
 import { executeHeadless, makeExecutorState, type ExecutorState } from './headless-executor.js'
 import { walkHeadless, type WalkTimeoutReason } from './walk.js'
+import { recordProbe } from '../../scripts/balance/e7-probe.js'
 import { inventoryGoals } from '../../src/stages/goal-observation.js'
 
 const endStages: ReadonlyArray<string> = ['ender-eyes', 'throw-eye', 'stronghold', 'insert-eye', 'enter-end', 'defeat-dragon', 'return-portal']
@@ -82,6 +83,7 @@ export const runProgressionBot = (runtime: HeadlessRuntime, stores: ChunkStoreRe
     // A chore does not take the slot over from the outcome as the stage rules do.
     if (lastOutcome?._tag === 'Completed' && lastOutcome.selected !== undefined) memory = { ...memory, selected: lastOutcome.selected }
     const decision: AutopilotDecision = cooking !== undefined ? { _tag: 'Continue', memory, intent: { _tag: 'Wait', ticks: NonNegativeTickCount(cooking.done - frame.tick) } } : memory.exploration === undefined ? decide(memory, observation, lastOutcome) : decideExploring(memory, observation, lastOutcome, decide)
+    if (frame.tick >= 39000) recordProbe({ type: 'probe-action', tick: frame.tick, objective, action: decision._tag === 'Continue' ? decision.intent : decision._tag, lastOutcome, vitals, position: player.state.pose.feetPosition })
     const before = cooking?.before ?? memory
     memory = decision.memory
     if (decision._tag !== 'Continue') return decision

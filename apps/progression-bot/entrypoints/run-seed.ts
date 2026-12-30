@@ -2,7 +2,7 @@
 import { parseArgs } from 'node:util'
 import { RandomSeed } from '@nerima-games/mc-kernel'
 import { ChunkCapacity, generatedDimensionChunkSource, NoiseSeed, type ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
-import { PlayerStorageSnapshotSchema, type TimeServiceApi } from '@nerima-games/mc-sim'
+import { PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, type TimeServiceApi } from '@nerima-games/mc-sim'
 import { Effect, Ref, Result } from 'effect'
 import type { MobBehaviour } from '../../../src/domain/entities/mob-frame.js'
 import { GOAL_CATALOG, GoalStageId, updateGoalProgress, type GoalProgress } from '../../../src/domain/goal-catalog.js'
@@ -10,10 +10,11 @@ import { makeGeneratedWorld } from '../../../src/domain/in-memory-world.js'
 import { makeHeadlessBedPort } from '../../../src/headless/bed.js'
 import { makeHeadlessRuntime, type HeadlessRuntime } from '../../../src/headless/runtime.js'
 import { ChunkRadius, loadTerrainAround, withTerrainStreaming } from '../../../src/headless/streaming.js'
-import { GAMEPLAY_PLAYER_STORAGE_OWNER_ID } from '../../../src/stages/gameplay-owner-registrations.js'
+import { GAMEPLAY_ENTITIES_OWNER_ID, GAMEPLAY_PLAYER_OWNER_ID, GAMEPLAY_PLAYER_STORAGE_OWNER_ID, GameplayEntityRosterSchema } from '../../../src/stages/gameplay-owner-registrations.js'
 import type { AutopilotObservation } from '../../../src/autopilot/observation.js'
 import { inventoryGoals } from '../../../src/stages/goal-observation.js'
 import { RUN_ELEMENTS, runFullRun, type RunElement } from '../full-run.js'
+import { flushProbe, recordProbe, resetProbe } from '../../../scripts/balance/e7-probe.js'
 import { runProgressionBot } from '../main.js'
 import type { NightBranchWorld } from '../night-branches.js'
 
@@ -59,6 +60,7 @@ export const reportRun = (
   { seed, objective, maxTicks, through }: RunSeedOptions,
   write: Write,
 ): Effect.Effect<RunOutcome, unknown> => Effect.gen(function* () {
+  resetProbe()
   const reached = new Set<GoalStageId>()
   const report = (progress: GoalProgress, at: number): void => {
     for (const stage of Object.values(progress).flatMap((done) => [...(done ?? [])])) {
@@ -67,9 +69,27 @@ export const reportRun = (
       write({ type: 'stage', stage, tick: at })
     }
   }
+  const dealt: unknown[] = []
+  const hunger = runtime.state.survivalHunger
+  const originalDamage = hunger.damage
+  Object.defineProperty(hunger, 'damage', { value: (input: Parameters<typeof originalDamage>[0]) => { dealt.push(input); return originalDamage(input) } })
   const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
     if ((yield* runtime.observe).tick >= maxTicks) return yield* Effect.die(new RunCut('TickLimit'))
+    const before = yield* runtime.observe
+    const tracing = before.tick >= 39000
+    const healthBefore = tracing ? (yield* hunger.snapshot).vitals.healthPoints : 0
+    const prior = tracing ? (yield* Ref.get(runtime.state.playerDamages)).length : 0
+    dealt.length = 0
     yield* runtime.tick(input)
+    if (tracing) {
+      const frame = yield* runtime.observe
+      const vitals = (yield* hunger.snapshot).vitals
+      const events = (yield* Ref.get(runtime.state.playerDamages)).slice(prior)
+      const hurt = vitals.healthPoints < healthBefore || events.length > 0 || dealt.length > 0
+      const position = (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)).state.pose.feetPosition
+      const roster = hurt ? (yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)).state.entities.filter((entity) => entity.dimension === position.dimension && Math.hypot(entity.feetPosition.x - position.x, entity.feetPosition.y - position.y, entity.feetPosition.z - position.z) < 24).map(({ id, kind, feetPosition }) => ({ id, kind, feetPosition })) : []
+      recordProbe({ type: 'probe-tick', tick: frame.tick, time: frame.time, healthBefore, vitals, position, grounded: frame.grounded, input, events, direct: [...dealt], roster })
+    }
     report(yield* Ref.get(runtime.state.goalProgress), (yield* runtime.observe).tick)
     if ((yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints <= 0) return yield* Effect.die(new RunCut('Died'))
   })
@@ -99,6 +119,7 @@ export const reportRun = (
   const frame = yield* runtime.observe
   const storage = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema)
   report(updateGoalProgress(GOAL_CATALOG, yield* Ref.get(runtime.state.goalProgress), inventoryGoals(storage.state)), frame.tick)
+  flushProbe(write)
   write({
     type: 'result', seed, ...(through === undefined ? { objective } : { through }), maxTicks, ...end,
     tick: frame.tick,
