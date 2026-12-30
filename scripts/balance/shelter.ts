@@ -333,7 +333,10 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
         if (needsLanding) return
         if (climbed) break
       }
-      if (!climbed && !interrupted) abandoned ??= 'could not climb out of a shelter shaft'
+      if (!climbed && !interrupted) {
+        process.stdout.write(`shaft debug ${JSON.stringify({ at, surface, frame: yield* runtime.observe, tail: operations.slice(-5) })}\n`)
+        abandoned ??= 'could not climb out of a shelter shaft'
+      }
     }
   })
 
