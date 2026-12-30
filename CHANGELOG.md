@@ -1,5 +1,11 @@
 # @nerima-games/mx-gameplay
 
+## 0.31.2
+
+### Patch Changes
+
+- Allow enchanting books and decoding enchanted books.
+
 ## 0.31.1
 
 ### Patch Changes
