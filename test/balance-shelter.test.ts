@@ -60,6 +60,43 @@ it.effect('does not retry a direction after a stalled landing probe', () => Effe
   }
 }))
 
+it.effect.each(['landed', 'unlanded', 'interrupted'] as const)('checks landing on the last available tick (%s)', (mode) => Effect.gen(function* () {
+  const { runtime: real, store } = yield* open({ fill: 'dirt', size: 'field', inventory: kit, spawn: [8.95, 63.9, 8.5], edits: shallowWater(47) })
+  const beyond = yield* Deferred.make<void>()
+  const player = makeOwnerPlayer(real.coordinator)
+  let ticks = 0
+  let interruptions = 0
+  const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
+    ticks += 1
+    const frame = yield* real.observe
+    const yaw = input.viewpoint?.yawRadians ?? 0
+    const { x, y, z } = frame.pose.feetPosition
+    if (ticks === 3200 && mode === 'landed') {
+      const cx = Math.floor(x), cz = Math.floor(z)
+      yield* Effect.orDie(store.setBlock(blockPosition(BlockAxis(cx), BlockAxis(63), BlockAxis(cz)), block('dirt')))
+      yield* Effect.orDie(player.moveTo(position(PositionAxis(cx + 0.5), PositionAxis(64), PositionAxis(cz + 0.5))))
+      yield* Ref.set(real.sim.isGrounded, true)
+    } else {
+      yield* Effect.orDie(player.moveTo(position(PositionAxis(x - Math.sin(yaw) * 0.003), PositionAxis(y), PositionAxis(z - Math.cos(yaw) * 0.003))))
+    }
+    if (ticks > 3200) yield* Deferred.succeed(beyond, undefined)
+  })
+  const runtime: HeadlessRuntime = Object.create(real, { tick: { value: tick } })
+  const outcome = yield* Effect.raceFirst(Effect.map(constructShelter(runtime, store, {
+    finishAfterDusk: true,
+    ...(mode === 'interrupted' ? {
+      onTick: () => Effect.succeed(ticks === 3200 && interruptions === 0),
+      onInterrupt: () => Effect.gen(function* () {
+        interruptions += 1
+        yield* player.moveTo(position(PositionAxis(20.95), PositionAxis(63.9), PositionAxis(8.5)))
+      }),
+    } : {}),
+  }), (result) => ({ tag: 'ended' as const, result })), Effect.map(Deferred.await(beyond), () => ({ tag: 'continued' as const })))
+  expect(outcome.tag).toBe(mode === 'landed' ? 'continued' : 'ended')
+  expect(interruptions).toBe(mode === 'interrupted' ? 1 : 0)
+  if (mode !== 'landed' && outcome.tag === 'ended') expect(outcome.result).toMatchObject({ status: 'unmeasurable', reason: 'shelter landing budget exhausted', columns: [] })
+}))
+
 it.effect('gives up on unconfirmed footing after twenty settling ticks', () => Effect.gen(function* () {
   const { runtime: real, store } = yield* open({ fill: 'dirt', spawn: [8.5, 80, 8.5] })
   const limit = yield* Deferred.make<void>()
@@ -101,6 +138,33 @@ it.effect('rechecks unknown footing after an interruption at the end of a walk',
     expect(outcome.result).toMatchObject({ status: 'unmeasurable', reason: 'dry footing could not be confirmed', columns: [] })
     expect(outcome.result.operations.some((entry) => entry.intent === 'mine')).toBe(false)
   }
+}))
+
+it.effect('resumes landing after an interruption moves the player into water', () => Effect.gen(function* () {
+  const edits: Array<readonly [string, BlockId | undefined]> = [...shallowWater(47), ['8,63,8', block('dirt')]]
+  const { runtime: real, store } = yield* open({ fill: 'dirt', size: 'field', inventory: kit, spawn: [8.05, 64, 8.5], edits })
+  const observed = yield* Deferred.make<void>()
+  const headings: number[] = []
+  let interruptions = 0
+  const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
+    if (interruptions > 0 && input.viewpoint !== undefined && input.movement.forward > 0) {
+      headings.push(input.viewpoint.yawRadians)
+      if (headings.length >= 110) yield* Deferred.succeed(observed, undefined)
+    }
+    yield* real.tick(input)
+  })
+  const runtime: HeadlessRuntime = Object.create(real, { tick: { value: tick } })
+  yield* Effect.raceFirst(constructShelter(runtime, store, {
+    finishAfterDusk: true,
+    onTick: () => Effect.map(real.observe, (frame) => interruptions === 0 && frame.grounded && Math.abs(frame.pose.feetPosition.x - 8.5) <= 0.15),
+    onInterrupt: () => Effect.gen(function* () {
+      interruptions += 1
+      yield* makeOwnerPlayer(real.coordinator).moveTo(position(PositionAxis(20.95), PositionAxis(63.9), PositionAxis(8.5)))
+    }),
+  }), Deferred.await(observed))
+  expect(interruptions).toBe(1)
+  expect(headings.length).toBeGreaterThanOrEqual(110)
+  for (const heading of headings.slice(0, 110)) expect(heading).toBeCloseTo(-Math.PI / 2, 1)
 }))
 
 it.effect('keeps progressing east from offshore until it reaches dry footing', () => Effect.gen(function* () {

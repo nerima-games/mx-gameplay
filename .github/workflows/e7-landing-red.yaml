@@ -25,4 +25,4 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Run regression tests against the original implementation
-        run: pnpm exec vitest run test/balance-shelter.test.ts -t 'keeps progressing east from offshore|gives up on unconfirmed footing|rechecks unknown footing|does not retry a direction'
+        run: pnpm exec vitest run test/balance-shelter.test.ts -t 'keeps progressing east from offshore|gives up on unconfirmed footing|rechecks unknown footing|does not retry a direction|checks landing on the last available tick|resumes landing after an interruption'
