@@ -3,16 +3,17 @@ import { Deferred, Effect, Option, Ref, Result } from 'effect'
 import { BlockAxis, EntityHealthPoints, EntityKind, PositionAxis, RandomSeed, StackCount, blockIdOf, blockPosition, position, type BlockId } from '@nerima-games/mc-kernel'
 import { itemStack } from '@nerima-games/mc-sim'
 import { makeInMemoryWorld } from '../src/domain/in-memory-world.js'
-import { hostileMobSnapshot, type MobBehaviour } from '../src/domain/entities/mob-frame.js'
+import { hostileMobSnapshot, initialBehaviourOfKind, type MobBehaviour } from '../src/domain/entities/mob-frame.js'
 import { ZOMBIE_KIND } from '../src/domain/mob/hostile-combat.js'
 import { GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema } from '../src/stages/gameplay-owner-registrations.js'
 import { makeHeadlessRuntime, type HeadlessInput, type HeadlessRuntime } from '../src/headless/runtime.js'
 import { makeOwnerPlayer } from '../src/headless/owner-player.js'
 import { constructShelter, isShelterSealed } from '../scripts/balance/shelter.js'
 import { emptySlots } from './support/inventory-service-double.js'
-import { fleeFrom, interruptOf } from '../apps/progression-bot/full-run.js'
+import { fleeFrom, interruptOf, runFullRun } from '../apps/progression-bot/full-run.js'
 import { runProgressionBot } from '../apps/progression-bot/main.js'
 import { GoalStageId } from '../src/domain/goal-catalog.js'
+import { enterMob } from './support/late-mob.js'
 
 const block = (name: 'dirt' | 'stone' | 'cobblestone' | 'water') => Option.getOrThrow(blockIdOf(name))
 const stack = (item: 'stone_pickaxe' | 'cobblestone', count: number) => Result.getOrThrow(itemStack(item, StackCount(count)))
@@ -72,6 +73,7 @@ it.effect('does not resume landing towards a threat after a flight gives up', ()
   let menaced = false
   yield* Effect.raceFirst(constructShelter(runtime, store, {
     finishAfterDusk: true,
+    landingAllowed: (feet, target) => outcome !== 'GaveUp' || !menaced || (target.x - feet.x) * (15.5 - feet.x) + (target.z - feet.z) * (8.5 - feet.z) <= 0,
     onTick: () => Effect.succeed(phase === 'landing'),
     onInterrupt: () => Effect.gen(function* () {
       phase = 'flight'
@@ -88,7 +90,76 @@ it.effect('does not resume landing towards a threat after a flight gives up', ()
   expect(outcome).toBe('GaveUp')
   expect(menaced).toBe(true)
   expect(firstAfter?.movement.forward).toBeGreaterThan(0)
-  expect(-Math.sin(firstAfter?.viewpoint?.yawRadians ?? 0)).toBeLessThanOrEqual(0)
+  expect(firstAfter?.viewpoint?.yawRadians).toBeCloseTo(-Math.PI, 10)
+}))
+
+it.effect('keeps the flight avoidance when the full run resumes shelter landing', () => Effect.gen(function* () {
+  const edits = Array.from({ length: 4 }, (_, i) => i + 7).flatMap((x) => Array.from({ length: 80 }, (_, i) => [`${x},63,${i - 32}`, block('water')] as const))
+  const { world, runtime: real, store } = yield* open({ fill: 'dirt', size: 'field', inventory: kit, spawn: [9.5, 63.9, 8.5], ticks: 19000, edits })
+  const stores = { forDimension: () => store }
+  const resumed = yield* Deferred.make<void>()
+  let phase: 'landing' | 'flight' | 'resumed' = 'landing'
+  let spawned = false
+  let looks = 0
+  let firstAfter: HeadlessInput | undefined
+  const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
+    if (phase === 'flight') return
+    if (phase === 'resumed') {
+      firstAfter = input
+      yield* Deferred.succeed(resumed, undefined)
+      return
+    }
+    yield* real.tick(input)
+    if (!spawned && input.movement.forward > 0) {
+      spawned = true
+      yield* enterMob(world, real, { kind: EntityKind('creeper'), feetPosition: position(PositionAxis(15.5), PositionAxis(64), PositionAxis(8.5)), healthPoints: EntityHealthPoints(20), behaviour: hostileMobSnapshot(undefined) })
+    }
+  })
+  const runtime: HeadlessRuntime = Object.create(real, { tick: { value: tick } })
+  yield* Effect.raceFirst(runFullRun(runtime, stores, RandomSeed(206), {
+    through: 'first-night',
+    note: (record) => { if (record['type'] === 'shelter-interrupt' && record['interrupt'] === 'flee') phase = 'flight' },
+    watch: () => { if (phase === 'flight' && ++looks === 4) phase = 'resumed' },
+  }), Deferred.await(resumed))
+  expect(spawned).toBe(true)
+  expect(looks).toBe(4)
+  expect(firstAfter?.movement.forward).toBeGreaterThan(0)
+  expect(firstAfter?.viewpoint?.yawRadians).toBeCloseTo(-Math.PI, 10)
+}))
+
+it.effect('compares the same threat and health after choosing a landing direction', () => Effect.gen(function* () {
+  const compare = (avoid: boolean) => Effect.gen(function* () {
+    const edits = Array.from({ length: 4 }, (_, i) => i + 7).flatMap((x) => Array.from({ length: 80 }, (_, i) => [`${x},63,${i - 32}`, block('water')] as const))
+    const { world, store } = yield* open({ fill: 'dirt', size: 'field', inventory: kit, spawn: [9.5, 63.9, 8.5], edits })
+    const creeper = yield* world.entities.spawn({ kind: EntityKind('creeper'), feetPosition: position(PositionAxis(12.3), PositionAxis(64), PositionAxis(8.5)), healthPoints: EntityHealthPoints(20), behaviour: initialBehaviourOfKind(EntityKind('creeper')) })
+    const real = yield* makeHeadlessRuntime(world, RandomSeed(206), { forDimension: () => store })
+    const done = yield* Deferred.make<void>()
+    let resumed = false
+    let ticks = 0
+    let first: HeadlessInput | undefined
+    const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
+      if (resumed) { first ??= input; ticks += 1 }
+      yield* real.tick(input)
+      if (ticks >= 160 || (yield* real.state.survivalHunger.snapshot).vitals.healthPoints <= 0) yield* Deferred.succeed(done, undefined)
+    })
+    const runtime: HeadlessRuntime = Object.create(real, { tick: { value: tick } })
+    yield* Effect.raceFirst(constructShelter(runtime, store, {
+      finishAfterDusk: true,
+      maxInterruptions: 1,
+      onTick: () => Effect.succeed(!resumed),
+      onInterrupt: () => Effect.sync(() => { resumed = true }),
+      landingAllowed: (feet, target) => !avoid || !resumed || (target.x - feet.x) * (12.3 - feet.x) + (target.z - feet.z) * (8.5 - feet.z) <= 0,
+    }), Deferred.await(done))
+    const player = (yield* real.observe).pose.feetPosition
+    const enemy = (yield* real.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)).state.entities.find((entity) => entity.id === creeper.id)?.feetPosition
+    return { first, ticks, health: (yield* real.state.survivalHunger.snapshot).vitals.healthPoints, player, enemy }
+  })
+  const toward = yield* compare(false)
+  const away = yield* compare(true)
+  expect(toward.first?.viewpoint?.yawRadians).toBeCloseTo(-Math.PI / 2, 10)
+  expect(away.first?.viewpoint?.yawRadians).toBeCloseTo(-Math.PI, 10)
+  expect(away.health, JSON.stringify(away)).toBe(20)
+  expect(away.health, JSON.stringify({ toward, away })).toBeGreaterThan(toward.health)
 }))
 
 it.effect('keeps the consumed viewpoint after a dry settling interruption', () => Effect.gen(function* () {
