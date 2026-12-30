@@ -48,6 +48,19 @@ const blockAt = (store: Effect.Success<ReturnType<typeof open>>['store'], x: num
 
 const shallowWater = (lastX: number) => Array.from({ length: lastX + 33 }, (_, i) => i - 32).flatMap((x) => Array.from({ length: 80 }, (_, i) => [`${x},63,${i - 32}`, block('water')] as const))
 
+it.effect('continues towards the only dry shore when it is on the threatened side', () => Effect.gen(function* () {
+  const { runtime: real, store } = yield* open({ fill: 'dirt', size: 'field', inventory: kit, spawn: [9.36, 63.55, 8.5], edits: shallowWater(9) })
+  const first = yield* Deferred.make<HeadlessInput>()
+  const tick: HeadlessRuntime['tick'] = (input) => Deferred.succeed(first, input).pipe(Effect.asVoid)
+  const runtime: HeadlessRuntime = Object.create(real, { tick: { value: tick } })
+  const input = yield* Effect.raceFirst(
+    Effect.map(constructShelter(runtime, store, { finishAfterDusk: true, landingAllowed: (feet, target) => target.x < feet.x }), () => undefined),
+    Deferred.await(first),
+  )
+  expect(input?.movement.forward).toBeGreaterThan(0)
+  expect(input?.viewpoint?.yawRadians).toBeCloseTo(-Math.PI / 2, 2)
+}))
+
 it.effect('does not resume landing towards a threat after a flight gives up', () => Effect.gen(function* () {
   const edits = Array.from({ length: 4 }, (_, i) => i + 7).flatMap((x) => Array.from({ length: 80 }, (_, i) => [`${x},63,${i - 32}`, block('water')] as const))
   const { world, store } = yield* open({ fill: 'dirt', size: 'field', inventory: kit, spawn: [9.5, 63.9, 8.5], edits })
