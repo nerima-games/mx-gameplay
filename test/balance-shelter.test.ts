@@ -1,12 +1,12 @@
 import { expect, it } from '@effect/vitest'
-import { Effect, Option, Ref, Result } from 'effect'
+import { Deferred, Effect, Option, Ref, Result } from 'effect'
 import { BlockAxis, EntityHealthPoints, PositionAxis, RandomSeed, StackCount, blockIdOf, blockPosition, position, type BlockId } from '@nerima-games/mc-kernel'
 import { itemStack } from '@nerima-games/mc-sim'
 import { makeInMemoryWorld } from '../src/domain/in-memory-world.js'
 import { hostileMobSnapshot, type MobBehaviour } from '../src/domain/entities/mob-frame.js'
 import { ZOMBIE_KIND } from '../src/domain/mob/hostile-combat.js'
 import { GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema } from '../src/stages/gameplay-owner-registrations.js'
-import { makeHeadlessRuntime } from '../src/headless/runtime.js'
+import { makeHeadlessRuntime, type HeadlessRuntime } from '../src/headless/runtime.js'
 import { constructShelter, isShelterSealed } from '../scripts/balance/shelter.js'
 import { emptySlots } from './support/inventory-service-double.js'
 
@@ -125,4 +125,100 @@ it.effect('keeps a pursuing zombie outside the constructed shelter', () => Effec
   const { x, y, z } = result.position
   expect(positionAfter!.x >= x && positionAfter!.x < x + 1 && positionAfter!.y >= y && positionAfter!.y < y + 2 && positionAfter!.z >= z && positionAfter!.z < z + 1).toBe(false)
   expect(yield* Ref.get(runtime.state.playerDamages)).toEqual([])
+}))
+
+it.effect('observes every construction tick when a hook is supplied', () => Effect.gen(function* () {
+  const { runtime, store } = yield* open({ fill: 'dirt' })
+  let observations = 0
+  const result = yield* constructShelter(runtime, store, { onTick: () => Effect.sync(() => { observations += 1; return false }) })
+  expect(result.status, result.reason).toBe('closed')
+  expect(observations).toBe(result.operations.length)
+  expect(observations).toBeGreaterThan(0)
+}))
+
+it.effect('resumes from a shaft without digging below its original floor', () => Effect.gen(function* () {
+  const { runtime, store } = yield* open({ fill: 'dirt', from: 54 })
+  let interruptions = 0
+  const result = yield* constructShelter(runtime, store, {
+    onTick: () => Effect.map(runtime.observe, (frame) => interruptions === 0 && frame.pose.feetPosition.y <= 61),
+    onInterrupt: () => Effect.sync(() => { interruptions += 1 }),
+  })
+  expect(interruptions).toBe(1)
+  expect(result.status, result.reason).toBe('closed')
+  expect(Math.min(...result.operations.map((operation) => operation.position.y))).toBeGreaterThanOrEqual(61)
+}))
+
+it.effect('stops interrupting after the limit and completes the shelter', () => Effect.gen(function* () {
+  const { runtime, store } = yield* open({ fill: 'dirt', from: 54 })
+  let interruptions = 0
+  let inShaft = false
+  const result = yield* constructShelter(runtime, store, {
+    maxInterruptions: 100,
+    onTick: () => Effect.map(runtime.observe, (frame) => {
+      inShaft ||= frame.pose.feetPosition.y <= 61
+      return inShaft
+    }),
+    onInterrupt: () => Effect.sync(() => { interruptions += 1 }),
+  })
+  expect(interruptions).toBe(100)
+  expect(result.status, result.reason).toBe('closed')
+  expect(Math.min(...result.operations.map((operation) => operation.position.y))).toBeGreaterThanOrEqual(61)
+}))
+
+it.effect('keeps the surface height when interrupted on the stair out of a shaft', () => Effect.gen(function* () {
+  const { runtime, store } = yield* open({ fill: 'dirt', from: 54 })
+  let interruptions = 0
+  const result = yield* constructShelter(runtime, store, {
+    onTick: () => Effect.map(runtime.observe, ({ pose }) => {
+      const { x, y, z } = pose.feetPosition
+      return interruptions === 0 ? y <= 61 : interruptions === 1 && y < 64 && (Math.floor(x) !== 8 || Math.floor(z) !== 8)
+    }),
+    onInterrupt: () => Effect.sync(() => { interruptions += 1 }),
+  })
+  expect(interruptions).toBe(2)
+  expect(result.status, result.reason).toBe('closed')
+  expect(Math.min(...result.operations.map((operation) => operation.position.y))).toBeGreaterThanOrEqual(61)
+}))
+
+it.effect('retains the shaft surface after the response moves sideways underground', () => Effect.gen(function* () {
+  const { runtime, store } = yield* open({ fill: 'dirt', from: 54, edits: [['9,61,8', undefined], ['9,62,8', undefined]] })
+  let interruptions = 0
+  let moved = false
+  const result = yield* constructShelter(runtime, store, {
+    onTick: () => Effect.map(runtime.observe, (frame) => interruptions === 0 && frame.pose.feetPosition.y <= 61),
+    onInterrupt: () => Effect.gen(function* () {
+      interruptions += 1
+      for (let tick = 0; tick < 10; tick += 1) {
+        yield* runtime.tick({ movement: { forward: 1, strafe: 0 }, jump: false, sneak: false, sprint: false, viewpoint: { yawRadians: -Math.PI / 2, pitchRadians: 0 } })
+      }
+      moved = Math.floor((yield* runtime.observe).pose.feetPosition.x) === 9
+    }),
+  })
+  expect(interruptions).toBe(1)
+  expect(moved).toBe(true)
+  expect(result.status, result.reason).toBe('closed')
+  expect(Math.min(...result.operations.map((operation) => operation.position.y))).toBeGreaterThanOrEqual(61)
+}))
+
+it.effect('returns to the same viewpoint after an interruption on the way', () => Effect.gen(function* () {
+  const { runtime: real, store } = yield* open({ fill: 'stone', size: 'platform', inventory: kit, edits: [['8,61,8', block('water')]] })
+  const directions: number[] = []
+  let interruptions = 0
+  const resumed = yield* Deferred.make<void>()
+  const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
+    if (input.movement.forward > 0 && input.viewpoint !== undefined) {
+      directions.push(input.viewpoint.yawRadians)
+      if (interruptions === 1) yield* Deferred.succeed(resumed, undefined)
+    }
+    yield* real.tick(input)
+  })
+  const runtime: HeadlessRuntime = Object.create(real, { tick: { value: tick, enumerable: true } })
+  yield* Effect.raceFirst(constructShelter(runtime, store, {
+    onTick: () => Effect.sync(() => directions.length === 1 && interruptions === 0),
+    onInterrupt: () => Effect.sync(() => { interruptions += 1 }),
+  }), Deferred.await(resumed))
+  expect(interruptions).toBe(1)
+  expect(directions).toHaveLength(2)
+  expect(directions[0]).toBeCloseTo(-Math.PI / 2, 4)
+  expect(directions[1]).toBeCloseTo(-Math.PI / 2, 2)
 }))

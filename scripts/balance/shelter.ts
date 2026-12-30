@@ -119,7 +119,7 @@ const chooseColumn = (seen: ReadonlyMap<string, Reading>, fluids: ReadonlySet<st
 }
 
 /** A measurement gives up once night has begun; `finishAfterDusk` keeps building through it. */
-export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi, { finishAfterDusk = false }: Readonly<{ finishAfterDusk?: boolean }> = {}): Effect.Effect<{ status: 'unmeasurable', reason: string, operations: OperationRecord[], columns: Cell[] } | { status: 'closed', reason: string, operations: OperationRecord[], columns: Cell[], position: { x: number, y: number, z: number } }, unknown> => Effect.gen(function* () {
+export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi, { finishAfterDusk = false, onTick, onInterrupt, maxInterruptions = 100 }: Readonly<{ finishAfterDusk?: boolean; onTick?: () => Effect.Effect<boolean, unknown>; onInterrupt?: () => Effect.Effect<void, unknown>; maxInterruptions?: number }> = {}): Effect.Effect<{ status: 'unmeasurable', reason: string, operations: OperationRecord[], columns: Cell[] } | { status: 'closed', reason: string, operations: OperationRecord[], columns: Cell[], position: { x: number, y: number, z: number } }, unknown> => Effect.gen(function* () {
   const context = { coordinator: runtime.coordinator, playerOwnerId: GAMEPLAY_PLAYER_OWNER_ID, entitiesOwnerId: GAMEPLAY_ENTITIES_OWNER_ID }
   const operations: OperationRecord[] = []
   /** Where digging began, one entry per attempt. */
@@ -128,6 +128,9 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
   const shafts = new Map<string, number>()
   /** Set when no other column could help either. */
   let abandoned: string | undefined
+  let interrupted = false
+  let interruptions = 0
+  let climbingSurface: number | undefined
 
   const step = (input: HeadlessInput, intent: string) => Effect.gen(function* () {
     yield* runtime.tick(input)
@@ -137,13 +140,23 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
     operations.push({ tick: current.tick, intent, result: health <= 0 ? 'dead' : intent, position: current.pose.feetPosition, health })
     if (health <= 0) abandoned = 'player died while constructing shelter'
     else if (!finishAfterDusk && isNight(current.time)) abandoned ??= 'night began before the shelter was closed'
+    if (onTick !== undefined) {
+      const requested = yield* onTick()
+      if (requested && interruptions < maxInterruptions) {
+        interrupted = true
+        interruptions += 1
+        const feet = feetCell(current.pose.feetPosition)
+        const surface = shafts.get(columnKey(feet))
+        if (surface !== undefined && feet.y < surface) climbingSurface = surface
+      }
+    }
     return current
   })
   const storage = Effect.map(runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema), (snapshot) => snapshot.state)
 
   const walkTo = (stand: Cell) => Effect.gen(function* () {
     let current = yield* runtime.observe
-    for (let tick = 0; tick <= WALK_TICK_LIMIT && abandoned === undefined; tick += 1) {
+    for (let tick = 0; tick <= WALK_TICK_LIMIT && abandoned === undefined && !interrupted; tick += 1) {
       const { x, y, z } = current.pose.feetPosition
       const dx = stand.x + 0.5 - x, dz = stand.z + 0.5 - z
       const distance = Math.hypot(dx, dz)
@@ -182,10 +195,18 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
       const target = blockPosition(BlockAxis(x), BlockAxis(y), BlockAxis(z))
       while ((yield* readCell(store, x, y, z)) === 'full') {
         if (ticks >= DIG_TICK_LIMIT || abandoned !== undefined) return false
+        if (interrupted) {
+          yield* requestBlockMining(runtime.state, null)
+          return false
+        }
         yield* requestBlockMining(runtime.state, { position: target, dimension, ...(tool === undefined ? {} : { toolLocation: tool }) })
         yield* takeMined(runtime, target)
         yield* step({ ...idle, viewpoint: { yawRadians: 0, pitchRadians: -Math.PI / 2 } }, 'mine')
         ticks += 1
+        if (interrupted) {
+          yield* requestBlockMining(runtime.state, null)
+          return false
+        }
       }
     }
     yield* requestBlockMining(runtime.state, null)
@@ -196,17 +217,18 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
     shafts.set(columnKey(stand), stand.y)
     if (!(yield* mine(Array.from({ length: DEPTH }, (_, index) => ({ x: stand.x, y: stand.y - 1 - index, z: stand.z }))))) return false
     let current = yield* runtime.observe
-    for (let tick = 0; tick < 20 && !(current.grounded && atHeight(current.pose.feetPosition.y, stand.y - DEPTH)) && abandoned === undefined; tick += 1) current = yield* step(idle, 'fall')
+    for (let tick = 0; tick < 20 && !(current.grounded && atHeight(current.pose.feetPosition.y, stand.y - DEPTH)) && abandoned === undefined && !interrupted; tick += 1) current = yield* step(idle, 'fall')
     return atHeight(current.pose.feetPosition.y, stand.y - DEPTH)
   })
 
   /** Leave a shaft the player is in by cutting a stair, one level per step. Owned blocks are not needed. */
   const climbOut = Effect.gen(function* () {
-    const surface = shafts.get(columnKey(feetCell((yield* runtime.observe).pose.feetPosition)))
+    const surface = climbingSurface ?? shafts.get(columnKey(feetCell((yield* runtime.observe).pose.feetPosition)))
     if (surface === undefined) return
-    while (abandoned === undefined) {
+    climbingSurface = surface
+    while (abandoned === undefined && !interrupted) {
       const at = feetCell((yield* runtime.observe).pose.feetPosition)
-      if (at.y >= surface) return
+      if (at.y >= surface) { climbingSurface = undefined; return }
       let climbed = false
       for (const [dx, dz] of SIDES) {
         const x = at.x + dx, z = at.z + dz
@@ -215,7 +237,7 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
         climbed = (yield* walkTo({ x, y: at.y + 1, z }))
         if (climbed) break
       }
-      if (!climbed) abandoned ??= 'could not climb out of a shelter shaft'
+      if (!climbed && !interrupted) abandoned ??= 'could not climb out of a shelter shaft'
     }
   })
 
@@ -229,17 +251,19 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
       const feet = (yield* runtime.observe).pose.feetPosition
       const dx = cell.x + sx * 0.51 + 0.5 - feet.x, dy = cell.y + sy * 0.51 + 0.5 - (feet.y + EYE_LEVEL_OFFSET), dz = cell.z + sz * 0.51 + 0.5 - feet.z
       yield* step({ ...idle, viewpoint: { yawRadians: Math.atan2(-dx, -dz), pitchRadians: Math.atan2(dy, Math.hypot(dx, dz)) } }, 'aim')
+      if (interrupted) return 'construction interrupted'
       const target = yield* resolveTargetedBlock(store, context)
       if (Option.isNone(target) || target.value.adjacentPosition.x !== cell.x || target.value.adjacentPosition.y !== cell.y || target.value.adjacentPosition.z !== cell.z) continue
       yield* requestTargetedBlockPlacement(runtime.state, store, context, item)
       yield* step(idle, 'place')
+      if (interrupted) return 'construction interrupted'
       if (isFull(yield* readCell(store, cell.x, cell.y, cell.z))) return undefined
     }
     return 'could not fill shelter wall or roof'
   })
 
   const attempt = (stand: Cell) => Effect.gen(function* () {
-    if (!(yield* dig(stand))) return 'could not dig shelter'
+    if (!(yield* dig(stand)) || interrupted) return 'could not dig shelter'
     const position = { x: stand.x, y: stand.y - DEPTH, z: stand.z }
     for (const cell of shellCells(position.x, position.y, position.z)) {
       if (isFull(yield* readCell(store, cell.x, cell.y, cell.z))) continue
@@ -264,7 +288,7 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
   /** Walk to a viewpoint, stopping as soon as a column worth trying comes into sight. False when stopped that way. */
   const walkTowards = (x: number, z: number) => Effect.gen(function* () {
     let current = yield* runtime.observe
-    for (let tick = 0; tick < WALK_TICK_LIMIT && abandoned === undefined; tick += 1) {
+    for (let tick = 0; tick < WALK_TICK_LIMIT && abandoned === undefined && !interrupted; tick += 1) {
       const dx = x - current.pose.feetPosition.x, dz = z - current.pose.feetPosition.z
       if (Math.hypot(dx, dz) < 1) break
       // Flat ground is only visible a couple of blocks out, so looking on arrival alone would miss most of it.
@@ -272,27 +296,42 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
       const blocked = tick > 0 && Math.hypot(current.velocity.x, current.velocity.z) < 0.1
       current = yield* step({ ...idle, movement: { forward: 1, strafe: 0 }, jump: current.grounded && blocked, viewpoint: { yawRadians: Math.atan2(-dx, -dz), pitchRadians: 0 } }, 'move')
     }
-    return true
+    return !interrupted
   })
 
   const start = (yield* runtime.observe).pose.feetPosition
   const viewpoints = VIEWPOINTS.map((offset) => ({ x: start.x + offset.x, z: start.z + offset.z }))
   const reasons: string[] = []
   for (let approach = 0; approach < MAX_APPROACHES && columns.length < MAX_ATTEMPTS && abandoned === undefined; approach += 1) {
+    if (interrupted) {
+      interrupted = false
+      if (onInterrupt !== undefined) yield* onInterrupt()
+      yield* climbOut
+      if (interrupted || abandoned !== undefined) { approach -= 1; continue }
+    }
     const stand = chooseColumn(seen, fluids, yield* look, ruledOut, shafts)
     if (stand === undefined) {
       const viewpoint = viewpoints[0]
       if (viewpoint === undefined) break
       if (yield* walkTowards(viewpoint.x, viewpoint.z)) viewpoints.shift()
+      if (interrupted) { approach -= 1; continue }
       yield* climbOut
+      if (interrupted) approach -= 1
       continue
     }
     const reached = yield* walkTo(stand)
+    if (interrupted) { approach -= 1; continue }
     yield* climbOut
+    if (interrupted) { approach -= 1; continue }
     ruledOut.set(columnKey(stand), stand)
     if (!reached || abandoned !== undefined || !(yield* isDiggable(store, stand, fluids))) continue
     columns.push(stand)
     const result = yield* attempt(stand)
+    if (interrupted) {
+      columns.pop()
+      approach -= 1
+      continue
+    }
     if (typeof result !== 'string' && abandoned === undefined) return { status: 'closed' as const, reason: '', operations, columns, position: result }
     if (typeof result === 'string') reasons.push(result)
     if (columns.length < MAX_ATTEMPTS) yield* climbOut

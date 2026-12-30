@@ -397,7 +397,39 @@ export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi
   const shelter = () => Effect.gen(function* () {
     // Nothing can be dug in open water, however far the shelter's own search for a column goes.
     if (swimming) yield* seeThrough({ start: stage('morning'), end: stage('morning') }, decideReturnTo(ashore))
-    const built = yield* constructShelter(runtime, stores.forDimension('overworld'), { finishAfterDusk: true })
+    let pending: Readonly<{ interrupt: Danger | 'eat'; observation: AutopilotObservation }> | undefined
+    health = (yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints
+    const built = yield* constructShelter(runtime, stores.forDimension('overworld'), {
+      finishAfterDusk: true,
+      maxInterruptions: DANGER_LIMIT,
+      onTick: () => Effect.gen(function* () {
+        const seen = yield* runProgressionBot(runtime, stores, memory.objective, seed, () => true, { memory, session, distant: true })
+        if (seen._tag !== 'Stopped') return false
+        const observation = seen.observation
+        options.watch?.(observation)
+        swimming = afloat(observation)
+        if (!swimming) ashore = observation.pose.feetPosition
+        const found = interruptOf(observation, memory, { flee: observation.tick < rested, strike: outOfReach(observation), tool: observation.tick < retooled, cover: observation.tick < covered, hunt: observation.tick < hunted, tidy: observation.tick < tidied }, health, poisoned())
+        health = observation.vitals.healthPoints
+        if (!isDanger(found) && found !== 'eat') return false
+        pending = { interrupt: found, observation }
+        return true
+      }),
+      onInterrupt: () => Effect.gen(function* () {
+        if (pending === undefined) return
+        const { interrupt, observation } = pending
+        pending = undefined
+        options.note?.({ type: 'shelter-interrupt', interrupt, tick: observation.tick })
+        const { selected: _selected, ...interrupted } = memory
+        memory = interrupted
+        if (isDanger(interrupt)) yield* face(interrupt, observation, interrupted)
+        else {
+          yield* attempt(meal, decideEat)
+          memory = resumeElement(interrupted, memory)
+        }
+        health = (yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints
+      }),
+    })
     if (built.status !== 'closed') return built.reason
     options.note?.({ type: 'shelter', tick: (yield* runtime.observe).tick, position: built.position })
     // The shelter picked up its own tool, so what was in hand is no longer known.
