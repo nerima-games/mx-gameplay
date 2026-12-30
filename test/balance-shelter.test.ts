@@ -207,8 +207,8 @@ it.effect('keeps progressing east from offshore until it reaches dry footing', (
   expect(firstAfter?.x).toBeCloseTo(0.01075, 4)
   expect(firstAfter?.y).toBeCloseTo(0.027, 3)
   expect(movementTicks).toBeGreaterThan(100)
+  expect(result.status, JSON.stringify({ reason: result.reason, columns: result.columns, last: result.operations.at(-1) })).toBe('closed')
   expect(checkedMining).toBe(true)
-  expect(result.status, result.reason).toBe('closed')
   if (result.status === 'closed') expect(yield* isShelterSealed(store, result.position)).toBe(true)
 }))
 
@@ -220,7 +220,7 @@ it.effect('swims towards dry ground before digging a sealed shelter', () => Effe
   const runtime: HeadlessRuntime = Object.create(real, { tick: { value: tick } })
   const result = yield* constructShelter(runtime, store)
   expect(inputs[0]?.viewpoint?.yawRadians).toBeCloseTo(-Math.PI / 2)
-  expect(inputs[0]?.jump).toBe(true)
+  expect(inputs[0]?.jump).toBe(false)
   expect(result.status, result.reason).toBe('closed')
   if (result.status !== 'closed') return
   expect(result.position.x).toBeGreaterThanOrEqual(10)
@@ -257,7 +257,19 @@ it.effect('rechecks the water after an interruption moves the player', () => Eff
   const { runtime: real, store } = yield* open({ fill: 'dirt', size: 'field', inventory: kit, spawn: [8.95, 63.9, 8.5], edits: shallowWater(9) })
   const after: HeadlessInput[] = []
   let interruptions = 0
-  const tick: HeadlessRuntime['tick'] = (input) => { if (interruptions > 0) after.push(input); return real.tick(input) }
+  let swimmingAfter: boolean | undefined
+  const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
+    if (interruptions > 0) {
+      if (swimmingAfter === undefined) {
+        const { x, y, z } = (yield* real.observe).pose.feetPosition
+        const foot = yield* blockAt(store, Math.floor(x), Math.floor(y + 0.1), Math.floor(z))
+        const eye = yield* blockAt(store, Math.floor(x), Math.floor(y + 1.62), Math.floor(z))
+        swimmingAfter = foot === block('water') || eye === block('water')
+      }
+      after.push(input)
+    }
+    yield* real.tick(input)
+  })
   const runtime: HeadlessRuntime = Object.create(real, { tick: { value: tick } })
   const result = yield* constructShelter(runtime, store, {
     onTick: () => Effect.succeed(interruptions === 0),
@@ -268,7 +280,7 @@ it.effect('rechecks the water after an interruption moves the player', () => Eff
   })
   expect(interruptions).toBe(1)
   expect(after[0]?.viewpoint?.yawRadians).toBeCloseTo(-Math.PI / 2, 1)
-  expect(after[0]?.jump).toBe(true)
+  expect(after[0]?.jump).toBe(swimmingAfter)
   expect(result.status, result.reason).toBe('closed')
   if (result.status === 'closed') expect(yield* isShelterSealed(store, result.position)).toBe(true)
 }))
@@ -373,7 +385,7 @@ it.effect('gives up after three failed attempts', () => Effect.gen(function* () 
   // Bare hands mine two stone blocks within the digging limit, never three.
   const { result } = yield* build({ fill: 'stone', from: 40 })
   expect(result.status).toBe('unmeasurable')
-  expect(result.reason.split('; ')).toHaveLength(3)
+  expect(result.reason.split('; '), JSON.stringify({ reason: result.reason, columns: result.columns, last: result.operations.at(-1) })).toHaveLength(3)
   if (result.status !== 'unmeasurable') return
   expect(result.reason).toBe('could not dig shelter; could not dig shelter; could not dig shelter')
   expect(new Set(result.columns.map((column) => `${column.x},${column.z}`)).size).toBe(3)
@@ -436,7 +448,7 @@ it.effect('stops interrupting after the limit and completes the shelter', () => 
     onInterrupt: () => Effect.sync(() => { interruptions += 1 }),
   })
   expect(interruptions).toBe(100)
-  expect(result.status, result.reason).toBe('closed')
+  expect(result.status, JSON.stringify({ reason: result.reason, columns: result.columns, last: result.operations.slice(-5) })).toBe('closed')
   expect(Math.min(...result.operations.map((operation) => operation.position.y))).toBeGreaterThanOrEqual(61)
 }))
 

@@ -414,6 +414,44 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
 
   const headings = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]] as const
   type Route = { readonly kind: 'shore'; readonly cell: Cell } | { readonly kind: 'probe'; readonly x: number; readonly z: number }
+  const travel = (route: Route, start: Cell) => Effect.gen(function* () {
+    const tx = route.kind === 'shore' ? route.cell.x + 0.5 : route.x
+    const tz = route.kind === 'shore' ? route.cell.z + 0.5 : route.z
+    const startDistance = Math.hypot(tx - start.x, tz - start.z)
+    const unitX = startDistance === 0 ? 0 : (tx - start.x) / startDistance
+    const unitZ = startDistance === 0 ? 0 : (tz - start.z) / startDistance
+    let best = route.kind === 'shore' ? startDistance : 0
+    let bestY = start.y
+    let lastProgress = 0
+    let lastLook = { x: start.x, y: Math.floor(start.y), z: start.z }
+    yield* walk(1200, (tick) => Effect.gen(function* () {
+      if (abandoned !== undefined || interrupted) return false
+      const current = yield* footing()
+      if (current.kind === 'land') return true
+      if (current.kind === 'dimension' || current.kind === 'hazard' || landingTicks >= 3200) return false
+      const feet = current.frame.pose.feetPosition
+      const dx = tx - feet.x, dz = tz - feet.z
+      const distance = Math.hypot(dx, dz)
+      if (route.kind === 'shore' && (tick % 20 === 0 || distance <= CENTERED) && !(yield* dryFooting(store, route.cell))) return false
+      if (route.kind === 'probe') {
+        if (distance < 1) return false
+        if (tick > 0 && tick % 20 === 0 && (Math.hypot(feet.x - lastLook.x, feet.z - lastLook.z) >= 0.5 || Math.floor(feet.y) !== lastLook.y)) {
+          lastLook = { x: feet.x, y: Math.floor(feet.y), z: feet.z }
+          if ((yield* shore) !== undefined) return false
+        }
+      }
+      const progress = route.kind === 'shore' ? best - distance : (feet.x - start.x) * unitX + (feet.z - start.z) * unitZ - best
+      if (progress >= 0.25) { best = route.kind === 'shore' ? distance : best + progress; lastProgress = tick }
+      if (tick - lastProgress >= 100) return false
+      const clearance = yield* clearAhead(feet, dx, dz)
+      if (clearance === 'invalid') return false
+      if (route.kind === 'shore' && clearance === 'blocked' && feet.y >= bestY + 0.25) { bestY = feet.y; lastProgress = tick }
+      const stop = clearance === 'blocked' || (route.kind === 'shore' && distance <= CENTERED && !current.frame.grounded)
+      yield* step({ ...idle, movement: { forward: stop ? 0 : Math.min(1, distance / WALK_BLOCKS_PER_TICK), strafe: 0 }, jump: current.swimming, viewpoint: { yawRadians: Math.atan2(-dx, -dz), pitchRadians: 0 } }, 'move')
+      landingTicks += 1
+      return undefined
+    }), false)
+  })
   const land = (initial: boolean) => Effect.gen(function* () {
     let first = initial
     let settleTicks = 0
@@ -451,44 +489,7 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
         route = { kind: 'probe', x: probeOrigin.x + direction[0] * scale, z: probeOrigin.z + direction[1] * scale }
       }
       landingRoutes += 1
-      const start = state.frame.pose.feetPosition
-      const tx = route.kind === 'shore' ? route.cell.x + 0.5 : route.x
-      const tz = route.kind === 'shore' ? route.cell.z + 0.5 : route.z
-      const startDistance = Math.hypot(tx - start.x, tz - start.z)
-      const unitX = startDistance === 0 ? 0 : (tx - start.x) / startDistance
-      const unitZ = startDistance === 0 ? 0 : (tz - start.z) / startDistance
-      let best = route.kind === 'shore' ? startDistance : 0
-      let bestY = start.y
-      let lastProgress = 0
-      let lastLook = { x: start.x, y: Math.floor(start.y), z: start.z }
-      let routeFailed = false
-      yield* walk(1200, (tick) => Effect.gen(function* () {
-        if (abandoned !== undefined || interrupted) return false
-        const current = yield* footing()
-        if (current.kind === 'land') return true
-        if (current.kind === 'dimension' || current.kind === 'hazard' || landingTicks >= 3200) return false
-        const feet = current.frame.pose.feetPosition
-        const dx = tx - feet.x, dz = tz - feet.z
-        const distance = Math.hypot(dx, dz)
-        if (route.kind === 'shore' && (tick % 20 === 0 || distance <= CENTERED) && !(yield* dryFooting(store, route.cell))) { routeFailed = true; return false }
-        if (route.kind === 'probe') {
-          if (distance < 1) return false
-          if (tick > 0 && tick % 20 === 0 && (Math.hypot(feet.x - lastLook.x, feet.z - lastLook.z) >= 0.5 || Math.floor(feet.y) !== lastLook.y)) {
-            lastLook = { x: feet.x, y: Math.floor(feet.y), z: feet.z }
-            if ((yield* shore) !== undefined) return false
-          }
-        }
-        const progress = route.kind === 'shore' ? best - distance : (feet.x - start.x) * unitX + (feet.z - start.z) * unitZ - best
-        if (progress >= 0.25) { best = route.kind === 'shore' ? distance : best + progress; lastProgress = tick }
-        if (tick - lastProgress >= 100) { routeFailed = true; return false }
-        const clearance = yield* clearAhead(feet, dx, dz)
-        if (clearance === 'invalid') { routeFailed = true; return false }
-        if (route.kind === 'shore' && clearance === 'blocked' && feet.y >= bestY + 0.25) { bestY = feet.y; lastProgress = tick }
-        const stop = clearance === 'blocked' || (route.kind === 'shore' && distance <= CENTERED && !current.frame.grounded)
-        yield* step({ ...idle, movement: { forward: stop ? 0 : Math.min(1, distance / WALK_BLOCKS_PER_TICK), strafe: 0 }, jump: current.swimming, viewpoint: { yawRadians: Math.atan2(-dx, -dz), pitchRadians: 0 } }, 'move')
-        landingTicks += 1
-        return undefined
-      }), false)
+      yield* travel(route, state.frame.pose.feetPosition)
       if (abandoned !== undefined) return abandoned
       if (interrupted) continue
       const after = yield* footing()
@@ -497,7 +498,6 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
       if (after.kind === 'hazard') return 'dangerous fluid during shelter landing'
       if (landingTicks >= 3200) return 'shelter landing budget exhausted'
       if (route.kind === 'shore') failedShores.add(cellKey(route.cell.x, route.cell.y, route.cell.z))
-      if (routeFailed) continue
     }
   })
 
