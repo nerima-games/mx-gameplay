@@ -296,7 +296,7 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
       const blocked = tick > 0 && Math.hypot(current.velocity.x, current.velocity.z) < 0.1
       current = yield* step({ ...idle, movement: { forward: 1, strafe: 0 }, jump: current.grounded && blocked, viewpoint: { yawRadians: Math.atan2(-dx, -dz), pitchRadians: 0 } }, 'move')
     }
-    return true
+    return !interrupted
   })
 
   const start = (yield* runtime.observe).pose.feetPosition

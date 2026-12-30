@@ -1,12 +1,12 @@
 import { expect, it } from '@effect/vitest'
-import { Effect, Option, Ref, Result } from 'effect'
+import { Deferred, Effect, Option, Ref, Result } from 'effect'
 import { BlockAxis, EntityHealthPoints, PositionAxis, RandomSeed, StackCount, blockIdOf, blockPosition, position, type BlockId } from '@nerima-games/mc-kernel'
 import { itemStack } from '@nerima-games/mc-sim'
 import { makeInMemoryWorld } from '../src/domain/in-memory-world.js'
 import { hostileMobSnapshot, type MobBehaviour } from '../src/domain/entities/mob-frame.js'
 import { ZOMBIE_KIND } from '../src/domain/mob/hostile-combat.js'
 import { GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema } from '../src/stages/gameplay-owner-registrations.js'
-import { makeHeadlessRuntime } from '../src/headless/runtime.js'
+import { makeHeadlessRuntime, type HeadlessRuntime } from '../src/headless/runtime.js'
 import { constructShelter, isShelterSealed } from '../scripts/balance/shelter.js'
 import { emptySlots } from './support/inventory-service-double.js'
 
@@ -198,4 +198,27 @@ it.effect('retains the shaft surface after the response moves sideways undergrou
   expect(moved).toBe(true)
   expect(result.status, result.reason).toBe('closed')
   expect(Math.min(...result.operations.map((operation) => operation.position.y))).toBeGreaterThanOrEqual(61)
+}))
+
+it.effect('returns to the same viewpoint after an interruption on the way', () => Effect.gen(function* () {
+  const { runtime: real, store } = yield* open({ fill: 'stone', size: 'platform', inventory: kit, edits: [['8,61,8', block('water')]] })
+  const directions: number[] = []
+  let interruptions = 0
+  const resumed = yield* Deferred.make<void>()
+  const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
+    if (input.movement.forward > 0 && input.viewpoint !== undefined) {
+      directions.push(input.viewpoint.yawRadians)
+      if (interruptions === 1) yield* Deferred.succeed(resumed, undefined)
+    }
+    yield* real.tick(input)
+  })
+  const runtime: HeadlessRuntime = Object.create(real, { tick: { value: tick, enumerable: true } })
+  yield* Effect.raceFirst(constructShelter(runtime, store, {
+    onTick: () => Effect.sync(() => directions.length === 1 && interruptions === 0),
+    onInterrupt: () => Effect.sync(() => { interruptions += 1 }),
+  }), Deferred.await(resumed))
+  expect(interruptions).toBe(1)
+  expect(directions).toHaveLength(2)
+  expect(directions[0]).toBeCloseTo(-Math.PI / 2, 4)
+  expect(directions[1]).toBeCloseTo(-Math.PI / 2, 2)
 }))
