@@ -43,6 +43,51 @@ const blockAt = (store: Effect.Success<ReturnType<typeof open>>['store'], x: num
 
 const shallowWater = (lastX: number) => Array.from({ length: lastX + 33 }, (_, i) => i - 32).flatMap((x) => Array.from({ length: 80 }, (_, i) => [`${x},63,${i - 32}`, block('water')] as const))
 
+it.effect('keeps progressing east from offshore until it reaches dry footing', () => Effect.gen(function* () {
+  const edits: Array<readonly [string, BlockId | undefined]> = []
+  for (let x = -32; x <= 47; x += 1) for (let z = -32; z <= 47; z += 1) {
+    edits.push([`${x},63,${z}`, undefined], [`${x},62,${z}`, x <= 20 ? block('water') : undefined])
+    if (x <= 20) edits.push([`${x},61,${z}`, block('water')])
+  }
+  const { runtime: real, store } = yield* open({ fill: 'dirt', from: 58, size: 'field', inventory: kit, spawn: [8.5, 62.88, 8.5], edits })
+  expect(yield* blockAt(store, 8, Math.floor(62.88 + 0.1), 8)).toBe(block('water'))
+  expect(yield* blockAt(store, 8, Math.floor(62.88 + 1.62), 8)).not.toBe(block('water'))
+  expect(yield* blockAt(store, 8, Math.floor(62.96), 8)).toBe(block('water'))
+  expect(yield* blockAt(store, 8, Math.floor(62.96 + 0.1), 8)).not.toBe(block('water'))
+  let movementTicks = 0
+  let firstAfter: { x: number; y: number } | undefined
+  let checkedMining = false
+  const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
+    const before = yield* real.observe
+    if (!checkedMining && (yield* Ref.get(real.state.pendingBlockMiningAttempt)) !== null) {
+      const { x, y, z } = before.pose.feetPosition
+      const cell = { x: Math.floor(x), y: Math.floor(y + 0.01), z: Math.floor(z) }
+      expect(before.grounded).toBe(true)
+      expect(yield* blockAt(store, cell.x, cell.y - 1, cell.z)).toBe(block('dirt'))
+      expect(yield* blockAt(store, cell.x, cell.y, cell.z)).not.toBe(block('water'))
+      expect(yield* blockAt(store, cell.x, cell.y + 1, cell.z)).not.toBe(block('water'))
+      checkedMining = true
+    }
+    if (input.movement.forward > 0 && input.viewpoint !== undefined && before.pose.feetPosition.x < 16.5) {
+      expect(input.viewpoint.yawRadians).toBeCloseTo(-Math.PI / 2, 1)
+      movementTicks += 1
+    }
+    yield* real.tick(input)
+    if (firstAfter === undefined) {
+      const after = yield* real.observe
+      firstAfter = { x: after.pose.feetPosition.x - before.pose.feetPosition.x, y: after.pose.feetPosition.y - before.pose.feetPosition.y }
+    }
+  })
+  const runtime: HeadlessRuntime = Object.create(real, { tick: { value: tick } })
+  const result = yield* constructShelter(runtime, store, { finishAfterDusk: true })
+  expect(firstAfter?.x).toBeCloseTo(0.01075, 4)
+  expect(firstAfter?.y).toBeCloseTo(0.027, 3)
+  expect(movementTicks).toBeGreaterThan(100)
+  expect(checkedMining).toBe(true)
+  expect(result.status, result.reason).toBe('closed')
+  if (result.status === 'closed') expect(yield* isShelterSealed(store, result.position)).toBe(true)
+}))
+
 it.effect('swims towards dry ground before digging a sealed shelter', () => Effect.gen(function* () {
   const water = shallowWater(9)
   const { runtime: real, store } = yield* open({ fill: 'dirt', size: 'field', inventory: kit, spawn: [8.95, 63.9, 8.5], edits: water })
@@ -62,9 +107,10 @@ it.effect('does not dig while no dry shore is reachable', () => Effect.gen(funct
   const { runtime, store } = yield* open({ fill: 'dirt', size: 'field', inventory: kit, spawn: [8.95, 63.9, 8.5], edits: shallowWater(47) })
   const result = yield* constructShelter(runtime, store, { finishAfterDusk: true })
   expect(result.status).toBe('unmeasurable')
+  expect(result.reason).toMatch(/^(no reachable dry shore|shelter landing budget exhausted)$/)
   expect(result.columns).toHaveLength(0)
   expect(result.operations.some((entry) => entry.intent === 'mine')).toBe(false)
-  expect(result.operations.length).toBeLessThanOrEqual(128 * 101)
+  expect(result.operations.length).toBeLessThanOrEqual(3200)
 }))
 
 it.effect('rechecks the water after an interruption moves the player', () => Effect.gen(function* () {
