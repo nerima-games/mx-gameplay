@@ -228,8 +228,24 @@ it.effect('swims towards dry ground before digging a sealed shelter', () => Effe
 }))
 
 it.effect('does not dig while no dry shore is reachable', () => Effect.gen(function* () {
-  const { runtime, store } = yield* open({ fill: 'dirt', size: 'field', inventory: kit, spawn: [8.95, 63.9, 8.5], edits: shallowWater(47) })
-  const result = yield* constructShelter(runtime, store, { finishAfterDusk: true })
+  const { runtime: real, store } = yield* open({ fill: 'dirt', size: 'field', inventory: kit, spawn: [8.95, 63.9, 8.5], edits: shallowWater(47) })
+  let feet = (yield* real.observe).pose.feetPosition
+  let ticks = 0
+  let observations = 0
+  const getBlock: typeof store.getBlock = (at) => {
+    if (at.x === Math.floor(feet.x) - 5 && at.y === Math.floor(feet.y + 1.62) - 5 && at.z === Math.floor(feet.z) - 5) observations += 1
+    return store.getBlock(at)
+  }
+  const observedStore = Object.create(store, { getBlock: { value: getBlock } })
+  const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
+    yield* real.tick(input)
+    ticks += 1
+    feet = (yield* real.observe).pose.feetPosition
+  })
+  const runtime: HeadlessRuntime = Object.create(real, { tick: { value: tick } })
+  const started = Date.now()
+  const result = yield* constructShelter(runtime, observedStore, { finishAfterDusk: true })
+  process.stdout.write(`shoreless landing: ${ticks} ticks, ${observations} observations, ${Date.now() - started} ms\n`)
   expect(result.status).toBe('unmeasurable')
   expect(result.reason).toMatch(/^(no reachable dry shore|shelter landing budget exhausted)$/)
   expect(result.columns).toHaveLength(0)
