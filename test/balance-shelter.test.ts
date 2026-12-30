@@ -54,10 +54,10 @@ it.effect('continues towards the only dry shore when it is on the threatened sid
   const tick: HeadlessRuntime['tick'] = (input) => Deferred.succeed(first, input).pipe(Effect.asVoid)
   const runtime: HeadlessRuntime = Object.create(real, { tick: { value: tick } })
   const input = yield* Effect.raceFirst(
-    Effect.map(constructShelter(runtime, store, { finishAfterDusk: true, landingAllowed: (feet, target) => target.x < feet.x }), () => undefined),
+    Effect.map(constructShelter(runtime, store, { finishAfterDusk: true, landingAllowed: () => false }), () => undefined),
     Deferred.await(first),
   )
-  expect(input?.movement.forward).toBeGreaterThan(0)
+  expect(input?.jump).toBe(true)
   expect(input?.viewpoint?.yawRadians).toBeCloseTo(-Math.PI / 2, 2)
 }))
 
