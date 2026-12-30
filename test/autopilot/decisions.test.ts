@@ -193,6 +193,15 @@ describe('chore decisions', () => {
     expect(Math.abs(x - 8.5)).toBeGreaterThan(1)
   })
 
+  it('does not reduce the nearest distance when surrounded by creepers', () => {
+    const creepers = [entity('creeper', 11.5, 8.5, 'east'), entity('creeper', 1.5, 8.5, 'west'), entity('creeper', 8.5, 15.5, 'south'), entity('creeper', 8.5, 1.5, 'north')]
+    const decision = decideFlee([EntityKind('creeper')], ExplorationDistance(17), [], true)(stage('cook-meat'), see({ entities: creepers }), undefined)
+    expect(decision._tag).toBe('Continue')
+    if (decision._tag !== 'Continue' || decision.intent._tag !== 'Walk') throw new Error('Expected a walk')
+    const { x, z } = decision.intent.destination
+    expect(Math.min(...creepers.map(({ position }) => Math.hypot(x - position.x, z - position.z)))).toBeGreaterThanOrEqual(3)
+  })
+
   it('runs from a creeper until it no longer follows, and from the others only a little way', () => {
     const seeing = (kind: string, away: number) => see({ entities: [entity(kind, 8.5 + away, 8.5)] })
     const from = (kind: string) => (away: number) => fleeFrom(seeing(kind, 6))(stage('cook-meat'), seeing(kind, away), undefined)._tag

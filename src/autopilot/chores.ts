@@ -742,7 +742,10 @@ export const decideFlee = (threats: ReadonlyArray<EntityKind>, until: Exploratio
         return { x, z, room: Math.min(...[threat, ...others].map(({ position: point }) => Math.hypot(x - point.x, z - point.z))) }
       })
     }).concat(candidates).filter(({ x, z }) => visible.every(({ position: at }) => (x - feet.x) * (at.x - feet.x) + (z - feet.z) * (at.z - feet.z) <= 1e-10)) : []
-    const way = (safe.length > 0 ? safe : candidates).reduce((best, other) => other.room > best.room ? other : best)
+    const minimum = Math.min(...visible.map(({ position: at }) => Math.hypot(feet.x - at.x, feet.z - at.z)))
+    const fallback = avoidApproach && visible.length >= 2 ? candidates.filter(({ x, z }) => visible.every(({ position: at }) => Math.hypot(x - at.x, z - at.z) >= minimum)) : candidates
+    const available = safe.length > 0 ? safe : fallback
+    const way = available.length === 0 ? { x: feet.x, z: feet.z } : available.reduce((best, other) => other.room > best.room ? other : best)
     return continueWith(memory, { _tag: 'Walk', destination: position(PositionAxis(way.x), PositionAxis(feet.y), PositionAxis(way.z)) })
   }
 }

@@ -1,6 +1,6 @@
 import { expect, it } from '@effect/vitest'
 import { Deferred, Effect, Option, Ref, Result } from 'effect'
-import { BlockAxis, EntityHealthPoints, PositionAxis, RandomSeed, StackCount, blockIdOf, blockPosition, position, type BlockId } from '@nerima-games/mc-kernel'
+import { BlockAxis, EntityHealthPoints, EntityKind, PositionAxis, RandomSeed, StackCount, blockIdOf, blockPosition, position, type BlockId } from '@nerima-games/mc-kernel'
 import { itemStack } from '@nerima-games/mc-sim'
 import { makeInMemoryWorld } from '../src/domain/in-memory-world.js'
 import { hostileMobSnapshot, type MobBehaviour } from '../src/domain/entities/mob-frame.js'
@@ -40,6 +40,23 @@ const blockAt = (store: Effect.Success<ReturnType<typeof open>>['store'], x: num
   store.getBlock(blockPosition(BlockAxis(x), BlockAxis(y), BlockAxis(z))),
   (reading) => reading._tag === 'Block' ? reading.block : undefined,
 )
+
+it.effect('interrupts shelter movement when an already visible creeper gets closer', () => Effect.gen(function* () {
+  const every = (from: number, to: number) => Array.from({ length: Math.floor((to - from) / 3) + 1 }, (_, index) => from + index * 3)
+  const wet = every(-30, 18).flatMap((x) => every(-30, 45).map((z) => [`${x},61,${z}`, block('water')] as const))
+  const { world, store } = yield* open({ fill: 'stone', size: 'field', inventory: kit, edits: wet })
+  yield* world.entities.spawn({ kind: EntityKind('creeper'), feetPosition: position(PositionAxis(15.5), PositionAxis(64), PositionAxis(8.5)), healthPoints: EntityHealthPoints(20), behaviour: hostileMobSnapshot(undefined) })
+  const real = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => store })
+  const done = yield* Deferred.make<void>()
+  let interruptions = 0
+  const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
+    yield* real.tick(input)
+    if ((yield* real.observe).pose.feetPosition.x > 10.5) yield* Deferred.succeed(done, undefined)
+  })
+  const runtime: HeadlessRuntime = Object.create(real, { tick: { value: tick, enumerable: true } })
+  yield* Effect.raceFirst(constructShelter(runtime, store, { onTick: () => Effect.succeed(false), onInterrupt: () => Effect.sync(() => { interruptions += 1 }) }), Deferred.await(done))
+  expect(interruptions).toBeGreaterThan(0)
+}))
 
 it.effect('builds a closed shelter by mining and placing owned blocks', () => Effect.gen(function* () {
   const { store, result } = yield* build({ fill: 'dirt' })

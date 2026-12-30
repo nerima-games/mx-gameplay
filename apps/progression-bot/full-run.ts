@@ -416,7 +416,11 @@ export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi
         return true
       }),
       onInterrupt: () => Effect.gen(function* () {
-        if (pending === undefined) return
+        if (pending === undefined) {
+          const seen = yield* runProgressionBot(runtime, stores, memory.objective, seed, () => true, { memory, session, distant: true })
+          if (seen._tag !== 'Stopped') return
+          pending = { interrupt: 'flee', observation: seen.observation }
+        }
         const { interrupt, observation } = pending
         pending = undefined
         options.note?.({ type: 'shelter-interrupt', interrupt, tick: observation.tick })

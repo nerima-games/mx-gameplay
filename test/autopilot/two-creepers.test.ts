@@ -10,9 +10,48 @@ import { GoalStageId } from '../../src/domain/goal-catalog.js'
 import { hostileMobSnapshot, type MobBehaviour } from '../../src/domain/entities/mob-frame.js'
 import { makeInMemoryWorld } from '../../src/domain/in-memory-world.js'
 import { makeHeadlessRuntime, type HeadlessRuntime } from '../../src/headless/runtime.js'
+import { GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema } from '../../src/stages/gameplay-owner-registrations.js'
 import { position } from '../support/coordinate-fixtures.js'
 
 describe('fleeing between two visible creepers', () => {
+  it.effect('continues walking away from an already visible creeper', () => Effect.gen(function* () {
+    const stone = Option.getOrThrow(blockIdOf('stone'))
+    const blocks = new Map<string, BlockId>()
+    for (let x = 0; x < 16; x += 1) for (let z = 0; z < 16; z += 1) blocks.set(`${x},63,${z}`, stone)
+    const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,0'] }, spawnPose: { feetPosition: position(8.5, 64, 8.5), yawRadians: 0, pitchRadians: 0 } })
+    yield* world.entities.spawn({ kind: EntityKind('creeper'), feetPosition: position(8.5, 64, 4.5), healthPoints: EntityHealthPoints(20), behaviour: hostileMobSnapshot(undefined) })
+    const stores = { forDimension: () => world.chunkStore }
+    const runtime = yield* makeHeadlessRuntime(world, RandomSeed(206), stores)
+    yield* runtime.tick({ movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, sprint: false })
+    const reasons: WalkTimeoutReason[] = []
+    const outcome = yield* walkHeadless(runtime, stores, { _tag: 'Walk', destination: position(8.5, 64, 12.5) }, (reason) => reasons.push(reason))
+    expect(outcome._tag).toBe('Completed')
+    expect(reasons).not.toContain('creeper')
+  }))
+  it.effect('checks for an approaching creeper before completing a short walk', () => Effect.gen(function* () {
+    const stone = Option.getOrThrow(blockIdOf('stone'))
+    const blocks = new Map<string, BlockId>()
+    for (let x = 0; x < 16; x += 1) for (let z = 0; z < 16; z += 1) blocks.set(`${x},63,${z}`, stone)
+    const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: ['0,0'] }, spawnPose: { feetPosition: position(8.5, 64, 4.5), yawRadians: 0, pitchRadians: 0 } })
+    const creeper = yield* world.entities.spawn({ kind: EntityKind('creeper'), feetPosition: position(8.5, 64, 9.5), healthPoints: EntityHealthPoints(20), behaviour: hostileMobSnapshot(undefined) })
+    const stores = { forDimension: () => world.chunkStore }
+    const real = yield* makeHeadlessRuntime(world, RandomSeed(206), stores)
+    yield* real.tick({ movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, sprint: false })
+    let moved = false
+    const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
+      yield* real.tick(input)
+      if (!moved) {
+        moved = true
+        const { revision, state } = yield* real.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)
+        yield* real.coordinator.commit({ expectedRevision: revision, expectedDimensions: [], changes: [{ ownerId: GAMEPLAY_ENTITIES_OWNER_ID, state: { ...state, entities: state.entities.map((entity) => entity.id === creeper.id ? { ...entity, feetPosition: position(8.5, 64, 7.5) } : entity) } }] })
+      }
+    })
+    const runtime: HeadlessRuntime = Object.create(real, { tick: { value: tick, enumerable: true } })
+    const reasons: WalkTimeoutReason[] = []
+    const outcome = yield* walkHeadless(runtime, stores, { _tag: 'Walk', destination: position(8.5, 64, 5) }, (reason) => reasons.push(reason))
+    expect(outcome._tag).toBe('TimedOut')
+    expect(reasons).toContain('creeper')
+  }))
   it.effect('walks sideways instead of repeatedly stopping between them', () => Effect.gen(function* () {
     const stone = Option.getOrThrow(blockIdOf('stone'))
     const blocks = new Map<string, BlockId>()
