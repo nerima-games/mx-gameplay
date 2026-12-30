@@ -355,6 +355,7 @@ export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi
 
   /** See to a danger met on the way, and make ready to go on from where it was met. */
   const face = (danger: Danger, met: AutopilotObservation, interrupted: AutopilotMemory) => Effect.gen(function* () {
+    options.note?.({ type: 'diagnostic-face-start', tick: met.tick, danger, health: met.vitals.healthPoints, entities: met.entities.map(({ id, kind, position }) => ({ id, kind, position })) })
     if (danger === 'cover') {
       const below = met.pose.feetPosition.dimension === 'nether'
       const hidden = yield* attempt(meal, below ? decideTakeCover() : decideWallIn(), { answers: below ? DANGERS : ['cover'], exploring: false })
@@ -368,6 +369,7 @@ export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi
       // Cornered out of a creeper's reach, it runs again as soon as the creeper comes near.
       if (fled.result._tag === 'GaveUp' && fled.menaced) rested = (yield* runtime.observe).tick + FLEE_REST_TICKS
       memory = resumeFromFlight(interrupted, memory, met, (yield* runtime.observe).tick, fled.looked)
+      options.note?.({ type: 'diagnostic-flight', tick: (yield* runtime.observe).tick, outcome: fled.result._tag, menaced: fled.menaced, rested, shunned: memory.exploration?.shunned })
     } else {
       const struck = yield* attempt(interrupted.objective, decideStrike(ATTACKERS), { answers: DANGERS, exploring: false })
       if (struck.result._tag === 'GaveUp') missed = { until: (yield* runtime.observe).tick + STRIKE_REST_TICKS, at: standing(met) }
@@ -406,6 +408,7 @@ export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi
         options.watch?.(observation)
         const found = interruptOf(observation, memory, { flee: observation.tick < rested, strike: outOfReach(observation), tool: observation.tick < retooled, cover: observation.tick < covered, hunt: observation.tick < hunted, tidy: observation.tick < tidied }, health, poisoned())
         health = observation.vitals.healthPoints
+        if (observation.tick >= 39500 && observation.tick < 40000 || isDanger(found) || observation.tick < rested) options.note?.({ type: 'diagnostic-shelter-judge', tick: observation.tick, found, rested, health, entities: observation.entities.map(({ id, kind, position }) => ({ id, kind, position })) })
         if (!isDanger(found) && found !== 'eat') return false
         pending = { interrupt: found, observation }
         return true
@@ -458,6 +461,7 @@ export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi
   let nights = 0
   let idle = { tick: -1, count: 0 }
   for (const [index, element] of RUN_ELEMENTS.entries()) {
+    options.note?.({ type: 'diagnostic-element-start', element, tick: (yield* runtime.observe).tick })
     const optional = EVENING.includes(element) && index < RUN_ELEMENTS.indexOf('first-night')
     const objective: AutopilotObjective = element === 'first-night' ? { start: stage('morning'), end: stage('morning') }
       : element === 'stock-meat' || element === 'stock-nether-meat' ? meal

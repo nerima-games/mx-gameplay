@@ -184,7 +184,8 @@ export const makeHeadlessRuntime = (world: InMemoryWorld<MobBehaviour>, seed: Ra
       yield* Ref.set(sim.velocity, { x: BlocksPerSecond(0), y: BlocksPerSecond(0), z: BlocksPerSecond(0) })
     }
     if (swimmingTick.drowningDamagePoints > 0 && destinationDimension === currentDimension) {
-      yield* state.survivalHunger.damage({ amount: swimmingTick.drowningDamagePoints, cause: 'generic' })
+      const damage = yield* state.survivalHunger.damage({ amount: swimmingTick.drowningDamagePoints, cause: 'generic' })
+      console.log(JSON.stringify({ type: 'diagnostic-drowning', tick: yield* Ref.get(state.tickCount), amount: swimmingTick.drowningDamagePoints, health: damage.vitals.healthPoints }))
     }
     const weather = yield* Ref.get(state.weatherAdvanced)
     if (weather !== undefined) yield* Ref.set(state.weather, weather)

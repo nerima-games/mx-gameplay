@@ -87,6 +87,7 @@ export const runProgressionBot = (runtime: HeadlessRuntime, stores: ChunkStoreRe
     if (decision._tag !== 'Continue') return decision
     options.onAction?.(memory)
     const { intent } = decision
+    if (frame.tick >= 35000 && frame.tick < 40000) console.log(JSON.stringify({ type: 'diagnostic-action', tick: frame.tick, objective, intent, health: vitals.healthPoints }))
     if (intent._tag === 'Walk') options.onWalkStart?.(intent)
     let timeoutReason: WalkTimeoutReason | undefined
     const outcome = yield* (intent._tag === 'Walk' && options.onWalk !== undefined
