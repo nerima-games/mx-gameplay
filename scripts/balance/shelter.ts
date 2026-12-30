@@ -330,6 +330,7 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
         for (const cell of cells) { const reading = yield* readCell(store, cell.x, cell.y, cell.z); if (reading === 'fluid' || reading === 'unknown') safe = false }
         if (!safe || !(yield* mine(cells))) continue
         climbed = (yield* walkTo({ x, y: at.y + 1, z }))
+        if (needsLanding) return
         if (climbed) break
       }
       if (!climbed && !interrupted) abandoned ??= 'could not climb out of a shelter shaft'
@@ -482,7 +483,7 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
         if (tick - lastProgress >= 100) { routeFailed = true; return false }
         const clearance = yield* clearAhead(feet, dx, dz)
         if (clearance === 'invalid') { routeFailed = true; return false }
-        if (clearance === 'blocked' && feet.y >= bestY + 0.25) { bestY = feet.y; lastProgress = tick }
+        if (route.kind === 'shore' && clearance === 'blocked' && feet.y >= bestY + 0.25) { bestY = feet.y; lastProgress = tick }
         const stop = clearance === 'blocked' || (route.kind === 'shore' && distance <= CENTERED && !current.frame.grounded)
         yield* step({ ...idle, movement: { forward: stop ? 0 : Math.min(1, distance / WALK_BLOCKS_PER_TICK), strafe: 0 }, jump: current.swimming, viewpoint: { yawRadians: Math.atan2(-dx, -dz), pitchRadians: 0 } }, 'move')
         landingTicks += 1
