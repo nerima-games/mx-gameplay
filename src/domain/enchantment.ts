@@ -227,7 +227,7 @@ export const decodeEnchantedItem = (value: unknown): EnchantedItemResult => {
         issues.push({ path: `enchantments.${index}.id`, reason: 'must be unique' })
         continue
       }
-      if (item !== undefined && !enchantmentAppliesTo(idValue, item)) {
+      if (item !== undefined && item !== 'enchanted_book' && !enchantmentAppliesTo(idValue, item)) {
         issues.push({ path: `enchantments.${index}.id`, reason: 'does not apply to this item' })
         continue
       }
@@ -584,7 +584,7 @@ export const applyEnchantmentOffer = (
     requiredPlayerLevel = offer.requiredPlayerLevel
   }
   if (offeredEnchantments.length === 0 || offeredEnchantments.some(({ id }) =>
-    !enchantmentAppliesTo(id, itemSnapshot.value.item),
+    itemSnapshot.value.item !== 'book' && !enchantmentAppliesTo(id, itemSnapshot.value.item),
   )) {
     return rejectTransaction(state, 'incompatible_item')
   }
@@ -605,6 +605,7 @@ export const applyEnchantmentOffer = (
   nextEnchantments.push(...offeredEnchantments)
   const nextItem: EnchantedItem = {
     ...itemSnapshot.value,
+    item: itemSnapshot.value.item === 'book' ? 'enchanted_book' : itemSnapshot.value.item,
     enchantments: canonicalEnchantments(nextEnchantments),
   }
 
