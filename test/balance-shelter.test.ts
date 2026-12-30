@@ -61,6 +61,23 @@ it.effect('continues towards the only dry shore when it is on the threatened sid
   expect(input?.viewpoint?.yawRadians).toBeCloseTo(-Math.PI / 2, 2)
 }))
 
+it.effect('retains unpreferred probe directions without spending their budget', () => Effect.gen(function* () {
+  const { runtime: real, store } = yield* open({ fill: 'dirt', size: 'field', inventory: kit, spawn: [8.95, 63.9, 8.5], edits: shallowWater(47) })
+  const headings: number[] = []
+  const tick: HeadlessRuntime['tick'] = (input) => Effect.sync(() => {
+    const yaw = input.viewpoint?.yawRadians
+    if (yaw !== undefined && (headings.length === 0 || Math.abs(yaw - headings[headings.length - 1]!) > 0.1)) headings.push(yaw)
+  })
+  const runtime: HeadlessRuntime = Object.create(real, { tick: { value: tick } })
+  const result = yield* constructShelter(runtime, store, { finishAfterDusk: true, landingAllowed: (feet, target) => target.x < feet.x })
+  expect(result).toMatchObject({ status: 'unmeasurable', reason: 'no reachable dry shore' })
+  expect(result.operations).toHaveLength(800)
+  expect(headings).toHaveLength(8)
+  for (const [index, angle] of [3 * Math.PI / 4, Math.PI / 2, Math.PI / 4, -Math.PI / 2, -3 * Math.PI / 4, -Math.PI, 0, -Math.PI / 4].entries()) {
+    expect(headings[index]).toBeCloseTo(angle, 2)
+  }
+}))
+
 it.effect('does not resume landing towards a threat after a flight gives up', () => Effect.gen(function* () {
   const edits = Array.from({ length: 4 }, (_, i) => i + 7).flatMap((x) => Array.from({ length: 80 }, (_, i) => [`${x},63,${i - 32}`, block('water')] as const))
   const { world, store } = yield* open({ fill: 'dirt', size: 'field', inventory: kit, spawn: [9.5, 63.9, 8.5], edits })
