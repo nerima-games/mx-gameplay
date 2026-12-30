@@ -10,6 +10,9 @@ import { makeHeadlessRuntime, type HeadlessInput, type HeadlessRuntime } from '.
 import { makeOwnerPlayer } from '../src/headless/owner-player.js'
 import { constructShelter, isShelterSealed } from '../scripts/balance/shelter.js'
 import { emptySlots } from './support/inventory-service-double.js'
+import { fleeFrom, interruptOf } from '../apps/progression-bot/full-run.js'
+import { runProgressionBot } from '../apps/progression-bot/main.js'
+import { GoalStageId } from '../src/domain/goal-catalog.js'
 
 const block = (name: 'dirt' | 'stone' | 'cobblestone' | 'water') => Option.getOrThrow(blockIdOf(name))
 const stack = (item: 'stone_pickaxe' | 'cobblestone', count: number) => Result.getOrThrow(itemStack(item, StackCount(count)))
@@ -43,6 +46,50 @@ const blockAt = (store: Effect.Success<ReturnType<typeof open>>['store'], x: num
 )
 
 const shallowWater = (lastX: number) => Array.from({ length: lastX + 33 }, (_, i) => i - 32).flatMap((x) => Array.from({ length: 80 }, (_, i) => [`${x},63,${i - 32}`, block('water')] as const))
+
+it.effect('does not resume landing towards a threat after a flight gives up', () => Effect.gen(function* () {
+  const edits = Array.from({ length: 4 }, (_, i) => i + 7).flatMap((x) => Array.from({ length: 80 }, (_, i) => [`${x},63,${i - 32}`, block('water')] as const))
+  const { world, store } = yield* open({ fill: 'dirt', size: 'field', inventory: kit, spawn: [9.5, 63.9, 8.5], edits })
+  yield* world.entities.spawn({ kind: EntityKind('creeper'), feetPosition: position(PositionAxis(15.5), PositionAxis(64), PositionAxis(8.5)), healthPoints: EntityHealthPoints(20), behaviour: hostileMobSnapshot(undefined) })
+  const stores = { forDimension: () => store }
+  const real = yield* makeHeadlessRuntime(world, RandomSeed(206), stores)
+  const resumed = yield* Deferred.make<void>()
+  let phase: 'landing' | 'flight' | 'resumed' = 'landing'
+  let firstAfter: HeadlessInput | undefined
+  const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
+    if (phase === 'flight') return
+    if (phase === 'resumed') {
+      firstAfter = input
+      yield* Deferred.succeed(resumed, undefined)
+      return
+    }
+    yield* real.tick(input)
+  })
+  const runtime: HeadlessRuntime = Object.create(real, { tick: { value: tick } })
+  const end = GoalStageId('cook-meat')
+  const objective = { start: end, end }
+  let outcome: string | undefined
+  let menaced = false
+  yield* Effect.raceFirst(constructShelter(runtime, store, {
+    finishAfterDusk: true,
+    onTick: () => Effect.succeed(phase === 'landing'),
+    onInterrupt: () => Effect.gen(function* () {
+      phase = 'flight'
+      const initial = yield* runProgressionBot(runtime, stores, objective, RandomSeed(206), () => true, { distant: true })
+      if (initial._tag !== 'Stopped') return
+      const fled = yield* runProgressionBot(runtime, stores, objective, RandomSeed(206), (observation, memory) => {
+        menaced = interruptOf(observation, memory) === 'flee'
+        return false
+      }, { decide: fleeFrom(initial.observation), distant: true })
+      outcome = fled._tag
+      phase = 'resumed'
+    }),
+  }), Deferred.await(resumed))
+  expect(outcome).toBe('GaveUp')
+  expect(menaced).toBe(true)
+  expect(firstAfter?.movement.forward).toBeGreaterThan(0)
+  expect(-Math.sin(firstAfter?.viewpoint?.yawRadians ?? 0)).toBeLessThanOrEqual(0)
+}))
 
 it.effect('keeps the consumed viewpoint after a dry settling interruption', () => Effect.gen(function* () {
   const { runtime: real, store } = yield* open({ fill: 'stone', size: 'platform', inventory: kit, edits: [['8,61,8', block('water')]] })
