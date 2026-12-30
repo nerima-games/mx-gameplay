@@ -2,12 +2,12 @@
  * A whole run: a written list of goal stages and chores, taken one at a time,
  * with eating, fleeing and the night allowed to interrupt.
  */
-import { NonNegativeTickCount, type PositionAxis, type RandomSeed, type SimulationTick } from '@nerima-games/mc-kernel'
+import { NonNegativeTickCount, type RandomSeed, type SimulationTick } from '@nerima-games/mc-kernel'
 import { isNight, PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, timeOfDay } from '@nerima-games/mc-sim'
 import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { Effect, Result } from 'effect'
 import { constructShelter } from '../../scripts/balance/shelter.js'
-import { afloat, attackerInReach, decideEat, decideFetchWater, decideFindFood, decideFlee, decidePack, decideReturnTo, decideEyes, decideHoleUp, decideShutOut, decideTakeCover, decideSleep, decideTakeBed, carriesBed, wantsBed, decideWallIn, canHeal, HEALED, sniperInRange, joinedBy, leaveQuarry, decideLeaveNether, decideSparePickaxe, decideSpareSwords, decideIronArmor, decideStockMeat, decideStockNetherMeat, decideStrike, decideTidy, isCrowded, resumeElsewhere, EAT_HEALTH, EAT_HUNGER, FED_HUNGER, hasMeal, forgetStairs, isArmed, keepStairs, nearestThreat, nextElementMemory, resumeElement, resumePhases, wantsSparePickaxe, decideRetreat, turnStairs, type Chore } from '../../src/autopilot/chores.js'
+import { attackerInReach, decideEat, decideFetchWater, decideFindFood, decideFlee, decidePack, decideEyes, decideHoleUp, decideShutOut, decideTakeCover, decideSleep, decideTakeBed, carriesBed, wantsBed, decideWallIn, canHeal, HEALED, sniperInRange, joinedBy, leaveQuarry, decideLeaveNether, decideSparePickaxe, decideSpareSwords, decideIronArmor, decideStockMeat, decideStockNetherMeat, decideStrike, decideTidy, isCrowded, resumeElsewhere, EAT_HEALTH, EAT_HUNGER, FED_HUNGER, hasMeal, forgetStairs, isArmed, keepStairs, nearestThreat, nextElementMemory, resumeElement, resumePhases, wantsSparePickaxe, decideRetreat, turnStairs, type Chore } from '../../src/autopilot/chores.js'
 import { startAutopilot, type AutopilotMemory, type AutopilotObjective } from '../../src/autopilot/decide.js'
 import { buriedCell, HEADINGS, stairStep, type Heading } from '../../src/autopilot/dig.js'
 import { COMPANY_DISTANCE, countKill, ExplorationDistance, shunEndermen, shunSide, startExploration } from '../../src/autopilot/explore.js'
@@ -327,9 +327,6 @@ export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi
   let hunted = 0
   let tidied = 0
   let health: number = (yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints
-  /** Where the player last stood on the ground, and whether they are swimming now. */
-  let ashore: Readonly<{ x: PositionAxis; z: PositionAxis }> = start.pose.feetPosition
-  let swimming = false
   const outOfReach = (seen: AutopilotObservation) => missed !== undefined && seen.tick < missed.until && standing(seen) === missed.at
   const attempt = (objective: AutopilotObjective, chore: Chore | undefined, { everything = false, eats = false, answers = [], exploring = true, resumed }: AttemptOptions = {}) => Effect.gen(function* () {
     const restarted = keepStairs(memory, nextElementMemory(memory, objective))
@@ -342,9 +339,7 @@ export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi
     const result = yield* runProgressionBot(runtime, stores, objective, seed, (observation, current) => {
       options.watch?.(observation)
       looked = observation
-      swimming = afloat(observation)
       menaced = threatened(observation) || outnumbered(observation, poisoned())
-      if (!swimming) ashore = observation.pose.feetPosition
       const found = interruptOf(observation, current, { flee: observation.tick < rested, strike: outOfReach(observation), tool: observation.tick < retooled, cover: observation.tick < covered, hunt: observation.tick < hunted, tidy: observation.tick < tidied }, health, poisoned())
       interrupt = isDanger(found) ? answers.includes(found) ? undefined : found : everything || eats && found === 'eat' ? found : undefined
       health = observation.vitals.healthPoints
@@ -395,8 +390,6 @@ export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi
   })
 
   const shelter = () => Effect.gen(function* () {
-    // Nothing can be dug in open water, however far the shelter's own search for a column goes.
-    if (swimming) yield* seeThrough({ start: stage('morning'), end: stage('morning') }, decideReturnTo(ashore))
     let pending: Readonly<{ interrupt: Danger | 'eat'; observation: AutopilotObservation }> | undefined
     health = (yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints
     const built = yield* constructShelter(runtime, stores.forDimension('overworld'), {
@@ -407,8 +400,6 @@ export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi
         if (seen._tag !== 'Stopped') return false
         const observation = seen.observation
         options.watch?.(observation)
-        swimming = afloat(observation)
-        if (!swimming) ashore = observation.pose.feetPosition
         const found = interruptOf(observation, memory, { flee: observation.tick < rested, strike: outOfReach(observation), tool: observation.tick < retooled, cover: observation.tick < covered, hunt: observation.tick < hunted, tidy: observation.tick < tidied }, health, poisoned())
         health = observation.vitals.healthPoints
         if (!isDanger(found) && found !== 'eat') return false

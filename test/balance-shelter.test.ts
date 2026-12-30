@@ -7,6 +7,7 @@ import { hostileMobSnapshot, type MobBehaviour } from '../src/domain/entities/mo
 import { ZOMBIE_KIND } from '../src/domain/mob/hostile-combat.js'
 import { GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema } from '../src/stages/gameplay-owner-registrations.js'
 import { makeHeadlessRuntime, type HeadlessInput, type HeadlessRuntime } from '../src/headless/runtime.js'
+import { makeOwnerPlayer } from '../src/headless/owner-player.js'
 import { constructShelter, isShelterSealed } from '../scripts/balance/shelter.js'
 import { emptySlots } from './support/inventory-service-double.js'
 
@@ -43,6 +44,174 @@ const blockAt = (store: Effect.Success<ReturnType<typeof open>>['store'], x: num
 
 const shallowWater = (lastX: number) => Array.from({ length: lastX + 33 }, (_, i) => i - 32).flatMap((x) => Array.from({ length: 80 }, (_, i) => [`${x},63,${i - 32}`, block('water')] as const))
 
+it.effect('does not retry a direction after a stalled landing probe', () => Effect.gen(function* () {
+  const { runtime: real, store } = yield* open({ fill: 'dirt', size: 'field', inventory: kit, spawn: [8.95, 63.9, 8.5], edits: shallowWater(47) })
+  const repeated = yield* Deferred.make<void>()
+  const headings: number[] = []
+  const tick: HeadlessRuntime['tick'] = (input) => Effect.sync(() => {
+    if (input.viewpoint !== undefined && (headings.length === 0 || Math.abs(input.viewpoint.yawRadians - headings[headings.length - 1]!) > 0.1)) headings.push(input.viewpoint.yawRadians)
+  }).pipe(Effect.andThen(Effect.suspend(() => headings.length > 8 ? Deferred.succeed(repeated, undefined).pipe(Effect.asVoid) : Effect.void)))
+  const runtime: HeadlessRuntime = Object.create(real, { tick: { value: tick } })
+  const outcome = yield* Effect.raceFirst(Effect.map(constructShelter(runtime, store, { finishAfterDusk: true }), (result) => ({ tag: 'ended' as const, result })), Effect.map(Deferred.await(repeated), () => ({ tag: 'repeated' as const })))
+  expect(outcome.tag).toBe('ended')
+  if (outcome.tag === 'ended') {
+    expect(outcome.result).toMatchObject({ status: 'unmeasurable', reason: 'no reachable dry shore', columns: [] })
+    expect(outcome.result.operations.length).toBeLessThanOrEqual(8 * 100)
+  }
+}))
+
+it.effect.each(['landed', 'unlanded', 'interrupted'] as const)('checks landing on the last available tick (%s)', (mode) => Effect.gen(function* () {
+  const { runtime: real, store } = yield* open({ fill: 'dirt', size: 'field', inventory: kit, spawn: [8.95, 63.9, 8.5], edits: shallowWater(47) })
+  const beyond = yield* Deferred.make<void>()
+  const player = makeOwnerPlayer(real.coordinator)
+  let ticks = 0
+  let interruptions = 0
+  const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
+    ticks += 1
+    const frame = yield* real.observe
+    const yaw = input.viewpoint?.yawRadians ?? 0
+    const { x, y, z } = frame.pose.feetPosition
+    if (ticks === 3200 && mode === 'landed') {
+      const cx = Math.floor(x), cz = Math.floor(z)
+      yield* Effect.orDie(store.setBlock(blockPosition(BlockAxis(cx), BlockAxis(63), BlockAxis(cz)), block('dirt')))
+      yield* Effect.orDie(player.moveTo(position(PositionAxis(cx + 0.5), PositionAxis(64), PositionAxis(cz + 0.5))))
+      yield* Ref.set(real.sim.isGrounded, true)
+    } else {
+      yield* Effect.orDie(player.moveTo(position(PositionAxis(x - Math.sin(yaw) * 0.003), PositionAxis(y), PositionAxis(z - Math.cos(yaw) * 0.003))))
+    }
+    if (ticks > 3200) yield* Deferred.succeed(beyond, undefined)
+  })
+  const runtime: HeadlessRuntime = Object.create(real, { tick: { value: tick } })
+  const outcome = yield* Effect.raceFirst(Effect.map(constructShelter(runtime, store, {
+    finishAfterDusk: true,
+    ...(mode === 'interrupted' ? {
+      onTick: () => Effect.succeed(ticks === 3200 && interruptions === 0),
+      onInterrupt: () => Effect.gen(function* () {
+        interruptions += 1
+        yield* player.moveTo(position(PositionAxis(20.95), PositionAxis(63.9), PositionAxis(8.5)))
+      }),
+    } : {}),
+  }), (result) => ({ tag: 'ended' as const, result })), Effect.map(Deferred.await(beyond), () => ({ tag: 'continued' as const })))
+  expect(outcome.tag).toBe(mode === 'landed' ? 'continued' : 'ended')
+  expect(interruptions).toBe(mode === 'interrupted' ? 1 : 0)
+  if (mode !== 'landed' && outcome.tag === 'ended') expect(outcome.result).toMatchObject({ status: 'unmeasurable', reason: 'shelter landing budget exhausted', columns: [] })
+}))
+
+it.effect('gives up on unconfirmed footing after twenty settling ticks', () => Effect.gen(function* () {
+  const { runtime: real, store } = yield* open({ fill: 'dirt', spawn: [8.5, 80, 8.5] })
+  const limit = yield* Deferred.make<void>()
+  let ticks = 0
+  const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
+    yield* real.tick(input)
+    ticks += 1
+    if (ticks >= 21) yield* Deferred.succeed(limit, undefined)
+  })
+  const runtime: HeadlessRuntime = Object.create(real, { tick: { value: tick } })
+  const outcome = yield* Effect.raceFirst(Effect.map(constructShelter(runtime, store), (result) => ({ tag: 'ended' as const, result })), Effect.map(Deferred.await(limit), () => ({ tag: 'continued' as const })))
+  expect(outcome.tag).toBe('ended')
+  if (outcome.tag === 'ended') {
+    expect(outcome.result).toMatchObject({ status: 'unmeasurable', reason: 'dry footing could not be confirmed', columns: [] })
+    expect(outcome.result.operations.some((entry) => entry.intent === 'mine')).toBe(false)
+  }
+}))
+
+it.effect('rechecks unknown footing after an interruption at the end of a walk', () => Effect.gen(function* () {
+  const { runtime: real, store } = yield* open({ fill: 'dirt', spawn: [8.05, 64, 8.5] })
+  const limit = yield* Deferred.make<void>()
+  let interruptions = 0
+  let afterTicks = 0
+  const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
+    yield* real.tick(input)
+    if (interruptions > 0 && ++afterTicks >= 21) yield* Deferred.succeed(limit, undefined)
+  })
+  const runtime: HeadlessRuntime = Object.create(real, { tick: { value: tick } })
+  const outcome = yield* Effect.raceFirst(Effect.map(constructShelter(runtime, store, {
+    onTick: () => Effect.map(real.observe, (frame) => interruptions === 0 && frame.grounded && Math.abs(frame.pose.feetPosition.x - 8.5) <= 0.15),
+    onInterrupt: () => Effect.gen(function* () {
+      interruptions += 1
+      yield* makeOwnerPlayer(real.coordinator).moveTo(position(PositionAxis(80.5), PositionAxis(80), PositionAxis(80.5)))
+    }),
+  }), (result) => ({ tag: 'ended' as const, result })), Effect.map(Deferred.await(limit), () => ({ tag: 'continued' as const })))
+  expect(interruptions).toBe(1)
+  expect(outcome.tag).toBe('ended')
+  if (outcome.tag === 'ended') {
+    expect(outcome.result).toMatchObject({ status: 'unmeasurable', reason: 'dry footing could not be confirmed', columns: [] })
+    expect(outcome.result.operations.some((entry) => entry.intent === 'mine')).toBe(false)
+  }
+}))
+
+it.effect('resumes landing after an interruption moves the player into water', () => Effect.gen(function* () {
+  const edits: Array<readonly [string, BlockId | undefined]> = [...shallowWater(47), ['8,63,8', block('dirt')]]
+  const { runtime: real, store } = yield* open({ fill: 'dirt', size: 'field', inventory: kit, spawn: [8.05, 64, 8.5], edits })
+  const observed = yield* Deferred.make<void>()
+  const headings: number[] = []
+  let interruptions = 0
+  const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
+    if (interruptions > 0 && input.viewpoint !== undefined && input.movement.forward > 0) {
+      headings.push(input.viewpoint.yawRadians)
+      if (headings.length >= 110) yield* Deferred.succeed(observed, undefined)
+    }
+    yield* real.tick(input)
+  })
+  const runtime: HeadlessRuntime = Object.create(real, { tick: { value: tick } })
+  yield* Effect.raceFirst(constructShelter(runtime, store, {
+    finishAfterDusk: true,
+    onTick: () => Effect.map(real.observe, (frame) => interruptions === 0 && frame.grounded && Math.abs(frame.pose.feetPosition.x - 8.5) <= 0.15),
+    onInterrupt: () => Effect.gen(function* () {
+      interruptions += 1
+      yield* makeOwnerPlayer(real.coordinator).moveTo(position(PositionAxis(20.95), PositionAxis(63.9), PositionAxis(8.5)))
+    }),
+  }), Deferred.await(observed))
+  expect(interruptions).toBe(1)
+  expect(headings.length).toBeGreaterThanOrEqual(110)
+  for (const heading of headings.slice(0, 110)) expect(heading).toBeCloseTo(-Math.PI / 2, 1)
+}))
+
+it.effect('keeps progressing east from offshore until it reaches dry footing', () => Effect.gen(function* () {
+  const edits: Array<readonly [string, BlockId | undefined]> = []
+  for (let x = -32; x <= 47; x += 1) for (let z = -32; z <= 47; z += 1) {
+    edits.push([`${x},63,${z}`, undefined], [`${x},62,${z}`, x <= 20 ? block('water') : undefined])
+    if (x <= 20) edits.push([`${x},61,${z}`, block('water')])
+  }
+  const { runtime: real, store } = yield* open({ fill: 'dirt', from: 58, size: 'field', inventory: kit, spawn: [8.5, 62.88, 8.5], edits })
+  expect(yield* blockAt(store, 8, Math.floor(62.88 + 0.1), 8)).toBe(block('water'))
+  expect(yield* blockAt(store, 8, Math.floor(62.88 + 1.62), 8)).not.toBe(block('water'))
+  expect(yield* blockAt(store, 8, Math.floor(62.96), 8)).toBe(block('water'))
+  expect(yield* blockAt(store, 8, Math.floor(62.96 + 0.1), 8)).not.toBe(block('water'))
+  let movementTicks = 0
+  let firstAfter: { x: number; y: number } | undefined
+  let checkedMining = false
+  const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
+    const before = yield* real.observe
+    if (!checkedMining && (yield* Ref.get(real.state.pendingBlockMiningAttempt)) !== null) {
+      const { x, y, z } = before.pose.feetPosition
+      const cell = { x: Math.floor(x), y: Math.floor(y + 0.01), z: Math.floor(z) }
+      expect(before.grounded).toBe(true)
+      expect(yield* blockAt(store, cell.x, cell.y - 1, cell.z)).toBe(block('dirt'))
+      expect(yield* blockAt(store, cell.x, cell.y, cell.z)).not.toBe(block('water'))
+      expect(yield* blockAt(store, cell.x, cell.y + 1, cell.z)).not.toBe(block('water'))
+      checkedMining = true
+    }
+    if (input.movement.forward > 0 && input.viewpoint !== undefined && before.pose.feetPosition.x < 16.5) {
+      expect(input.viewpoint.yawRadians).toBeCloseTo(-Math.PI / 2, 1)
+      movementTicks += 1
+    }
+    yield* real.tick(input)
+    if (firstAfter === undefined) {
+      const after = yield* real.observe
+      firstAfter = { x: after.pose.feetPosition.x - before.pose.feetPosition.x, y: after.pose.feetPosition.y - before.pose.feetPosition.y }
+    }
+  })
+  const runtime: HeadlessRuntime = Object.create(real, { tick: { value: tick } })
+  const result = yield* constructShelter(runtime, store, { finishAfterDusk: true })
+  expect(firstAfter?.x).toBeCloseTo(0.01075, 4)
+  expect(firstAfter?.y).toBeCloseTo(0.027, 3)
+  expect(movementTicks).toBeGreaterThan(100)
+  expect(checkedMining).toBe(true)
+  expect(result.status, result.reason).toBe('closed')
+  if (result.status === 'closed') expect(yield* isShelterSealed(store, result.position)).toBe(true)
+}))
+
 it.effect('swims towards dry ground before digging a sealed shelter', () => Effect.gen(function* () {
   const water = shallowWater(9)
   const { runtime: real, store } = yield* open({ fill: 'dirt', size: 'field', inventory: kit, spawn: [8.95, 63.9, 8.5], edits: water })
@@ -62,9 +231,10 @@ it.effect('does not dig while no dry shore is reachable', () => Effect.gen(funct
   const { runtime, store } = yield* open({ fill: 'dirt', size: 'field', inventory: kit, spawn: [8.95, 63.9, 8.5], edits: shallowWater(47) })
   const result = yield* constructShelter(runtime, store, { finishAfterDusk: true })
   expect(result.status).toBe('unmeasurable')
+  expect(result.reason).toMatch(/^(no reachable dry shore|shelter landing budget exhausted)$/)
   expect(result.columns).toHaveLength(0)
   expect(result.operations.some((entry) => entry.intent === 'mine')).toBe(false)
-  expect(result.operations.length).toBeLessThanOrEqual(128 * 101)
+  expect(result.operations.length).toBeLessThanOrEqual(3200)
 }))
 
 it.effect('rechecks the water after an interruption moves the player', () => Effect.gen(function* () {
