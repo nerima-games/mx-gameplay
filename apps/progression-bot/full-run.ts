@@ -144,7 +144,7 @@ export const standing = (observation: AutopilotObservation): string => {
 /** Creepers are shut out of a passage, or run from until they no longer follow, and endermen until they are further behind than the others. */
 const runFrom = (observation: AutopilotObservation): Chore => {
   if (nearestThreat(observation, CREEPERS, CREEPER_DISTANCE) !== undefined) {
-    const shut = decideShutOut(CREEPERS), away = decideFlee(CREEPERS, SHAKEN_OFF_DISTANCE)
+    const shut = decideShutOut(CREEPERS), away = decideFlee(CREEPERS, SHAKEN_OFF_DISTANCE, [], true)
     return (...seen) => shut(...seen) ?? away(...seen)
   }
   if (pursuedUnderFire(observation)) return decideFlee(HOSTILE_KINDS, PURSUIT_DISTANCE, HOSTILE_KINDS)
@@ -416,7 +416,11 @@ export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi
         return true
       }),
       onInterrupt: () => Effect.gen(function* () {
-        if (pending === undefined) return
+        if (pending === undefined) {
+          const seen = yield* runProgressionBot(runtime, stores, memory.objective, seed, () => true, { memory, session, distant: true })
+          if (seen._tag !== 'Stopped') return
+          pending = { interrupt: 'flee', observation: seen.observation }
+        }
         const { interrupt, observation } = pending
         pending = undefined
         options.note?.({ type: 'shelter-interrupt', interrupt, tick: observation.tick })

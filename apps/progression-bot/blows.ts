@@ -3,7 +3,7 @@ import { PlayerServiceSnapshotSchema, type ReplicatedOwnerUnknown } from '@nerim
 import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { Effect, Schema } from 'effect'
 import { ExplorationDistance } from '../../src/autopilot/explore.js'
-import { observeDistant } from '../../src/autopilot/observation.js'
+import { observeDistant, type AutopilotObservation } from '../../src/autopilot/observation.js'
 import { HOSTILE_KINDS } from '../../src/domain/entities/mob-frame.js'
 import { ValidatedStatusEffectStateSchema } from '../../src/domain/status-effect.js'
 import type { HeadlessRuntime } from '../../src/headless/runtime.js'
@@ -19,15 +19,18 @@ const HEALED = 1
 const SHOT_DISTANCE = ExplorationDistance(16)
 
 /** The mobs of these kinds the player can see within a distance. */
-export const mobsInSight = (runtime: Pick<HeadlessRuntime, 'coordinator'>, stores: ChunkStoreRegistryApi, kinds: ReadonlyArray<EntityKind>, within: ExplorationDistance): Effect.Effect<ReadonlyArray<EntityId>, Schema.SchemaError | ReplicatedOwnerUnknown> => Effect.gen(function* () {
+export const mobPositionsInSight = (runtime: Pick<HeadlessRuntime, 'coordinator'>, stores: ChunkStoreRegistryApi, kinds: ReadonlyArray<EntityKind>, within: ExplorationDistance): Effect.Effect<AutopilotObservation['entities'], Schema.SchemaError | ReplicatedOwnerUnknown> => Effect.gen(function* () {
   const { pose } = (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)).state
   const feet = pose.feetPosition
   const near = (yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)).state.entities
     .filter(({ kind, dimension, feetPosition: at }) => kinds.includes(kind) && dimension === feet.dimension && Math.hypot(at.x - feet.x, at.z - feet.z) <= within)
   if (near.length === 0) return []
   const entities = yield* Effect.forEach(near, ({ id, kind, dimension, feetPosition }) => Effect.map(Schema.decodeUnknownEffect(WorldPositionSchema)({ ...feetPosition, dimension }), (position) => ({ id, kind, position })))
-  return (yield* observeDistant({ pose, entities, getBlock: stores.forDimension(feet.dimension).getBlock, blocks: [] })).entities.map(({ id }) => id)
+  return (yield* observeDistant({ pose, entities, getBlock: stores.forDimension(feet.dimension).getBlock, blocks: [] })).entities
 })
+
+export const mobsInSight = (runtime: Pick<HeadlessRuntime, 'coordinator'>, stores: ChunkStoreRegistryApi, kinds: ReadonlyArray<EntityKind>, within: ExplorationDistance): Effect.Effect<ReadonlyArray<EntityId>, Schema.SchemaError | ReplicatedOwnerUnknown> =>
+  Effect.map(mobPositionsInSight(runtime, stores, kinds, within), (entities) => entities.map(({ id }) => id))
 
 const healthOf = (runtime: Pick<HeadlessRuntime, 'state'>): Effect.Effect<number> =>
   runtime.state.survivalHunger.snapshot.pipe(Effect.map(({ vitals }): number => vitals.healthPoints), Effect.orElseSucceed(() => 0))

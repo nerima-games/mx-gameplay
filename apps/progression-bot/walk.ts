@@ -1,16 +1,18 @@
-import { BlockAxis, blockPosition, blockTypeOfId, type BlockId, type BlockPosition, type BlockPositionKey, EntityId, EntityKind, SimulationTick } from '@nerima-games/mc-kernel'
+import { BlockAxis, blockPosition, blockTypeOfId, type BlockId, type BlockPosition, type BlockPositionKey, EntityId, SimulationTick } from '@nerima-games/mc-kernel'
 import { PlayerServiceSnapshotSchema } from '@nerima-games/mc-sim'
 import type { ChunkStoreRegistryApi } from '@nerima-games/mc-worldgen'
 import { Effect, Result } from 'effect'
 import { EAT_HUNGER } from '../../src/autopilot/chores.js'
-import { ExplorationDistance } from '../../src/autopilot/explore.js'
 import type { AutopilotIntent, AutopilotOutcome } from '../../src/autopilot/intent.js'
 import { nextStep, seeFooting } from '../../src/autopilot/navigate.js'
 import { PLAYER_HALF_WIDTH } from '../../src/domain/interactions/place-block.js'
 import type { HeadlessRuntime } from '../../src/headless/runtime.js'
 import { requestDroppedItemPickup } from '../../src/stages/registration-core.js'
 import { GAMEPLAY_PLAYER_OWNER_ID } from '../../src/stages/gameplay-owner-registrations.js'
-import { mobsInSight, watchForBlows } from './blows.js'
+import { watchForBlows } from './blows.js'
+import { walkLoop } from './walk-loop.js'
+
+export { CREEPER_DISTANCE } from './walk-loop.js'
 
 const ARRIVAL_DISTANCE = 0.35
 /** Within this of the middle of a one block hole, the 0.6 wide body rests on no neighbour. */
@@ -24,12 +26,6 @@ const NETHER_PITCH = -Math.PI / 3
 /** Extra ticks to finish a fall that is under way when the walk's ticks run out. */
 const LANDING_TICK_LIMIT = 200
 
-/** A creeper is kept further off than it can light its fuse from, however healthy the player. */
-export const CREEPER_DISTANCE: ExplorationDistance = ExplorationDistance(8)
-/** In this time a creeper and a walker come less than two blocks nearer each other. */
-const LOOKOUT_TICKS = 5
-const CREEPERS = [EntityKind('creeper')]
-
 export type WalkTimeoutReason = 'creeper' | 'damage' | 'walk-limit' | 'landing-limit'
 
 /** Walk to the destination one seen cell at a time, and report completion only once standing or swimming there. */
@@ -39,11 +35,9 @@ const approach = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, inten
   const { destination } = intent
   const goal = { x: Math.floor(destination.x), z: Math.floor(destination.z) }
   let target: BlockPosition | undefined
-  let company: ReadonlyArray<EntityId> | undefined
   const struck = yield* watchForBlows(runtime, stores)
   let hurt = false
-  let timeoutReason: WalkTimeoutReason = 'landing-limit'
-  for (let tick = 0; tick < WALK_TICK_LIMIT + LANDING_TICK_LIMIT; tick += 1) {
+  const walkedResult = yield* Effect.result(walkLoop(runtime, stores, WALK_TICK_LIMIT + LANDING_TICK_LIMIT, (tick): Effect.Effect<AutopilotOutcome | undefined> => Effect.gen(function* () {
     const frame = yield* runtime.observe
     const before = frame.pose.feetPosition
     const player = yield* Effect.result(runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema))
@@ -56,22 +50,12 @@ const approach = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, inten
     // Over a hole it is to go down, the body still rests on a neighbour, and at full speed it would cross.
     const below = yield* store.getBlock(blockPosition(BlockAxis(goal.x), BlockAxis(here.y - 1), BlockAxis(goal.z)))
     const dropping = Math.floor(destination.y) < here.y && below._tag === 'Block' && below.block === 0
-    if (!dropping && supported && Math.hypot(destination.x - before.x, destination.z - before.z) < ARRIVAL_DISTANCE) return { _tag: 'Completed' }
-    if (supported && tick % LOOKOUT_TICKS === 0) {
-      const creepers = yield* Effect.result(mobsInSight(runtime, stores, CREEPERS, CREEPER_DISTANCE))
-      if (Result.isFailure(creepers)) return { _tag: 'Failed', reason: 'Unavailable', cause: creepers.failure }
-      const met = company ?? creepers.success
-      company = met
-      // One that has come near since the walk began is to be seen to first.
-      if (creepers.success.some((id) => !met.includes(id))) {
-        onTimeout?.('creeper')
-        return { _tag: 'TimedOut' }
-      }
-    }
+    const arrived = !dropping && supported && Math.hypot(destination.x - before.x, destination.z - before.z) < ARRIVAL_DISTANCE
+    if (arrived) return { _tag: 'Completed' }
     // Stopping in mid-air would leave the next walk with no cell to steer the fall into.
     if (supported && (hurt || tick >= WALK_TICK_LIMIT)) {
-      timeoutReason = hurt ? 'damage' : 'walk-limit'
-      break
+      onTimeout?.(hurt ? 'damage' : 'walk-limit')
+      return { _tag: 'TimedOut' }
     }
 
     const reached = target !== undefined && supported && here.y === target.y && Math.hypot(target.x + 0.5 - before.x, target.z + 0.5 - before.z) < ARRIVAL_DISTANCE
@@ -118,8 +102,11 @@ const approach = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, inten
       const activity = yield* Effect.result(runtime.state.survivalHunger.submit({ _tag: sprint ? 'sprint' : 'walk', distance }))
       if (Result.isFailure(activity)) return { _tag: 'Failed', reason: 'Unavailable', cause: activity.failure }
     }
-  }
-  onTimeout?.(timeoutReason)
+    return undefined
+  })))
+  if (Result.isFailure(walkedResult)) return { _tag: 'Failed', reason: 'Unavailable', cause: walkedResult.failure }
+  if (walkedResult.success._tag === 'Done') return walkedResult.success.value
+  onTimeout?.(walkedResult.success._tag === 'Creeper' ? 'creeper' : 'landing-limit')
   return { _tag: 'TimedOut' }
 })
 

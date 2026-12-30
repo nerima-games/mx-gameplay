@@ -2,6 +2,7 @@ import { BlockAxis, blockPosition, blockTypeOfId, resolvedBlockOfId, type Placea
 import { PlayerServiceSnapshotSchema, PlayerStorageSnapshotSchema, isNight, type StorageLocation } from '@nerima-games/mc-sim'
 import type { ChunkStoreApi } from '@nerima-games/mc-worldgen'
 import { Effect, Option, Result } from 'effect'
+import { walkLoop } from '../../apps/progression-bot/walk-loop.js'
 import { observeForAutopilot } from '../../src/autopilot/observation.js'
 import { EYE_LEVEL_OFFSET } from '../../src/domain/in-memory-player.js'
 import { selectHeadless } from '../../src/headless/inventory-move.js'
@@ -153,10 +154,25 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
     return current
   })
   const storage = Effect.map(runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema), (snapshot) => snapshot.state)
+  const stores = { forDimension: () => store }
+
+  const walk = (limit: number, next: (tick: number) => Effect.Effect<boolean | undefined, unknown>, exhausted: boolean) => Effect.gen(function* () {
+    const result = yield* walkLoop(runtime, stores, limit, next, () => onTick !== undefined && interruptions < maxInterruptions)
+    if (result._tag === 'Creeper') {
+      interrupted = true
+      interruptions += 1
+      const feet = feetCell((yield* runtime.observe).pose.feetPosition)
+      const surface = shafts.get(columnKey(feet))
+      if (surface !== undefined && feet.y < surface) climbingSurface = surface
+      return false
+    }
+    return result._tag === 'Done' ? result.value : exhausted
+  })
 
   const walkTo = (stand: Cell) => Effect.gen(function* () {
     let current = yield* runtime.observe
-    for (let tick = 0; tick <= WALK_TICK_LIMIT && abandoned === undefined && !interrupted; tick += 1) {
+    return yield* walk(WALK_TICK_LIMIT + 1, (tick) => Effect.gen(function* () {
+      if (abandoned !== undefined || interrupted) return false
       const { x, y, z } = current.pose.feetPosition
       const dx = stand.x + 0.5 - x, dz = stand.z + 0.5 - z
       const distance = Math.hypot(dx, dz)
@@ -165,7 +181,7 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
         // Momentum would carry the player's edge onto the next column, which then holds them up.
         if (speed < 0.1) return true
         current = yield* step(idle, 'move')
-        continue
+        return undefined
       }
       const blocked = tick > 0 && speed < 0.1
       current = yield* step({
@@ -174,8 +190,8 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
         jump: current.grounded && (stand.y > y + 0.5 || blocked),
         viewpoint: { yawRadians: Math.atan2(-dx, -dz), pitchRadians: 0 },
       }, 'move')
-    }
-    return false
+      return undefined
+    }), false)
   })
 
   const pickaxe = Effect.gen(function* () {
@@ -288,15 +304,16 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
   /** Walk to a viewpoint, stopping as soon as a column worth trying comes into sight. False when stopped that way. */
   const walkTowards = (x: number, z: number) => Effect.gen(function* () {
     let current = yield* runtime.observe
-    for (let tick = 0; tick < WALK_TICK_LIMIT && abandoned === undefined && !interrupted; tick += 1) {
+    return yield* walk(WALK_TICK_LIMIT, (tick) => Effect.gen(function* () {
+      if (abandoned !== undefined || interrupted) return false
       const dx = x - current.pose.feetPosition.x, dz = z - current.pose.feetPosition.z
-      if (Math.hypot(dx, dz) < 1) break
+      if (Math.hypot(dx, dz) < 1) return true
       // Flat ground is only visible a couple of blocks out, so looking on arrival alone would miss most of it.
       if (tick % 3 === 2 && chooseColumn(seen, fluids, yield* look, ruledOut, shafts) !== undefined) return false
       const blocked = tick > 0 && Math.hypot(current.velocity.x, current.velocity.z) < 0.1
       current = yield* step({ ...idle, movement: { forward: 1, strafe: 0 }, jump: current.grounded && blocked, viewpoint: { yawRadians: Math.atan2(-dx, -dz), pitchRadians: 0 } }, 'move')
-    }
-    return !interrupted
+      return undefined
+    }), true)
   })
 
   const start = (yield* runtime.observe).pose.feetPosition
