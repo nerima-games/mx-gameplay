@@ -6,7 +6,7 @@ import { makeInMemoryWorld } from '../src/domain/in-memory-world.js'
 import { hostileMobSnapshot, type MobBehaviour } from '../src/domain/entities/mob-frame.js'
 import { ZOMBIE_KIND } from '../src/domain/mob/hostile-combat.js'
 import { GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema } from '../src/stages/gameplay-owner-registrations.js'
-import { makeHeadlessRuntime, type HeadlessRuntime } from '../src/headless/runtime.js'
+import { makeHeadlessRuntime, type HeadlessInput, type HeadlessRuntime } from '../src/headless/runtime.js'
 import { constructShelter, isShelterSealed } from '../scripts/balance/shelter.js'
 import { emptySlots } from './support/inventory-service-double.js'
 
@@ -14,10 +14,10 @@ const block = (name: 'dirt' | 'stone' | 'cobblestone' | 'water') => Option.getOr
 const stack = (item: 'stone_pickaxe' | 'cobblestone', count: number) => Result.getOrThrow(itemStack(item, StackCount(count)))
 const kit = emptySlots().map((slot, index) => index === 0 ? stack('stone_pickaxe', 1) : index === 1 ? stack('cobblestone', 8) : slot)
 
-type Terrain = Readonly<{ fill: 'dirt' | 'stone'; from?: number; size?: 'chunk' | 'platform' | 'field'; inventory?: typeof kit; ticks?: number; edits?: ReadonlyArray<readonly [string, BlockId | undefined]> }>
+type Terrain = Readonly<{ fill: 'dirt' | 'stone'; from?: number; size?: 'chunk' | 'platform' | 'field'; inventory?: typeof kit; ticks?: number; spawn?: readonly [number, number, number]; edits?: ReadonlyArray<readonly [string, BlockId | undefined]> }>
 
 /** Flat ground with its surface at y 63. A platform is the single column under the player and its walls. */
-const open = ({ fill, from = 59, size = 'chunk', inventory, ticks, edits = [] }: Terrain) => Effect.gen(function* () {
+const open = ({ fill, from = 59, size = 'chunk', inventory, ticks, spawn = [8.5, 64, 8.5], edits = [] }: Terrain) => Effect.gen(function* () {
   const blocks = new Map<string, BlockId>()
   const [low, high] = size === 'chunk' ? [0, 15] : size === 'platform' ? [7, 9] : [-32, 47]
   for (let x = low; x <= high; x += 1) for (let z = low; z <= high; z += 1) for (let y = from; y <= 63; y += 1) blocks.set(`${x},${y},${z}`, block(fill))
@@ -25,7 +25,7 @@ const open = ({ fill, from = 59, size = 'chunk', inventory, ticks, edits = [] }:
     if (value === undefined) blocks.delete(key)
     else blocks.set(key, value)
   }
-  const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: size === 'field' ? [-2, -1, 0, 1, 2].flatMap((x) => [-2, -1, 0, 1, 2].map((z) => `${x},${z}`)) : ['0,0'] }, spawnPose: { feetPosition: position(PositionAxis(8.5), PositionAxis(64), PositionAxis(8.5)), yawRadians: 0, pitchRadians: 0 }, ...(inventory === undefined ? {} : { inventory }) })
+  const world = yield* makeInMemoryWorld<MobBehaviour>({ world: { blocks, loaded: size === 'field' ? [-2, -1, 0, 1, 2].flatMap((x) => [-2, -1, 0, 1, 2].map((z) => `${x},${z}`)) : ['0,0'] }, spawnPose: { feetPosition: position(PositionAxis(spawn[0]), PositionAxis(spawn[1]), PositionAxis(spawn[2])), yawRadians: 0, pitchRadians: 0 }, ...(inventory === undefined ? {} : { inventory }) })
   if (ticks !== undefined) yield* world.time.restore({ ticks, dayLengthTicks: 24000 })
   const runtime = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => world.chunkStore })
   return { world, runtime, store: world.chunkStore }
@@ -40,6 +40,52 @@ const blockAt = (store: Effect.Success<ReturnType<typeof open>>['store'], x: num
   store.getBlock(blockPosition(BlockAxis(x), BlockAxis(y), BlockAxis(z))),
   (reading) => reading._tag === 'Block' ? reading.block : undefined,
 )
+
+const shallowWater = (lastX: number) => Array.from({ length: lastX + 33 }, (_, i) => i - 32).flatMap((x) => Array.from({ length: 80 }, (_, i) => [`${x},63,${i - 32}`, block('water')] as const))
+
+it.effect('swims towards dry ground before digging a sealed shelter', () => Effect.gen(function* () {
+  const water = shallowWater(9)
+  const { runtime: real, store } = yield* open({ fill: 'dirt', size: 'field', inventory: kit, spawn: [8.95, 63.9, 8.5], edits: water })
+  const inputs: HeadlessInput[] = []
+  const tick: HeadlessRuntime['tick'] = (input) => { inputs.push(input); return real.tick(input) }
+  const runtime: HeadlessRuntime = Object.create(real, { tick: { value: tick } })
+  const result = yield* constructShelter(runtime, store)
+  expect(inputs[0]?.viewpoint?.yawRadians).toBeCloseTo(-Math.PI / 2)
+  expect(inputs[0]?.jump).toBe(true)
+  expect(result.status, result.reason).toBe('closed')
+  if (result.status !== 'closed') return
+  expect(result.position.x).toBeGreaterThanOrEqual(10)
+  expect(yield* isShelterSealed(store, result.position)).toBe(true)
+}))
+
+it.effect('does not dig while no dry shore is reachable', () => Effect.gen(function* () {
+  const { runtime, store } = yield* open({ fill: 'dirt', size: 'field', inventory: kit, spawn: [8.95, 63.9, 8.5], edits: shallowWater(47) })
+  const result = yield* constructShelter(runtime, store, { finishAfterDusk: true })
+  expect(result.status).toBe('unmeasurable')
+  expect(result.columns).toHaveLength(0)
+  expect(result.operations.some((entry) => entry.intent === 'mine')).toBe(false)
+  expect(result.operations.length).toBeLessThanOrEqual(128 * 101)
+}))
+
+it.effect('rechecks the water after an interruption moves the player', () => Effect.gen(function* () {
+  const { runtime: real, store } = yield* open({ fill: 'dirt', size: 'field', inventory: kit, spawn: [8.95, 63.9, 8.5], edits: shallowWater(9) })
+  const after: HeadlessInput[] = []
+  let interruptions = 0
+  const tick: HeadlessRuntime['tick'] = (input) => { if (interruptions > 0) after.push(input); return real.tick(input) }
+  const runtime: HeadlessRuntime = Object.create(real, { tick: { value: tick } })
+  const result = yield* constructShelter(runtime, store, {
+    onTick: () => Effect.succeed(interruptions === 0),
+    onInterrupt: () => Effect.gen(function* () {
+      interruptions += 1
+      for (let tick = 0; tick < 4; tick += 1) yield* real.tick({ movement: { forward: 1, strafe: 0 }, jump: true, sneak: false, sprint: false, viewpoint: { yawRadians: Math.PI / 2, pitchRadians: 0 } })
+    }),
+  })
+  expect(interruptions).toBe(1)
+  expect(after[0]?.viewpoint?.yawRadians).toBeCloseTo(-Math.PI / 2, 1)
+  expect(after[0]?.jump).toBe(true)
+  expect(result.status, result.reason).toBe('closed')
+  if (result.status === 'closed') expect(yield* isShelterSealed(store, result.position)).toBe(true)
+}))
 
 it.effect('interrupts shelter movement when an already visible creeper gets closer', () => Effect.gen(function* () {
   const every = (from: number, to: number) => Array.from({ length: Math.floor((to - from) / 3) + 1 }, (_, index) => from + index * 3)
