@@ -58,6 +58,32 @@ it.effect('interrupts shelter movement when an already visible creeper gets clos
   expect(interruptions).toBeGreaterThan(0)
 }))
 
+it.effect.each(['no hook', 'interruption limit'] as const)('continues shelter movement without creeper lookout after %s', (mode) => Effect.gen(function* () {
+  const every = (from: number, to: number) => Array.from({ length: Math.floor((to - from) / 3) + 1 }, (_, index) => from + index * 3)
+  const wet = every(-30, 18).flatMap((x) => every(-30, 45).map((z) => [`${x},61,${z}`, block('water')] as const))
+  const { world, store } = yield* open({ fill: 'stone', size: 'field', inventory: kit, edits: wet })
+  yield* world.entities.spawn({ kind: EntityKind('creeper'), feetPosition: position(PositionAxis(15.5), PositionAxis(64), PositionAxis(8.5)), healthPoints: EntityHealthPoints(20), behaviour: hostileMobSnapshot(undefined) })
+  const real = yield* makeHeadlessRuntime(world, RandomSeed(42), { forDimension: () => store })
+  const done = yield* Deferred.make<void>()
+  let interruptions = 0
+  let rosterReads = 0
+  const snapshot = (...args: Parameters<typeof real.coordinator.snapshot>) => {
+    if (args[0] === GAMEPLAY_ENTITIES_OWNER_ID) rosterReads += 1
+    return real.coordinator.snapshot(...args)
+  }
+  const coordinator = Object.create(real.coordinator, { snapshot: { value: snapshot } })
+  const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
+    yield* real.tick(input)
+    if ((yield* real.observe).pose.feetPosition.x > 10.5) yield* Deferred.succeed(done, undefined)
+  })
+  const runtime: HeadlessRuntime = Object.create(real, { coordinator: { value: coordinator }, tick: { value: tick, enumerable: true } })
+  const options = mode === 'no hook' ? {} : { maxInterruptions: 1, onTick: () => Effect.sync(() => interruptions === 0), onInterrupt: () => Effect.sync(() => { interruptions += 1; rosterReads = 0 }) }
+  const result = yield* Effect.raceFirst(Effect.map(constructShelter(runtime, store, options), () => 'ended' as const), Effect.map(Deferred.await(done), () => 'continued' as const))
+  expect(result).toBe('continued')
+  expect(interruptions).toBe(mode === 'no hook' ? 0 : 1)
+  expect(rosterReads).toBe(0)
+}))
+
 it.effect('builds a closed shelter by mining and placing owned blocks', () => Effect.gen(function* () {
   const { store, result } = yield* build({ fill: 'dirt' })
   expect(result.status, result.reason).toBe('closed')

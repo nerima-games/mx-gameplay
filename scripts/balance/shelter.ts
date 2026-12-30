@@ -157,16 +157,13 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
   const stores = { forDimension: () => store }
 
   const walk = (limit: number, next: (tick: number) => Effect.Effect<boolean | undefined, unknown>, exhausted: boolean) => Effect.gen(function* () {
-    const result = yield* walkLoop(runtime, stores, limit, next)
+    const result = yield* walkLoop(runtime, stores, limit, next, () => onTick !== undefined && interruptions < maxInterruptions)
     if (result._tag === 'Creeper') {
-      if (interruptions >= maxInterruptions) abandoned = 'creeper blocks shelter movement'
-      else {
-        interrupted = true
-        interruptions += 1
-        const feet = feetCell((yield* runtime.observe).pose.feetPosition)
-        const surface = shafts.get(columnKey(feet))
-        if (surface !== undefined && feet.y < surface) climbingSurface = surface
-      }
+      interrupted = true
+      interruptions += 1
+      const feet = feetCell((yield* runtime.observe).pose.feetPosition)
+      const surface = shafts.get(columnKey(feet))
+      if (surface !== undefined && feet.y < surface) climbingSurface = surface
       return false
     }
     return result._tag === 'Done' ? result.value : exhausted
