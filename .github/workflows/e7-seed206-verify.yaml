@@ -1,7 +1,7 @@
 name: e7 seed 206 verification
 on:
   push:
-    branches: [takeokunn-e7-dry-footing-verify]
+    branches: [takeokunn-e7-shelter-cause]
 permissions:
   contents: read
   packages: read
@@ -25,6 +25,8 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Measure
+        env:
+          E7_SEARCH_DIAGNOSTICS: '1'
         run: |
           mkdir -p traces
           set +e

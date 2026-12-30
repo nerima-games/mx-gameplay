@@ -15,6 +15,10 @@ import { takeMined } from './take-mined.js'
 
 type Cell = Readonly<{ x: number; y: number; z: number }>
 
+const traceSearch = (event: string, details: Readonly<Record<string, unknown>>): void => {
+  if (process.env['E7_SEARCH_DIAGNOSTICS'] === '1') process.stdout.write(`${JSON.stringify({ type: 'e7-search', event, ...details })}\n`)
+}
+
 const MAX_ATTEMPTS = 3
 /** Walks to a column or to a new viewpoint before the search gives up. */
 const MAX_APPROACHES = 128
@@ -51,7 +55,9 @@ const dryFooting = (store: ChunkStoreApi, { x, y, z }: Cell) => Effect.gen(funct
   const floor = yield* readCell(store, x, y - 1, z)
   const feet = yield* readCell(store, x, y, z)
   const head = yield* readCell(store, x, y + 1, z)
-  return isFull(floor) && feet === 'open' && head === 'open'
+  const accepted = isFull(floor) && feet === 'open' && head === 'open'
+  traceSearch('footing', { stand: { x, y, z }, floor, feet, head, accepted })
+  return accepted
 })
 const inWater = (store: ChunkStoreApi, feet: Cell) => Effect.map(store.getBlock(blockPosition(BlockAxis(Math.floor(feet.x)), BlockAxis(Math.floor(feet.y + 0.001)), BlockAxis(Math.floor(feet.z)))), (reading) => reading._tag === 'Block' && Result.getOrUndefined(blockTypeOfId(reading.block)) === 'water')
 
@@ -166,8 +172,12 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
   const storage = Effect.map(runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema), (snapshot) => snapshot.state)
   const stores = { forDimension: () => store }
 
-  const walk = (limit: number, next: (tick: number) => Effect.Effect<boolean | undefined, unknown>, exhausted: boolean) => Effect.gen(function* () {
+  const walk = (target: Readonly<{ x: number; y?: number; z: number }>, limit: number, next: (tick: number) => Effect.Effect<boolean | undefined, unknown>, exhausted: boolean) => Effect.gen(function* () {
     const result = yield* walkLoop(runtime, stores, limit, next, () => onTick !== undefined && interruptions < maxInterruptions)
+    if (process.env['E7_SEARCH_DIAGNOSTICS'] === '1') {
+      const frame = yield* runtime.observe
+      traceSearch('walk-end', { tick: frame.tick, position: frame.pose.feetPosition, grounded: frame.grounded, velocity: frame.velocity, target, limit, result, interrupted: interrupted || result._tag === 'Creeper', abandoned })
+    }
     if (result._tag === 'Creeper') {
       interrupted = true
       interruptions += 1
@@ -181,7 +191,7 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
 
   const walkTo = (stand: Cell) => Effect.gen(function* () {
     let current = yield* runtime.observe
-    return yield* walk(WALK_TICK_LIMIT + 1, (tick) => Effect.gen(function* () {
+    return yield* walk(stand, WALK_TICK_LIMIT + 1, (tick) => Effect.gen(function* () {
       if (abandoned !== undefined || interrupted) return false
       const { x, y, z } = current.pose.feetPosition
       const dx = stand.x + 0.5 - x, dz = stand.z + 0.5 - z
@@ -194,12 +204,15 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
         return undefined
       }
       const blocked = tick > 0 && speed < 0.1
-      current = yield* step({
+      const swimming = yield* inWater(store, current.pose.feetPosition)
+      const input = {
         ...idle,
         movement: { forward: Math.min(1, distance / WALK_BLOCKS_PER_TICK), strafe: 0 },
-        jump: (yield* inWater(store, current.pose.feetPosition)) || (current.grounded && (stand.y > y + 0.5 || blocked)),
+        jump: swimming || (current.grounded && (stand.y > y + 0.5 || blocked)),
         viewpoint: { yawRadians: Math.atan2(-dx, -dz), pitchRadians: 0 },
-      }, 'move')
+      }
+      if (tick === 0) traceSearch('walk-input', { tick: current.tick, target: stand, swimming, input })
+      current = yield* step(input, 'move')
       return undefined
     }), false)
   })
@@ -314,29 +327,38 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
   /** Walk to a viewpoint, stopping as soon as a column worth trying comes into sight. False when stopped that way. */
   const walkTowards = (x: number, z: number) => Effect.gen(function* () {
     let current = yield* runtime.observe
-    return yield* walk(WALK_TICK_LIMIT, (tick) => Effect.gen(function* () {
+    return yield* walk({ x, z }, WALK_TICK_LIMIT, (tick) => Effect.gen(function* () {
       if (abandoned !== undefined || interrupted) return false
       const dx = x - current.pose.feetPosition.x, dz = z - current.pose.feetPosition.z
       if (Math.hypot(dx, dz) < 1) return true
       // Flat ground is only visible a couple of blocks out, so looking on arrival alone would miss most of it.
       if (tick % 3 === 2 && (yield* chooseColumn(store, seen, fluids, yield* look, ruledOut, shafts)) !== undefined) return false
       const blocked = tick > 0 && Math.hypot(current.velocity.x, current.velocity.z) < 0.1
-      current = yield* step({ ...idle, movement: { forward: 1, strafe: 0 }, jump: (yield* inWater(store, current.pose.feetPosition)) || (current.grounded && blocked), viewpoint: { yawRadians: Math.atan2(-dx, -dz), pitchRadians: 0 } }, 'move')
+      const swimming = yield* inWater(store, current.pose.feetPosition)
+      const input = { ...idle, movement: { forward: 1, strafe: 0 }, jump: swimming || (current.grounded && blocked), viewpoint: { yawRadians: Math.atan2(-dx, -dz), pitchRadians: 0 } }
+      if (tick === 0) traceSearch('walk-input', { tick: current.tick, target: { x, z }, swimming, input })
+      current = yield* step(input, 'move')
       return undefined
     }), true)
   })
 
-  const start = (yield* runtime.observe).pose.feetPosition
+  const startFrame = yield* runtime.observe
+  const start = startFrame.pose.feetPosition
+  traceSearch('start', { tick: startFrame.tick, position: start, grounded: startFrame.grounded, velocity: startFrame.velocity })
   const viewpoints = VIEWPOINTS.map((offset) => ({ x: start.x + offset.x, z: start.z + offset.z }))
   const reasons: string[] = []
-  for (let approach = 0; approach < MAX_APPROACHES && columns.length < MAX_ATTEMPTS && abandoned === undefined; approach += 1) {
+  let approach = 0
+  for (; approach < MAX_APPROACHES && columns.length < MAX_ATTEMPTS && abandoned === undefined; approach += 1) {
     if (interrupted) {
       interrupted = false
       if (onInterrupt !== undefined) yield* onInterrupt()
       yield* climbOut
       if (interrupted || abandoned !== undefined) { approach -= 1; continue }
     }
-    const stand = yield* chooseColumn(store, seen, fluids, yield* look, ruledOut, shafts)
+    const feet = yield* look
+    traceSearch('approach', { approach, feet, seenCount: seen.size, ruledOutCount: ruledOut.size, fluidsCount: fluids.size, viewpointsRemaining: viewpoints.length })
+    const stand = yield* chooseColumn(store, seen, fluids, feet, ruledOut, shafts)
+    traceSearch('selected', { approach, stand: stand ?? null })
     if (stand === undefined) {
       const viewpoint = viewpoints[0]
       if (viewpoint === undefined) break
@@ -353,7 +375,9 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
     ruledOut.set(columnKey(stand), stand)
     if (!reached || abandoned !== undefined || !(yield* dryFooting(store, stand)) || !(yield* isDiggable(store, stand, fluids))) continue
     columns.push(stand)
+    traceSearch('dig', { approach, stand })
     const result = yield* attempt(stand)
+    traceSearch('attempt', { approach, stand, result, abandoned, interrupted })
     if (interrupted) {
       columns.pop()
       approach -= 1
@@ -362,6 +386,10 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
     if (typeof result !== 'string' && abandoned === undefined) return { status: 'closed' as const, reason: '', operations, columns, position: result }
     if (typeof result === 'string') reasons.push(result)
     if (columns.length < MAX_ATTEMPTS) yield* climbOut
+  }
+  if (process.env['E7_SEARCH_DIAGNOSTICS'] === '1') {
+    const frame = yield* runtime.observe
+    traceSearch('end', { tick: frame.tick, position: frame.pose.feetPosition, approach, columns, viewpointsRemaining: viewpoints.length, interruptions, reasons, abandoned })
   }
   if (columns.length < MAX_ATTEMPTS) reasons.push('no suitable shelter column')
   return { status: 'unmeasurable' as const, reason: abandoned ?? reasons.join('; '), operations, columns }
