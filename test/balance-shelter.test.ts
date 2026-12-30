@@ -77,7 +77,7 @@ it.effect('rechecks the water after an interruption moves the player', () => Eff
     onTick: () => Effect.succeed(interruptions === 0),
     onInterrupt: () => Effect.gen(function* () {
       interruptions += 1
-      for (let tick = 0; tick < 4; tick += 1) yield* real.tick({ movement: { forward: 1, strafe: 0 }, jump: true, sneak: false, sprint: false, viewpoint: { yawRadians: Math.PI / 2, pitchRadians: 0 } })
+      for (let step = 0; step < 4; step += 1) yield* real.tick({ movement: { forward: 1, strafe: 0 }, jump: true, sneak: false, sprint: false, viewpoint: { yawRadians: Math.PI / 2, pitchRadians: 0 } })
     }),
   })
   expect(interruptions).toBe(1)
