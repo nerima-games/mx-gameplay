@@ -68,10 +68,19 @@ export const reportRun = (
     }
   }
   const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
-    if ((yield* runtime.observe).tick >= maxTicks) return yield* Effect.die(new RunCut('TickLimit'))
+    const before = yield* runtime.observe
+    if (before.tick >= maxTicks) return yield* Effect.die(new RunCut('TickLimit'))
+    const tracing = before.tick >= 35000 && before.tick < 40000
+    const count = tracing ? (yield* Ref.get(runtime.state.playerDamages)).length : 0
     yield* runtime.tick(input)
-    report(yield* Ref.get(runtime.state.goalProgress), (yield* runtime.observe).tick)
-    if ((yield* runtime.state.survivalHunger.snapshot).vitals.healthPoints <= 0) return yield* Effect.die(new RunCut('Died'))
+    const frame = yield* runtime.observe
+    report(yield* Ref.get(runtime.state.goalProgress), frame.tick)
+    const vitals = (yield* runtime.state.survivalHunger.snapshot).vitals
+    if (tracing) {
+      write({ type: 'diagnostic-tick', tick: frame.tick, input, position: frame.pose.feetPosition, health: vitals.healthPoints,
+        food: vitals.hungerPoints, fatalCause: vitals.lastDamageCause, damage: (yield* Ref.get(runtime.state.playerDamages)).slice(count) })
+    }
+    if (vitals.healthPoints <= 0) return yield* Effect.die(new RunCut('Died'))
   })
   // Sleeping waits through ticks of its own, so the bed port has to be rebuilt on the limited tick.
   const bed = makeHeadlessBedPort({ coordinator: runtime.coordinator, stores, time, weather: runtime.state.weather, tick })

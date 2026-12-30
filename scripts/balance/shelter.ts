@@ -164,6 +164,8 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
   const initialDimension = (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)).state.pose.feetPosition.dimension
 
   const step = (input: HeadlessInput, intent: string) => Effect.gen(function* () {
+    const before = yield* runtime.observe
+    if (before.tick >= 35000 && before.tick < 40000) console.log(JSON.stringify({ type: 'diagnostic-shelter-step', tick: before.tick, intent, input, position: before.pose.feetPosition, grounded: before.grounded, interruptions, maxInterruptions }))
     yield* runtime.tick(input)
     if ((yield* drainGameplayEntityStageFaults(runtime.state)).length > 0) abandoned = 'entity stage fault'
     const current = yield* runtime.observe

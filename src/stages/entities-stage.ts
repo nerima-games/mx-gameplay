@@ -1352,10 +1352,12 @@ const resolveMobProjectileImpactsOnce = (
             const absorbed = absorbStatusEffectDamage(projectileStatus, 6 * 2 ** instant.amplifier * intensity * modifiers.damageTakenMultiplier * protection)
             projectileStatus = absorbed.state
             if (absorbed.damage > 0) {
+              const healthBefore = vitals.healthPoints
               vitals = applyVitalsDamage(vitals, {
                 amount: yield* Effect.fromResult(DamageAmount.result(absorbed.damage)),
                 cause: yield* Effect.fromResult(DamageCause.result('generic')),
               })
+              if (vitals.healthPoints < healthBefore) console.log(JSON.stringify({ type: 'diagnostic-potion', source: impact.source, kind: impact.kind, at: impact.hit.point, healthBefore, healthAfter: vitals.healthPoints }))
             }
           }
         } else {
@@ -1419,7 +1421,9 @@ const resolveMobProjectileImpactsOnce = (
       if (absorbed.damage > 0) {
         const amount = yield* Effect.fromResult(DamageAmount.result(absorbed.damage))
         const cause = yield* Effect.fromResult(DamageCause.result(armor.damage.cause))
+        const healthBefore = vitals.healthPoints
         vitals = applyVitalsDamage(vitals, { amount, cause })
+        if (healthBefore > 0 && vitals.healthPoints === 0) console.log(JSON.stringify({ type: 'diagnostic-lethal-projectile', source: impact.source, kind: impact.kind, at: impact.hit.point, amount, cause, healthBefore }))
       }
       const worn: EquipmentWear = yield* Effect.fromResult(
         damageArmorWithUnbreaking({ storage, seed: nextRewardSeed }, armor),
@@ -2689,7 +2693,9 @@ const runMobSimulation = (
           if (absorbed.damage > 0) {
             const amount = yield* Effect.fromResult(DamageAmount.result(absorbed.damage))
             const cause = yield* Effect.fromResult(DamageCause.result(armor.damage.cause))
+            const healthBefore = eventVitals.healthPoints
             eventVitals = applyVitalsDamage(eventVitals, { amount, cause })
+            if (healthBefore > 0 && eventVitals.healthPoints === 0) console.log(JSON.stringify({ type: 'diagnostic-lethal-hostile', tick: damageTick, event, attackKind, amount, cause, healthBefore }))
           }
           const wear = yield* Effect.fromResult(
             damageArmorWithUnbreaking({ storage: eventStorage, seed: eventSeed }, armor),
