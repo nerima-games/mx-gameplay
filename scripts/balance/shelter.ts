@@ -446,6 +446,7 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
       if (progress >= 0.25) { best = route.kind === 'shore' ? distance : best + progress; lastProgress = tick }
       if (tick - lastProgress >= 100) return false
       const clearance = yield* clearAhead(feet, dx, dz)
+      if (clearance === 'blocked' && tick % 100 === 0) process.stdout.write(`landing blocked ${JSON.stringify({ tick, route, feet, swimming: current.swimming })}\n`)
       if (clearance === 'invalid') return false
       if (route.kind === 'shore' && clearance === 'blocked' && feet.y >= bestY + 0.25) { bestY = feet.y; lastProgress = tick }
       const stop = clearance === 'blocked' || (route.kind === 'shore' && distance <= CENTERED && !current.frame.grounded)
@@ -542,6 +543,7 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
       if (wasInWater || landingTicks > previousLandingTicks) viewpoints = makeViewpoints((yield* runtime.observe).pose.feetPosition)
     }
     const stand = yield* chooseColumn(store, seen, fluids, yield* look, ruledOut, shafts)
+    process.stdout.write(`land choice ${JSON.stringify({ approach, stand, position: (yield* runtime.observe).pose.feetPosition })}\n`)
     if (stand === undefined) {
       const viewpoint = viewpoints[0]
       if (viewpoint === undefined) break
@@ -563,6 +565,7 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
     if (actual.kind === 'water') { needsLanding = true; continue }
     const feet = actual.frame.pose.feetPosition
     const centered = Math.hypot(stand.x + 0.5 - feet.x, stand.z + 0.5 - feet.z) <= CENTERED && atHeight(feet.y, stand.y) && actual.frame.grounded && Math.hypot(actual.frame.velocity.x, actual.frame.velocity.z) < 0.1
+    process.stdout.write(`land arrival ${JSON.stringify({ stand, reached, centered, kind: actual.kind, feet })}\n`)
     ruledOut.set(columnKey(stand), stand)
     if (!reached || abandoned !== undefined || actual.kind !== 'land' || !centered || !(yield* isDiggable(store, stand, fluids))) continue
     columns.push(stand)
