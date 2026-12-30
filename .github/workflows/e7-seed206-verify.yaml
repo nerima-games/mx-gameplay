@@ -25,6 +25,8 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Measure
+        env:
+          E7_SEARCH_DIAGNOSTICS: '1'
         run: |
           mkdir -p traces
           set +e

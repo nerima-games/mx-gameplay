@@ -15,6 +15,10 @@ import { takeMined } from './take-mined.js'
 
 type Cell = Readonly<{ x: number; y: number; z: number }>
 
+const traceSearch = (event: string, details: Readonly<Record<string, unknown>>): void => {
+  if (process.env['E7_SEARCH_DIAGNOSTICS'] === '1') process.stdout.write(`${JSON.stringify({ type: 'e7-search', event, ...details })}\n`)
+}
+
 const MAX_ATTEMPTS = 3
 /** Walks to a column or to a new viewpoint before the search gives up. */
 const MAX_APPROACHES = 128
@@ -80,15 +84,17 @@ const isDiggable = (store: ChunkStoreApi, stand: Cell, fluids: Set<string>) => E
   let dry = true
   for (const cell of inspectedCells(stand)) {
     const reading = yield* readCell(store, cell.x, cell.y, cell.z)
+    if (reading === 'fluid' || reading === 'unknown') traceSearch('diggable-rejected', { stand, cell, reading })
     // Remembered, so that neighbouring columns facing the same fluid are not walked to.
     if (reading === 'fluid') fluids.add(cellKey(cell.x, cell.y, cell.z))
     dry &&= reading !== 'fluid' && reading !== 'unknown'
   }
   if (!dry) return false
-  for (let level = y - DEPTH; level < y; level += 1) if ((yield* readCell(store, x, level, z)) !== 'full') return false
-  if (!isFull(yield* readCell(store, x, y - DEPTH - 1, z))) return false
-  for (const [dx, dz] of CORNERS) if (!isFull(yield* readCell(store, x + dx, y - DEPTH, z + dz))) return false
+  for (let level = y - DEPTH; level < y; level += 1) if ((yield* readCell(store, x, level, z)) !== 'full') { traceSearch('diggable-rejected', { stand, predicate: 'shaft-full', level }); return false }
+  if (!isFull(yield* readCell(store, x, y - DEPTH - 1, z))) { traceSearch('diggable-rejected', { stand, predicate: 'floor-full' }); return false }
+  for (const [dx, dz] of CORNERS) if (!isFull(yield* readCell(store, x + dx, y - DEPTH, z + dz))) { traceSearch('diggable-rejected', { stand, predicate: 'corner-full', dx, dz }); return false }
   for (const [dx, dz] of SIDES) if (isFull(yield* readCell(store, x + dx, y - 1, z + dz))) return true
+  traceSearch('diggable-rejected', { stand, predicate: 'side-full' })
   return false
 })
 
@@ -96,13 +102,19 @@ const isDiggable = (store: ChunkStoreApi, stand: Cell, fluids: Set<string>) => E
  * The column to walk to next, chosen from what has been seen: a full block with room to stand on it,
  * no fluid already seen around its shaft, and no earlier shaft in the way.
  */
-const chooseColumn = (seen: ReadonlyMap<string, Reading>, fluids: ReadonlySet<string>, feet: Cell, ruledOut: ReadonlyMap<string, Cell>, shafts: ReadonlyMap<string, number>): Cell | undefined => {
+const chooseColumn = (seen: ReadonlyMap<string, Reading>, fluids: ReadonlySet<string>, feet: Cell, ruledOut: ReadonlyMap<string, Cell>, shafts: ReadonlyMap<string, number>, diagnostic = false): Cell | undefined => {
   const origin = feetCell(feet)
   const covered = (x: number, y: number, z: number) => { const reading = seen.get(cellKey(x, y, z)); return reading === 'full' || reading === 'unbreakable' || reading === 'fluid' }
   const stands: Cell[] = [origin]
   for (const [key, reading] of seen) {
     const [x, y, z] = key.split(',').map(Number) as [number, number, number]
-    if (reading === 'full' && Math.abs(y + 1 - origin.y) <= 2 && !covered(x, y + 1, z) && !covered(x, y + 2, z)) stands.push({ x, y: y + 1, z })
+    if (reading === 'full') {
+      const stand = { x, y: y + 1, z }
+      if (Math.abs(y + 1 - origin.y) > 2) { if (diagnostic) traceSearch('candidate-rejected', { stand, predicate: 'height' }); continue }
+      if (covered(x, y + 1, z)) { if (diagnostic) traceSearch('candidate-rejected', { stand, predicate: 'feet-covered' }); continue }
+      if (covered(x, y + 2, z)) { if (diagnostic) traceSearch('candidate-rejected', { stand, predicate: 'head-covered' }); continue }
+      stands.push(stand)
+    }
   }
   const crossesShaft = (stand: Cell) => {
     const dx = stand.x + 0.5 - feet.x, dz = stand.z + 0.5 - feet.z
@@ -114,7 +126,14 @@ const chooseColumn = (seen: ReadonlyMap<string, Reading>, fluids: ReadonlySet<st
   }
   const crowded = (stand: Cell) => [...ruledOut.values()].some((other) => Math.hypot(other.x - stand.x, other.z - stand.z) < SPACING)
   return stands
-    .filter((stand) => !ruledOut.has(columnKey(stand)) && !inspectedCells(stand).some((cell) => { const key = cellKey(cell.x, cell.y, cell.z); return fluids.has(key) || seen.get(key) === 'fluid' }) && !crossesShaft(stand))
+    .filter((stand) => {
+      if (ruledOut.has(columnKey(stand))) { if (diagnostic) traceSearch('candidate-rejected', { stand, predicate: 'ruled-out' }); return false }
+      const wet = inspectedCells(stand).some((cell) => { const key = cellKey(cell.x, cell.y, cell.z); const found = fluids.has(key) || seen.get(key) === 'fluid'; if (found && diagnostic) traceSearch('candidate-rejected', { stand, predicate: 'known-fluid', cell }); return found })
+      if (wet) return false
+      const crossed = crossesShaft(stand)
+      if (crossed && diagnostic) traceSearch('candidate-rejected', { stand, predicate: 'shaft-crossing' })
+      return !crossed
+    })
     .map((stand) => ({ stand, crowded: crowded(stand), distance: Math.hypot(stand.x + 0.5 - feet.x, stand.z + 0.5 - feet.z) }))
     .sort((a, b) => Number(a.crowded) - Number(b.crowded) || a.distance - b.distance)[0]?.stand
 }
@@ -316,27 +335,42 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
     }), true)
   })
 
-  const start = (yield* runtime.observe).pose.feetPosition
+  const startFrame = yield* runtime.observe
+  const start = startFrame.pose.feetPosition
+  traceSearch('start', { tick: startFrame.tick, position: start, finishAfterDusk, hasOnTick: onTick !== undefined, hasOnInterrupt: onInterrupt !== undefined, maxInterruptions })
   const viewpoints = VIEWPOINTS.map((offset) => ({ x: start.x + offset.x, z: start.z + offset.z }))
   const reasons: string[] = []
-  for (let approach = 0; approach < MAX_APPROACHES && columns.length < MAX_ATTEMPTS && abandoned === undefined; approach += 1) {
+  let approach = 0
+  for (; approach < MAX_APPROACHES && columns.length < MAX_ATTEMPTS && abandoned === undefined; approach += 1) {
     if (interrupted) {
       interrupted = false
-      if (onInterrupt !== undefined) yield* onInterrupt()
+      if (onInterrupt !== undefined) {
+        const before = yield* runtime.observe
+        traceSearch('interrupt-before', { tick: before.tick, position: before.pose.feetPosition, approach, interruptions, columns, shafts: [...shafts], ruledOut: [...ruledOut], fluids: [...fluids], seenCount: seen.size, viewpointsRemaining: viewpoints.length })
+        yield* onInterrupt()
+        const after = yield* runtime.observe
+        traceSearch('interrupt-after', { tick: after.tick, position: after.pose.feetPosition, approach, interruptions, columns, shafts: [...shafts], ruledOut: [...ruledOut], fluids: [...fluids], seenCount: seen.size, viewpointsRemaining: viewpoints.length })
+      }
       yield* climbOut
       if (interrupted || abandoned !== undefined) { approach -= 1; continue }
     }
-    const stand = chooseColumn(seen, fluids, yield* look, ruledOut, shafts)
+    const feet = yield* look
+    traceSearch('approach', { approach, feet, columns: columns.length, seenCount: seen.size, ruledOutCount: ruledOut.size, fluidsCount: fluids.size, viewpointsRemaining: viewpoints.length })
+    const stand = chooseColumn(seen, fluids, feet, ruledOut, shafts, process.env['E7_SEARCH_DIAGNOSTICS'] === '1')
+    traceSearch('selected', { approach, stand: stand ?? null })
     if (stand === undefined) {
       const viewpoint = viewpoints[0]
-      if (viewpoint === undefined) break
-      if (yield* walkTowards(viewpoint.x, viewpoint.z)) viewpoints.shift()
+      if (viewpoint === undefined) { traceSearch('viewpoints-exhausted', { approach }); break }
+      const passed = yield* walkTowards(viewpoint.x, viewpoint.z)
+      traceSearch('viewpoint', { approach, viewpoint, passed, interrupted, abandoned })
+      if (passed) viewpoints.shift()
       if (interrupted) { approach -= 1; continue }
       yield* climbOut
       if (interrupted) approach -= 1
       continue
     }
     const reached = yield* walkTo(stand)
+    traceSearch('walk-to', { approach, stand, reached, interrupted, abandoned })
     if (interrupted) { approach -= 1; continue }
     yield* climbOut
     if (interrupted) { approach -= 1; continue }
@@ -353,6 +387,8 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
     if (typeof result === 'string') reasons.push(result)
     if (columns.length < MAX_ATTEMPTS) yield* climbOut
   }
+  const endFrame = yield* runtime.observe
+  traceSearch('end', { tick: endFrame.tick, position: endFrame.pose.feetPosition, approach, maxApproaches: MAX_APPROACHES, columns, maxAttempts: MAX_ATTEMPTS, abandoned, viewpointsRemaining: viewpoints.length, interruptions, reasons })
   if (columns.length < MAX_ATTEMPTS) reasons.push('no suitable shelter column')
   return { status: 'unmeasurable' as const, reason: abandoned ?? reasons.join('; '), operations, columns }
 })
