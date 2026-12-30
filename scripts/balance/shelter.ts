@@ -194,7 +194,8 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
     for (const { x, y, z } of cells) {
       const target = blockPosition(BlockAxis(x), BlockAxis(y), BlockAxis(z))
       while ((yield* readCell(store, x, y, z)) === 'full') {
-        if (ticks >= DIG_TICK_LIMIT || abandoned !== undefined || interrupted) {
+        if (ticks >= DIG_TICK_LIMIT || abandoned !== undefined) return false
+        if (interrupted) {
           yield* requestBlockMining(runtime.state, null)
           return false
         }
