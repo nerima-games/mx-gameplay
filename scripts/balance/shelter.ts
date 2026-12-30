@@ -54,12 +54,13 @@ const dryFooting = (store: ChunkStoreApi, { x, y, z }: Cell) => Effect.gen(funct
   return isFull(floor) && feet === 'open' && head === 'open'
 })
 const inWater = (store: ChunkStoreApi, feet: Cell) => Effect.map(store.getBlock(blockPosition(BlockAxis(Math.floor(feet.x)), BlockAxis(Math.floor(feet.y + 0.001)), BlockAxis(Math.floor(feet.z)))), (reading) => reading._tag === 'Block' && Result.getOrUndefined(blockTypeOfId(reading.block)) === 'water')
-type Liquid = 'water' | 'hazard' | 'dry' | 'unknown'
+type Liquid = 'water' | 'waterlogged' | 'hazard' | 'dry' | 'unknown'
 const readLiquid = (store: ChunkStoreApi, x: number, y: number, z: number) => Effect.map(store.getBlock(blockPosition(BlockAxis(x), BlockAxis(y), BlockAxis(z))), (reading): Liquid => {
   if (reading._tag !== 'Block') return 'unknown'
   const type = Result.getOrUndefined(blockTypeOfId(reading.block))
   const properties = Result.getOrUndefined(resolvedBlockOfId(reading.block))?.properties
-  if (type === 'water' || properties?.fluid === 'water') return 'water'
+  if (type === 'water') return 'water'
+  if (properties?.fluid === 'water') return 'waterlogged'
   if (type === 'lava' || (properties !== undefined && properties.fluid !== 'none')) return 'hazard'
   return properties === undefined ? 'unknown' : 'dry'
 })
@@ -93,13 +94,13 @@ const inspectedCells = ({ x, y, z }: Cell): ReadonlyArray<Cell> => [
 ]
 
 /** The look down taken on the spot, before digging: no fluid or cavity, and no gap that cannot be filled from inside. */
-const isDiggable = (store: ChunkStoreApi, stand: Cell, fluids: Set<string>) => Effect.gen(function* () {
+const isDiggable = (store: ChunkStoreApi, stand: Cell, fluids?: Set<string>) => Effect.gen(function* () {
   const { x, y, z } = stand
   let dry = true
   for (const cell of inspectedCells(stand)) {
     const reading = yield* readCell(store, cell.x, cell.y, cell.z)
     // Remembered, so that neighbouring columns facing the same fluid are not walked to.
-    if (reading === 'fluid') fluids.add(cellKey(cell.x, cell.y, cell.z))
+    if (reading === 'fluid') fluids?.add(cellKey(cell.x, cell.y, cell.z))
     dry &&= reading !== 'fluid' && reading !== 'unknown'
   }
   if (!dry) return false
@@ -114,7 +115,7 @@ const isDiggable = (store: ChunkStoreApi, stand: Cell, fluids: Set<string>) => E
  * The column to walk to next, chosen from what has been seen: a full block with room to stand on it,
  * no fluid already seen around its shaft, and no earlier shaft in the way.
  */
-const chooseColumn = (store: ChunkStoreApi, seen: ReadonlyMap<string, Reading>, fluids: ReadonlySet<string>, feet: Cell, ruledOut: ReadonlyMap<string, Cell>, shafts: ReadonlyMap<string, number>) => Effect.gen(function* () {
+const chooseColumn = (store: ChunkStoreApi, seen: ReadonlyMap<string, Reading>, fluids: ReadonlySet<string>, feet: Cell, ruledOut: ReadonlyMap<string, Cell>, shafts: ReadonlyMap<string, number>, preflight: boolean) => Effect.gen(function* () {
   const origin = feetCell(feet)
   const stands: Cell[] = [origin]
   for (const [key, reading] of seen) {
@@ -134,7 +135,7 @@ const chooseColumn = (store: ChunkStoreApi, seen: ReadonlyMap<string, Reading>, 
     .filter((stand) => !ruledOut.has(columnKey(stand)) && !inspectedCells(stand).some((cell) => { const key = cellKey(cell.x, cell.y, cell.z); return fluids.has(key) || seen.get(key) === 'fluid' }) && !crossesShaft(stand))
     .map((stand) => ({ stand, crowded: crowded(stand), distance: Math.hypot(stand.x + 0.5 - feet.x, stand.z + 0.5 - feet.z) }))
     .sort((a, b) => Number(a.crowded) - Number(b.crowded) || a.distance - b.distance)
-  for (const { stand } of candidates) if (yield* dryFooting(store, stand)) return stand
+  for (const { stand } of candidates) if ((yield* dryFooting(store, stand)) && (!preflight || (yield* isDiggable(store, stand)))) return stand
   return undefined
 })
 
@@ -154,6 +155,7 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
   let needsLanding = false
   let landingTicks = 0
   let landingRoutes = 0
+  let landedFromWater = false
   let nextHeading = 0
   let probeOrigin: Readonly<{ x: number; z: number }> | undefined
   const failedShores = new Set<string>()
@@ -187,7 +189,7 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
     const { dimension } = (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)).state.pose.feetPosition
     const feet = frame.pose.feetPosition
     const cell = feetCell(feet)
-    if (dimension !== initialDimension) return { kind: 'dimension' as const, frame, cell, swimming: false }
+    if (dimension !== initialDimension) return { kind: 'dimension' as const, frame, cell, swimming: false, physicalDry: false, physicalUsable: false }
     const floor = yield* readCell(store, cell.x, cell.y - 1, cell.z)
     const atFeet = yield* readCell(store, cell.x, cell.y, cell.z)
     const head = yield* readCell(store, cell.x, cell.y + 1, cell.z)
@@ -197,13 +199,14 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
     const physicalEyes = yield* readLiquid(store, Math.floor(feet.x), Math.floor(feet.y + EYE_LEVEL_OFFSET), Math.floor(feet.z))
     const samples = [feetLiquid, headLiquid, physicalFeet, physicalEyes]
     const swimming = physicalFeet === 'water' || physicalEyes === 'water'
-    if (samples.includes('hazard')) return { kind: 'hazard' as const, frame, cell, swimming }
     const physicalDry = physicalFeet === 'dry' && physicalEyes === 'dry'
+    const physicalUsable = (physicalFeet === 'dry' || physicalFeet === 'water') && (physicalEyes === 'dry' || physicalEyes === 'water')
+    if (samples.includes('hazard')) return { kind: 'hazard' as const, frame, cell, swimming, physicalDry, physicalUsable }
     const dry = isFull(floor) && atFeet === 'open' && head === 'open' && physicalDry && atHeight(feet.y, cell.y)
-    if (dry && (frame.grounded || initial)) return { kind: 'land' as const, frame, cell, swimming }
+    if (dry && (frame.grounded || initial)) return { kind: 'land' as const, frame, cell, swimming, physicalDry, physicalUsable }
     const floorLiquid = yield* readLiquid(store, cell.x, cell.y - 1, cell.z)
-    if (feetLiquid === 'water' || swimming || (!frame.grounded && floorLiquid === 'water' && atFeet === 'open' && head === 'open' && physicalDry)) return { kind: 'water' as const, frame, cell, swimming }
-    return { kind: 'uncertain' as const, frame, cell, swimming }
+    if (feetLiquid === 'water' || swimming || (!frame.grounded && floorLiquid === 'water' && atFeet === 'open' && head === 'open' && physicalDry)) return { kind: 'water' as const, frame, cell, swimming, physicalDry, physicalUsable }
+    return { kind: 'uncertain' as const, frame, cell, swimming, physicalDry, physicalUsable }
   })
 
   const walk = (limit: number, next: (tick: number) => Effect.Effect<boolean | undefined, unknown>, exhausted: boolean) => Effect.gen(function* () {
@@ -220,7 +223,7 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
   })
   const watchFooting = Effect.gen(function* () {
     const state = yield* footing()
-    if (state.kind === 'water') needsLanding = true
+    if (state.kind === 'water') { needsLanding = true; landedFromWater = true }
     else if (state.kind === 'dimension') abandoned = 'shelter dimension changed'
     else if (state.kind === 'hazard') abandoned = 'dangerous fluid during shelter landing'
     return needsLanding || abandoned !== undefined
@@ -310,7 +313,7 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
       let grounded = false
       for (let wait = 0; wait <= 20; wait += 1) {
         const state = yield* footing()
-        if (state.kind === 'water') { needsLanding = true; return }
+        if (state.kind === 'water') { needsLanding = true; landedFromWater = true; return }
         if (state.kind === 'dimension' || state.kind === 'hazard') { abandoned = 'unsafe shelter shaft'; return }
         const feet = yield* readCell(store, at.x, at.y, at.z)
         const head = yield* readCell(store, at.x, at.y + 1, at.z)
@@ -397,17 +400,17 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
     return undefined
   })
 
-  const clearAhead = (feet: Cell, dx: number, dz: number) => Effect.gen(function* () {
+  const clearAhead = (feet: Cell, dx: number, dz: number, physicalDry: boolean) => Effect.gen(function* () {
     const distance = Math.hypot(dx, dz)
     const endX = feet.x + (distance === 0 ? 0 : dx / distance * 0.35)
     const endZ = feet.z + (distance === 0 ? 0 : dz / distance * 0.35)
     let blocked = false
     for (let x = Math.floor(Math.min(feet.x, endX) - 0.3); x <= Math.floor(Math.max(feet.x, endX) + 0.3); x += 1) {
-      for (let y = Math.floor(feet.y); y <= Math.floor(feet.y + 1.8 - 0.000001); y += 1) {
+      for (let y = Math.floor(feet.y); y <= Math.floor(feet.y + 1.8 + (physicalDry ? 0.6 : 0) - 0.000001); y += 1) {
         for (let z = Math.floor(Math.min(feet.z, endZ) - 0.3); z <= Math.floor(Math.max(feet.z, endZ) + 0.3); z += 1) {
           const liquid = yield* readLiquid(store, x, y, z)
           if (liquid === 'unknown' || liquid === 'hazard') return 'invalid' as const
-          if (liquid !== 'water' && (yield* readCell(store, x, y, z)) !== 'open') blocked = true
+          if (y <= Math.floor(feet.y + 1.8 - 0.000001) && liquid !== 'water' && (yield* readCell(store, x, y, z)) !== 'open') blocked = true
         }
       }
     }
@@ -431,6 +434,7 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
       const current = yield* footing()
       if (current.kind === 'land') return true
       if (current.kind === 'dimension' || current.kind === 'hazard' || landingTicks >= 3200) return false
+      if (!current.physicalUsable) return false
       const feet = current.frame.pose.feetPosition
       const dx = tx - feet.x, dz = tz - feet.z
       const distance = Math.hypot(dx, dz)
@@ -445,10 +449,10 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
       const progress = route.kind === 'shore' ? best - distance : (feet.x - start.x) * unitX + (feet.z - start.z) * unitZ - best
       if (progress >= 0.25) { best = route.kind === 'shore' ? distance : best + progress; lastProgress = tick }
       if (tick - lastProgress >= 100) return false
-      const clearance = yield* clearAhead(feet, dx, dz)
+      const clearance = yield* clearAhead(feet, dx, dz, current.physicalDry)
       if (clearance === 'invalid') return false
-      if (route.kind === 'shore' && clearance === 'blocked' && feet.y >= bestY + 0.25) { bestY = feet.y; lastProgress = tick }
-      const stop = clearance === 'blocked' || (route.kind === 'shore' && distance <= CENTERED && !current.frame.grounded)
+      if (route.kind === 'shore' && current.swimming && clearance === 'blocked' && feet.y >= bestY + 0.25) { bestY = feet.y; lastProgress = tick }
+      const stop = (current.swimming && clearance === 'blocked') || (route.kind === 'shore' && distance <= CENTERED && !current.frame.grounded)
       yield* step({ ...idle, movement: { forward: stop ? 0 : Math.min(1, distance / WALK_BLOCKS_PER_TICK), strafe: 0 }, jump: current.swimming, viewpoint: { yawRadians: Math.atan2(-dx, -dz), pitchRadians: 0 } }, 'move')
       landingTicks += 1
       return undefined
@@ -477,6 +481,7 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
         settleTicks += 1
         continue
       }
+      landedFromWater = true
       settleTicks = 0
       if (landingRoutes >= 32) return 'shelter landing budget exhausted'
       const target = yield* shore
@@ -511,7 +516,7 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
       const dx = x - current.pose.feetPosition.x, dz = z - current.pose.feetPosition.z
       if (Math.hypot(dx, dz) < 1) return true
       // Flat ground is only visible a couple of blocks out, so looking on arrival alone would miss most of it.
-      if (tick % 3 === 2 && (yield* chooseColumn(store, seen, fluids, yield* look, ruledOut, shafts)) !== undefined) return false
+      if (tick % 3 === 2 && (yield* chooseColumn(store, seen, fluids, yield* look, ruledOut, shafts, landedFromWater)) !== undefined) return false
       const blocked = tick > 0 && Math.hypot(current.velocity.x, current.velocity.z) < 0.1
       current = yield* step({ ...idle, movement: { forward: 1, strafe: 0 }, jump: (yield* inWater(store, current.pose.feetPosition)) || (current.grounded && blocked), viewpoint: { yawRadians: Math.atan2(-dx, -dz), pitchRadians: 0 } }, 'move')
       if (yield* watchFooting) return false
@@ -541,7 +546,7 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
       if (failure !== undefined) return { status: 'unmeasurable' as const, reason: failure, operations, columns }
       if (wasInWater || landingTicks > previousLandingTicks) viewpoints = makeViewpoints((yield* runtime.observe).pose.feetPosition)
     }
-    const stand = yield* chooseColumn(store, seen, fluids, yield* look, ruledOut, shafts)
+    const stand = yield* chooseColumn(store, seen, fluids, yield* look, ruledOut, shafts, landedFromWater)
     if (stand === undefined) {
       const viewpoint = viewpoints[0]
       if (viewpoint === undefined) break
@@ -560,7 +565,7 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
     if (interrupted) { approach -= 1; continue }
     if (needsLanding) continue
     const actual = yield* footing()
-    if (actual.kind === 'water') { needsLanding = true; continue }
+    if (actual.kind === 'water') { needsLanding = true; landedFromWater = true; continue }
     const feet = actual.frame.pose.feetPosition
     const centered = Math.hypot(stand.x + 0.5 - feet.x, stand.z + 0.5 - feet.z) <= CENTERED && atHeight(feet.y, stand.y) && actual.frame.grounded && Math.hypot(actual.frame.velocity.x, actual.frame.velocity.z) < 0.1
     ruledOut.set(columnKey(stand), stand)
