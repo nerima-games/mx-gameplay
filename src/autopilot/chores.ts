@@ -90,9 +90,6 @@ const CLEAR_STEPS = 4
 const REST_TICKS = 20
 const TICKS_PER_SECOND = 20
 const FURNACE_STONES = 8
-const ARRIVED = 1
-/** Enough to swim back across a lake a day's search has led over. */
-const RETURN_WALKS = 16
 /** Blocks laid and steps back taken to shut a passage before running after all. */
 const SHUT_ACTIONS = 12
 /** Steps back taken in one go: stopping on each, the player would have a creeper at its heels all the way to the end. */
@@ -629,23 +626,6 @@ export const decideTakeBed = (): Chore => {
     if (bed === undefined || tries >= BED_TRIES) return { _tag: 'Finished', memory }
     tries += 1
     return continueWith(memory, { _tag: 'Break', target: bed.position })
-  }
-}
-
-/** Whether the player is swimming. */
-export const afloat = (observation: AutopilotObservation): boolean => {
-  const feet = observation.pose.feetPosition
-  return observation.blocks.some(({ position: at, block }) => at.x === Math.floor(feet.x) && at.y === Math.floor(feet.y) && at.z === Math.floor(feet.z) && Result.getOrThrow(blockTypeOfId(block)) === 'water')
-}
-
-/** Go back to a place stood on before; ends after a set number of walks, there or not. */
-export const decideReturnTo = (place: Readonly<{ x: PositionAxis; z: PositionAxis }>): Chore => {
-  let walks = 0
-  return (memory, observation) => {
-    const feet = observation.pose.feetPosition
-    if (walks >= RETURN_WALKS || Math.hypot(place.x - feet.x, place.z - feet.z) <= ARRIVED) return { _tag: 'Finished', memory }
-    walks += 1
-    return continueWith(memory, { _tag: 'Walk', destination: position(PositionAxis(place.x), PositionAxis(feet.y), PositionAxis(place.z)) })
   }
 }
 

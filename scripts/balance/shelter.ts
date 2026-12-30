@@ -36,15 +36,34 @@ const CORNERS = [[-1, -1], [-1, 1], [1, -1], [1, 1]] as const
 const atHeight = (y: number, level: number): boolean => Math.abs(y - level) < 0.01
 const idle: HeadlessInput = { movement: { forward: 0, strafe: 0 }, jump: false, sneak: false, sprint: false }
 
-type Reading = 'full' | 'open' | 'fluid' | 'unbreakable' | 'unknown'
+type Reading = 'full' | 'open' | 'obstacle' | 'fluid' | 'unbreakable' | 'unknown'
 const classify = (block: Parameters<typeof blockTypeOfId>[0]): Reading => {
   const type = Result.getOrThrow(blockTypeOfId(block))
-  if (type === 'water' || type === 'lava') return 'fluid'
+  const properties = Result.getOrUndefined(resolvedBlockOfId(block))?.properties
+  if (type === 'water' || type === 'lava' || (properties !== undefined && properties.fluid !== 'none')) return 'fluid'
   if (type === 'bedrock') return 'unbreakable'
-  return Result.getOrThrow(resolvedBlockOfId(block))?.properties.collisionShape === 'full' ? 'full' : 'open'
+  if (properties === undefined) return 'unknown'
+  return properties.collisionShape === 'full' ? 'full' : properties.collisionShape === 'none' ? 'open' : 'obstacle'
 }
 const readCell = (store: ChunkStoreApi, x: number, y: number, z: number) => Effect.map(store.getBlock(blockPosition(BlockAxis(x), BlockAxis(y), BlockAxis(z))), (reading): Reading => reading._tag === 'Block' ? classify(reading.block) : 'unknown')
 const isFull = (reading: Reading): boolean => reading === 'full' || reading === 'unbreakable'
+const dryFooting = (store: ChunkStoreApi, { x, y, z }: Cell) => Effect.gen(function* () {
+  const floor = yield* readCell(store, x, y - 1, z)
+  const feet = yield* readCell(store, x, y, z)
+  const head = yield* readCell(store, x, y + 1, z)
+  return isFull(floor) && feet === 'open' && head === 'open'
+})
+const inWater = (store: ChunkStoreApi, feet: Cell) => Effect.map(store.getBlock(blockPosition(BlockAxis(Math.floor(feet.x)), BlockAxis(Math.floor(feet.y + 0.001)), BlockAxis(Math.floor(feet.z)))), (reading) => reading._tag === 'Block' && Result.getOrUndefined(blockTypeOfId(reading.block)) === 'water')
+type Liquid = 'water' | 'waterlogged' | 'hazard' | 'dry' | 'unknown'
+const readLiquid = (store: ChunkStoreApi, x: number, y: number, z: number) => Effect.map(store.getBlock(blockPosition(BlockAxis(x), BlockAxis(y), BlockAxis(z))), (reading): Liquid => {
+  if (reading._tag !== 'Block') return 'unknown'
+  const type = Result.getOrUndefined(blockTypeOfId(reading.block))
+  const properties = Result.getOrUndefined(resolvedBlockOfId(reading.block))?.properties
+  if (type === 'water') return 'water'
+  if (properties?.fluid === 'water') return 'waterlogged'
+  if (type === 'lava' || (properties !== undefined && properties.fluid !== 'none')) return 'hazard'
+  return properties === undefined ? 'unknown' : 'dry'
+})
 
 const shellCells = (x: number, y: number, z: number): ReadonlyArray<Cell> => [
   { x, y: y - 1, z }, { x, y: y + 2, z },
@@ -75,13 +94,13 @@ const inspectedCells = ({ x, y, z }: Cell): ReadonlyArray<Cell> => [
 ]
 
 /** The look down taken on the spot, before digging: no fluid or cavity, and no gap that cannot be filled from inside. */
-const isDiggable = (store: ChunkStoreApi, stand: Cell, fluids: Set<string>) => Effect.gen(function* () {
+const isDiggable = (store: ChunkStoreApi, stand: Cell, fluids?: Set<string>) => Effect.gen(function* () {
   const { x, y, z } = stand
   let dry = true
   for (const cell of inspectedCells(stand)) {
     const reading = yield* readCell(store, cell.x, cell.y, cell.z)
     // Remembered, so that neighbouring columns facing the same fluid are not walked to.
-    if (reading === 'fluid') fluids.add(cellKey(cell.x, cell.y, cell.z))
+    if (reading === 'fluid') fluids?.add(cellKey(cell.x, cell.y, cell.z))
     dry &&= reading !== 'fluid' && reading !== 'unknown'
   }
   if (!dry) return false
@@ -96,13 +115,12 @@ const isDiggable = (store: ChunkStoreApi, stand: Cell, fluids: Set<string>) => E
  * The column to walk to next, chosen from what has been seen: a full block with room to stand on it,
  * no fluid already seen around its shaft, and no earlier shaft in the way.
  */
-const chooseColumn = (seen: ReadonlyMap<string, Reading>, fluids: ReadonlySet<string>, feet: Cell, ruledOut: ReadonlyMap<string, Cell>, shafts: ReadonlyMap<string, number>): Cell | undefined => {
+const chooseColumn = (store: ChunkStoreApi, seen: ReadonlyMap<string, Reading>, fluids: ReadonlySet<string>, feet: Cell, ruledOut: ReadonlyMap<string, Cell>, shafts: ReadonlyMap<string, number>, preflight: boolean) => Effect.gen(function* () {
   const origin = feetCell(feet)
-  const covered = (x: number, y: number, z: number) => { const reading = seen.get(cellKey(x, y, z)); return reading === 'full' || reading === 'unbreakable' || reading === 'fluid' }
   const stands: Cell[] = [origin]
   for (const [key, reading] of seen) {
     const [x, y, z] = key.split(',').map(Number) as [number, number, number]
-    if (reading === 'full' && Math.abs(y + 1 - origin.y) <= 2 && !covered(x, y + 1, z) && !covered(x, y + 2, z)) stands.push({ x, y: y + 1, z })
+    if (reading === 'full' && Math.abs(y + 1 - origin.y) <= 2 && (x !== origin.x || y + 1 !== origin.y || z !== origin.z)) stands.push({ x, y: y + 1, z })
   }
   const crossesShaft = (stand: Cell) => {
     const dx = stand.x + 0.5 - feet.x, dz = stand.z + 0.5 - feet.z
@@ -113,11 +131,13 @@ const chooseColumn = (seen: ReadonlyMap<string, Reading>, fluids: ReadonlySet<st
     return false
   }
   const crowded = (stand: Cell) => [...ruledOut.values()].some((other) => Math.hypot(other.x - stand.x, other.z - stand.z) < SPACING)
-  return stands
+  const candidates = stands
     .filter((stand) => !ruledOut.has(columnKey(stand)) && !inspectedCells(stand).some((cell) => { const key = cellKey(cell.x, cell.y, cell.z); return fluids.has(key) || seen.get(key) === 'fluid' }) && !crossesShaft(stand))
     .map((stand) => ({ stand, crowded: crowded(stand), distance: Math.hypot(stand.x + 0.5 - feet.x, stand.z + 0.5 - feet.z) }))
-    .sort((a, b) => Number(a.crowded) - Number(b.crowded) || a.distance - b.distance)[0]?.stand
-}
+    .sort((a, b) => Number(a.crowded) - Number(b.crowded) || a.distance - b.distance)
+  for (const { stand } of candidates) if ((yield* dryFooting(store, stand)) && (!preflight || (yield* isDiggable(store, stand)))) return stand
+  return undefined
+})
 
 /** A measurement gives up once night has begun; `finishAfterDusk` keeps building through it. */
 export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi, { finishAfterDusk = false, onTick, onInterrupt, maxInterruptions = 100 }: Readonly<{ finishAfterDusk?: boolean; onTick?: () => Effect.Effect<boolean, unknown>; onInterrupt?: () => Effect.Effect<void, unknown>; maxInterruptions?: number }> = {}): Effect.Effect<{ status: 'unmeasurable', reason: string, operations: OperationRecord[], columns: Cell[] } | { status: 'closed', reason: string, operations: OperationRecord[], columns: Cell[], position: { x: number, y: number, z: number } }, unknown> => Effect.gen(function* () {
@@ -132,6 +152,16 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
   let interrupted = false
   let interruptions = 0
   let climbingSurface: number | undefined
+  let needsLanding = false
+  let landingTicks = 0
+  let landingRoutes = 0
+  let landedFromWater = false
+  let waterSinceLanding = false
+  let rebaseViewpoints = false
+  let nextHeading = 0
+  let probeOrigin: Readonly<{ x: number; z: number }> | undefined
+  const failedShores = new Set<string>()
+  const initialDimension = (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)).state.pose.feetPosition.dimension
 
   const step = (input: HeadlessInput, intent: string) => Effect.gen(function* () {
     yield* runtime.tick(input)
@@ -156,8 +186,33 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
   const storage = Effect.map(runtime.coordinator.snapshot(GAMEPLAY_PLAYER_STORAGE_OWNER_ID, PlayerStorageSnapshotSchema), (snapshot) => snapshot.state)
   const stores = { forDimension: () => store }
 
+  const footing = (initial = false) => Effect.gen(function* () {
+    const frame = yield* runtime.observe
+    const { dimension } = (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)).state.pose.feetPosition
+    const feet = frame.pose.feetPosition
+    const cell = feetCell(feet)
+    if (dimension !== initialDimension) return { kind: 'dimension' as const, frame, cell, swimming: false, physicalDry: false, physicalUsable: false }
+    const floor = yield* readCell(store, cell.x, cell.y - 1, cell.z)
+    const atFeet = yield* readCell(store, cell.x, cell.y, cell.z)
+    const head = yield* readCell(store, cell.x, cell.y + 1, cell.z)
+    const feetLiquid = yield* readLiquid(store, Math.floor(feet.x), Math.floor(feet.y), Math.floor(feet.z))
+    const headLiquid = yield* readLiquid(store, cell.x, cell.y + 1, cell.z)
+    const physicalFeet = yield* readLiquid(store, Math.floor(feet.x), Math.floor(feet.y + 0.1), Math.floor(feet.z))
+    const physicalEyes = yield* readLiquid(store, Math.floor(feet.x), Math.floor(feet.y + EYE_LEVEL_OFFSET), Math.floor(feet.z))
+    const samples = [feetLiquid, headLiquid, physicalFeet, physicalEyes]
+    const swimming = physicalFeet === 'water' || physicalEyes === 'water'
+    const physicalDry = physicalFeet === 'dry' && physicalEyes === 'dry'
+    const physicalUsable = (physicalFeet === 'dry' || physicalFeet === 'water') && (physicalEyes === 'dry' || physicalEyes === 'water')
+    if (samples.includes('hazard')) return { kind: 'hazard' as const, frame, cell, swimming, physicalDry, physicalUsable }
+    const dry = isFull(floor) && atFeet === 'open' && head === 'open' && physicalDry && atHeight(feet.y, cell.y)
+    if (dry && (frame.grounded || initial)) return { kind: 'land' as const, frame, cell, swimming, physicalDry, physicalUsable }
+    const floorLiquid = yield* readLiquid(store, cell.x, cell.y - 1, cell.z)
+    if (feetLiquid === 'water' || swimming || (!frame.grounded && floorLiquid === 'water' && atFeet === 'open' && head === 'open' && physicalDry)) return { kind: 'water' as const, frame, cell, swimming, physicalDry, physicalUsable }
+    return { kind: 'uncertain' as const, frame, cell, swimming, physicalDry, physicalUsable }
+  })
+
   const walk = (limit: number, next: (tick: number) => Effect.Effect<boolean | undefined, unknown>, exhausted: boolean) => Effect.gen(function* () {
-    const result = yield* walkLoop(runtime, stores, limit, next, () => onTick !== undefined && interruptions < maxInterruptions)
+    const result = yield* walkLoop(runtime, stores, limit, next, () => onTick !== undefined && !interrupted && abandoned === undefined && interruptions < maxInterruptions)
     if (result._tag === 'Creeper') {
       interrupted = true
       interruptions += 1
@@ -167,6 +222,13 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
       return false
     }
     return result._tag === 'Done' ? result.value : exhausted
+  })
+  const watchFooting = Effect.gen(function* () {
+    const state = yield* footing()
+    if (state.kind === 'water') { needsLanding = true; waterSinceLanding = true }
+    else if (state.kind === 'dimension') abandoned = 'shelter dimension changed'
+    else if (state.kind === 'hazard') abandoned = 'dangerous fluid during shelter landing'
+    return needsLanding || abandoned !== undefined
   })
 
   const walkTo = (stand: Cell) => Effect.gen(function* () {
@@ -181,15 +243,17 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
         // Momentum would carry the player's edge onto the next column, which then holds them up.
         if (speed < 0.1) return true
         current = yield* step(idle, 'move')
+        if (yield* watchFooting) return false
         return undefined
       }
       const blocked = tick > 0 && speed < 0.1
       current = yield* step({
         ...idle,
         movement: { forward: Math.min(1, distance / WALK_BLOCKS_PER_TICK), strafe: 0 },
-        jump: current.grounded && (stand.y > y + 0.5 || blocked),
+        jump: (yield* inWater(store, current.pose.feetPosition)) || (current.grounded && (stand.y > y + 0.5 || blocked)),
         viewpoint: { yawRadians: Math.atan2(-dx, -dz), pitchRadians: 0 },
       }, 'move')
+      if (yield* watchFooting) return false
       return undefined
     }), false)
   })
@@ -209,7 +273,10 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
     let ticks = 0
     for (const { x, y, z } of cells) {
       const target = blockPosition(BlockAxis(x), BlockAxis(y), BlockAxis(z))
-      while ((yield* readCell(store, x, y, z)) === 'full') {
+      while (true) {
+        const reading = yield* readCell(store, x, y, z)
+        if (reading === 'fluid' || reading === 'unknown') { yield* requestBlockMining(runtime.state, null); return false }
+        if (reading !== 'full') break
         if (ticks >= DIG_TICK_LIMIT || abandoned !== undefined) return false
         if (interrupted) {
           yield* requestBlockMining(runtime.state, null)
@@ -247,10 +314,31 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
       if (at.y >= surface) { climbingSurface = undefined; return }
       let climbed = false
       for (const [dx, dz] of SIDES) {
-        const x = at.x + dx, z = at.z + dz
-        if (!isFull(yield* readCell(store, x, at.y, z))) continue
-        if (!(yield* mine([{ x, y: at.y + 1, z }, { x, y: at.y + 2, z }, { x: at.x, y: at.y + 2, z: at.z }]))) continue
-        climbed = (yield* walkTo({ x, y: at.y + 1, z }))
+        if (interrupted || abandoned !== undefined) return
+        let grounded = false
+        for (let wait = 0; wait <= 20; wait += 1) {
+          const state = yield* footing()
+          if (state.kind === 'water') { needsLanding = true; waterSinceLanding = true; return }
+          if (state.kind === 'dimension' || state.kind === 'hazard') { abandoned = 'unsafe shelter shaft'; return }
+          const feet = yield* readCell(store, state.cell.x, state.cell.y, state.cell.z)
+          const head = yield* readCell(store, state.cell.x, state.cell.y + 1, state.cell.z)
+          if (feet !== 'open' || head !== 'open') { abandoned = 'unsafe shelter shaft'; return }
+          if (state.kind === 'land') { grounded = true; break }
+          if (wait === 20) break
+          yield* step(idle, 'fall')
+          if (interrupted || abandoned !== undefined) return
+        }
+        if (!grounded) { abandoned = 'dry footing could not be confirmed'; return }
+        const current = feetCell((yield* runtime.observe).pose.feetPosition)
+        if (current.y >= surface) { climbingSurface = undefined; return }
+        const x = current.x + dx, z = current.z + dz
+        if (!isFull(yield* readCell(store, x, current.y, z))) continue
+        const cells = [{ x, y: current.y + 1, z }, { x, y: current.y + 2, z }, { x: current.x, y: current.y + 2, z: current.z }]
+        let safe = true
+        for (const cell of cells) { const reading = yield* readCell(store, cell.x, cell.y, cell.z); if (reading === 'fluid' || reading === 'unknown') safe = false }
+        if (!safe || !(yield* mine(cells))) continue
+        climbed = (yield* walkTo({ x, y: current.y + 1, z }))
+        if (needsLanding) return
         if (climbed) break
       }
       if (!climbed && !interrupted) abandoned ??= 'could not climb out of a shelter shaft'
@@ -293,12 +381,140 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
   const fluids = new Set<string>()
   /** Add what the bot can see from where it stands to what it remembers. */
   const seen = new Map<string, Reading>()
-  const look = Effect.gen(function* () {
+  const observe = Effect.gen(function* () {
     const frame = yield* runtime.observe
     const player = yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)
-    const view = yield* observeForAutopilot({ tick: frame.tick, pose: player.state.pose, storage: yield* storage, vitals: (yield* runtime.state.survivalHunger.snapshot).vitals, time: frame.time, goals: {}, entities: [], getBlock: store.getBlock })
+    return yield* observeForAutopilot({ tick: frame.tick, pose: player.state.pose, storage: yield* storage, vitals: (yield* runtime.state.survivalHunger.snapshot).vitals, time: frame.time, goals: {}, entities: [], getBlock: store.getBlock })
+  })
+  const look = Effect.gen(function* () {
+    const view = yield* observe
     for (const { position, block } of view.blocks) seen.set(cellKey(position.x, position.y, position.z), classify(block))
     return view.pose.feetPosition
+  })
+
+  const shore = Effect.gen(function* () {
+    const view = yield* observe
+    const feet = view.pose.feetPosition
+    const candidates = view.blocks.flatMap(({ position, block }) => {
+      const cell = { x: position.x, y: position.y + 1, z: position.z }
+      return isFull(classify(block)) && Math.abs(cell.y - feet.y) <= 2 && !failedShores.has(cellKey(cell.x, cell.y, cell.z)) ? [cell] : []
+    }).sort((a, b) => Math.hypot(a.x + 0.5 - feet.x, a.z + 0.5 - feet.z) - Math.hypot(b.x + 0.5 - feet.x, b.z + 0.5 - feet.z) || Math.abs(a.y - feet.y) - Math.abs(b.y - feet.y) || a.x - b.x || a.y - b.y || a.z - b.z)
+    for (const cell of candidates) if (yield* dryFooting(store, cell)) return cell
+    return undefined
+  })
+
+  const clearAhead = (feet: Cell, dx: number, dz: number, physicalDry: boolean) => Effect.gen(function* () {
+    const distance = Math.hypot(dx, dz)
+    const endX = feet.x + (distance === 0 ? 0 : dx / distance * 0.35)
+    const endZ = feet.z + (distance === 0 ? 0 : dz / distance * 0.35)
+    let blocked = false
+    for (let x = Math.floor(Math.min(feet.x, endX) - 0.3); x <= Math.floor(Math.max(feet.x, endX) + 0.3); x += 1) {
+      for (let y = Math.floor(feet.y); y <= Math.floor(feet.y + 1.8 + (physicalDry ? 0.6 : 0) - 0.000001); y += 1) {
+        for (let z = Math.floor(Math.min(feet.z, endZ) - 0.3); z <= Math.floor(Math.max(feet.z, endZ) + 0.3); z += 1) {
+          const liquid = yield* readLiquid(store, x, y, z)
+          if (liquid === 'unknown' || liquid === 'hazard') return 'invalid' as const
+          if (y <= Math.floor(feet.y + 1.8 - 0.000001) && liquid !== 'water' && (yield* readCell(store, x, y, z)) !== 'open') blocked = true
+        }
+      }
+    }
+    return blocked ? 'blocked' as const : 'clear' as const
+  })
+
+  const headings = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]] as const
+  type Route = { readonly kind: 'shore'; readonly cell: Cell } | { readonly kind: 'probe'; readonly x: number; readonly z: number }
+  const travel = (route: Route, start: Cell) => Effect.gen(function* () {
+    const tx = route.kind === 'shore' ? route.cell.x + 0.5 : route.x
+    const tz = route.kind === 'shore' ? route.cell.z + 0.5 : route.z
+    const startDistance = Math.hypot(tx - start.x, tz - start.z)
+    const unitX = startDistance === 0 ? 0 : (tx - start.x) / startDistance
+    const unitZ = startDistance === 0 ? 0 : (tz - start.z) / startDistance
+    let best = route.kind === 'shore' ? startDistance : 0
+    let bestY = start.y
+    let lastProgress = 0
+    let lastLook = { x: start.x, y: Math.floor(start.y), z: start.z }
+    yield* walk(1200, (tick) => Effect.gen(function* () {
+      if (abandoned !== undefined || interrupted) return false
+      const current = yield* footing()
+      if (current.kind === 'land') return true
+      if (current.kind === 'dimension' || current.kind === 'hazard' || landingTicks >= 3200) return false
+      if (!current.physicalUsable) return false
+      const feet = current.frame.pose.feetPosition
+      const dx = tx - feet.x, dz = tz - feet.z
+      const distance = Math.hypot(dx, dz)
+      if (route.kind === 'shore' && (tick % 20 === 0 || distance <= CENTERED) && !(yield* dryFooting(store, route.cell))) return false
+      if (route.kind === 'probe') {
+        if (distance < 1) return false
+        if (tick > 0 && tick % 20 === 0 && (Math.hypot(feet.x - lastLook.x, feet.z - lastLook.z) >= 0.5 || Math.floor(feet.y) !== lastLook.y)) {
+          lastLook = { x: feet.x, y: Math.floor(feet.y), z: feet.z }
+          if ((yield* shore) !== undefined) return false
+        }
+      }
+      const progress = route.kind === 'shore' ? best - distance : (feet.x - start.x) * unitX + (feet.z - start.z) * unitZ - best
+      if (progress >= 0.25) { best = route.kind === 'shore' ? distance : best + progress; lastProgress = tick }
+      const clearance = yield* clearAhead(feet, dx, dz, current.physicalDry)
+      if (clearance === 'invalid') return false
+      if (route.kind === 'shore' && current.swimming && clearance === 'blocked' && feet.y >= bestY + 0.25) { bestY = feet.y; lastProgress = tick }
+      if (tick - lastProgress >= 100) return false
+      const stop = (current.swimming && clearance === 'blocked') || (route.kind === 'shore' && distance <= CENTERED && !current.frame.grounded)
+      yield* step({ ...idle, movement: { forward: stop ? 0 : Math.min(1, distance / WALK_BLOCKS_PER_TICK), strafe: 0 }, jump: current.swimming, viewpoint: { yawRadians: Math.atan2(-dx, -dz), pitchRadians: 0 } }, 'landing')
+      landingTicks += 1
+      return undefined
+    }), false)
+  })
+  const land = (initial: boolean) => Effect.gen(function* () {
+    let first = initial
+    let settleTicks = 0
+    while (true) {
+      if (abandoned !== undefined) return abandoned
+      if (interrupted) {
+        interrupted = false
+        if (onInterrupt !== undefined) yield* onInterrupt()
+        first = false
+      }
+      const state = yield* footing(first)
+      first = false
+      if (state.kind === 'land') {
+        if (waterSinceLanding) { landedFromWater = true; rebaseViewpoints = true; waterSinceLanding = false }
+        return undefined
+      }
+      if (state.kind === 'dimension') return 'shelter dimension changed'
+      if (state.kind === 'hazard') return 'dangerous fluid during shelter landing'
+      if (landingTicks >= 3200) return 'shelter landing budget exhausted'
+      if (state.kind === 'uncertain') {
+        if (settleTicks >= 20) return 'dry footing could not be confirmed'
+        yield* step(idle, 'landing')
+        landingTicks += 1
+        settleTicks += 1
+        continue
+      }
+      waterSinceLanding = true
+      settleTicks = 0
+      if (landingRoutes >= 32) return 'shelter landing budget exhausted'
+      const target = yield* shore
+      let route: Route
+      if (target !== undefined) route = { kind: 'shore', cell: target }
+      else {
+        const direction = headings[nextHeading]
+        if (direction === undefined) return 'no reachable dry shore'
+        nextHeading += 1
+        probeOrigin ??= { x: state.frame.pose.feetPosition.x, z: state.frame.pose.feetPosition.z }
+        const scale = 24 / Math.hypot(direction[0], direction[1])
+        route = { kind: 'probe', x: probeOrigin.x + direction[0] * scale, z: probeOrigin.z + direction[1] * scale }
+      }
+      landingRoutes += 1
+      yield* travel(route, state.frame.pose.feetPosition)
+      if (abandoned !== undefined) return abandoned
+      if (interrupted) continue
+      const after = yield* footing()
+      if (after.kind === 'land') {
+        if (waterSinceLanding) { landedFromWater = true; rebaseViewpoints = true; waterSinceLanding = false }
+        return undefined
+      }
+      if (after.kind === 'dimension') return 'shelter dimension changed'
+      if (after.kind === 'hazard') return 'dangerous fluid during shelter landing'
+      if (landingTicks >= 3200) return 'shelter landing budget exhausted'
+      if (route.kind === 'shore') failedShores.add(cellKey(route.cell.x, route.cell.y, route.cell.z))
+    }
   })
 
   /** Walk to a viewpoint, stopping as soon as a column worth trying comes into sight. False when stopped that way. */
@@ -309,39 +525,60 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
       const dx = x - current.pose.feetPosition.x, dz = z - current.pose.feetPosition.z
       if (Math.hypot(dx, dz) < 1) return true
       // Flat ground is only visible a couple of blocks out, so looking on arrival alone would miss most of it.
-      if (tick % 3 === 2 && chooseColumn(seen, fluids, yield* look, ruledOut, shafts) !== undefined) return false
+      if (tick % 3 === 2 && (yield* chooseColumn(store, seen, fluids, yield* look, ruledOut, shafts, landedFromWater)) !== undefined) return false
       const blocked = tick > 0 && Math.hypot(current.velocity.x, current.velocity.z) < 0.1
-      current = yield* step({ ...idle, movement: { forward: 1, strafe: 0 }, jump: current.grounded && blocked, viewpoint: { yawRadians: Math.atan2(-dx, -dz), pitchRadians: 0 } }, 'move')
+      current = yield* step({ ...idle, movement: { forward: 1, strafe: 0 }, jump: (yield* inWater(store, current.pose.feetPosition)) || (current.grounded && blocked), viewpoint: { yawRadians: Math.atan2(-dx, -dz), pitchRadians: 0 } }, 'move')
+      if (yield* watchFooting) return false
       return undefined
     }), true)
   })
 
-  const start = (yield* runtime.observe).pose.feetPosition
-  const viewpoints = VIEWPOINTS.map((offset) => ({ x: start.x + offset.x, z: start.z + offset.z }))
+  const landingFailure = yield* land(true)
+  if (landingFailure !== undefined) return { status: 'unmeasurable' as const, reason: landingFailure, operations, columns }
+  const makeViewpoints = (start: Cell) => VIEWPOINTS.map((offset) => ({ x: start.x + offset.x, z: start.z + offset.z }))
+  let viewpoints = makeViewpoints((yield* runtime.observe).pose.feetPosition)
+  let viewpointIndex = 0
+  rebaseViewpoints = false
   const reasons: string[] = []
   for (let approach = 0; approach < MAX_APPROACHES && columns.length < MAX_ATTEMPTS && abandoned === undefined; approach += 1) {
+    let resumed = false
     if (interrupted) {
       interrupted = false
       if (onInterrupt !== undefined) yield* onInterrupt()
       yield* climbOut
       if (interrupted || abandoned !== undefined) { approach -= 1; continue }
+      resumed = true
     }
-    const stand = chooseColumn(seen, fluids, yield* look, ruledOut, shafts)
+    if (needsLanding || resumed) {
+      needsLanding = false
+      const failure = yield* land(false)
+      if (failure !== undefined) return { status: 'unmeasurable' as const, reason: failure, operations, columns }
+      if (rebaseViewpoints) { viewpoints = makeViewpoints((yield* runtime.observe).pose.feetPosition); rebaseViewpoints = false }
+    }
+    const stand = yield* chooseColumn(store, seen, fluids, yield* look, ruledOut, shafts, landedFromWater)
     if (stand === undefined) {
-      const viewpoint = viewpoints[0]
+      const viewpoint = viewpoints[viewpointIndex]
       if (viewpoint === undefined) break
-      if (yield* walkTowards(viewpoint.x, viewpoint.z)) viewpoints.shift()
+      const passed = yield* walkTowards(viewpoint.x, viewpoint.z)
       if (interrupted) { approach -= 1; continue }
+      if (needsLanding) continue
+      if (passed) viewpointIndex += 1
       yield* climbOut
       if (interrupted) approach -= 1
       continue
     }
     const reached = yield* walkTo(stand)
     if (interrupted) { approach -= 1; continue }
+    if (needsLanding) continue
     yield* climbOut
     if (interrupted) { approach -= 1; continue }
+    if (needsLanding) continue
+    const actual = yield* footing()
+    if (actual.kind === 'water') { needsLanding = true; waterSinceLanding = true; continue }
+    const feet = actual.frame.pose.feetPosition
+    const centered = Math.hypot(stand.x + 0.5 - feet.x, stand.z + 0.5 - feet.z) <= CENTERED && atHeight(feet.y, stand.y) && actual.frame.grounded && Math.hypot(actual.frame.velocity.x, actual.frame.velocity.z) < 0.1
     ruledOut.set(columnKey(stand), stand)
-    if (!reached || abandoned !== undefined || !(yield* isDiggable(store, stand, fluids))) continue
+    if (!reached || abandoned !== undefined || actual.kind !== 'land' || !centered || !(yield* isDiggable(store, stand, fluids))) continue
     columns.push(stand)
     const result = yield* attempt(stand)
     if (interrupted) {
