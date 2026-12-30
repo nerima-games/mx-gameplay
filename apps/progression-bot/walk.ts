@@ -10,7 +10,7 @@ import { PLAYER_HALF_WIDTH } from '../../src/domain/interactions/place-block.js'
 import type { HeadlessRuntime } from '../../src/headless/runtime.js'
 import { requestDroppedItemPickup } from '../../src/stages/registration-core.js'
 import { GAMEPLAY_PLAYER_OWNER_ID } from '../../src/stages/gameplay-owner-registrations.js'
-import { mobsInSight, watchForBlows } from './blows.js'
+import { mobPositionsInSight, watchForBlows } from './blows.js'
 
 const ARRIVAL_DISTANCE = 0.35
 /** Within this of the middle of a one block hole, the 0.6 wide body rests on no neighbour. */
@@ -39,7 +39,7 @@ const approach = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, inten
   const { destination } = intent
   const goal = { x: Math.floor(destination.x), z: Math.floor(destination.z) }
   let target: BlockPosition | undefined
-  let company: ReadonlyArray<EntityId> | undefined
+  let company: ReadonlyMap<EntityId, number> | undefined
   const struck = yield* watchForBlows(runtime, stores)
   let hurt = false
   let timeoutReason: WalkTimeoutReason = 'landing-limit'
@@ -58,12 +58,12 @@ const approach = (runtime: HeadlessRuntime, stores: ChunkStoreRegistryApi, inten
     const dropping = Math.floor(destination.y) < here.y && below._tag === 'Block' && below.block === 0
     if (!dropping && supported && Math.hypot(destination.x - before.x, destination.z - before.z) < ARRIVAL_DISTANCE) return { _tag: 'Completed' }
     if (supported && tick % LOOKOUT_TICKS === 0) {
-      const creepers = yield* Effect.result(mobsInSight(runtime, stores, CREEPERS, CREEPER_DISTANCE))
+      const creepers = yield* Effect.result(mobPositionsInSight(runtime, stores, CREEPERS, CREEPER_DISTANCE))
       if (Result.isFailure(creepers)) return { _tag: 'Failed', reason: 'Unavailable', cause: creepers.failure }
-      const met = company ?? creepers.success
+      const distance = ({ position }: (typeof creepers.success)[number]) => Math.hypot(position.x - before.x, position.z - before.z)
+      const met = company ?? new Map(creepers.success.map((creeper) => [creeper.id, distance(creeper)]))
       company = met
-      // One that has come near since the walk began is to be seen to first.
-      if (creepers.success.some((id) => !met.includes(id))) {
+      if (creepers.success.some((creeper) => !met.has(creeper.id) || distance(creeper) <= met.get(creeper.id)! - 1)) {
         onTimeout?.('creeper')
         return { _tag: 'TimedOut' }
       }

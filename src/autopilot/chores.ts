@@ -713,7 +713,7 @@ export const decideRetreat = (heading: Heading): Chore => {
  * off, or until walking gets nowhere. One given up on as a target is still a threat.
  * With kinds to keep clear of, it turns aside where that leaves more room to all of them.
  */
-export const decideFlee = (threats: ReadonlyArray<EntityKind>, until: ExplorationDistance = FLEE_DISTANCE, clearOf: ReadonlyArray<EntityKind> = []): Chore => {
+export const decideFlee = (threats: ReadonlyArray<EntityKind>, until: ExplorationDistance = FLEE_DISTANCE, clearOf: ReadonlyArray<EntityKind> = [], avoidApproach = false): Chore => {
   let from: AutopilotObservation['pose']['feetPosition'] | undefined
   let misses = 0
   let walks = 0
@@ -728,11 +728,21 @@ export const decideFlee = (threats: ReadonlyArray<EntityKind>, until: Exploratio
     const dx = feet.x - threat.position.x, dz = feet.z - threat.position.z
     const length = Math.hypot(dx, dz) || 1
     const others = [...sighted.entities, ...(sighted.distant?.entities ?? [])].filter(({ kind }) => clearOf.includes(kind))
-    const way = (others.length === 0 ? [0] : FLEE_TURNS).map((turn) => {
+    const visible = [...new Map([...sighted.entities, ...(sighted.distant?.entities ?? [])].filter(({ kind }) => threats.includes(kind)).map((entity) => [entity.id, entity])).values()]
+    const turns = others.length === 0 ? [0] : FLEE_TURNS
+    const candidates = turns.map((turn) => {
       const x = feet.x + (dx * Math.cos(turn) - dz * Math.sin(turn)) / length * FLEE_DISTANCE
       const z = feet.z + (dx * Math.sin(turn) + dz * Math.cos(turn)) / length * FLEE_DISTANCE
       return { x, z, room: Math.min(...[threat, ...others].map(({ position: at }) => Math.hypot(x - at.x, z - at.z))) }
-    }).reduce((best, other) => other.room > best.room ? other : best)
+    })
+    const safe = avoidApproach && visible.length >= 2 ? visible.flatMap(({ position: at }) => {
+      const angle = Math.atan2(at.z - feet.z, at.x - feet.x)
+      return [angle + Math.PI / 2, angle - Math.PI / 2].map((heading) => {
+        const x = feet.x + Math.cos(heading) * FLEE_DISTANCE, z = feet.z + Math.sin(heading) * FLEE_DISTANCE
+        return { x, z, room: Math.min(...[threat, ...others].map(({ position: point }) => Math.hypot(x - point.x, z - point.z))) }
+      })
+    }).concat(candidates).filter(({ x, z }) => visible.every(({ position: at }) => (x - feet.x) * (at.x - feet.x) + (z - feet.z) * (at.z - feet.z) <= 1e-10)) : []
+    const way = (safe.length > 0 ? safe : candidates).reduce((best, other) => other.room > best.room ? other : best)
     return continueWith(memory, { _tag: 'Walk', destination: position(PositionAxis(way.x), PositionAxis(feet.y), PositionAxis(way.z)) })
   }
 }

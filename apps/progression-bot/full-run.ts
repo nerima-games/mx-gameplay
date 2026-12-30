@@ -144,7 +144,7 @@ export const standing = (observation: AutopilotObservation): string => {
 /** Creepers are shut out of a passage, or run from until they no longer follow, and endermen until they are further behind than the others. */
 const runFrom = (observation: AutopilotObservation): Chore => {
   if (nearestThreat(observation, CREEPERS, CREEPER_DISTANCE) !== undefined) {
-    const shut = decideShutOut(CREEPERS), away = decideFlee(CREEPERS, SHAKEN_OFF_DISTANCE)
+    const shut = decideShutOut(CREEPERS), away = decideFlee(CREEPERS, SHAKEN_OFF_DISTANCE, [], true)
     return (...seen) => shut(...seen) ?? away(...seen)
   }
   if (pursuedUnderFire(observation)) return decideFlee(HOSTILE_KINDS, PURSUIT_DISTANCE, HOSTILE_KINDS)

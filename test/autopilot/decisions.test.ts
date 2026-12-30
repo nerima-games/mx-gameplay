@@ -175,6 +175,24 @@ describe('chore decisions', () => {
     expect(heading(entity('witch', 13.5, 6.5))).toMatchObject({ destination: { x: expect.closeTo(8.5), z: expect.closeTo(16.5) } })
   })
 
+  it('escapes sideways between two creepers across repeated decisions', () => {
+    const creepers = [entity('creeper', 8.5, 5.5, 'behind'), entity('creeper', 8.5, 11.5, 'ahead')]
+    const flee = fleeFrom(see({ entities: creepers }), () => false)
+    let x = 8.5, z = 8.5
+    for (let step = 0; step < 3; step += 1) {
+      const decision = flee(stage('cook-meat'), see({ pose: poseAt(x, 64, z), entities: creepers }), undefined)
+      expect(decision._tag).toBe('Continue')
+      if (decision._tag !== 'Continue' || decision.intent._tag !== 'Walk') throw new Error('Expected a walk')
+      const destination = decision.intent.destination
+      for (const creeper of creepers) {
+        expect((destination.x - x) * (creeper.position.x - x) + (destination.z - z) * (creeper.position.z - z)).toBeLessThanOrEqual(1e-10)
+      }
+      x += (destination.x - x) / 4
+      z += (destination.z - z) / 4
+    }
+    expect(Math.abs(x - 8.5)).toBeGreaterThan(1)
+  })
+
   it('runs from a creeper until it no longer follows, and from the others only a little way', () => {
     const seeing = (kind: string, away: number) => see({ entities: [entity(kind, 8.5 + away, 8.5)] })
     const from = (kind: string) => (away: number) => fleeFrom(seeing(kind, 6))(stage('cook-meat'), seeing(kind, away), undefined)._tag

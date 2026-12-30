@@ -19,15 +19,18 @@ const HEALED = 1
 const SHOT_DISTANCE = ExplorationDistance(16)
 
 /** The mobs of these kinds the player can see within a distance. */
-export const mobsInSight = (runtime: Pick<HeadlessRuntime, 'coordinator'>, stores: ChunkStoreRegistryApi, kinds: ReadonlyArray<EntityKind>, within: ExplorationDistance): Effect.Effect<ReadonlyArray<EntityId>, Schema.SchemaError | ReplicatedOwnerUnknown> => Effect.gen(function* () {
+export const mobPositionsInSight = (runtime: Pick<HeadlessRuntime, 'coordinator'>, stores: ChunkStoreRegistryApi, kinds: ReadonlyArray<EntityKind>, within: ExplorationDistance) => Effect.gen(function* () {
   const { pose } = (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)).state
   const feet = pose.feetPosition
   const near = (yield* runtime.coordinator.snapshot(GAMEPLAY_ENTITIES_OWNER_ID, GameplayEntityRosterSchema)).state.entities
     .filter(({ kind, dimension, feetPosition: at }) => kinds.includes(kind) && dimension === feet.dimension && Math.hypot(at.x - feet.x, at.z - feet.z) <= within)
   if (near.length === 0) return []
   const entities = yield* Effect.forEach(near, ({ id, kind, dimension, feetPosition }) => Effect.map(Schema.decodeUnknownEffect(WorldPositionSchema)({ ...feetPosition, dimension }), (position) => ({ id, kind, position })))
-  return (yield* observeDistant({ pose, entities, getBlock: stores.forDimension(feet.dimension).getBlock, blocks: [] })).entities.map(({ id }) => id)
+  return (yield* observeDistant({ pose, entities, getBlock: stores.forDimension(feet.dimension).getBlock, blocks: [] })).entities
 })
+
+export const mobsInSight = (runtime: Pick<HeadlessRuntime, 'coordinator'>, stores: ChunkStoreRegistryApi, kinds: ReadonlyArray<EntityKind>, within: ExplorationDistance): Effect.Effect<ReadonlyArray<EntityId>, Schema.SchemaError | ReplicatedOwnerUnknown> =>
+  Effect.map(mobPositionsInSight(runtime, stores, kinds, within), (entities) => entities.map(({ id }) => id))
 
 const healthOf = (runtime: Pick<HeadlessRuntime, 'state'>): Effect.Effect<number> =>
   runtime.state.survivalHunger.snapshot.pipe(Effect.map(({ vitals }): number => vitals.healthPoints), Effect.orElseSucceed(() => 0))
