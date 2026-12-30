@@ -126,3 +126,76 @@ it.effect('keeps a pursuing zombie outside the constructed shelter', () => Effec
   expect(positionAfter!.x >= x && positionAfter!.x < x + 1 && positionAfter!.y >= y && positionAfter!.y < y + 2 && positionAfter!.z >= z && positionAfter!.z < z + 1).toBe(false)
   expect(yield* Ref.get(runtime.state.playerDamages)).toEqual([])
 }))
+
+it.effect('observes every construction tick when a hook is supplied', () => Effect.gen(function* () {
+  const { runtime, store } = yield* open({ fill: 'dirt' })
+  let observations = 0
+  const result = yield* constructShelter(runtime, store, { onTick: () => Effect.sync(() => { observations += 1; return false }) })
+  expect(result.status, result.reason).toBe('closed')
+  expect(observations).toBe(result.operations.length)
+  expect(observations).toBeGreaterThan(0)
+}))
+
+it.effect('resumes from a shaft without digging below its original floor', () => Effect.gen(function* () {
+  const { runtime, store } = yield* open({ fill: 'dirt', from: 54 })
+  let interruptions = 0
+  const result = yield* constructShelter(runtime, store, {
+    onTick: () => Effect.map(runtime.observe, (frame) => interruptions === 0 && frame.pose.feetPosition.y <= 61),
+    onInterrupt: () => Effect.sync(() => { interruptions += 1 }),
+  })
+  expect(interruptions).toBe(1)
+  expect(result.status, result.reason).toBe('closed')
+  expect(Math.min(...result.operations.map((operation) => operation.position.y))).toBeGreaterThanOrEqual(61)
+}))
+
+it.effect('stops interrupting after the limit and completes the shelter', () => Effect.gen(function* () {
+  const { runtime, store } = yield* open({ fill: 'dirt', from: 54 })
+  let interruptions = 0
+  let inShaft = false
+  const result = yield* constructShelter(runtime, store, {
+    maxInterruptions: 100,
+    onTick: () => Effect.map(runtime.observe, (frame) => {
+      inShaft ||= frame.pose.feetPosition.y <= 61
+      return inShaft
+    }),
+    onInterrupt: () => Effect.sync(() => { interruptions += 1 }),
+  })
+  expect(interruptions).toBe(100)
+  expect(result.status, result.reason).toBe('closed')
+  expect(Math.min(...result.operations.map((operation) => operation.position.y))).toBeGreaterThanOrEqual(61)
+}))
+
+it.effect('keeps the surface height when interrupted on the stair out of a shaft', () => Effect.gen(function* () {
+  const { runtime, store } = yield* open({ fill: 'dirt', from: 54 })
+  let interruptions = 0
+  const result = yield* constructShelter(runtime, store, {
+    onTick: () => Effect.map(runtime.observe, ({ pose }) => {
+      const { x, y, z } = pose.feetPosition
+      return interruptions === 0 ? y <= 61 : interruptions === 1 && y < 64 && (Math.floor(x) !== 8 || Math.floor(z) !== 8)
+    }),
+    onInterrupt: () => Effect.sync(() => { interruptions += 1 }),
+  })
+  expect(interruptions).toBe(2)
+  expect(result.status, result.reason).toBe('closed')
+  expect(Math.min(...result.operations.map((operation) => operation.position.y))).toBeGreaterThanOrEqual(61)
+}))
+
+it.effect('retains the shaft surface after the response moves sideways underground', () => Effect.gen(function* () {
+  const { runtime, store } = yield* open({ fill: 'dirt', from: 54, edits: [['9,61,8', undefined], ['9,62,8', undefined]] })
+  let interruptions = 0
+  let moved = false
+  const result = yield* constructShelter(runtime, store, {
+    onTick: () => Effect.map(runtime.observe, (frame) => interruptions === 0 && frame.pose.feetPosition.y <= 61),
+    onInterrupt: () => Effect.gen(function* () {
+      interruptions += 1
+      for (let tick = 0; tick < 10; tick += 1) {
+        yield* runtime.tick({ movement: { forward: 1, strafe: 0 }, jump: false, sneak: false, sprint: false, viewpoint: { yawRadians: -Math.PI / 2, pitchRadians: 0 } })
+      }
+      moved = Math.floor((yield* runtime.observe).pose.feetPosition.x) === 9
+    }),
+  })
+  expect(interruptions).toBe(1)
+  expect(moved).toBe(true)
+  expect(result.status, result.reason).toBe('closed')
+  expect(Math.min(...result.operations.map((operation) => operation.position.y))).toBeGreaterThanOrEqual(61)
+}))

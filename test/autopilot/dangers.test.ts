@@ -1,7 +1,7 @@
 import { describe, expect, it } from '@effect/vitest'
 import { BlockAxis, blockIdOf, BlockId, BlockIdSchema, blockPosition, EntityHealthPoints, EntityKind, InterpolationFraction, RandomSeed, StackCount } from '@nerima-games/mc-kernel'
 import { itemStack, PlayerStorageSnapshotSchema, timeOfDay } from '@nerima-games/mc-sim'
-import { Effect, Option, Result } from 'effect'
+import { Deferred, Effect, Option, Result } from 'effect'
 import { runFullRun } from '../../apps/progression-bot/full-run.js'
 import { hostileMobSnapshot, type MobBehaviour } from '../../src/domain/entities/mob-frame.js'
 import { GoalStageId } from '../../src/domain/goal-catalog.js'
@@ -110,6 +110,29 @@ describe('dangers met on the way', () => {
     expect(met.struck).toBe(true)
     expect(met.ticks).toBeGreaterThan(10)
     expect(met.ticks).toBeLessThan(40)
+  }))
+
+  it.effect('faces a zombie that approaches while the shelter is being dug', () => Effect.gen(function* () {
+    const { stores, real, met, comes, watch, come } = yield* encounter('dirt', [['stone_pickaxe', 1], ['stone_sword', 1], ['dirt', 16], ['cooked_beef', 1]], 0.8)
+    const interrupts: unknown[] = []
+    const over = yield* Deferred.make<void>()
+    let ticks = 0
+    const tick: HeadlessRuntime['tick'] = (input) => Effect.gen(function* () {
+      yield* real.tick(input)
+      yield* watch
+      if (!come() && input.viewpoint?.pitchRadians === -Math.PI / 2) {
+        const { x, y, z } = (yield* real.observe).pose.feetPosition
+        yield* comes({ x: x + 1, y, z })
+      }
+      ticks += 1
+      if (met.struck || met.ticks >= 40 || ticks >= 300) yield* Deferred.succeed(over, undefined)
+    })
+    const runtime: HeadlessRuntime = Object.create(real, { tick: { value: tick, enumerable: true } })
+    yield* Effect.raceFirst(runFullRun(runtime, stores, RandomSeed(1), { through: 'first-night', note: (record) => {
+      if (record['type'] === 'shelter-interrupt') interrupts.push(record['interrupt'])
+    } }), Deferred.await(over))
+    expect(interrupts).toContain('strike')
+    expect(met.struck).toBe(true)
   }))
 
   it.effect('strikes at a zombie that gets into the shelter while it waits for the morning', () => Effect.gen(function* () {
