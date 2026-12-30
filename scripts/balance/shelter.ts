@@ -305,7 +305,7 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
     if (surface === undefined) return
     climbingSurface = surface
     while (abandoned === undefined && !interrupted) {
-      const at = feetCell((yield* runtime.observe).pose.feetPosition)
+      let at = feetCell((yield* runtime.observe).pose.feetPosition)
       if (at.y >= surface) { climbingSurface = undefined; return }
       let grounded = false
       for (let wait = 0; wait <= 20; wait += 1) {
@@ -321,6 +321,8 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
         if (interrupted || abandoned !== undefined) return
       }
       if (!grounded) { abandoned = 'dry footing could not be confirmed'; return }
+      at = feetCell((yield* runtime.observe).pose.feetPosition)
+      if (at.y >= surface) { climbingSurface = undefined; return }
       let climbed = false
       for (const [dx, dz] of SIDES) {
         const x = at.x + dx, z = at.z + dz
