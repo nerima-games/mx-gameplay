@@ -245,12 +245,12 @@ const GENERATED_WORLD_CHUNK_CAPACITY = ChunkCapacity(256)
 const GENERATED_WORLD_SPAWN_SEARCH_RADIUS = 128
 const GENERATED_WORLD_EXTENDED_SPAWN_SEARCH_RADIUS = 227
 
-const solidSpawnSurfaceBlockIds: ReadonlySet<number> = (() => {
+const solidSpawnSurfaceBlockIds = (() => {
   const ids = Option.getOrThrow(Result.getOrThrow(blockIdsWithCapability('validSpawnSurface')))
-  const solidIds = new Set<number>()
+  const solidIds = new Uint8Array(2 ** 16)
   for (const id of ids) {
     if (Result.getOrThrow(capabilityOfBlockId(id, 'passable'))) continue
-    solidIds.add(id)
+    solidIds[id] = 1
   }
   return solidIds
 })()
@@ -303,8 +303,9 @@ const blockInChunk = (chunk: Chunk, localX: number, y: number, localZ: number): 
 const landSpawnY = (chunk: Chunk, localX: number, localZ: number): number | undefined => {
   // Water fills through SEA_LEVEL, so a solid block at SEA_LEVEL already has
   // no water above it and counts as land.
+  const columnStart = blockIndex(localX, 0, localZ)
   for (let y = CHUNK_HEIGHT - 3; y >= SEA_LEVEL; y -= 1) {
-    if (!solidSpawnSurfaceBlockIds.has(blockInChunk(chunk, localX, y, localZ))) continue
+    if (solidSpawnSurfaceBlockIds[readBlock(chunk.blocks, columnStart + y)] !== 1) continue
     if (!dryPassableBlockIds.has(blockInChunk(chunk, localX, y + 1, localZ))) return undefined
     if (!dryPassableBlockIds.has(blockInChunk(chunk, localX, y + 2, localZ))) return undefined
     return y + 1
@@ -333,7 +334,7 @@ const findGeneratedSpawn = (
 
     const originSurfaceY = legacySpawnY - 1
     const originIsLand = originSurfaceY >= SEA_LEVEL
-      && solidSpawnSurfaceBlockIds.has(blockInChunk(origin.chunk, 0, originSurfaceY, 0))
+      && solidSpawnSurfaceBlockIds[blockInChunk(origin.chunk, 0, originSurfaceY, 0)] === 1
       && dryPassableBlockIds.has(blockInChunk(origin.chunk, 0, legacySpawnY, 0))
       && dryPassableBlockIds.has(blockInChunk(origin.chunk, 0, legacySpawnY + 1, 0))
 
