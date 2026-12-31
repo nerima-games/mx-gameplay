@@ -395,6 +395,10 @@ export const runFullRun = (world: HeadlessRuntime, stores: ChunkStoreRegistryApi
     const built = yield* constructShelter(runtime, stores.forDimension('overworld'), {
       finishAfterDusk: true,
       maxInterruptions: DANGER_LIMIT,
+      landingAllowed: (feet, target, tick) => {
+        const shunned = memory.exploration?.shunned
+        return tick >= rested || shunned === undefined || tick >= shunned.until || (target.x - feet.x) * (shunned.at.x - feet.x) + (target.z - feet.z) * (shunned.at.z - feet.z) <= 0
+      },
       onTick: () => Effect.gen(function* () {
         const seen = yield* runProgressionBot(runtime, stores, memory.objective, seed, () => true, { memory, session, distant: true })
         if (seen._tag !== 'Stopped') return false

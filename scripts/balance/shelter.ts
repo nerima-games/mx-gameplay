@@ -140,7 +140,7 @@ const chooseColumn = (store: ChunkStoreApi, seen: ReadonlyMap<string, Reading>, 
 })
 
 /** A measurement gives up once night has begun; `finishAfterDusk` keeps building through it. */
-export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi, { finishAfterDusk = false, onTick, onInterrupt, maxInterruptions = 100 }: Readonly<{ finishAfterDusk?: boolean; onTick?: () => Effect.Effect<boolean, unknown>; onInterrupt?: () => Effect.Effect<void, unknown>; maxInterruptions?: number }> = {}): Effect.Effect<{ status: 'unmeasurable', reason: string, operations: OperationRecord[], columns: Cell[] } | { status: 'closed', reason: string, operations: OperationRecord[], columns: Cell[], position: { x: number, y: number, z: number } }, unknown> => Effect.gen(function* () {
+export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi, { finishAfterDusk = false, onTick, onInterrupt, maxInterruptions = 100, landingAllowed = () => true }: Readonly<{ finishAfterDusk?: boolean; onTick?: () => Effect.Effect<boolean, unknown>; onInterrupt?: () => Effect.Effect<void, unknown>; maxInterruptions?: number; landingAllowed?: (feet: Cell, target: Cell, tick: number) => boolean }> = {}): Effect.Effect<{ status: 'unmeasurable', reason: string, operations: OperationRecord[], columns: Cell[] } | { status: 'closed', reason: string, operations: OperationRecord[], columns: Cell[], position: { x: number, y: number, z: number } }, unknown> => Effect.gen(function* () {
   const context = { coordinator: runtime.coordinator, playerOwnerId: GAMEPLAY_PLAYER_OWNER_ID, entitiesOwnerId: GAMEPLAY_ENTITIES_OWNER_ID }
   const operations: OperationRecord[] = []
   /** Where digging began, one entry per attempt. */
@@ -158,7 +158,7 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
   let landedFromWater = false
   let waterSinceLanding = false
   let rebaseViewpoints = false
-  let nextHeading = 0
+  const usedHeadings = new Set<number>()
   let probeOrigin: Readonly<{ x: number; z: number }> | undefined
   const failedShores = new Set<string>()
   const initialDimension = (yield* runtime.coordinator.snapshot(GAMEPLAY_PLAYER_OWNER_ID, PlayerServiceSnapshotSchema)).state.pose.feetPosition.dimension
@@ -399,8 +399,13 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
       const cell = { x: position.x, y: position.y + 1, z: position.z }
       return isFull(classify(block)) && Math.abs(cell.y - feet.y) <= 2 && !failedShores.has(cellKey(cell.x, cell.y, cell.z)) ? [cell] : []
     }).sort((a, b) => Math.hypot(a.x + 0.5 - feet.x, a.z + 0.5 - feet.z) - Math.hypot(b.x + 0.5 - feet.x, b.z + 0.5 - feet.z) || Math.abs(a.y - feet.y) - Math.abs(b.y - feet.y) || a.x - b.x || a.y - b.y || a.z - b.z)
-    for (const cell of candidates) if (yield* dryFooting(store, cell)) return cell
-    return undefined
+    let fallback: Cell | undefined
+    for (const cell of candidates) {
+      if (!(yield* dryFooting(store, cell))) continue
+      fallback ??= cell
+      if (landingAllowed(feet, { x: cell.x + 0.5, y: cell.y, z: cell.z + 0.5 }, view.tick)) return { preferred: cell, fallback }
+    }
+    return { preferred: undefined, fallback }
   })
 
   const clearAhead = (feet: Cell, dx: number, dz: number, physicalDry: boolean) => Effect.gen(function* () {
@@ -421,7 +426,7 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
   })
 
   const headings = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]] as const
-  type Route = { readonly kind: 'shore'; readonly cell: Cell } | { readonly kind: 'probe'; readonly x: number; readonly z: number }
+  type Route = { readonly kind: 'shore'; readonly cell: Cell } | { readonly kind: 'probe'; readonly x: number; readonly z: number; readonly preferred: boolean }
   const travel = (route: Route, start: Cell) => Effect.gen(function* () {
     const tx = route.kind === 'shore' ? route.cell.x + 0.5 : route.x
     const tz = route.kind === 'shore' ? route.cell.z + 0.5 : route.z
@@ -446,7 +451,8 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
         if (distance < 1) return false
         if (tick > 0 && tick % 20 === 0 && (Math.hypot(feet.x - lastLook.x, feet.z - lastLook.z) >= 0.5 || Math.floor(feet.y) !== lastLook.y)) {
           lastLook = { x: feet.x, y: Math.floor(feet.y), z: feet.z }
-          if ((yield* shore) !== undefined) return false
+          const found = yield* shore
+          if (found.preferred !== undefined || !route.preferred && found.fallback !== undefined) return false
         }
       }
       const progress = route.kind === 'shore' ? best - distance : (feet.x - start.x) * unitX + (feet.z - start.z) * unitZ - best
@@ -492,14 +498,22 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
       if (landingRoutes >= 32) return 'shelter landing budget exhausted'
       const target = yield* shore
       let route: Route
-      if (target !== undefined) route = { kind: 'shore', cell: target }
+      if (target.preferred !== undefined) route = { kind: 'shore', cell: target.preferred }
       else {
-        const direction = headings[nextHeading]
-        if (direction === undefined) return 'no reachable dry shore'
-        nextHeading += 1
-        probeOrigin ??= { x: state.frame.pose.feetPosition.x, z: state.frame.pose.feetPosition.z }
-        const scale = 24 / Math.hypot(direction[0], direction[1])
-        route = { kind: 'probe', x: probeOrigin.x + direction[0] * scale, z: probeOrigin.z + direction[1] * scale }
+        const origin = probeOrigin ??= { x: state.frame.pose.feetPosition.x, z: state.frame.pose.feetPosition.z }
+        const available = headings.flatMap((direction, index) => {
+          if (usedHeadings.has(index)) return []
+          const scale = 24 / Math.hypot(direction[0], direction[1])
+          const candidate = { x: origin.x + direction[0] * scale, z: origin.z + direction[1] * scale }
+          return [{ candidate, index, preferred: landingAllowed(state.frame.pose.feetPosition, { ...candidate, y: state.frame.pose.feetPosition.y }, state.frame.tick) }]
+        })
+        const preferred = available.find((candidate) => candidate.preferred)
+        const chosen = preferred ?? (target.fallback === undefined ? available[0] : undefined)
+        if (chosen !== undefined) {
+          usedHeadings.add(chosen.index)
+          route = { kind: 'probe', ...chosen.candidate, preferred: chosen.preferred }
+        } else if (target.fallback !== undefined) route = { kind: 'shore', cell: target.fallback }
+        else return 'no reachable dry shore'
       }
       landingRoutes += 1
       yield* travel(route, state.frame.pose.feetPosition)
