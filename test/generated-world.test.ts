@@ -263,6 +263,21 @@ describe('generated world composition', () => {
     }),
   )
 
+  for (const seed of [38, 283, 317, 355, 636, 687, 728]) {
+    it.effect(`finds dry land for seed ${seed}`, () =>
+      Effect.gen(function* () {
+        const world = yield* makeGeneratedWorld<MobBehaviour>({ seed })
+        const pose = (yield* world.player.pose).feetPosition
+        const x = Math.floor(pose.x)
+        const y = Math.floor(pose.y)
+        const z = Math.floor(pose.z)
+        expectSolidSpawnSurface(BlockId(yield* blockAt(world, x, y - 1, z)))
+        expectDryPassable(BlockId(yield* blockAt(world, x, y, z)))
+        expectDryPassable(BlockId(yield* blockAt(world, x, y + 1, z)))
+      }),
+    )
+  }
+
   it.effect('leaves the spawn at the origin column when that column is already land', () =>
     Effect.gen(function* () {
       const seed = 206
@@ -324,17 +339,37 @@ describe('generated world composition', () => {
     }),
   )
 
-  it.effect('falls back to the origin spawn when the bounded search finds no land', () =>
+  it.effect('falls back to the water surface when the bounded search finds no land', () =>
     Effect.gen(function* () {
       const seed = NoiseSeed(7)
+      const blocks = emptyBlocks()
+      for (let x = 0; x < CHUNK_SIZE_XZ; x++) {
+        for (let z = 0; z < CHUNK_SIZE_XZ; z++) {
+          blocks[blockIndex(x, SEA_LEVEL, z)] = BLOCK.WATER
+          blocks[blockIndex(x, SEA_LEVEL + 1, z)] = BLOCK.WATER
+        }
+      }
       const chunkSource: ChunkSource = (coord) =>
-        Effect.succeed({ coord, blocks: emptyBlocks(), biomes: [] })
+        Effect.succeed({ coord, blocks, biomes: [] })
       const world = yield* makeGeneratedWorld<MobBehaviour>({ seed, chunkSource })
-      const surfaceY = surfaceHeightAt(seed, BlockAxis(0), BlockAxis(0))
 
       expect((yield* world.player.pose).feetPosition).toStrictEqual({
         x: 0.5,
-        y: surfaceY + 1,
+        y: SEA_LEVEL + 2,
+        z: 0.5,
+      })
+    }),
+  )
+
+  it.effect('falls back above sea level when the source contains only air', () =>
+    Effect.gen(function* () {
+      const blocks = emptyBlocks()
+      const chunkSource: ChunkSource = (coord) => Effect.succeed({ coord, blocks, biomes: [] })
+      const world = yield* makeGeneratedWorld<MobBehaviour>({ seed: 7, chunkSource })
+
+      expect((yield* world.player.pose).feetPosition).toStrictEqual({
+        x: 0.5,
+        y: SEA_LEVEL + 1,
         z: 0.5,
       })
     }),

@@ -63,6 +63,7 @@ import {
   type RecipeTable,
 } from '@nerima-games/mc-sim'
 import {
+  BLOCK,
   CHUNK_HEIGHT,
   CHUNK_SIZE_XZ,
   CHUNK_VOLUME,
@@ -242,6 +243,7 @@ export type GeneratedWorld<S> = InMemoryWorld<S> & {
 const GENERATED_WORLD_CHUNK_CAPACITY = ChunkCapacity(256)
 
 const GENERATED_WORLD_SPAWN_SEARCH_RADIUS = 128
+const GENERATED_WORLD_EXTENDED_SPAWN_SEARCH_RADIUS = 227
 
 const solidSpawnSurfaceBlockIds: ReadonlySet<number> = (() => {
   const ids = Option.getOrThrow(Result.getOrThrow(blockIdsWithCapability('validSpawnSurface')))
@@ -280,6 +282,21 @@ const GENERATED_WORLD_SPAWN_SEARCH_OFFSETS: ReadonlyArray<readonly [number, numb
   return offsets.map(([x, z]) => [x, z] as const)
 })()
 
+const extendedSpawnSearchOffsets = (): ReadonlyArray<readonly [number, number]> => {
+  const offsets: Array<readonly [number, number, number]> = []
+  for (let x = -GENERATED_WORLD_EXTENDED_SPAWN_SEARCH_RADIUS; x <= GENERATED_WORLD_EXTENDED_SPAWN_SEARCH_RADIUS; x += 1) {
+    for (let z = -GENERATED_WORLD_EXTENDED_SPAWN_SEARCH_RADIUS; z <= GENERATED_WORLD_EXTENDED_SPAWN_SEARCH_RADIUS; z += 1) {
+      const distanceSquared = x * x + z * z
+      if (distanceSquared > GENERATED_WORLD_SPAWN_SEARCH_RADIUS ** 2
+        && distanceSquared <= GENERATED_WORLD_EXTENDED_SPAWN_SEARCH_RADIUS ** 2) {
+        offsets.push([x, z, distanceSquared])
+      }
+    }
+  }
+  offsets.sort((left, right) => left[2] - right[2] || left[0] - right[0] || left[1] - right[1])
+  return offsets.map(([x, z]) => [x, z] as const)
+}
+
 const blockInChunk = (chunk: Chunk, localX: number, y: number, localZ: number): number =>
   readBlock(chunk.blocks, blockIndex(localX, y, localZ))
 
@@ -304,7 +321,7 @@ type GeneratedSpawnColumn = {
 const findGeneratedSpawn = (
   chunkSource: ChunkSource,
   legacySpawnY: number,
-): Effect.Effect<GeneratedSpawnColumn | undefined, ChunkStoreError> =>
+): Effect.Effect<GeneratedSpawnColumn, ChunkStoreError> =>
   Effect.gen(function* () {
     const chunks = new Map<
       string,
@@ -322,28 +339,43 @@ const findGeneratedSpawn = (
 
     if (originIsLand) return { x: 0.5, y: legacySpawnY, z: 0.5 }
 
-    for (const [offsetX, offsetZ] of GENERATED_WORLD_SPAWN_SEARCH_OFFSETS) {
-      const chunkX = Math.floor(offsetX / CHUNK_SIZE_XZ)
-      const chunkZ = Math.floor(offsetZ / CHUNK_SIZE_XZ)
-      const key = `${chunkX},${chunkZ}`
-      let entry = chunks.get(key)
-      if (entry === undefined) {
-        const chunk = yield* chunkSource(chunkCoord(ChunkAxis(chunkX), ChunkAxis(chunkZ)))
-        entry = {
-          chunk,
-          minBlockX: chunkX * CHUNK_SIZE_XZ,
-          minBlockZ: chunkZ * CHUNK_SIZE_XZ,
+    for (const offsets of [() => GENERATED_WORLD_SPAWN_SEARCH_OFFSETS, extendedSpawnSearchOffsets]) {
+      for (const [offsetX, offsetZ] of offsets()) {
+        const chunkX = Math.floor(offsetX / CHUNK_SIZE_XZ)
+        const chunkZ = Math.floor(offsetZ / CHUNK_SIZE_XZ)
+        const key = `${chunkX},${chunkZ}`
+        let entry = chunks.get(key)
+        if (entry === undefined) {
+          const chunk = yield* chunkSource(chunkCoord(ChunkAxis(chunkX), ChunkAxis(chunkZ)))
+          entry = {
+            chunk,
+            minBlockX: chunkX * CHUNK_SIZE_XZ,
+            minBlockZ: chunkZ * CHUNK_SIZE_XZ,
+          }
+          chunks.set(key, entry)
         }
-        chunks.set(key, entry)
+        const y = landSpawnY(
+          entry.chunk,
+          offsetX - entry.minBlockX,
+          offsetZ - entry.minBlockZ,
+        )
+        if (y !== undefined) return { x: offsetX + 0.5, y, z: offsetZ + 0.5 }
       }
-      const y = landSpawnY(
-        entry.chunk,
-        offsetX - entry.minBlockX,
-        offsetZ - entry.minBlockZ,
-      )
-      if (y !== undefined) return { x: offsetX + 0.5, y, z: offsetZ + 0.5 }
     }
-    return undefined
+    let waterSurfaceY = SEA_LEVEL
+    for (let y = CHUNK_HEIGHT - 1; y > SEA_LEVEL; y -= 1) {
+      if (blockInChunk(origin.chunk, 0, y, 0) === BLOCK.WATER) {
+        waterSurfaceY = y
+        break
+      }
+    }
+    for (let y = waterSurfaceY + 1; y < CHUNK_HEIGHT - 1; y += 1) {
+      if (dryPassableBlockIds.has(blockInChunk(origin.chunk, 0, y, 0))
+        && blockInChunk(origin.chunk, 0, y + 1, 0) === BLOCK.AIR) {
+        return { x: 0.5, y, z: 0.5 }
+      }
+    }
+    return { x: 0.5, y: CHUNK_HEIGHT, z: 0.5 }
   })
 
 /** Keep the public adapter name while preserving the store's typed failures. */
@@ -557,11 +589,9 @@ export const makeGeneratedWorld = <S>(
       && !Object.hasOwn(options, 'spawnZ')
     if (spawnSearchApplies) {
       const found = yield* findGeneratedSpawn(chunkSource, spawnY)
-      if (found !== undefined) {
-        spawnX = PositionAxis(found.x)
-        spawnY = PositionAxis(found.y)
-        spawnZ = PositionAxis(found.z)
-      }
+      spawnX = PositionAxis(found.x)
+      spawnY = PositionAxis(found.y)
+      spawnZ = PositionAxis(found.z)
     }
     const worldgenStore = yield* makeChunkStore(chunkSource, capacityResult.success)
     const chunkStore = adaptGeneratedChunkStore(worldgenStore)
