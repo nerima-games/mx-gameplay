@@ -1,5 +1,13 @@
 # @nerima-games/mx-gameplay
 
+## 0.31.3
+
+### Patch Changes
+
+- Keep the progression bot from walking toward visible creepers while fleeing.
+
+- Find dry land farther from the origin when spawning in a generated world.
+
 ## 0.31.2
 
 ### Patch Changes
