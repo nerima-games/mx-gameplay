@@ -362,20 +362,32 @@ const findGeneratedSpawn = (
         if (y !== undefined) return { x: offsetX + 0.5, y, z: offsetZ + 0.5 }
       }
     }
-    let waterSurfaceY = SEA_LEVEL
-    for (let y = CHUNK_HEIGHT - 1; y > SEA_LEVEL; y -= 1) {
+    if (legacySpawnY > 0 && legacySpawnY + 1 < CHUNK_HEIGHT) {
+      const legacySurface = BlockId(blockInChunk(origin.chunk, 0, legacySpawnY - 1, 0))
+      if (!Result.getOrThrow(capabilityOfBlockId(legacySurface, 'passable'))
+        && Result.getOrThrow(propertyOfBlockId(legacySurface, 'fluid')) === 'none'
+        && dryPassableBlockIds.has(blockInChunk(origin.chunk, 0, legacySpawnY, 0))
+        && dryPassableBlockIds.has(blockInChunk(origin.chunk, 0, legacySpawnY + 1, 0))) {
+        return { x: 0.5, y: legacySpawnY, z: 0.5 }
+      }
+    }
+
+    let waterSurfaceY: number | undefined
+    for (let y = CHUNK_HEIGHT - 1; y >= 0; y -= 1) {
       if (blockInChunk(origin.chunk, 0, y, 0) === BLOCK.WATER) {
         waterSurfaceY = y
         break
       }
     }
-    for (let y = waterSurfaceY + 1; y < CHUNK_HEIGHT - 1; y += 1) {
-      if (dryPassableBlockIds.has(blockInChunk(origin.chunk, 0, y, 0))
-        && blockInChunk(origin.chunk, 0, y + 1, 0) === BLOCK.AIR) {
-        return { x: 0.5, y, z: 0.5 }
+    if (waterSurfaceY !== undefined) {
+      for (let y = waterSurfaceY + 1; y < CHUNK_HEIGHT - 1; y += 1) {
+        if (dryPassableBlockIds.has(blockInChunk(origin.chunk, 0, y, 0))
+          && blockInChunk(origin.chunk, 0, y + 1, 0) === BLOCK.AIR) {
+          return { x: 0.5, y, z: 0.5 }
+        }
       }
     }
-    return { x: 0.5, y: CHUNK_HEIGHT, z: 0.5 }
+    return { x: 0.5, y: legacySpawnY, z: 0.5 }
   })
 
 /** Keep the public adapter name while preserving the store's typed failures. */
@@ -512,10 +524,11 @@ export const makeInMemoryWorld = <S>(
  * Stand up a deterministic generated world backed by mc-worldgen's real store.
  *
  * On the overworld, without explicit spawn coordinates, the spawn column is
- * the nearest land column within 128 blocks: its highest solid spawn surface
+ * the nearest land column within 227 blocks: its highest solid spawn surface
  * is at or above sea level and the two cells above it are passable and
- * non-liquid. The origin spawn is kept when it already meets that condition,
- * and is also the fallback when the bounded search finds no land.
+ * non-liquid. If no land is found, a dry supported origin spawn is kept;
+ * otherwise an open position above the origin's water surface is used when
+ * available. If there is no such position, the original spawn is retained.
  */
 export const makeGeneratedWorld = <S>(
   options: GeneratedWorldOptions = {},

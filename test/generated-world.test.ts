@@ -13,13 +13,14 @@ import {
   type ChunkSource,
 } from '@nerima-games/mc-worldgen'
 import { emptyBlocks } from '@nerima-games/mc-worldgen/testing'
-import { Effect, Result } from 'effect'
-import { BlockAxis, BlockId, capabilityOfBlockId, propertyOfBlockId } from '@nerima-games/mc-kernel'
+import { Effect, Option, Result } from 'effect'
+import { BlockAxis, BlockId, blockIdOf, capabilityOfBlockId, propertyOfBlockId } from '@nerima-games/mc-kernel'
 import { blockPosition, chunkCoord } from './support/coordinate-fixtures'
 import { makeGeneratedWorld, solidityFromStore, type GeneratedWorld } from '../src/domain/in-memory-world'
 import type { MobBehaviour } from '../src/domain/entities/mob-frame'
 
 const SEED = NoiseSeed(424242)
+const GLASS = Option.getOrThrow(blockIdOf('glass'))
 
 const blockAt = (world: GeneratedWorld<MobBehaviour>, x: number, y: number, z: number) =>
   Effect.gen(function* () {
@@ -361,7 +362,7 @@ describe('generated world composition', () => {
     }),
   )
 
-  it.effect('falls back above sea level when the source contains only air', () =>
+  it.effect('keeps the legacy spawn when the source contains only air', () =>
     Effect.gen(function* () {
       const blocks = emptyBlocks()
       const chunkSource: ChunkSource = (coord) => Effect.succeed({ coord, blocks, biomes: [] })
@@ -369,11 +370,28 @@ describe('generated world composition', () => {
 
       expect((yield* world.player.pose).feetPosition).toStrictEqual({
         x: 0.5,
-        y: SEA_LEVEL + 1,
+        y: surfaceHeightAt(NoiseSeed(7), BlockAxis(0), BlockAxis(0)) + 1,
         z: 0.5,
       })
     }),
   )
+
+  for (const { name, seed, blocksAt, expectedY } of [
+    { name: 'stone below sea level', seed: 7, blocksAt: [[62, BLOCK.STONE]], expectedY: 63 },
+    { name: 'high glass floor', seed: 206, blocksAt: [[81, GLASS]], expectedY: 82 },
+    { name: 'water below sea level', seed: 7, blocksAt: [[61, BLOCK.WATER]], expectedY: 62 },
+    { name: 'water at the build ceiling above a safe glass floor', seed: 206, blocksAt: [[81, GLASS], [CHUNK_HEIGHT - 1, BLOCK.WATER]], expectedY: 82 },
+  ] as const) {
+    it.effect(`preserves the fallback for ${name}`, () =>
+      Effect.gen(function* () {
+        const blocks = emptyBlocks()
+        for (const [y, block] of blocksAt) blocks[blockIndex(0, y, 0)] = block
+        const chunkSource: ChunkSource = (coord) => Effect.succeed({ coord, blocks, biomes: [] })
+        const world = yield* makeGeneratedWorld<MobBehaviour>({ seed, chunkSource })
+        expect((yield* world.player.pose).feetPosition).toStrictEqual({ x: 0.5, y: expectedY, z: 0.5 })
+      }),
+    )
+  }
 
   it.effect('skips columns whose feet or head cells are blocked while searching', () =>
     Effect.gen(function* () {
