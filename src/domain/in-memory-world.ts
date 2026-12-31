@@ -362,14 +362,12 @@ const findGeneratedSpawn = (
         if (y !== undefined) return { x: offsetX + 0.5, y, z: offsetZ + 0.5 }
       }
     }
-    if (legacySpawnY > 0 && legacySpawnY + 1 < CHUNK_HEIGHT) {
-      const legacySurface = BlockId(blockInChunk(origin.chunk, 0, legacySpawnY - 1, 0))
-      if (!Result.getOrThrow(capabilityOfBlockId(legacySurface, 'passable'))
-        && Result.getOrThrow(propertyOfBlockId(legacySurface, 'fluid')) === 'none'
-        && dryPassableBlockIds.has(blockInChunk(origin.chunk, 0, legacySpawnY, 0))
-        && dryPassableBlockIds.has(blockInChunk(origin.chunk, 0, legacySpawnY + 1, 0))) {
-        return { x: 0.5, y: legacySpawnY, z: 0.5 }
-      }
+    const legacySurface = BlockId(blockInChunk(origin.chunk, 0, legacySpawnY - 1, 0))
+    if (!Result.getOrThrow(capabilityOfBlockId(legacySurface, 'passable'))
+      && Result.getOrThrow(propertyOfBlockId(legacySurface, 'fluid')) === 'none'
+      && dryPassableBlockIds.has(blockInChunk(origin.chunk, 0, legacySpawnY, 0))
+      && dryPassableBlockIds.has(blockInChunk(origin.chunk, 0, legacySpawnY + 1, 0))) {
+      return { x: 0.5, y: legacySpawnY, z: 0.5 }
     }
 
     let waterSurfaceY: number | undefined
