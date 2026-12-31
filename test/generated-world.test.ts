@@ -393,6 +393,44 @@ describe('generated world composition', () => {
     )
   }
 
+  it.effect('accepts a dry passable head above the water surface', () =>
+    Effect.gen(function* () {
+      const blocks = emptyBlocks()
+      const dandelion = Option.getOrThrow(blockIdOf('dandelion'))
+      for (let x = 0; x < CHUNK_SIZE_XZ; x++) {
+        for (let z = 0; z < CHUNK_SIZE_XZ; z++) {
+          blocks[blockIndex(x, 61, z)] = BLOCK.WATER
+          blocks[blockIndex(x, 63, z)] = dandelion
+          for (let y = 64; y < CHUNK_HEIGHT; y++) blocks[blockIndex(x, y, z)] = BLOCK.STONE
+        }
+      }
+      const chunkSource: ChunkSource = (coord) => Effect.succeed({ coord, blocks, biomes: [] })
+      const world = yield* makeGeneratedWorld<MobBehaviour>({ seed: 7, chunkSource })
+      expect((yield* world.player.pose).feetPosition).toStrictEqual({ x: 0.5, y: 62, z: 0.5 })
+    }),
+  )
+
+  it.effect('keeps the legacy spawn when ceiling water leaves no room above it', () =>
+    Effect.gen(function* () {
+      const blocks = emptyBlocks()
+      blocks[blockIndex(0, CHUNK_HEIGHT - 1, 0)] = BLOCK.WATER
+      const chunkSource: ChunkSource = (coord) => Effect.succeed({ coord, blocks, biomes: [] })
+      const world = yield* makeGeneratedWorld<MobBehaviour>({ seed: 7, chunkSource })
+      expect((yield* world.player.pose).feetPosition).toStrictEqual({ x: 0.5, y: 63, z: 0.5 })
+    }),
+  )
+
+  it.effect('skips a water surface candidate with a blocked head', () =>
+    Effect.gen(function* () {
+      const blocks = emptyBlocks()
+      blocks[blockIndex(0, 61, 0)] = BLOCK.WATER
+      blocks[blockIndex(0, 63, 0)] = GLASS
+      const chunkSource: ChunkSource = (coord) => Effect.succeed({ coord, blocks, biomes: [] })
+      const world = yield* makeGeneratedWorld<MobBehaviour>({ seed: 7, chunkSource })
+      expect((yield* world.player.pose).feetPosition).toStrictEqual({ x: 0.5, y: 64, z: 0.5 })
+    }),
+  )
+
   it.effect('skips columns whose feet or head cells are blocked while searching', () =>
     Effect.gen(function* () {
       const blocksAt = new Map<string, ReadonlyArray<readonly [number, number, number, BlockId]>>([

@@ -382,7 +382,7 @@ const findGeneratedSpawn = (
     if (waterSurfaceY !== undefined) {
       for (let y = waterSurfaceY + 1; y < CHUNK_HEIGHT - 1; y += 1) {
         if (dryPassableBlockIds.has(blockInChunk(origin.chunk, 0, y, 0))
-          && blockInChunk(origin.chunk, 0, y + 1, 0) === BLOCK.AIR) {
+          && dryPassableBlockIds.has(blockInChunk(origin.chunk, 0, y + 1, 0))) {
           return { x: 0.5, y, z: 0.5 }
         }
       }
