@@ -500,11 +500,11 @@ export const constructShelter = (runtime: HeadlessRuntime, store: ChunkStoreApi,
       let route: Route
       if (target.preferred !== undefined) route = { kind: 'shore', cell: target.preferred }
       else {
-        probeOrigin ??= { x: state.frame.pose.feetPosition.x, z: state.frame.pose.feetPosition.z }
+        const origin = probeOrigin ??= { x: state.frame.pose.feetPosition.x, z: state.frame.pose.feetPosition.z }
         const available = headings.flatMap((direction, index) => {
           if (usedHeadings.has(index)) return []
           const scale = 24 / Math.hypot(direction[0], direction[1])
-          const candidate = { x: probeOrigin.x + direction[0] * scale, z: probeOrigin.z + direction[1] * scale }
+          const candidate = { x: origin.x + direction[0] * scale, z: origin.z + direction[1] * scale }
           return [{ candidate, index, preferred: landingAllowed(state.frame.pose.feetPosition, { ...candidate, y: state.frame.pose.feetPosition.y }, state.frame.tick) }]
         })
         const preferred = available.find((candidate) => candidate.preferred)
